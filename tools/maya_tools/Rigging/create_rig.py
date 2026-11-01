@@ -4858,36 +4858,88 @@ def rig_leg_module(side, body_joint_map, parent_ctrl=None):
         ankle_offset = cmds.getAttr(ankle_rest_joint + ".translateX")
         if lower_rest_distance is not None:
             ankle_offset = math.copysign(lower_rest_distance, ankle_offset or 1.0)
-        if abs(ankle_offset) > 1e-8:
-            for index, control_data in enumerate(knee_ctrl_data[:len(knee_joints)]):
-                knee_pad = control_data.get("pad") if isinstance(control_data, dict) else None
-                if not knee_pad or not cmds.objExists(knee_pad):
-                    continue
-                pad_offset = cmds.getAttr(knee_pad + ".translateX")
-                fraction = max(0.0, min(1.0, pad_offset / ankle_offset))
-                follow_node = f"{side}_knee_roll{index + 1}_length_mdl"
-                if cmds.objExists(follow_node):
-                    if cmds.nodeType(follow_node) != "multDoubleLinear":
-                        raise RuntimeError(
-                            "Expected a multDoubleLinear knee roll length node at {!r}.".format(
-                                follow_node,
-                            )
-                        )
-                else:
-                    follow_node = cmds.createNode(
-                        "multDoubleLinear",
-                        name=follow_node,
-                    )
-                cmds.setAttr(follow_node + ".input2", fraction)
+        ankle_driver_rest_x = cmds.getAttr(f"{side}_ankle_driver.translateX")
+
+        # Knee roll controls are generated as a nested chain. Flatten each pad
+        # beneath the knee driver using the control's actual pivot in the
+        # driver's local frame; otherwise nested SDK/control offsets are
+        # omitted from the stretch fraction and the twists collapse together.
+        driver_world = _core.om.MMatrix(
+            cmds.xform(f"{side}_knee_driver", query=True, worldSpace=True, matrix=True)
+        )
+        driver_inverse = driver_world.inverse()
+        twist_count = min(len(knee_ctrl_data), len(knee_joints))
+        knee_twist_rest_x = []
+        for control_data in knee_ctrl_data[:twist_count]:
+            ctrl = control_data.get("ctrl") if isinstance(control_data, dict) else None
+            if not ctrl or not cmds.objExists(ctrl):
+                knee_twist_rest_x.append(0.0)
+                continue
+            world_pos = cmds.xform(ctrl, query=True, worldSpace=True, translation=True)
+            local_pos = _core.om.MPoint(*world_pos) * driver_inverse
+            knee_twist_rest_x.append(float(local_pos.x))
+
+        segment_length = abs(float(ankle_driver_rest_x or 0.0))
+        if (twist_count >= 2 and segment_length > 1.0e-8
+                and max(knee_twist_rest_x) - min(knee_twist_rest_x) < segment_length * 0.12):
+            # If the authored/previously built pivots have collapsed together,
+            # restore a planar, evenly distributed lower-leg twist chain.
+            knee_twist_rest_x = [
+                float(ankle_driver_rest_x) * (index + 1) / (twist_count + 1)
+                for index in range(twist_count)
+            ]
+
+        for index, control_data in enumerate(knee_ctrl_data[:twist_count]):
+            knee_pad = control_data.get("pad")
+            if not knee_pad or not cmds.objExists(knee_pad):
+                continue
+            cmds.parent(knee_pad, f"{side}_knee_driver", absolute=True)
+            # Twists translate only along local X. Put each pivot on its own
+            # pad and clear nested child offsets so stretch moves it correctly.
+            for axis, value in zip("XYZ", (knee_twist_rest_x[index], 0.0, 0.0)):
+                cmds.setAttr(f"{knee_pad}.translate{axis}", value)
+            for child in (control_data.get("sdk"), control_data.get("ctrl")):
+                if child and cmds.objExists(child):
+                    for axis in "XYZ":
+                        plug = f"{child}.translate{axis}"
+                        if cmds.objExists(plug):
+                            cmds.setAttr(plug, 0.0)
+
+            if abs(ankle_offset) > 1.0e-8:
+                pad_rest_x = knee_twist_rest_x[index]
+                fraction = max(
+                    0.0,
+                    min(1.0, pad_rest_x / float(ankle_driver_rest_x or ankle_offset)),
+                )
+                stem = f"{side}_knee_roll{index + 1}_length"
+                delta_node = cmds.createNode(
+                    "plusMinusAverage", name=stem + "_delta_pma"
+                )
+                cmds.setAttr(delta_node + ".operation", 2)
                 cmds.connectAttr(
                     f"{side}_ankle_driver.translateX",
+                    delta_node + ".input1D[0]",
+                    force=True,
+                )
+                cmds.setAttr(delta_node + ".input1D[1]", ankle_driver_rest_x)
+                follow_node = cmds.createNode(
+                    "multDoubleLinear", name=stem + "_fraction_mdl"
+                )
+                cmds.connectAttr(
+                    delta_node + ".output1D",
                     follow_node + ".input1",
                     force=True,
                 )
+                cmds.setAttr(follow_node + ".input2", fraction)
+                rest_node = cmds.createNode(
+                    "addDoubleLinear", name=stem + "_rest_add"
+                )
+                cmds.setAttr(rest_node + ".input1", pad_rest_x)
                 cmds.connectAttr(
-                    follow_node + ".output",
-                    knee_pad + ".translateX",
-                    force=True,
+                    follow_node + ".output", rest_node + ".input2", force=True
+                )
+                cmds.connectAttr(
+                    rest_node + ".output", knee_pad + ".translateX", force=True
                 )
         knee_twist = create_twist_driver(
             driver_bone=f"{side}_knee_driver",
@@ -4902,13 +4954,30 @@ def rig_leg_module(side, body_joint_map, parent_ctrl=None):
         cmds.setAttr(f"{md_node}.input2Y", 0.667)
         cmds.setAttr(f"{md_node}.input2Z", 1)
 
+        # The aim-constrained helper has a non-zero rotateX in the authored
+        # default pose (often several degrees). Distribute only the change
+        # from that rest angle so knee twist influences remain unrotated at
+        # rest and respond only to animator-driven twist.
+        rest_angle = cmds.getAttr(f"{knee_twist}.rotateX")
+        rest_delta = cmds.createNode(
+            "plusMinusAverage",
+            name=f"{side}_knee_twist_rest_delta_pma",
+        )
+        cmds.setAttr(f"{rest_delta}.operation", 2)
+        cmds.connectAttr(
+            f"{knee_twist}.rotateX",
+            f"{rest_delta}.input1D[0]",
+            force=True,
+        )
+        cmds.setAttr(f"{rest_delta}.input1D[1]", rest_angle)
         for idx, channel in enumerate(["X", "Y", "Z"]):
-            cmds.connectAttr(f"{knee_twist}.rotateX", f"{md_node}.input1{channel}")
+            cmds.connectAttr(
+                f"{rest_delta}.output1D",
+                f"{md_node}.input1{channel}",
+                force=True,
+            )
 
         for i, kj in enumerate(knee_joints):
-            if i != 0:
-                knee_pad = knee_ctrl_data[i]["pad"]
-                cmds.parent(knee_pad, f"{side}_knee_driver")
             knee_sdk = knee_ctrl_data[i]["sdk"]
             output_attr = f"output{['X', 'Y', 'Z'][i]}"
             cmds.connectAttr(f"{md_node}.{output_attr}", f"{knee_sdk}.rotateX")
@@ -5025,7 +5094,18 @@ def remove_leg_module(side, body_joint_map):
         f"{side}_thigh_twist_surface_grp", f"{side}_thigh_twist_surface", f"{side}_thigh_twist_follicles",
         f"{side}_thigh_twist_driver_pad",
         f"{side}_knee_twist_md", f"{side}_knee_twist_loc",
+        f"{side}_knee_twist_rest_delta_pma",
         f"{side}_ankle_toe_ik", f"{side}_toe_toeTip_ik",
+    ] + [
+        f"{side}_knee_roll{i}_length_delta_pma"
+        for i in range(1, 4)
+    ] + [
+        f"{side}_knee_roll{i}_length_fraction_mdl"
+        for i in range(1, 4)
+    ] + [
+        f"{side}_knee_roll{i}_length_rest_add"
+        for i in range(1, 4)
+    ] + [
         f"{side}_leg_pv_footHip_space"
     ]
     side_prefix_title = "Left" if side == "l" else "Right"
