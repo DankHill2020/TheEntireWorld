@@ -33,6 +33,10 @@ def decode_maya_snapshot_geometry(snapshot: dict) -> dict:
     """Decode compact animated vertex payloads outside Maya's main thread."""
     for obj in snapshot.get("objects") or []:
         geometry = obj.get("geometry") if isinstance(obj, dict) else None
+        if isinstance(geometry, dict) and geometry.get("packed_geometry_zlib_base64"):
+            packed = base64.b64decode(geometry["packed_geometry_zlib_base64"].encode("ascii"))
+            geometry = json.loads(zlib.decompress(packed))
+            obj["geometry"] = geometry
         if not isinstance(geometry, dict) or geometry.get("vertex_encoding") not in {"f32-base64", "f32-zlib-base64"}:
             continue
         encoding = geometry.get("vertex_encoding")
@@ -428,9 +432,24 @@ for p in {paths_repr}:
 
 payload = {repr(payload)}
 try:
-    module_path, func_name = payload["function"].rsplit(".", 1)
-    module = importlib.import_module(module_path)
-    func = getattr(module, func_name)
+    parts = payload["function"].split(".")
+    if len(parts) < 2 or not all(part.isidentifier() for part in parts):
+        raise ValueError("Invalid Python function path")
+    for split in range(len(parts) - 1, 0, -1):
+        module_name = ".".join(parts[:split])
+        try:
+            func = importlib.import_module(module_name)
+        except ModuleNotFoundError as exc:
+            if exc.name != module_name and not module_name.startswith(exc.name + "."):
+                raise
+            continue
+        for attribute in parts[split:]:
+            func = getattr(func, attribute)
+        break
+    else:
+        raise ModuleNotFoundError(payload["function"])
+    if not callable(func):
+        raise TypeError("Python target is not callable")
     result = func(*payload.get("args", []), **payload.get("kwargs", {{}}))
     print(result)
 except Exception:
@@ -520,6 +539,7 @@ print(json.dumps(payload))
         sample_frame: int | float | None = None,
         fast_sample: bool = False,
         suspend_refresh: bool = False,
+        output_path: str = "",
         cancel_event=None,
     ) -> str:
         """Return Maya Python that prints isolated scene elements as JSON."""
@@ -546,6 +566,7 @@ max_faces_per_object = int({int(max_faces_per_object)!r})
 sample_frame = {None if sample_frame is None else float(sample_frame)!r}
 fast_sample = {bool(fast_sample)!r}
 suspend_refresh = {bool(suspend_refresh)!r}
+output_path = {str(output_path or '')!r}
 
 if sample_frame is not None:
     refresh_was_suspended = False
@@ -630,7 +651,19 @@ def _bbox_payload(transform, shape_types):
     if any(token in lowered for token in ("joint", "follicle", "constraint", "ikhandle", "rigidbody", "light")):
         return _fallback_bbox(transform, 1.0)
     try:
-        bbox = _safe_float_list(cmds.exactWorldBoundingBox(transform), [])
+        # Transform bounds can include intermediate *ShapeOrig nodes. Those
+        # often remain at a different bind position from the evaluated output,
+        # displacing accessory proxy centers and scene framing even when the
+        # visible vertex packet is correct.
+        _tc_bbox_shapes = []
+        for _tc_bbox_shape in cmds.listRelatives(transform, shapes=True, fullPath=True) or []:
+            try:
+                if cmds.getAttr(_tc_bbox_shape + ".intermediateObject"):
+                    continue
+            except Exception:
+                pass
+            _tc_bbox_shapes.append(_tc_bbox_shape)
+        bbox = _safe_float_list(cmds.exactWorldBoundingBox(_tc_bbox_shapes or transform), [])
     except Exception:
         bbox = []
     if len(bbox) == 6:
@@ -746,7 +779,7 @@ def _mesh_geometry_payload(transform):
             "shape_names": shape_names,
             "bbox": bbox,
         }}
-    return {{
+    geometry_payload = {{
         "representation": "mesh",
         "vertices": vertices,
         "faces": faces,
@@ -756,6 +789,77 @@ def _mesh_geometry_payload(transform):
         "shape_names": shape_names,
         "bbox": bbox,
     }}
+    if sampled_vertex_count > 10000 or len(faces) > 10000:
+        packed = zlib.compress(json.dumps(geometry_payload, separators=(",", ":")).encode("utf-8"), 1)
+        return {{
+            "representation": "mesh",
+            "packed_geometry_zlib_base64": base64.b64encode(packed).decode("ascii"),
+            "vertex_count": sampled_vertex_count,
+            "face_count": len(faces),
+        }}
+    return geometry_payload
+
+def _curve_paths_payload(transform):
+    if not include_geometry or fast_sample:
+        return []
+    paths = []
+    for shape in (cmds.listRelatives(transform, shapes=True, fullPath=True, type="nurbsCurve") or [])[:4]:
+        try:
+            if cmds.getAttr(shape + ".intermediateObject"):
+                continue
+            selection = om.MSelectionList()
+            selection.add(shape)
+            curve = om.MFnNurbsCurve(selection.getDagPath(0))
+            low, high = sorted(float(value) for value in curve.knotDomain)
+            segments = max(8, min(32, int(curve.numSpans) * 4))
+            points = []
+            for index in range(segments + 1):
+                parameter = low + (high - low) * index / segments
+                point = curve.getPointAtParam(parameter, om.MSpace.kWorld)
+                points.append([float(point.x), float(point.y), float(point.z)])
+            paths.append(points)
+        except Exception:
+            continue
+    return paths
+
+def _curve_display_color(transform):
+    for shape in cmds.listRelatives(transform, shapes=True, fullPath=True, type="nurbsCurve") or []:
+        try:
+            if cmds.getAttr(shape + ".intermediateObject"):
+                continue
+        except Exception:
+            pass
+        try:
+            if cmds.getAttr(shape + ".overrideEnabled"):
+                if cmds.getAttr(shape + ".overrideRGBColors"):
+                    value = cmds.getAttr(shape + ".overrideColorRGB")
+                    if isinstance(value, list) and value:
+                        value = value[0]
+                    if isinstance(value, tuple) and len(value) >= 3:
+                        return [float(value[0]), float(value[1]), float(value[2])]
+                index = int(cmds.getAttr(shape + ".overrideColor") or 0)
+                value = cmds.colorIndex(index, query=True)
+                if isinstance(value, (list, tuple)) and len(value) >= 3:
+                    return [float(value[0]), float(value[1]), float(value[2])]
+        except Exception:
+            pass
+        try:
+            if cmds.attributeQuery("useObjectColor", node=shape, exists=True):
+                mode = int(cmds.getAttr(shape + ".useObjectColor") or 0)
+                if mode == 2:
+                    value = cmds.getAttr(shape + ".wireColorRGB")
+                    if isinstance(value, list) and value:
+                        value = value[0]
+                    if isinstance(value, tuple) and len(value) >= 3:
+                        return [float(value[0]), float(value[1]), float(value[2])]
+                if mode == 1:
+                    index = int(cmds.getAttr(shape + ".objectColor") or 0)
+                    value = cmds.colorIndex(index, query=True)
+                    if isinstance(value, (list, tuple)) and len(value) >= 3:
+                        return [float(value[0]), float(value[1]), float(value[2])]
+        except Exception:
+            pass
+    return None
 
 def _material_payload(transform):
     collected_materials = {{}}
@@ -1047,6 +1151,17 @@ else:
         for shape_type in ("follicle", "nurbsSurface", "nurbsCurve", "locator", "pointLight", "spotLight", "directionalLight", "areaLight", "volumeLight", "ambientLight"):
             source_transforms.extend(_transform_from_shape(shape) for shape in (cmds.ls(type=shape_type, long=True) or []))
 source_transforms = sorted(set(source_transforms))
+if not target_native_ids and not selected_only and not meshes_only:
+    # A capped snapshot should keep actual geometry and rig controls ahead of
+    # large transform/joint hierarchies, which otherwise consume the limit.
+    mesh_transforms = set(_transform_from_shape(shape) for shape in (cmds.ls(type="mesh", long=True) or []))
+    curve_transforms = set(_transform_from_shape(shape) for shape in (cmds.ls(type="nurbsCurve", long=True) or []))
+    mesh_transforms = set(node for node in mesh_transforms if _node_visible(node))
+    curve_transforms = set(node for node in curve_transforms if _node_visible(node))
+    source_transforms.sort(key=lambda node: (
+        0 if node in mesh_transforms else 1 if node in curve_transforms else 2,
+        node,
+    ))
 
 objects = []
 for transform in source_transforms[:limit]:
@@ -1064,24 +1179,31 @@ for transform in source_transforms[:limit]:
                 "name": transform.split("|")[-1],
                 "type": "mesh" if "mesh" in shape_types else (shape_types[0] if shape_types else cmds.nodeType(transform)),
                 "visible": True,
+                "translation": _safe_float_list(cmds.getAttr(transform + ".translate")[0], [0, 0, 0]),
+                "rotation": _safe_float_list(cmds.getAttr(transform + ".rotate")[0], [0, 0, 0]),
+                "scale": _safe_float_list(cmds.getAttr(transform + ".scale")[0], [1, 1, 1]),
             }}
+            item["rotate_pivot"] = _safe_float_list(
+                cmds.xform(transform, q=True, ws=True, rotatePivot=True), [0, 0, 0]
+            )
+            item["scale_pivot"] = _safe_float_list(
+                cmds.xform(transform, q=True, ws=True, scalePivot=True), [0, 0, 0]
+            )
             geometry = _mesh_geometry_payload(transform) if "mesh" in shape_types else None
             if geometry and geometry.get("representation") == "mesh":
                 item["bbox"] = geometry.pop("bbox", [])
                 item["geometry"] = geometry
-            else:
-                item["translation"] = _safe_float_list(
-                    cmds.xform(transform, q=True, ws=True, translation=True),
-                    [0, 0, 0],
-                )
             objects.append(item)
             continue
         bbox = _bbox_payload(transform, shape_types)
         if len(bbox) != 6:
             continue
-        translation = _safe_float_list(cmds.xform(transform, q=True, ws=True, translation=True), [0, 0, 0])
-        rotation = _safe_float_list(cmds.xform(transform, q=True, ws=True, rotation=True), [0, 0, 0])
-        scale = _safe_float_list(cmds.xform(transform, q=True, relative=True, scale=True), [1, 1, 1])
+        translation = _safe_float_list(cmds.getAttr(transform + ".translate")[0], [0, 0, 0])
+        rotation = _safe_float_list(cmds.getAttr(transform + ".rotate")[0], [0, 0, 0])
+        scale = _safe_float_list(cmds.getAttr(transform + ".scale")[0], [1, 1, 1])
+        world_translation = _safe_float_list(cmds.xform(transform, q=True, ws=True, translation=True), [0, 0, 0])
+        rotate_pivot = _safe_float_list(cmds.xform(transform, q=True, ws=True, rotatePivot=True), world_translation)
+        scale_pivot = _safe_float_list(cmds.xform(transform, q=True, ws=True, scalePivot=True), rotate_pivot)
         item = {{
             "native_id": transform,
             "name": transform.split("|")[-1],
@@ -1091,6 +1213,8 @@ for transform in source_transforms[:limit]:
             "translation": translation,
             "rotation": rotation,
             "scale": scale,
+            "rotate_pivot": rotate_pivot,
+            "scale_pivot": scale_pivot,
             "visible": True,
         }}
         reference = _reference_payload(transform)
@@ -1106,6 +1230,11 @@ for transform in source_transforms[:limit]:
             geometry = _mesh_geometry_payload(transform)
             if geometry:
                 item["geometry"] = geometry
+        if "nurbsCurve" in shape_types:
+            item["curve_paths"] = _curve_paths_payload(transform)
+            curve_color = _curve_display_color(transform)
+            if curve_color:
+                item["display_color"] = curve_color
         light = _light_payload(transform, shape_types)
         if light:
             item["light"] = light
@@ -1157,6 +1286,7 @@ payload = {{
     "scene_modified": bool(cmds.file(q=True, modified=True)),
     "application_version": str(cmds.about(version=True)),
     "scene_revision": int(globals().get("_tech_connector_scene_revision", 0) or 0),
+    "structure_revision": int(globals().get("_tech_connector_structure_revision", 0) or 0),
     "unit_linear": cmds.currentUnit(q=True, linear=True),
     "up_axis": cmds.upAxis(q=True, axis=True),
     "current_time": float(cmds.currentTime(q=True)),
@@ -1178,7 +1308,13 @@ payload = {{
         "excluded_categories": ["background", "grid", "hud", "manipulators"],
     }},
 }}
-print(json.dumps(payload))
+serialized_payload = json.dumps(payload, separators=(",", ":"))
+if output_path:
+    with open(output_path, "w", encoding="utf-8") as snapshot_file:
+        snapshot_file.write(serialized_payload)
+    print(json.dumps({{"snapshot_path": output_path, "bytes": len(serialized_payload)}}))
+else:
+    print(serialized_payload)
 """
 
     def get_deformation_binding_code(
@@ -1691,11 +1827,13 @@ print("OK")
         port: int,
         target_native_ids: list[str] | tuple[str, ...],
         max_vertices_per_object: int = 200000,
+        session_key: str = "live",
         timeout: float = 10.0,
         cancel_event=None,
     ) -> tuple[bool, str]:
         """Install a persistent Maya-side sampler so frame calls stay tiny."""
         targets_json = json.dumps([str(item) for item in target_native_ids if str(item)])
+        sampler_session = str(session_key or "live")
         code = f"""
 import array
 import base64
@@ -1706,93 +1844,184 @@ import maya.OpenMaya as om1
 import maya.api.OpenMaya as om
 
 _tech_connector_timeline_targets = json.loads({targets_json!r})
-_tech_connector_timeline_entries = []
+_tech_connector_timeline_session = {sampler_session!r}
 _tech_connector_timeline_max_vertices = int({int(max_vertices_per_object)!r})
-
-for _tc_callback_id in list(globals().get("_tech_connector_revision_callbacks", []) or []):
-    try:
-        om1.MMessage.removeCallback(_tc_callback_id)
-    except Exception:
-        pass
-_tech_connector_revision_callbacks = []
+_tech_connector_structure_revision = int(globals().get("_tech_connector_structure_revision", 0) or 0)
+_tech_connector_timeline_mesh_inventory = tuple(cmds.ls(type="mesh", long=True) or [])
+_tech_connector_timeline_scene = cmds.file(q=True, sceneName=True) or ""
+_tc_sampler_cache_key = (
+    "evaluated-raw-object-v7-pivots1",
+    _tech_connector_timeline_scene,
+    tuple(_tech_connector_timeline_targets),
+    _tech_connector_timeline_max_vertices,
+)
+_tech_connector_timeline_sampler_cache = globals().get("_tech_connector_timeline_sampler_cache")
+if not isinstance(_tech_connector_timeline_sampler_cache, dict):
+    _tech_connector_timeline_sampler_cache = {{}}
+_tech_connector_timeline_entries = _tech_connector_timeline_sampler_cache.get(_tc_sampler_cache_key)
+_tc_sampler_cache_hit = isinstance(_tech_connector_timeline_entries, list)
+if not _tc_sampler_cache_hit:
+    _tech_connector_timeline_entries = []
+_tech_connector_revision_callbacks = list(globals().get("_tech_connector_revision_callbacks", []) or [])
+_tech_connector_revision_callback_nodes = set(globals().get("_tech_connector_revision_callback_nodes", set()) or set())
+_tc_revision_callback_policy = "authorable-controls-v1"
+if (
+    globals().get("_tech_connector_revision_callback_scene") != _tech_connector_timeline_scene
+    or globals().get("_tech_connector_revision_callback_policy") != _tc_revision_callback_policy
+):
+    for _tc_callback_id in _tech_connector_revision_callbacks:
+        try:
+            om1.MMessage.removeCallback(_tc_callback_id)
+        except Exception:
+            pass
+    _tech_connector_revision_callbacks = []
+    _tech_connector_revision_callback_nodes = set()
+    globals()["_tech_connector_revision_callback_scene"] = _tech_connector_timeline_scene
+    globals()["_tech_connector_revision_callback_policy"] = _tc_revision_callback_policy
 _tech_connector_scene_revision = int(globals().get("_tech_connector_scene_revision", 0) or 0)
+_tech_connector_dirty_native_ids = set(globals().get("_tech_connector_dirty_native_ids", set()) or set())
+_tech_connector_last_transaction_id = str(globals().get("_tech_connector_last_transaction_id", "") or "")
 
 def _tc_mark_scene_edited(message, plug, other_plug, client_data):
-    global _tech_connector_scene_revision
-    edit_mask = (
-        om1.MNodeMessage.kAttributeSet
-        | om1.MNodeMessage.kConnectionMade
-        | om1.MNodeMessage.kConnectionBroken
-        | getattr(om1.MNodeMessage, "kAttributeArrayAdded", 0)
-        | getattr(om1.MNodeMessage, "kAttributeArrayRemoved", 0)
-    )
-    if int(message) & int(edit_mask):
+    global _tech_connector_scene_revision, _tech_connector_dirty_native_ids, _tech_connector_last_transaction_id
+    if not int(message) & int(om1.MNodeMessage.kAttributeSet):
+        return
+    try:
+        _tc_plug_name = str(plug.name() or "")
+        _tc_attr_name = _tc_plug_name.rsplit(".", 1)[-1]
+    except Exception:
+        return
+    _tc_transform_channel = _tc_attr_name.startswith((
+        "translate", "rotate", "scale", "shear", "visibility",
+    ))
+    try:
+        _tc_keyable_channel = bool(cmds.getAttr(_tc_plug_name, keyable=True))
+    except Exception:
+        _tc_keyable_channel = False
+    if _tc_transform_channel or _tc_keyable_channel:
         _tech_connector_scene_revision += 1
+        _tc_dirty_node = str(client_data or _tc_plug_name.rsplit(".", 1)[0] or "")
+        if _tc_dirty_node:
+            _tech_connector_dirty_native_ids.add(_tc_dirty_node)
+        _tc_transaction = str(globals().get("_tech_connector_active_transaction_id", "") or "")
+        if _tc_transaction:
+            _tech_connector_last_transaction_id = _tc_transaction
+        globals()["_tech_connector_dirty_native_ids"] = _tech_connector_dirty_native_ids
+        globals()["_tech_connector_last_transaction_id"] = _tech_connector_last_transaction_id
 
 def _tc_transform_from_shape(shape):
     parents = cmds.listRelatives(shape, parent=True, fullPath=True) or []
     return parents[0] if parents else shape
 
-for _tc_node in _tech_connector_timeline_targets:
-    if not _tc_node or not cmds.objExists(_tc_node):
-        continue
-    _tc_transform = _tc_node if cmds.nodeType(_tc_node) in ("transform", "joint") else _tc_transform_from_shape(_tc_node)
-    _tc_shapes = []
-    _tc_shape_types = []
-    for _tc_shape in cmds.listRelatives(_tc_transform, shapes=True, fullPath=True) or []:
+def _tc_curve_display_color(curve_shapes):
+    for _tc_color_shape in curve_shapes:
         try:
-            if cmds.getAttr(_tc_shape + ".intermediateObject"):
-                continue
+            if cmds.getAttr(_tc_color_shape + ".overrideEnabled"):
+                if cmds.getAttr(_tc_color_shape + ".overrideRGBColors"):
+                    _tc_color = cmds.getAttr(_tc_color_shape + ".overrideColorRGB")
+                    if isinstance(_tc_color, list) and _tc_color:
+                        _tc_color = _tc_color[0]
+                    if isinstance(_tc_color, tuple) and len(_tc_color) >= 3:
+                        return [float(_tc_color[0]), float(_tc_color[1]), float(_tc_color[2])]
+                _tc_color = cmds.colorIndex(int(cmds.getAttr(_tc_color_shape + ".overrideColor") or 0), query=True)
+                if isinstance(_tc_color, (list, tuple)) and len(_tc_color) >= 3:
+                    return [float(_tc_color[0]), float(_tc_color[1]), float(_tc_color[2])]
         except Exception:
             pass
         try:
-            _tc_shape_type = cmds.nodeType(_tc_shape)
+            if cmds.attributeQuery("useObjectColor", node=_tc_color_shape, exists=True):
+                _tc_color_mode = int(cmds.getAttr(_tc_color_shape + ".useObjectColor") or 0)
+                if _tc_color_mode == 2:
+                    _tc_color = cmds.getAttr(_tc_color_shape + ".wireColorRGB")
+                    if isinstance(_tc_color, list) and _tc_color:
+                        _tc_color = _tc_color[0]
+                    if isinstance(_tc_color, tuple) and len(_tc_color) >= 3:
+                        return [float(_tc_color[0]), float(_tc_color[1]), float(_tc_color[2])]
+                if _tc_color_mode == 1:
+                    _tc_color = cmds.colorIndex(int(cmds.getAttr(_tc_color_shape + ".objectColor") or 0), query=True)
+                    if isinstance(_tc_color, (list, tuple)) and len(_tc_color) >= 3:
+                        return [float(_tc_color[0]), float(_tc_color[1]), float(_tc_color[2])]
         except Exception:
+            pass
+    return None
+
+if not _tc_sampler_cache_hit:
+    for _tc_node in _tech_connector_timeline_targets:
+        if not _tc_node or not cmds.objExists(_tc_node):
             continue
-        _tc_shape_types.append(_tc_shape_type)
-        if _tc_shape_type == "mesh":
+        _tc_transform = _tc_node if cmds.nodeType(_tc_node) in ("transform", "joint") else _tc_transform_from_shape(_tc_node)
+        _tc_shapes = []
+        _tc_curve_shapes = []
+        _tc_shape_types = []
+        for _tc_shape in cmds.listRelatives(_tc_transform, shapes=True, fullPath=True) or []:
             try:
-                _tc_selection = om.MSelectionList()
-                _tc_selection.add(_tc_shape)
-                _tc_mesh_fn = om.MFnMesh(_tc_selection.getDagPath(0))
-                _tc_raw_selection = om1.MSelectionList()
-                _tc_raw_selection.add(_tc_shape)
-                _tc_raw_dag_path = om1.MDagPath()
-                _tc_raw_selection.getDagPath(0, _tc_raw_dag_path)
-                _tc_raw_mesh_fn = om1.MFnMesh(_tc_raw_dag_path)
-                _tc_shapes.append((_tc_shape, _tc_mesh_fn, _tc_raw_mesh_fn))
+                if cmds.getAttr(_tc_shape + ".intermediateObject"):
+                    continue
             except Exception:
                 pass
-    _tech_connector_timeline_entries.append({{
-        "native_id": _tc_transform,
-        "name": _tc_transform.split("|")[-1],
-        "type": "mesh" if _tc_shapes else (_tc_shape_types[0] if _tc_shape_types else cmds.nodeType(_tc_transform)),
-        "mesh_shapes": _tc_shapes,
-    }})
+            try:
+                _tc_shape_type = cmds.nodeType(_tc_shape)
+            except Exception:
+                continue
+            _tc_shape_types.append(_tc_shape_type)
+            if _tc_shape_type == "mesh":
+                try:
+                    _tc_selection = om.MSelectionList()
+                    _tc_selection.add(_tc_shape)
+                    _tc_dag_path = _tc_selection.getDagPath(0)
+                    _tc_mesh_fn = om.MFnMesh(_tc_dag_path)
+                    _tc_selection1 = om1.MSelectionList()
+                    _tc_selection1.add(_tc_shape)
+                    _tc_dag_path1 = om1.MDagPath()
+                    _tc_selection1.getDagPath(0, _tc_dag_path1)
+                    _tc_mesh_fn1 = om1.MFnMesh(_tc_dag_path1)
+                    _tc_shapes.append((_tc_shape, _tc_mesh_fn, _tc_mesh_fn1, _tc_dag_path, int(_tc_mesh_fn.numVertices)))
+                except Exception:
+                    pass
+            elif _tc_shape_type == "nurbsCurve":
+                _tc_curve_shapes.append(_tc_shape)
+        _tech_connector_timeline_entries.append({{
+            "native_id": _tc_transform,
+            "name": _tc_transform.split("|")[-1],
+            "type": "mesh" if _tc_shapes else (_tc_shape_types[0] if _tc_shape_types else cmds.nodeType(_tc_transform)),
+            "mesh_shapes": _tc_shapes,
+            "curve_shapes": _tc_curve_shapes,
+        }})
+    _tech_connector_timeline_sampler_cache[_tc_sampler_cache_key] = _tech_connector_timeline_entries
+    globals()["_tech_connector_timeline_sampler_cache"] = _tech_connector_timeline_sampler_cache
 
 _tc_revision_node_names = set()
 for _tc_target in _tech_connector_timeline_targets:
     if not _tc_target or not cmds.objExists(_tc_target):
         continue
     _tc_revision_node_names.add(_tc_target)
-    try:
-        _tc_revision_node_names.update(cmds.listHistory(_tc_target, pruneDagObjects=False) or [])
-    except Exception:
-        pass
+# Watch authored rig controls directly. Watching every mesh-history node made
+# Maya's own skin evaluation look like a new user edit, creating a TC -> Maya
+# evaluation -> TC refresh loop on every sample.
+for _tc_curve_shape in cmds.ls(type="nurbsCurve", long=True) or []:
+    _tc_control = _tc_transform_from_shape(_tc_curve_shape)
+    if _tc_control:
+        _tc_revision_node_names.add(_tc_control)
 for _tc_node_name in sorted(_tc_revision_node_names):
+    if _tc_node_name in _tech_connector_revision_callback_nodes:
+        continue
     try:
         _tc_node_selection = om1.MSelectionList()
         _tc_node_selection.add(_tc_node_name)
         _tc_node_object = om1.MObject()
         _tc_node_selection.getDependNode(0, _tc_node_object)
         _tech_connector_revision_callbacks.append(
-            om1.MNodeMessage.addAttributeChangedCallback(_tc_node_object, _tc_mark_scene_edited)
+            om1.MNodeMessage.addAttributeChangedCallback(
+                _tc_node_object, _tc_mark_scene_edited, _tc_node_name
+            )
         )
+        _tech_connector_revision_callback_nodes.add(_tc_node_name)
     except Exception:
         pass
+globals()["_tech_connector_revision_callbacks"] = _tech_connector_revision_callbacks
+globals()["_tech_connector_revision_callback_nodes"] = _tech_connector_revision_callback_nodes
 
 _tech_connector_timeline_camera_shapes = cmds.ls(type="camera", long=True) or []
-_tech_connector_timeline_scene = cmds.file(q=True, sceneName=True) or ""
 _tech_connector_timeline_unit = cmds.currentUnit(q=True, linear=True)
 _tech_connector_timeline_up_axis = cmds.upAxis(q=True, axis=True)
 _tech_connector_timeline_start = float(cmds.playbackOptions(q=True, min=True))
@@ -1803,7 +2032,57 @@ _tech_connector_timeline_fps = {{
     "show": 48.0, "palf": 50.0, "ntscf": 60.0,
 }}.get(_tc_time_unit, float(_tc_time_unit[:-3]) if _tc_time_unit.endswith("fps") else 24.0)
 
-def _tech_connector_fast_timeline_sample(frame=None, include_cameras=True, binary_path=""):
+_tech_connector_timeline_sampler_states = globals().get("_tech_connector_timeline_sampler_states")
+if not isinstance(_tech_connector_timeline_sampler_states, dict):
+    _tech_connector_timeline_sampler_states = {{}}
+_tech_connector_timeline_sampler_states[_tech_connector_timeline_session] = {{
+    "schema": "evaluated-raw-object-v7",
+    "targets": list(_tech_connector_timeline_targets),
+    "max_vertices": int(_tech_connector_timeline_max_vertices),
+    "mesh_inventory": tuple(_tech_connector_timeline_mesh_inventory),
+    "scene": _tech_connector_timeline_scene,
+    "entries": _tech_connector_timeline_entries,
+    "camera_shapes": list(_tech_connector_timeline_camera_shapes),
+    "unit": _tech_connector_timeline_unit,
+    "up_axis": _tech_connector_timeline_up_axis,
+    "start": _tech_connector_timeline_start,
+    "end": _tech_connector_timeline_end,
+    "fps": _tech_connector_timeline_fps,
+}}
+globals()["_tech_connector_timeline_sampler_states"] = _tech_connector_timeline_sampler_states
+
+def _tech_connector_fast_timeline_sample(
+    frame=None,
+    include_cameras=True,
+    binary_path="",
+    since_revision=None,
+    since_time=None,
+    session_key="live",
+):
+    global _tech_connector_structure_revision
+    _tc_states = globals().get("_tech_connector_timeline_sampler_states") or {{}}
+    _tc_session = str(session_key or "live")
+    _tc_state = _tc_states.get(_tc_session)
+    if not isinstance(_tc_state, dict):
+        raise RuntimeError("Tech Connector Maya sampler session is not prepared: " + _tc_session)
+    _tech_connector_timeline_targets = list(_tc_state.get("targets") or [])
+    _tech_connector_timeline_max_vertices = int(_tc_state.get("max_vertices", 0) or 0)
+    _tech_connector_timeline_mesh_inventory = tuple(_tc_state.get("mesh_inventory") or ())
+    _tech_connector_timeline_scene = str(_tc_state.get("scene") or "")
+    _tech_connector_timeline_entries = list(_tc_state.get("entries") or [])
+    _tech_connector_timeline_camera_shapes = list(_tc_state.get("camera_shapes") or [])
+    _tech_connector_timeline_unit = str(_tc_state.get("unit") or "cm")
+    _tech_connector_timeline_up_axis = str(_tc_state.get("up_axis") or "y")
+    _tech_connector_timeline_start = float(_tc_state.get("start", 0.0) or 0.0)
+    _tech_connector_timeline_end = float(_tc_state.get("end", 0.0) or 0.0)
+    _tech_connector_timeline_fps = float(_tc_state.get("fps", 24.0) or 24.0)
+    _tc_current_mesh_inventory = tuple(cmds.ls(type="mesh", long=True) or [])
+    _tc_structure_changed = _tc_current_mesh_inventory != _tech_connector_timeline_mesh_inventory
+    if _tc_structure_changed:
+        _tech_connector_structure_revision += 1
+        _tc_state["mesh_inventory"] = _tc_current_mesh_inventory
+        globals()["_tech_connector_timeline_sampler_cache"] = {{}}
+    _tc_topology_changed = []
     if frame is None:
         frame = float(cmds.currentTime(q=True))
         _tc_set_frame = False
@@ -1825,6 +2104,44 @@ def _tech_connector_fast_timeline_sample(frame=None, include_cameras=True, binar
                     cmds.refresh(suspend=False)
                 except Exception:
                     pass
+    _tc_unchanged = (
+        not _tc_structure_changed
+        and since_revision is not None
+        and int(since_revision) == int(_tech_connector_scene_revision)
+        and since_time is not None
+        and abs(float(since_time) - float(frame)) <= 1.0e-6
+    )
+    _tc_dirty_native_ids = sorted(set(globals().get("_tech_connector_dirty_native_ids", set()) or set()))
+    _tc_transaction_id = str(globals().get("_tech_connector_last_transaction_id", "") or "")
+    if _tc_unchanged:
+        return json.dumps({{
+            "schema": "tech_connector.maya.timeline_sample.v2",
+            "sampler_schema": "evaluated-raw-object-v7",
+            "sampler_session": _tc_session,
+            "provider_id": "maya",
+            "scene": _tech_connector_timeline_scene,
+            "unit_linear": _tech_connector_timeline_unit,
+            "up_axis": _tech_connector_timeline_up_axis,
+            "current_time": float(frame),
+            "frame_start": _tech_connector_timeline_start,
+            "frame_end": _tech_connector_timeline_end,
+            "fps": _tech_connector_timeline_fps,
+            "scene_revision": int(_tech_connector_scene_revision),
+            "transaction_id": _tc_transaction_id,
+            "dirty_native_ids": _tc_dirty_native_ids,
+            "structure_revision": int(_tech_connector_structure_revision),
+            "structure_changed": False,
+            "topology_changed_native_ids": [],
+            "objects": [],
+            "cameras": [],
+            "active_camera": "",
+            "unchanged": True,
+            "isolation": {{
+                "include_geometry": True,
+                "include_cameras": bool(include_cameras),
+                "target_native_ids": _tech_connector_timeline_targets,
+            }},
+        }}, separators=(",", ":"))
     _tc_objects = []
     _tc_frame_vertices = bytearray()
     for _tc_entry in _tech_connector_timeline_entries:
@@ -1833,30 +2150,47 @@ def _tech_connector_fast_timeline_sample(frame=None, include_cameras=True, binar
             "name": _tc_entry["name"],
             "type": _tc_entry["type"],
             "visible": True,
+            "translation": [float(value) for value in cmds.getAttr(_tc_entry["native_id"] + ".translate")[0]],
+            "rotation": [float(value) for value in cmds.getAttr(_tc_entry["native_id"] + ".rotate")[0]],
+            "scale": [float(value) for value in cmds.getAttr(_tc_entry["native_id"] + ".scale")[0]],
+            "rotate_pivot": [float(value) for value in cmds.xform(_tc_entry["native_id"], q=True, ws=True, rotatePivot=True)],
+            "scale_pivot": [float(value) for value in cmds.xform(_tc_entry["native_id"], q=True, ws=True, scalePivot=True)],
         }}
         if _tc_entry["mesh_shapes"]:
             _tc_packed = bytearray()
             _tc_vertex_count = 0
             _tc_shape_names = []
             _tc_too_large = False
-            for _tc_shape_name, _tc_mesh_fn, _tc_raw_mesh_fn in _tc_entry["mesh_shapes"]:
+            for _tc_shape_index, (_tc_shape_name, _tc_mesh_fn, _tc_mesh_fn1, _tc_dag_path, _tc_initial_vertex_count) in enumerate(_tc_entry["mesh_shapes"]):
                 _tc_shape_vertex_count = int(_tc_mesh_fn.numVertices)
+                if _tc_shape_vertex_count != int(_tc_initial_vertex_count):
+                    _tc_topology_changed.append(_tc_entry["native_id"])
+                    _tc_entry["mesh_shapes"][_tc_shape_index] = (
+                        _tc_shape_name, _tc_mesh_fn, _tc_mesh_fn1, _tc_dag_path, _tc_shape_vertex_count
+                    )
                 if _tc_shape_vertex_count > _tech_connector_timeline_max_vertices:
                     _tc_too_large = True
                     break
                 _tc_shape_names.append(_tc_shape_name)
-                _tc_packed.extend(
-                    ctypes.string_at(
-                        int(_tc_raw_mesh_fn.getRawPoints()),
-                        _tc_shape_vertex_count * 3 * 4,
-                    )
-                )
+                try:
+                    # A cached API 1.0 MFnMesh raw pointer does not itself
+                    # request evaluation of Maya's output mesh.  After a rig
+                    # edit that can leave getRawPoints() addressing the prior
+                    # (or bind-pose) surface even though the DAG path and
+                    # bounding box are current.  Touching the API 2.0 output
+                    # points first dirties/evaluates the mesh while preserving
+                    # the zero-copy raw-byte handoff below.
+                    _tc_mesh_fn.getPoints(om.MSpace.kObject)
+                    _tc_raw_pointer = int(_tc_mesh_fn1.getRawPoints())
+                    _tc_raw_bytes = ctypes.string_at(_tc_raw_pointer, _tc_shape_vertex_count * 12)
+                except Exception:
+                    _tc_raw_bytes = b""
+                if len(_tc_raw_bytes) != _tc_shape_vertex_count * 12:
+                    _tc_too_large = True
+                    break
+                _tc_packed.extend(_tc_raw_bytes)
                 _tc_vertex_count += _tc_shape_vertex_count
             if not _tc_too_large and _tc_packed:
-                _tc_item["world_matrix"] = [
-                    float(value)
-                    for value in cmds.xform(_tc_entry["native_id"], q=True, ws=True, matrix=True)
-                ]
                 _tc_geometry = {{
                     "representation": "mesh",
                     "vertex_count": _tc_vertex_count,
@@ -1873,11 +2207,37 @@ def _tech_connector_fast_timeline_sample(frame=None, include_cameras=True, binar
                     _tc_geometry["vertex_encoding"] = "f32-base64"
                     _tc_geometry["vertices_f32_base64"] = base64.b64encode(bytes(_tc_packed)).decode("ascii")
                 _tc_item["geometry"] = _tc_geometry
-            else:
-                _tc_item["translation"] = [float(value) for value in cmds.xform(_tc_entry["native_id"], q=True, ws=True, translation=True)]
+                _tc_item["world_matrix"] = [float(value) for value in _tc_entry["mesh_shapes"][0][3].inclusiveMatrix()]
         else:
-            _tc_item["translation"] = [float(value) for value in cmds.xform(_tc_entry["native_id"], q=True, ws=True, translation=True)]
+            _tc_item["world_matrix"] = [float(value) for value in cmds.xform(_tc_entry["native_id"], q=True, ws=True, matrix=True)]
+            _tc_curve_paths = []
+            for _tc_curve_shape in _tc_entry.get("curve_shapes", []):
+                try:
+                    _tc_curve_selection = om.MSelectionList()
+                    _tc_curve_selection.add(_tc_curve_shape)
+                    _tc_curve_fn = om.MFnNurbsCurve(_tc_curve_selection.getDagPath(0))
+                    _tc_low, _tc_high = sorted(float(value) for value in _tc_curve_fn.knotDomain)
+                    _tc_segments = max(8, min(32, int(_tc_curve_fn.numSpans) * 4))
+                    _tc_curve_paths.append([
+                        [float(_tc_point.x), float(_tc_point.y), float(_tc_point.z)]
+                        for _tc_point in (
+                            _tc_curve_fn.getPointAtParam(
+                                _tc_low + (_tc_high - _tc_low) * _tc_index / _tc_segments,
+                                om.MSpace.kWorld,
+                            )
+                            for _tc_index in range(_tc_segments + 1)
+                        )
+                    ])
+                except Exception:
+                    pass
+            if _tc_curve_paths:
+                _tc_item["curve_paths"] = _tc_curve_paths
+                _tc_display_color = _tc_curve_display_color(_tc_entry.get("curve_shapes", []))
+                if _tc_display_color:
+                    _tc_item["display_color"] = _tc_display_color
         _tc_objects.append(_tc_item)
+    if _tc_topology_changed:
+        globals()["_tech_connector_timeline_sampler_cache"] = {{}}
     _tc_cameras = []
     if include_cameras:
         for _tc_camera_shape in _tech_connector_timeline_camera_shapes:
@@ -1907,8 +2267,11 @@ def _tech_connector_fast_timeline_sample(frame=None, include_cameras=True, binar
     if binary_path:
         with open(binary_path, "wb") as _tc_binary_file:
             _tc_binary_file.write(_tc_frame_vertices)
+    globals()["_tech_connector_dirty_native_ids"] = set()
     return json.dumps({{
         "schema": "tech_connector.maya.timeline_sample.v2",
+        "sampler_schema": "evaluated-raw-object-v7",
+        "sampler_session": _tc_session,
         "provider_id": "maya",
         "scene": _tech_connector_timeline_scene,
         "unit_linear": _tech_connector_timeline_unit,
@@ -1918,9 +2281,15 @@ def _tech_connector_fast_timeline_sample(frame=None, include_cameras=True, binar
         "frame_end": _tech_connector_timeline_end,
         "fps": _tech_connector_timeline_fps,
         "scene_revision": int(_tech_connector_scene_revision),
+        "transaction_id": _tc_transaction_id,
+        "dirty_native_ids": _tc_dirty_native_ids,
+        "structure_revision": int(_tech_connector_structure_revision),
+        "structure_changed": bool(_tc_structure_changed),
+        "topology_changed_native_ids": sorted(set(_tc_topology_changed)),
         "objects": _tc_objects,
         "cameras": _tc_cameras,
         "active_camera": "",
+        "unchanged": False,
         "isolation": {{
             "include_geometry": True,
             "include_cameras": bool(include_cameras),
@@ -1940,6 +2309,9 @@ print("OK")
         port: int,
         frame: int | float | None,
         include_cameras: bool = True,
+        since_revision: int | None = None,
+        since_time: int | float | None = None,
+        session_key: str = "live",
         timeout: float = 10.0,
         cancel_event=None,
     ) -> tuple[bool, dict | str]:
@@ -1948,7 +2320,10 @@ print("OK")
         try:
             code = (
                 f"print(_tech_connector_fast_timeline_sample("
-                f"{None if frame is None else float(frame)!r}, {bool(include_cameras)!r}, {binary_path!r}))"
+                f"{None if frame is None else float(frame)!r}, {bool(include_cameras)!r}, {binary_path!r}, "
+                f"{None if since_revision is None else int(since_revision)!r}, "
+                f"{None if since_time is None else float(since_time)!r}, "
+                f"{str(session_key or 'live')!r}))"
             )
             ok, raw = self.execute_on_port(
                 code, port=int(port), timeout=timeout, cancel_event=cancel_event
@@ -1972,6 +2347,51 @@ print("OK")
             except Exception:
                 pass
 
+    def fast_timeline_sampler_matches(
+        self,
+        *,
+        port: int,
+        target_native_ids: list[str] | tuple[str, ...],
+        max_vertices_per_object: int,
+        session_key: str = "live",
+        timeout: float = 3.0,
+        cancel_event=None,
+    ) -> bool:
+        """Check sampler identity without first transferring every mesh point."""
+        targets_json = json.dumps([str(item) for item in target_native_ids if str(item)])
+        sampler_session = str(session_key or "live")
+        code = f"""
+import json
+_tc_expected_targets = json.loads({targets_json!r})
+_tc_session = {sampler_session!r}
+_tc_states = globals().get("_tech_connector_timeline_sampler_states") or {{}}
+_tc_state = _tc_states.get(_tc_session) or {{}}
+print(json.dumps({{
+    "ready": callable(globals().get("_tech_connector_fast_timeline_sample")),
+    "schema": str(_tc_state.get("schema") or ""),
+    "targets": list(_tc_state.get("targets") or []),
+    "max_vertices": int(_tc_state.get("max_vertices", 0) or 0),
+}}, separators=(",", ":")))
+"""
+        ok, raw = self.execute_on_port(
+            code,
+            port=int(port),
+            timeout=float(timeout),
+            cancel_event=cancel_event,
+        )
+        if not ok:
+            return False
+        try:
+            state = json.loads(str(raw or "{}"))
+        except (TypeError, ValueError):
+            return False
+        return bool(
+            state.get("ready")
+            and state.get("schema") == "evaluated-raw-object-v7"
+            and list(state.get("targets") or []) == json.loads(targets_json)
+            and int(state.get("max_vertices", 0) or 0) == int(max_vertices_per_object)
+        )
+
     def get_scene_snapshot(
         self,
         *,
@@ -1993,7 +2413,11 @@ print("OK")
         cancel_event=None,
     ) -> tuple[bool, dict | str]:
         """Query Maya for isolated scene objects, cameras, units, and bounds."""
-        code = self.get_scene_snapshot_code(
+        handle, snapshot_path = tempfile.mkstemp(prefix="tech_connector_maya_scene_", suffix=".json")
+        os.close(handle)
+        raw = ""
+        try:
+            code = self.get_scene_snapshot_code(
                 selected_only=selected_only,
                 meshes_only=meshes_only,
                 include_geometry=include_geometry,
@@ -2007,21 +2431,29 @@ print("OK")
                 sample_frame=sample_frame,
                 fast_sample=fast_sample,
                 suspend_refresh=suspend_refresh,
+                output_path=snapshot_path,
             )
-        ok, raw = (
-            self.execute_on_port(
-                code, port=int(port), timeout=timeout, cancel_event=cancel_event
+            ok, raw = (
+                self.execute_on_port(
+                    code, port=int(port), timeout=timeout, cancel_event=cancel_event
+                )
+                if port
+                else self.execute(code, timeout=timeout)
             )
-            if port
-            else self.execute(code, timeout=timeout)
-        )
-        if not ok:
-            return False, raw
-        try:
-            snapshot = json.loads(str(raw or "{}"))
+            if not ok:
+                return False, raw
+            if os.path.getsize(snapshot_path) <= 0:
+                return False, f"Maya did not write the scene snapshot payload.\n{str(raw)[:500]}"
+            with open(snapshot_path, "r", encoding="utf-8") as snapshot_file:
+                snapshot = json.load(snapshot_file)
             return True, decode_maya_snapshot_geometry(snapshot)
         except Exception as exc:
-            return False, f"Could not parse Maya scene snapshot JSON: {exc}\n{raw}"
+            return False, f"Could not parse Maya scene snapshot JSON: {exc}\n{str(raw)[:500]}"
+        finally:
+            try:
+                os.unlink(snapshot_path)
+            except Exception:
+                pass
 
     def parse_input(self, text: str):
         """

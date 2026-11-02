@@ -11,8 +11,8 @@ from PySide6.QtCore import QByteArray, QUrl, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout,
-    QDialog, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-    QMainWindow, QMenu, QPlainTextEdit, QPushButton, QToolBar, QToolButton, QTreeWidget,
+    QDialog, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem,
+    QMainWindow, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QToolBar, QToolButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -232,8 +232,20 @@ class ActorDetailsPanel(QWidget):
 
     def __init__(self, viewport: QWidget, parent=None) -> None:
         super().__init__(parent); self.viewport = viewport; self._loading = False; self._mixed_fields: set[str] = set(); self._inspector_rows: dict[str, tuple[QWidget, QWidget, bool, QToolButton]] = {}; self._favorite_fields = set(getattr(viewport, "_tc_inspector_favorites", set()))
-        root = QVBoxLayout(self); self.title = QLabel("No actor selected", self); self.title.setStyleSheet("font-weight:600; font-size:14px"); root.addWidget(self.title)
-        filters = QHBoxLayout(); self.property_search = QLineEdit(self); self.property_search.setPlaceholderText("Search actor properties…"); self.property_search.setClearButtonEnabled(True); self.property_search.setAccessibleName("Search actor properties"); self.property_search.textChanged.connect(self._filter_actor_fields); filters.addWidget(self.property_search, 1); self.show_advanced = QCheckBox("Advanced", self); self.show_advanced.toggled.connect(self._filter_actor_fields); filters.addWidget(self.show_advanced); self.favorites_only = QCheckBox("Favorites", self); self.favorites_only.toggled.connect(self._filter_actor_fields); filters.addWidget(self.favorites_only); root.addLayout(filters)
+        root = QVBoxLayout(self); root.setSizeConstraint(QLayout.SetMinimumSize); self.title = QLabel("No actor selected", self); self.title.setStyleSheet("font-weight:600; font-size:14px"); root.addWidget(self.title)
+        self.participation = QLabel("", self)
+        self.participation.setWordWrap(True)
+        self.participation.setStyleSheet("color:#8fb5c8; background:#0b151d; border:1px solid #1b3443; padding:5px;")
+        root.addWidget(self.participation)
+        self.promote_source = QPushButton("Create Runtime-Ready TC Asset…", self)
+        self.promote_source.setToolTip(
+            "Capture the selected live DCC object as a standalone TC asset so it is included in Play and packaged builds."
+        )
+        self.promote_source.clicked.connect(self.promote_selected_source)
+        self.promote_source.hide()
+        root.addWidget(self.promote_source)
+        filters = QHBoxLayout(); self.property_search = QLineEdit(self); self.property_search.setPlaceholderText("Search actor properties…"); self.property_search.setClearButtonEnabled(True); self.property_search.setAccessibleName("Search actor properties"); self.property_search.textChanged.connect(self._filter_actor_fields); filters.addWidget(self.property_search, 1); root.addLayout(filters)
+        filter_options = QHBoxLayout(); self.show_advanced = QCheckBox("Advanced", self); self.show_advanced.toggled.connect(self._filter_actor_fields); filter_options.addWidget(self.show_advanced); self.favorites_only = QCheckBox("Favorites", self); self.favorites_only.toggled.connect(self._filter_actor_fields); filter_options.addWidget(self.favorites_only); filter_options.addStretch(1); root.addLayout(filter_options)
         form = QFormLayout(); self.name = QLineEdit(self); self._add_actor_field(form, "name", "Name", self.name)
         self.position = self._vector_row((0.0, 0.0, 0.0)); self._add_actor_field(form, "location", "Location", self.position[0])
         self.rotation = self._vector_row((0.0, 0.0, 0.0)); self._add_actor_field(form, "rotation", "Rotation", self.rotation[0])
@@ -244,17 +256,20 @@ class ActorDetailsPanel(QWidget):
         self.mobility.currentTextChanged.connect(lambda: self._shared_field_edited("mobility")); self.visible.stateChanged.connect(lambda: self._shared_field_edited("visible")); self.tags.textEdited.connect(lambda: self._shared_field_edited("tags"))
         self.no_property_matches = QLabel("No actor properties match this filter.", self); self.no_property_matches.hide(); root.addWidget(self.no_property_matches); self._filter_actor_fields()
         self.apply_button = QPushButton("Apply Actor Changes", self); self.apply_button.clicked.connect(self.apply); root.addWidget(self.apply_button)
-        root.addWidget(QLabel("Components", self)); self.components = QTreeWidget(self); self.components.setHeaderLabels(["Component", "State"]); root.addWidget(self.components, 1)
+        root.addWidget(QLabel("Components", self)); self.components = QTreeWidget(self); self.components.setHeaderLabels(["Component", "State"]); self.components.setMinimumHeight(110); root.addWidget(self.components)
         controls = QHBoxLayout(); self.add_component = QToolButton(self); self.add_component.setText("+ Add Component"); self.add_component.setPopupMode(QToolButton.InstantPopup); self.add_component.setMenu(self._component_menu()); controls.addWidget(self.add_component)
         move_up = QPushButton("↑", self); move_up.setToolTip("Move component up"); move_up.clicked.connect(lambda: self.move_selected_component(-1)); controls.addWidget(move_up)
         move_down = QPushButton("↓", self); move_down.setToolTip("Move component down"); move_down.clicked.connect(lambda: self.move_selected_component(1)); controls.addWidget(move_down)
-        remove = QPushButton("Remove", self); remove.clicked.connect(self.remove_selected_component); controls.addWidget(remove); copy_component = QPushButton("Copy", self); copy_component.setToolTip("Copy the selected component and all of its properties"); copy_component.clicked.connect(self.copy_selected_component); controls.addWidget(copy_component); paste_component = QPushButton("Paste", self); paste_component.setToolTip("Paste compatible component properties onto the selected component"); paste_component.clicked.connect(self.paste_selected_component); controls.addWidget(paste_component); root.addLayout(controls)
-        self.component_properties = _AssetReferencePropertyTree(self); self.component_properties.setHeaderLabels(["Component Property", "Value"]); self.component_properties.setRootIsDecorated(False); self.component_properties.setContextMenuPolicy(Qt.CustomContextMenu); self.component_properties.customContextMenuRequested.connect(self._show_component_property_menu); root.addWidget(self.component_properties)
+        remove = QPushButton("Remove", self); remove.clicked.connect(self.remove_selected_component); controls.addWidget(remove); root.addLayout(controls)
+        component_clipboard = QHBoxLayout(); copy_component = QPushButton("Copy Component", self); copy_component.setToolTip("Copy the selected component and all of its properties"); copy_component.clicked.connect(self.copy_selected_component); component_clipboard.addWidget(copy_component); paste_component = QPushButton("Paste Properties", self); paste_component.setToolTip("Paste compatible component properties onto the selected component"); paste_component.clicked.connect(self.paste_selected_component); component_clipboard.addWidget(paste_component); root.addLayout(component_clipboard)
+        self.component_properties = _AssetReferencePropertyTree(self); self.component_properties.setHeaderLabels(["Component Property", "Value"]); self.component_properties.setRootIsDecorated(False); self.component_properties.setMinimumHeight(110); self.component_properties.setContextMenuPolicy(Qt.CustomContextMenu); self.component_properties.customContextMenuRequested.connect(self._show_component_property_menu); root.addWidget(self.component_properties)
         self.components.itemSelectionChanged.connect(self._load_component_properties)
         self.component_properties.itemDoubleClicked.connect(self._component_property_double_clicked)
         save_component = QPushButton("Apply Component Changes", self); save_component.clicked.connect(self.save_component_properties); root.addWidget(save_component)
-        prefab_row = QHBoxLayout(); self.apply_prefab = QPushButton("Apply", self); self.apply_prefab.setToolTip("Apply all instance overrides back to the Prefab asset"); self.revert_prefab = QPushButton("Revert", self); self.revert_prefab.setToolTip("Revert all instance overrides to inherited values"); self.compare_prefab = QPushButton("Compare", self); self.compare_prefab.setToolTip("Compare this instance with its Prefab source"); self.unpack_prefab = QPushButton("Unpack", self); self.unpack_prefab.setToolTip("Break the Prefab link and create editable level actors"); prefab_row.addWidget(self.apply_prefab); prefab_row.addWidget(self.revert_prefab); prefab_row.addWidget(self.compare_prefab); prefab_row.addWidget(self.unpack_prefab); root.addLayout(prefab_row)
-        self.prefab_overrides = QTreeWidget(self); self.prefab_overrides.setHeaderLabels(["Property", "Inherited", "Instance", "State"]); self.prefab_overrides.setRootIsDecorated(False); self.prefab_overrides.setAlternatingRowColors(True); root.addWidget(self.prefab_overrides)
+        root.addWidget(QLabel("Prefab Overrides", self))
+        prefab_row = QHBoxLayout(); self.apply_prefab = QPushButton("Apply", self); self.apply_prefab.setToolTip("Apply all instance overrides back to the Prefab asset"); self.revert_prefab = QPushButton("Revert", self); self.revert_prefab.setToolTip("Revert all instance overrides to inherited values"); self.compare_prefab = QPushButton("Compare", self); self.compare_prefab.setToolTip("Compare this instance with its Prefab source"); self.unpack_prefab = QPushButton("Unpack", self); self.unpack_prefab.setToolTip("Break the Prefab link and create editable level actors"); prefab_row.addWidget(self.apply_prefab); prefab_row.addWidget(self.revert_prefab); root.addLayout(prefab_row)
+        prefab_tools = QHBoxLayout(); prefab_tools.addWidget(self.compare_prefab); prefab_tools.addWidget(self.unpack_prefab); root.addLayout(prefab_tools)
+        self.prefab_overrides = QTreeWidget(self); self.prefab_overrides.setHeaderLabels(["Property", "Inherited", "Instance", "State"]); self.prefab_overrides.setRootIsDecorated(False); self.prefab_overrides.setAlternatingRowColors(True); self.prefab_overrides.setMinimumHeight(110); root.addWidget(self.prefab_overrides)
         override_row = QHBoxLayout(); add_override = QPushButton("+ Override", self); add_override.clicked.connect(self.add_prefab_override); remove_override = QPushButton("Revert Selected", self); remove_override.clicked.connect(self.remove_prefab_override); override_row.addWidget(add_override); override_row.addWidget(remove_override); root.addLayout(override_row); self.add_override_button = add_override; self.remove_override_button = remove_override
         self.refresh()
 
@@ -280,7 +295,7 @@ class ActorDetailsPanel(QWidget):
     def _vector_row(self, values: tuple[float, float, float]) -> tuple[QWidget, list[QDoubleSpinBox]]:
         host = QWidget(self); layout = QHBoxLayout(host); layout.setContentsMargins(0, 0, 0, 0); widgets = []
         for axis, value in zip("XYZ", values):
-            spin = QDoubleSpinBox(host); spin.setPrefix(axis + " "); spin.setRange(-10000000.0, 10000000.0); spin.setDecimals(3); spin.setValue(value); layout.addWidget(spin); widgets.append(spin)
+            spin = QDoubleSpinBox(host); spin.setPrefix(axis + " "); spin.setMinimumWidth(90); spin.setRange(-10000000.0, 10000000.0); spin.setDecimals(3); spin.setValue(value); layout.addWidget(spin); widgets.append(spin)
         return host, widgets
 
     def _component_menu(self) -> QMenu:
@@ -302,14 +317,37 @@ class ActorDetailsPanel(QWidget):
         selected_entities = [value for value in (finder(proxy) for proxy in proxies) if isinstance(value, dict)] if callable(finder) else ([entity] if entity else [])
         single_editable = entity is not None and selection_count <= 1 and not bool(entity.get("editor_locked", False))
         bulk_editable = entity is not None and selection_count > 1
+        linked_proxy = None if entity else getattr(self.viewport, "_selected_scene_proxy", None)
         title = str(entity.get("name") or "Actor") if entity else "Linked DCC object — source-owned"
         if selection_count > 1: title = f"{selection_count} actors selected · Primary: {title}"
         if entity and entity.get("editor_locked"): title += " · Locked"
         self.title.setText(title)
-        self.name.setText(str(entity.get("name") or "") if entity else "")
-        transform = dict(entity.get("transform") or {}) if entity else {}
-        for controls, key, default in ((self.position[1], "position", (0.0, 0.0, 0.0)), (self.rotation[1], "rotation", (0.0, 0.0, 0.0)), (self.scale[1], "scale", (1.0, 1.0, 1.0))):
-            values = list(transform.get(key) or default)
+        if entity is not None:
+            from tech_connector.game_engine.runtime.runtime_participation_service import runtime_participation
+            policy = runtime_participation(entity)
+            if policy["play"]:
+                self.participation.setText("Runtime-ready TC content • Included in Play and packaged builds")
+                self.participation.setStyleSheet("color:#74e6ad; background:#0b1b17; border:1px solid #23533f; padding:5px;")
+            else:
+                self.participation.setText(f"Editor only • Excluded from Play ({policy['reason'].replace('_', ' ')})")
+                self.participation.setStyleSheet("color:#e8c77a; background:#1c180d; border:1px solid #5b4920; padding:5px;")
+        elif linked_proxy:
+            self.participation.setText("Live source reference • Visible for authoring, excluded from Play until promoted to a TC asset")
+            self.participation.setStyleSheet("color:#e8c77a; background:#1c180d; border:1px solid #5b4920; padding:5px;")
+        else:
+            self.participation.clear()
+        self.promote_source.setVisible(bool(linked_proxy))
+        self.name.setText(str(entity.get("name") or "") if entity else str((linked_proxy or {}).get("name") or ""))
+        transform = (
+            dict(entity.get("transform") or {})
+            if entity else dict((linked_proxy or {}).get("local_transform") or (linked_proxy or {}).get("source_transform") or {})
+        )
+        for controls, key, linked_key, default in (
+            (self.position[1], "position", "translation", (0.0, 0.0, 0.0)),
+            (self.rotation[1], "rotation", "rotation", (0.0, 0.0, 0.0)),
+            (self.scale[1], "scale", "scale", (1.0, 1.0, 1.0)),
+        ):
+            values = list(transform.get(key if entity else linked_key) or default)
             for index, control in enumerate(controls): control.setValue(float(values[index] if index < len(values) else default[index]))
         self._mixed_fields.clear()
         mobility_values = {str(value.get("mobility") or "movable").title() for value in selected_entities}; visibility_values = {bool(value.get("visible", True)) for value in selected_entities}; tag_values = {tuple(value.get("tags") or ()) for value in selected_entities}
@@ -346,6 +384,24 @@ class ActorDetailsPanel(QWidget):
         self.components.setEnabled(single_editable); self.component_properties.setEnabled(single_editable)
         is_prefab = bool(single_editable and entity and entity.get("prefab_instance")); self.apply_prefab.setEnabled(is_prefab and bool(overrides)); self.revert_prefab.setEnabled(is_prefab and bool(overrides)); self.compare_prefab.setEnabled(is_prefab); self.unpack_prefab.setEnabled(is_prefab); self.add_override_button.setEnabled(is_prefab); self.remove_override_button.setEnabled(is_prefab and bool(overrides)); self.prefab_overrides.setEnabled(is_prefab)
         self._loading = False
+
+    def promote_selected_source(self) -> bool:
+        handler = getattr(self.viewport, "promote_selected_dcc_object_to_tc_asset", None)
+        if not callable(handler):
+            return False
+        workspace = self.window()
+        try:
+            result = dict(handler(getattr(workspace, "project_root", None)) or {})
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            from PySide6.QtWidgets import QMessageBox
+            QMessageBox.warning(self, "Create TC Asset Failed", str(exc))
+            return False
+        message = str(result.get("message") or "Creating runtime-ready TC asset…")
+        status = getattr(workspace, "status_label", None)
+        if status is not None:
+            status.setText(message)
+        self.promote_source.setEnabled(not bool(result.get("started")))
+        return True
 
     @staticmethod
     def _render_prefab_value(value: Any) -> str:
@@ -503,6 +559,7 @@ class EngineWorkspaceWindow(QMainWindow):
     ejectRequested = Signal()
     resetRequested = Signal(str)
     runtimeStateChanged = Signal(str)
+    authoringContextChanged = Signal(str)
 
     def __init__(
         self, project_root: str | Path, *, database: AssetDatabase | None = None,
@@ -521,7 +578,13 @@ class EngineWorkspaceWindow(QMainWindow):
         self._sequence_dirty = False
         self._asset_editor_base_title = "Asset Editor"
         self._mode = "edit"
+        self._authoring_context = "all"
         self._paused = False
+        self._viewport_focus_state: bytes | None = None
+        self._default_docks_sized = False
+        self._asset_editor_dock_sized = False
+        self._responsive_auto_hidden_docks: set[str] = set()
+        self._content_browser_requested = False
         self._sequence_timer = QTimer(self); self._sequence_timer.timeout.connect(self._advance_sequence)
         self._build(viewport_factory)
         if os.environ.get("QT_QPA_PLATFORM", "").casefold() != "offscreen":
@@ -529,7 +592,7 @@ class EngineWorkspaceWindow(QMainWindow):
 
     def _build(self, viewport_factory: Callable[..., QWidget] | None) -> None:
         self.setObjectName("TechConnectorEngineWorkspace")
-        self.setWindowTitle(f"Tech Connector Engine — {self.project_root.name}")
+        self.setWindowTitle(f"Kingdom — {self.project_root.name}")
         self.setDockNestingEnabled(True); self.setAnimated(True)
         if viewport_factory is None:
             from tech_connector.ui.dcc_viewer.mesh_painter.widget import ThreeDMeshPainterViewport
@@ -554,10 +617,31 @@ class EngineWorkspaceWindow(QMainWindow):
 
     def _build_main_toolbar(self) -> None:
         toolbar = QToolBar("Level Editor", self); toolbar.setObjectName("EngineLevelToolbar"); toolbar.setMovable(False); self.addToolBar(toolbar)
+        self.authoring_context = QComboBox(self)
+        self.authoring_context.setAccessibleName("Unified authoring tools")
+        self.authoring_context.setToolTip(
+            "Use one viewport for DCC source authoring and engine-level editing. This changes tools, never scene identity."
+        )
+        self.authoring_context.addItem("DCC + Engine", "all")
+        self.authoring_context.addItem("Engine Tools", "engine")
+        self.authoring_context.addItem("DCC Tools", "dcc")
+        self.authoring_context.currentIndexChanged.connect(
+            lambda _index: self.set_authoring_context(str(self.authoring_context.currentData() or "all"))
+        )
+        toolbar.addWidget(self.authoring_context); toolbar.addSeparator()
         self.save_action = QAction("Save All", self); self.save_action.setShortcut(QKeySequence.Save); self.save_action.triggered.connect(self.save_all)
         self.undo_action = QAction("Undo", self); self.undo_action.setShortcut(QKeySequence.Undo); self.undo_action.triggered.connect(self.undo)
         self.redo_action = QAction("Redo", self); self.redo_action.setShortcut(QKeySequence.Redo); self.redo_action.triggered.connect(self.redo)
         self.focus_action = QAction("Focus Selected", self); self.focus_action.setShortcut(QKeySequence("F")); self.focus_action.triggered.connect(self.focus_selected)
+        self.viewport_focus_action = QAction("Focus Viewport", self)
+        self.viewport_focus_action.setShortcut(QKeySequence("Ctrl+Shift+F"))
+        self.viewport_focus_action.setToolTip("Expand the level viewport; use again to restore the editor panels")
+        self.viewport_focus_action.triggered.connect(self.toggle_viewport_focus)
+        self.content_browser_action = QAction("Content Browser", self)
+        self.content_browser_action.setCheckable(True)
+        self.content_browser_action.setShortcut(QKeySequence("Ctrl+Space"))
+        self.content_browser_action.setToolTip("Show or hide Content Browser (Ctrl+Space)")
+        self.content_browser_action.triggered.connect(self.toggle_content_browser)
         self.duplicate_action = QAction("Duplicate Actor", self); self.duplicate_action.setShortcut(QKeySequence("Ctrl+D")); self.duplicate_action.triggered.connect(self.duplicate_selected_actor)
         self.rename_action = QAction("Rename Actor", self); self.rename_action.setShortcut(QKeySequence("F2")); self.rename_action.triggered.connect(self.rename_selected_actor)
         self.delete_action = QAction("Delete Actor", self); self.delete_action.setShortcut(QKeySequence("Delete")); self.delete_action.triggered.connect(self.delete_selected_actor)
@@ -569,9 +653,9 @@ class EngineWorkspaceWindow(QMainWindow):
         self.stop_piloting_action = QAction("Stop Piloting Camera", self); self.stop_piloting_action.triggered.connect(self.stop_piloting_camera)
         toolbar.addAction(self.save_action); toolbar.addSeparator(); toolbar.addAction(self.undo_action); toolbar.addAction(self.redo_action)
         add_button = QToolButton(self); add_button.setText("+ Add"); add_button.setPopupMode(QToolButton.InstantPopup); add_button.setMenu(self._actor_create_menu(add_button)); toolbar.addWidget(add_button)
-        toolbar.addAction(self.focus_action); toolbar.addAction(self.hide_action); toolbar.addAction(self.isolate_action); toolbar.addAction(self.lock_action); toolbar.addSeparator()
+        toolbar.addAction(self.focus_action); toolbar.addSeparator()
         tools = QActionGroup(self); tools.setExclusive(True); self.tool_actions: dict[str, QAction] = {}
-        for key, label, shortcut in (("select", "Select", "Q"), ("translate", "Move", "W"), ("rotate", "Rotate", "E"), ("scale", "Scale", "R")):
+        for key, label, shortcut in (("select", "Select", "Q"), ("translate", "Move", "W"), ("rotate", "Rotate", "E"), ("scale", "Scale", "S")):
             action = QAction(label, self); action.setCheckable(True); action.setShortcut(QKeySequence(shortcut)); action.triggered.connect(lambda _checked=False, value=key: self.set_transform_tool(value)); tools.addAction(action); toolbar.addAction(action); self.tool_actions[key] = action
         self.tool_actions["select"].setChecked(True); toolbar.addSeparator()
         self.coordinate_space = QComboBox(self); self.coordinate_space.setToolTip("Transform coordinate space")
@@ -579,19 +663,19 @@ class EngineWorkspaceWindow(QMainWindow):
         self.coordinate_space.currentIndexChanged.connect(self._coordinate_space_changed); toolbar.addWidget(self.coordinate_space)
         self.pivot_mode = QComboBox(self); self.pivot_mode.setToolTip("Transform pivot (D or Insert edits a custom pivot)")
         for label, value in (("Pivot: Object", "object"), ("Pivot: Selection", "selection"), ("Pivot: World", "world"), ("Pivot: Custom", "custom")): self.pivot_mode.addItem(label, value)
-        self.pivot_mode.currentIndexChanged.connect(self._pivot_mode_changed); toolbar.addWidget(self.pivot_mode)
+        self.pivot_mode.currentIndexChanged.connect(self._pivot_mode_changed)
         self.snap_target = QComboBox(self); self.snap_target.setToolTip("Snap target; hold X for grid or V for another point/pivot")
         for label, value in (("Snap Target: Increment", "increment"), ("Snap Target: Grid", "grid"), ("Snap Target: Point", "point")): self.snap_target.addItem(label, value)
-        self.snap_target.currentIndexChanged.connect(self._transform_snap_changed); toolbar.addWidget(self.snap_target)
+        self.snap_target.currentIndexChanged.connect(self._transform_snap_changed)
         self.center_pivot_action = QAction("Center Pivot", self); self.center_pivot_action.setToolTip("Place a custom pivot at the selected actor origin")
-        self.center_pivot_action.triggered.connect(self.center_selected_pivot); toolbar.addAction(self.center_pivot_action)
+        self.center_pivot_action.triggered.connect(self.center_selected_pivot)
         self.move_snap = self._snap_combo("Move Snap", (("Move: Off", 0.0), ("1 cm", 1.0), ("5 cm", 5.0), ("10 cm", 10.0), ("50 cm", 50.0), ("1 m", 100.0)))
         self.rotate_snap = self._snap_combo("Rotate Snap", (("Rotate: Off", 0.0), ("5°", 5.0), ("10°", 10.0), ("15°", 15.0), ("30°", 30.0), ("45°", 45.0)))
         self.scale_snap = self._snap_combo("Scale Snap", (("Scale: Off", 0.0), ("1%", 0.01), ("5%", 0.05), ("10%", 0.1), ("25%", 0.25)))
-        for combo in (self.move_snap, self.rotate_snap, self.scale_snap): combo.currentIndexChanged.connect(self._transform_snap_changed); toolbar.addWidget(combo)
+        for combo in (self.move_snap, self.rotate_snap, self.scale_snap): combo.currentIndexChanged.connect(self._transform_snap_changed)
         self.view_mode = QComboBox(self); self.view_mode.setToolTip("Viewport shading mode")
         for label, value in (("Lit", "lit"), ("Unlit", "unlit"), ("Wireframe", "wireframe"), ("Resolved", "resolved")): self.view_mode.addItem(label, value)
-        self.view_mode.currentIndexChanged.connect(self._view_mode_changed); toolbar.addWidget(self.view_mode); toolbar.addSeparator()
+        self.view_mode.currentIndexChanged.connect(self._view_mode_changed); toolbar.addSeparator()
         self.edit_action = QAction("Edit", self); self.simulate_action = QAction("Simulate", self); self.play_action = QAction("Play", self); self.pause_action = QAction("Pause", self); self.step_action = QAction("Step", self); self.stop_action = QAction("Stop", self); self.eject_action = QAction("Eject", self); self.reset_action = QAction("Reset", self)
         modes = QActionGroup(self); modes.setExclusive(True)
         for action in (self.edit_action, self.simulate_action, self.play_action): action.setCheckable(True); modes.addAction(action)
@@ -607,11 +691,39 @@ class EngineWorkspaceWindow(QMainWindow):
         self.eject_action.setToolTip("Return to the editor while the standalone play session keeps running")
         self.reset_action.setToolTip("Restart the current simulation or standalone play session")
         self.edit_action.setChecked(True)
-        for action in (self.edit_action, self.simulate_action, self.play_action, self.pause_action, self.step_action, self.stop_action, self.eject_action, self.reset_action): toolbar.addAction(action)
+        for action in (self.play_action, self.stop_action): toolbar.addAction(action)
         self.edit_action.triggered.connect(lambda: self.set_mode("edit")); self.simulate_action.triggered.connect(lambda: self.set_mode("simulate")); self.play_action.triggered.connect(lambda: self.set_mode("play")); self.pause_action.triggered.connect(self.pause); self.step_action.triggered.connect(self.step); self.stop_action.triggered.connect(self.stop); self.eject_action.triggered.connect(self.eject); self.reset_action.triggered.connect(self.reset_runtime)
         self.runtime_state_label = QLabel(" EDIT ", self); self.runtime_state_label.setStyleSheet("font-weight:700; color:#b8c7d1; background:#1d2730; padding:3px 8px; border-radius:3px;"); toolbar.addWidget(self.runtime_state_label)
         self._update_runtime_controls()
-        toolbar.addSeparator(); self.sequence_play_action = QAction("Play Sequence", self); self.sequence_play_action.triggered.connect(self.toggle_sequence_playback); toolbar.addAction(self.sequence_play_action)
+        self.sequence_play_action = QAction("Play Sequence", self); self.sequence_play_action.triggered.connect(self.toggle_sequence_playback)
+
+    def set_authoring_context(self, context: str = "all") -> str:
+        """Change the surrounding tool context while preserving the viewport and document."""
+        value = str(context or "all").strip().casefold()
+        if value not in {"all", "engine", "dcc"}:
+            value = "all"
+        self._authoring_context = value
+        combo = getattr(self, "authoring_context", None)
+        if combo is not None:
+            index = combo.findData(value)
+            if index >= 0 and combo.currentIndex() != index:
+                combo.blockSignals(True); combo.setCurrentIndex(index); combo.blockSignals(False)
+        viewport = getattr(self, "viewport", None)
+        expand_dcc = getattr(viewport, "set_dcc_toolbar_expanded", None)
+        if callable(expand_dcc):
+            expand_dcc(value != "engine")
+        if hasattr(self, "details_dock"):
+            self.details_dock.show()
+        if hasattr(self, "world_outliner_dock"):
+            self.world_outliner_dock.show()
+        label = {"all": "DCC + ENGINE", "engine": "ENGINE", "dcc": "DCC"}[value]
+        if hasattr(self, "status_label"):
+            self.status_label.setText(
+                f"{label} authoring • One level, viewport, selection, undo history, and GPU scene cache"
+            )
+        self.setWindowTitle(f"World Editor — {self.project_root.name} — {label}")
+        self.authoringContextChanged.emit(value)
+        return value
 
     def _snap_combo(self, tooltip: str, entries: tuple[tuple[str, float], ...]) -> QComboBox:
         combo = QComboBox(self); combo.setToolTip(tooltip)
@@ -625,7 +737,26 @@ class EngineWorkspaceWindow(QMainWindow):
         return menu
 
     def _dock(self, title: str, widget: QWidget, area: Qt.DockWidgetArea, name: str) -> QDockWidget:
-        dock = QDockWidget(title, self); dock.setObjectName(name); dock.setWidget(widget); dock.setAllowedAreas(Qt.AllDockWidgetAreas); self.addDockWidget(area, dock); return dock
+        dock = QDockWidget(title, self); dock.setObjectName(name)
+        if name in {"EngineDetails", "EngineContentBrowser", "EngineAssetEditor"}:
+            scroll = QScrollArea(dock)
+            scroll.setWidgetResizable(True)
+            scroll.setMinimumSize(0, 0)
+            scroll.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+            if name == "EngineDetails":
+                scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+                scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+                widget.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Minimum)
+            else:
+                widget.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+            scroll.setWidget(widget)
+            dock.setWidget(scroll)
+        else:
+            dock.setWidget(widget)
+        if name in {"EngineWorldOutliner", "EngineDetails", "EngineContentBrowser", "EngineAssetEditor"}:
+            dock.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+            dock.widget().setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        dock.setAllowedAreas(Qt.AllDockWidgetAreas); self.addDockWidget(area, dock); return dock
 
     def _build_docks(self) -> None:
         outliner = getattr(self.viewport, "scene_outliner", None)
@@ -633,7 +764,11 @@ class EngineWorkspaceWindow(QMainWindow):
         self.world_outliner_dock = self._dock("World Outliner", outliner or QLabel("Viewport does not expose an outliner."), Qt.LeftDockWidgetArea, "EngineWorldOutliner")
         self.details_dock = self._dock("Details", details, Qt.RightDockWidgetArea, "EngineDetails"); self.actor_details = details
         self.actor_details.apply_prefab.clicked.connect(self.apply_selected_prefab_overrides); self.actor_details.revert_prefab.clicked.connect(self.revert_selected_prefab_overrides); self.actor_details.compare_prefab.clicked.connect(self.compare_selected_prefab_instance); self.actor_details.unpack_prefab.clicked.connect(self.unpack_selected_prefab_instance)
-        if outliner is not None and hasattr(outliner, "itemSelectionChanged"): outliner.itemSelectionChanged.connect(self.actor_details.refresh)
+        if outliner is not None and hasattr(outliner, "itemSelectionChanged"):
+            # The viewport resolves rig-node selections into their live source proxy first.
+            # Refresh Details on the next event turn so it reads that authoritative proxy,
+            # not the selection that was active before the Outliner signal was handled.
+            outliner.itemSelectionChanged.connect(lambda: QTimer.singleShot(0, self.actor_details.refresh))
         internal_left = getattr(self.viewport, "scene_left_panel", None)
         if internal_left is not None: internal_left.hide()
 
@@ -646,10 +781,13 @@ class EngineWorkspaceWindow(QMainWindow):
         self.asset_browser.dependencyExplorerRequested.connect(self.show_dependency_explorer)
         self.asset_browser.auditDashboardRequested.connect(self.show_asset_audit)
         self.content_dock = self._dock("Content Browser", self.asset_browser, Qt.BottomDockWidgetArea, "EngineContentBrowser")
+        self.content_dock.visibilityChanged.connect(self._content_browser_visibility_changed)
         self.asset_editor = DedicatedAssetEditor(self.project_root, self.database, self.registry, parent=self)
         self.asset_editor.previewRequested.connect(self._preview_asset); self.asset_editor.locateRequested.connect(self.locate_asset)
         self.asset_editor.worldVisualizationRequested.connect(self._show_world_visualization)
         self.asset_editor_dock = self._dock("Asset Editor", self.asset_editor, Qt.RightDockWidgetArea, "EngineAssetEditor"); self.asset_editor_dock.hide()
+        self.tabifyDockWidget(self.details_dock, self.asset_editor_dock)
+        self.asset_editor_dock.hide()
         self.world_settings = WorldSettingsPanel(self.project_root, self.database, self); self.world_settings.changed.connect(self._world_settings_changed)
         self.world_settings_dock = self._dock("World Settings", self.world_settings, Qt.RightDockWidgetArea, "EngineWorldSettings"); self.world_settings_dock.hide()
         self.sequence_editor = SequenceEditorWidget(database=self.database, parent=self)
@@ -692,7 +830,11 @@ class EngineWorkspaceWindow(QMainWindow):
             self.project_root, self.database, self, auto_refresh=False,
         ); self.launch_readiness.statusMessage.connect(self._status)
         self.launch_readiness_dock = self._dock("Launch Readiness", self.launch_readiness, Qt.RightDockWidgetArea, "EngineLaunchReadiness"); self.launch_readiness_dock.hide()
-        self.tabifyDockWidget(self.content_dock, self.sequence_dock); self.tabifyDockWidget(self.sequence_dock, self.output_dock); self.tabifyDockWidget(self.output_dock, self.console_dock); self.tabifyDockWidget(self.console_dock, self.profiler_dock); self.tabifyDockWidget(self.profiler_dock, self.task_center_dock); self.tabifyDockWidget(self.task_center_dock, self.asset_audit_dock); self.content_dock.raise_()
+        self.tabifyDockWidget(self.content_dock, self.sequence_dock); self.tabifyDockWidget(self.sequence_dock, self.output_dock); self.tabifyDockWidget(self.output_dock, self.console_dock); self.tabifyDockWidget(self.console_dock, self.profiler_dock); self.tabifyDockWidget(self.profiler_dock, self.task_center_dock); self.tabifyDockWidget(self.task_center_dock, self.asset_audit_dock)
+        # Garden should open directly to the level viewport.  Keep the Content
+        # Browser available from Window > Content Browser, but do not make its
+        # large bottom dock part of the first visible layout pass.
+        self.content_dock.hide()
 
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("File")
@@ -709,7 +851,16 @@ class EngineWorkspaceWindow(QMainWindow):
         for label, actor_type in (("Empty Actor", "empty"), ("Point Light", "point_light"), ("Directional Light", "directional_light"), ("Camera Actor", "camera"), ("Player Start", "player_start"), ("Trigger Volume", "trigger")): actor_menu.addAction(label, lambda _checked=False, value=actor_type: self.create_actor(value))
         create_menu.addSeparator(); self.asset_browser._populate_create_submenu(create_menu); create_menu.addSeparator(); create_menu.addAction("Import Assets…", self.asset_browser.import_assets); create_menu.addAction("New Folder…", self.asset_browser.create_folder)
         hierarchy_menu = self.menuBar().addMenu("Hierarchy"); hierarchy_menu.addAction("New Actor Folder…", self.create_actor_folder); hierarchy_menu.addAction("Move Selection to Folder…", self.move_selection_to_folder); hierarchy_menu.addSeparator(); hierarchy_menu.addAction("Parent Selection…", self.parent_selection); hierarchy_menu.addAction("Unparent Selection", lambda: self._parent_selection_to("")); hierarchy_menu.addSeparator(); hierarchy_menu.addAction("Offset Selection…", self.offset_selection)
-        view_menu = self.menuBar().addMenu("View"); view_menu.addAction(self.focus_action); view_menu.addAction(self.hide_action); view_menu.addAction(self.isolate_action); view_menu.addAction(self.show_all_action); view_menu.addSeparator(); view_menu.addAction(self.lock_action); view_menu.addSeparator(); view_menu.addAction(self.pilot_camera_action); view_menu.addAction(self.stop_piloting_action)
+        view_menu = self.menuBar().addMenu("View"); view_menu.addAction(self.viewport_focus_action); view_menu.addAction(self.content_browser_action); view_menu.addAction(self.focus_action); view_menu.addAction(self.hide_action); view_menu.addAction(self.isolate_action); view_menu.addAction(self.show_all_action); view_menu.addSeparator(); view_menu.addAction(self.lock_action); view_menu.addSeparator(); view_menu.addAction(self.pilot_camera_action); view_menu.addAction(self.stop_piloting_action)
+        shading_menu = view_menu.addMenu("Viewport Shading")
+        self._add_combo_menu(shading_menu, self.view_mode)
+        transform_menu = self.menuBar().addMenu("Transform")
+        for title, combo in (("Coordinate Space", self.coordinate_space), ("Pivot", self.pivot_mode), ("Snap Target", self.snap_target), ("Move Snap", self.move_snap), ("Rotate Snap", self.rotate_snap), ("Scale Snap", self.scale_snap)):
+            self._add_combo_menu(transform_menu.addMenu(title), combo)
+        transform_menu.addAction(self.center_pivot_action)
+        run_menu = self.menuBar().addMenu("Run")
+        for action in (self.edit_action, self.simulate_action, self.play_action, self.pause_action, self.step_action, self.stop_action, self.eject_action, self.reset_action, self.sequence_play_action):
+            run_menu.addAction(action)
         bookmarks = view_menu.addMenu("Camera Bookmarks")
         save_bookmark = bookmarks.addMenu("Save Bookmark")
         recall_bookmark = bookmarks.addMenu("Recall Bookmark")
@@ -717,7 +868,7 @@ class EngineWorkspaceWindow(QMainWindow):
             save = save_bookmark.addAction(str(slot), lambda _checked=False, value=slot: self.save_camera_bookmark(value)); save.setShortcut(QKeySequence(f"Ctrl+Shift+{slot}"))
             recall = recall_bookmark.addAction(str(slot), lambda _checked=False, value=slot: self.recall_camera_bookmark(value)); recall.setShortcut(QKeySequence(f"Alt+{slot}"))
         window_menu = self.menuBar().addMenu("Window")
-        for dock in (self.world_outliner_dock, self.details_dock, self.world_settings_dock, self.world_production_dock, self.content_dock, self.asset_editor_dock, self.sequence_dock, self.output_dock, self.console_dock, self.profiler_dock, self.task_center_dock, self.asset_audit_dock, self.dependency_dock, self.recovery_dock, self.build_dock, self.launch_readiness_dock): window_menu.addAction(dock.toggleViewAction())
+        for dock in (self.world_outliner_dock, self.details_dock, self.world_settings_dock, self.world_production_dock, self.content_dock, self.asset_editor_dock, self.sequence_dock, self.output_dock, self.console_dock, self.profiler_dock, self.task_center_dock, self.asset_audit_dock, self.dependency_dock, self.recovery_dock, self.build_dock, self.launch_readiness_dock): window_menu.addAction(self.content_browser_action if dock is self.content_dock else dock.toggleViewAction())
         tools_menu = self.menuBar().addMenu("Tools"); tools_menu.addAction("Project Settings", lambda: self.open_or_create_settings("tc.project_settings", "ProjectSettings")); tools_menu.addAction("World Settings", lambda: (self.world_settings_dock.show(), self.world_settings_dock.raise_())); tools_menu.addAction("World Production", lambda: (self.world_production.refresh(), self.world_production_dock.show(), self.world_production_dock.raise_())); tools_menu.addAction("Build & Deploy", lambda: (self.build_panel.refresh(), self.build_dock.show(), self.build_dock.raise_())); tools_menu.addAction("Launch Readiness", lambda: (self.launch_readiness.refresh(), self.launch_readiness_dock.show(), self.launch_readiness_dock.raise_())); tools_menu.addAction("Build Profile Asset", lambda: self.open_or_create_settings("tc.build_profile", "DesktopDevelopment")); tools_menu.addSeparator(); tools_menu.addAction("Asset Audit", self.show_asset_audit); tools_menu.addAction("Dependency Explorer", self.show_dependency_explorer); tools_menu.addSeparator(); tools_menu.addAction("Console", lambda: (self.console_dock.show(), self.console_dock.raise_())); tools_menu.addAction("Profiler", lambda: (self.profiler_dock.show(), self.profiler_dock.raise_()))
         tools_menu.addSeparator()
         recovery_menu = tools_menu.addMenu("Autosave & Recovery")
@@ -734,6 +885,20 @@ class EngineWorkspaceWindow(QMainWindow):
         self.command_palette_action.triggered.connect(self.show_command_palette)
         layout_menu = self.menuBar().addMenu("Layout"); layout_menu.addAction("Reset Editor Layout", self.reset_layout)
         self.command_palette = EngineCommandPalette(self._command_palette_actions, self)
+
+    def _add_combo_menu(self, menu: QMenu, combo: QComboBox) -> None:
+        """Expose a toolbar setting in a compact menu without a second state source."""
+        actions = QActionGroup(menu)
+        actions.setExclusive(True)
+        for index in range(combo.count()):
+            action = menu.addAction(combo.itemText(index))
+            action.setCheckable(True)
+            action.setChecked(index == combo.currentIndex())
+            action.triggered.connect(lambda _checked=False, value=index: combo.setCurrentIndex(value))
+            actions.addAction(action)
+        combo.currentIndexChanged.connect(
+            lambda current, group=actions: [action.setChecked(i == current) for i, action in enumerate(group.actions())]
+        )
 
     @property
     def current_level_path(self) -> str:
@@ -792,6 +957,11 @@ class EngineWorkspaceWindow(QMainWindow):
             self._asset_editor_base_title = f"Prefab Mode — {Path(path).stem}" if prefab_mode else f"Asset Editor — {Path(path).stem}"
             self.asset_editor_dock.setWindowTitle(self._asset_editor_base_title)
             self.asset_editor_dock.show(); self.asset_editor_dock.raise_()
+            if not self._asset_editor_dock_sized:
+                self._asset_editor_dock_sized = True
+                self.asset_editor.properties_toggle.setChecked(False)
+                self.resizeDocks([self.asset_editor_dock],
+                                 [min(520, max(340, int(self.width() * .38)))], Qt.Horizontal)
             if asset_id: self.editor_state.touch_asset(asset_id)
             if prefab_mode: self._status("Prefab opened in an isolated authoring stage. Inherited and overridden values remain explicit.")
         return bool(opened)
@@ -894,12 +1064,40 @@ class EngineWorkspaceWindow(QMainWindow):
         self._status(f"Placed {Path(path).name} in the active level." if result else f"Could not place {Path(path).name}.")
         return result
 
-    def locate_asset(self, asset_id: str) -> None:
-        from tech_connector.ui.game_engine.asset_browser import ASSET_ID_ROLE
-        self.content_dock.show(); self.content_dock.raise_(); self.asset_browser.search_edit.clear()
-        for index in range(self.asset_browser.asset_tree.topLevelItemCount()):
-            item = self.asset_browser.asset_tree.topLevelItem(index)
-            if str(item.data(0, ASSET_ID_ROLE) or "") == str(asset_id): self.asset_browser.asset_tree.setCurrentItem(item); self.asset_browser.asset_tree.scrollToItem(item); break
+    def locate_asset(self, asset_id: str) -> bool:
+        if not self.asset_browser.reveal_asset(asset_id):
+            return False
+        self.show_content_browser(focus_search=False)
+        return True
+
+    def show_content_browser(self, *, focus_search: bool = True) -> None:
+        if self._viewport_focus_state is not None:
+            self.toggle_viewport_focus()
+        self._content_browser_requested = True
+        self._responsive_auto_hidden_docks.discard(self.content_dock.objectName())
+        self.content_dock.show()
+        self.content_dock.raise_()
+        self.resizeDocks([self.content_dock], [max(140, min(220, int(self.height() * .28)))], Qt.Vertical)
+        target = self.asset_browser.search_edit if focus_search else (
+            self.asset_browser.asset_grid if self.asset_browser.view_combo.currentData() == "thumbnails" else self.asset_browser.asset_tree
+        )
+        target.setFocus()
+
+    def toggle_content_browser(self) -> None:
+        if self.content_dock.isVisible():
+            self._content_browser_requested = False
+            self._responsive_auto_hidden_docks.discard(self.content_dock.objectName())
+            self.content_dock.hide()
+            self.viewport.setFocus()
+        else:
+            self.show_content_browser()
+
+    def _content_browser_visibility_changed(self, visible: bool) -> None:
+        self.content_browser_action.setChecked(visible)
+        if visible:
+            self._content_browser_requested = True
+        elif self._viewport_focus_state is None and self.content_dock.objectName() not in self._responsive_auto_hidden_docks:
+            self._content_browser_requested = False
 
     def show_dependency_explorer(self, asset_id: str = "") -> bool:
         selected_id = str(asset_id or self.asset_browser._selected_asset_id() or "")
@@ -921,9 +1119,18 @@ class EngineWorkspaceWindow(QMainWindow):
         return started
 
     def set_transform_tool(self, tool: str) -> None:
-        value = str(tool); setter = getattr(self.viewport, "set_transform_tool", None)
-        if callable(setter): setter(value)
-        elif hasattr(self.viewport, "transform_mode"): self.viewport.transform_mode = value
+        value = str(tool).strip().lower()
+        setter = getattr(self.viewport, "set_transform_tool", None)
+        if callable(setter):
+            setter(value)
+        viewport_mode = getattr(self.viewport, "set_viewport_interaction_mode", None)
+        if callable(viewport_mode):
+            viewport_mode({
+                "select": "Selection", "translate": "Translate",
+                "rotate": "Rotate", "scale": "Scale",
+            }.get(value, "Selection"))
+        elif hasattr(self.viewport, "transform_mode"):
+            self.viewport.transform_mode = value
         self._status(f"{value.title()} tool")
 
     def undo(self) -> None:
@@ -1254,7 +1461,7 @@ class EngineWorkspaceWindow(QMainWindow):
         dirty = tuple(name for name, changed in (("Level", level_dirty), ("Asset", asset_dirty), ("Sequence", self._sequence_dirty)) if changed)
         self.document_state_label.setText("Unsaved: " + ", ".join(dirty) if dirty else "Saved")
         self.document_state_label.setStyleSheet("color:#ffd37a; font-weight:700; padding:0 6px;" if dirty else "color:#8fa2ae; padding:0 6px;")
-        self.setWindowTitle(f"Tech Connector Engine — {self.project_root.name}{' *' if dirty else ''}")
+        self.setWindowTitle(f"Kingdom — {self.project_root.name}{' *' if dirty else ''}")
         self.asset_editor_dock.setWindowTitle(self._asset_editor_base_title + (" *" if asset_dirty else ""))
         self.sequence_dock.setWindowTitle("Sequence Editor *" if self._sequence_dirty else "Sequence Editor")
         return dirty
@@ -1346,8 +1553,74 @@ class EngineWorkspaceWindow(QMainWindow):
         self.profiler_panel.watch(path); self.profiler_dock.show(); self.profiler_dock.raise_()
 
     def reset_layout(self) -> None:
-        for dock in (self.world_outliner_dock, self.details_dock, self.content_dock): dock.show()
+        self._viewport_focus_state = None
+        self.viewport_focus_action.setText("Focus Viewport")
+        self._content_browser_requested = False
+        self._responsive_auto_hidden_docks.clear()
+        for dock in (self.world_outliner_dock, self.details_dock): dock.show()
+        self.content_dock.hide()
         self.addDockWidget(Qt.LeftDockWidgetArea, self.world_outliner_dock); self.addDockWidget(Qt.RightDockWidgetArea, self.details_dock); self.addDockWidget(Qt.BottomDockWidgetArea, self.content_dock)
+        self._size_default_docks()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        if not self._default_docks_sized:
+            self._default_docks_sized = True
+            QTimer.singleShot(0, self._size_default_docks)
+        QTimer.singleShot(0, self._apply_responsive_layout)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        QTimer.singleShot(0, self._apply_responsive_layout)
+
+    def _apply_responsive_layout(self) -> None:
+        """Keep the level viewport usable when Garden is embedded in a short tab."""
+        if self._viewport_focus_state is not None or not hasattr(self, "content_dock"):
+            return
+        rules = (
+            (self.content_dock, self.height() < 480 or (self.height() < 700 and not self._content_browser_requested)),
+            (self.details_dock, self.width() < 1180),
+            (self.world_outliner_dock, self.width() < 860),
+        )
+        for dock, constrained in rules:
+            name = dock.objectName()
+            if constrained:
+                if dock.isVisible():
+                    self._responsive_auto_hidden_docks.add(name)
+                    dock.hide()
+            elif name in self._responsive_auto_hidden_docks:
+                self._responsive_auto_hidden_docks.discard(name)
+                dock.show()
+        if self.content_dock.isVisible():
+            self.resizeDocks(
+                [self.content_dock],
+                [max(140, min(220, int(self.height() * .23)))],
+                Qt.Vertical,
+            )
+
+    def _size_default_docks(self) -> None:
+        if self._viewport_focus_state is not None:
+            return
+        side_budget = max(560, int(self.width() * .43))
+        self.resizeDocks([self.world_outliner_dock, self.details_dock],
+                         [min(220, int(side_budget * .36)), min(420, int(side_budget * .64))], Qt.Horizontal)
+        self.resizeDocks([self.content_dock], [max(140, min(220, int(self.height() * .23)))], Qt.Vertical)
+        self._apply_responsive_layout()
+
+    def toggle_viewport_focus(self) -> None:
+        if self._viewport_focus_state is None:
+            self._viewport_focus_state = bytes(self.saveState())
+            for dock in self.findChildren(QDockWidget):
+                dock.hide()
+            self.viewport_focus_action.setText("Restore Panels")
+            self._status("Level viewport expanded. Use Restore Panels or Ctrl+Shift+F to return.")
+        else:
+            state = self._viewport_focus_state
+            self._viewport_focus_state = None
+            self.restoreState(QByteArray(state))
+            self.viewport_focus_action.setText("Focus Viewport")
+            self._status("Editor panels restored.")
+        self.viewport.setFocus()
 
     def save_layout_state(self) -> bytes:
         return bytes(self.saveState())

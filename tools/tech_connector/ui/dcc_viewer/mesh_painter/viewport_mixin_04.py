@@ -59,6 +59,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from tech_connector.ui.dcc_viewer.camera_adapter_code_service import camera_drive_needs_update
+
 from tech_connector.game_engine.scene.coordinate_space_service import (
     SceneNormalization,
     convert_camera_payload_between_providers,
@@ -123,6 +125,17 @@ from tech_connector.ui.dcc_viewer.component_picker import (
 
 
 LOGGER = logging.getLogger(__name__)
+
+
+def maya_dag_parent_segments(native_id: str) -> list[tuple[str, str]]:
+    """Return each missing-capable parent path and its display segment."""
+    segments = [segment for segment in str(native_id or "").split("|") if segment]
+    prefix = ""
+    parents: list[tuple[str, str]] = []
+    for segment in segments[:-1]:
+        prefix += "|" + segment
+        parents.append((prefix, segment))
+    return parents
 
 
 THE_GARDEN_DCC_VIEWER_NAME = "The Garden"
@@ -357,12 +370,330 @@ class ThreeDMeshPainterViewportMixin04:
                 self._move_camera_pivot_to_proxy(proxy, keep_eye_offset=True)
         self._selected_scene_proxy = restored_selection
 
+    def _set_scene_outliner_item_data(self, item: QTreeWidgetItem, payload: dict[str, Any]) -> None:
+        """Keep Python scene objects out of Qt's item-data lifetime management."""
+        token = int(getattr(self, "_scene_outliner_next_token", 0)) + 1
+        self._scene_outliner_next_token = token
+        self._scene_outliner_item_records[token] = payload
+        if not hasattr(self, "_scene_outliner_items_by_token"):
+            self._scene_outliner_items_by_token = {}
+        self._scene_outliner_items_by_token[token] = item
+        item.setData(0, Qt.UserRole, token)
+
+    def _scene_outliner_item_data(self, item: QTreeWidgetItem | None) -> dict[str, Any]:
+        if item is None:
+            return {}
+        token = item.data(0, Qt.UserRole)
+        return (getattr(self, "_scene_outliner_item_records", {}) or {}).get(token, {})
+
+    def _build_lazy_source_dag_registry(
+        self,
+        provider: str,
+        proxies: list[SceneProxyInstance | dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Build a lightweight source DAG without allocating Qt rows."""
+        nodes: dict[str, dict[str, Any]] = {}
+        maya = dcc_provider_base_key(provider) == "maya"
+        for proxy in proxies:
+            native_id = str(proxy.get("native_id") or "")
+            if not native_id:
+                continue
+            if maya and native_id.startswith("|"):
+                segments = [segment for segment in native_id.split("|") if segment]
+                parent_key = ""
+                for index, segment in enumerate(segments):
+                    key = "|" + "|".join(segments[: index + 1])
+                    node = nodes.setdefault(key, {
+                        "key": key, "name": segment, "type": "transform",
+                        "parent": parent_key, "children": [], "proxy": None,
+                    })
+                    node["parent"] = parent_key
+                    parent_key = key
+                node = nodes[native_id]
+            else:
+                node = nodes.setdefault(native_id, {
+                    "key": native_id,
+                    "name": str(proxy.get("name") or native_id),
+                    "type": str(proxy.get("type") or "object"),
+                    "parent": str(proxy.get("parent_native_id") or ""),
+                    "children": [], "proxy": None,
+                })
+            node.update({
+                "name": str(proxy.get("name") or node.get("name") or native_id),
+                "type": str(proxy.get("type") or node.get("type") or "object"),
+                "proxy": proxy,
+            })
+        for node in nodes.values():
+            node["children"] = []
+        roots = []
+        for key, node in nodes.items():
+            parent_key = str(node.get("parent") or "")
+            parent = nodes.get(parent_key)
+            if parent is None or parent_key == key:
+                roots.append(key)
+            else:
+                parent["children"].append(key)
+        sort_key = lambda key: (str(nodes[key].get("name") or key).casefold(), key.casefold())
+        roots.sort(key=sort_key)
+        for node in nodes.values():
+            node["children"].sort(key=sort_key)
+        return {"provider": provider, "nodes": nodes, "roots": roots}
+
+    def _create_lazy_source_dag_item(self, provider: str, key: str) -> QTreeWidgetItem:
+        registry = (getattr(self, "_scene_outliner_lazy_registry", {}) or {}).get(provider, {})
+        node = (registry.get("nodes") or {}).get(key, {})
+        proxy = node.get("proxy")
+        if isinstance(proxy, (dict, SceneProxyInstance)):
+            visible = bool(proxy.get("visible", True))
+            state = str(proxy.get("sync_state") or proxy.get("representation") or "clean")
+            if not visible:
+                state = "hidden"
+            elif bool(proxy.get("editor_locked", False)):
+                state = "locked"
+            item = QTreeWidgetItem([
+                str(node.get("name") or key), str(node.get("type") or "object"), state,
+            ])
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(0, Qt.Checked if visible else Qt.Unchecked)
+            item.setForeground(0, proxy.get("wire_color") or provider_view_colors(provider)[1])
+            payload = {
+                "kind": "object", "provider": provider, "native_id": key,
+                "proxy": proxy, "lazy_provider": provider, "lazy_key": key,
+            }
+        else:
+            item = QTreeWidgetItem([
+                str(node.get("name") or key), str(node.get("type") or "transform"), "",
+            ])
+            item.setForeground(0, provider_view_colors(provider)[1])
+            payload = {
+                "kind": "dag_group", "provider": provider, "native_id": key,
+                "lazy_provider": provider, "lazy_key": key,
+            }
+        item.setToolTip(0, key)
+        self._set_scene_outliner_item_data(item, payload)
+        self._scene_outliner_lazy_items.setdefault(provider, {})[key] = item
+        if node.get("children"):
+            placeholder = QTreeWidgetItem(["…", "", ""])
+            self._set_scene_outliner_item_data(placeholder, {"kind": "lazy_placeholder"})
+            item.addChild(placeholder)
+        return item
+
+    def _populate_lazy_source_dag_item(self, item: QTreeWidgetItem) -> None:
+        payload = self._scene_outliner_item_data(item)
+        provider = str(payload.get("lazy_provider") or "")
+        key = str(payload.get("lazy_key") or "")
+        if not provider or not key or payload.get("lazy_loaded"):
+            return
+        registry = (getattr(self, "_scene_outliner_lazy_registry", {}) or {}).get(provider, {})
+        node = (registry.get("nodes") or {}).get(key, {})
+        old_children = item.takeChildren()
+        for child in old_children:
+            token = child.data(0, Qt.UserRole)
+            if token is not None:
+                (getattr(self, "_scene_outliner_item_records", {}) or {}).pop(token, None)
+                (getattr(self, "_scene_outliner_items_by_token", {}) or {}).pop(token, None)
+        for child_key in node.get("children") or []:
+            item.addChild(self._create_lazy_source_dag_item(provider, str(child_key)))
+        payload["lazy_loaded"] = True
+
+    def on_scene_outliner_item_expanded(self, item: QTreeWidgetItem) -> None:
+        self._populate_lazy_source_dag_item(item)
+
+    def _materialize_lazy_source_path(self, provider: str, key: str) -> QTreeWidgetItem | None:
+        registry = (getattr(self, "_scene_outliner_lazy_registry", {}) or {}).get(provider, {})
+        nodes = registry.get("nodes") or {}
+        if key not in nodes:
+            return None
+        chain = []
+        current = key
+        while current and current in nodes and current not in chain:
+            chain.append(current)
+            current = str(nodes[current].get("parent") or "")
+        items = (getattr(self, "_scene_outliner_lazy_items", {}) or {}).get(provider, {})
+        for node_key in reversed(chain[1:]):
+            parent_item = items.get(node_key)
+            if parent_item is not None:
+                self._populate_lazy_source_dag_item(parent_item)
+                parent_item.setExpanded(True)
+        return items.get(key)
+
+    def _materialize_all_lazy_source_dags(self) -> None:
+        for provider, registry in (getattr(self, "_scene_outliner_lazy_registry", {}) or {}).items():
+            nodes = registry.get("nodes") or {}
+            pending = list(registry.get("roots") or [])
+            while pending:
+                key = str(pending.pop())
+                item = (getattr(self, "_scene_outliner_lazy_items", {}) or {}).get(provider, {}).get(key)
+                if item is not None:
+                    self._populate_lazy_source_dag_item(item)
+                pending.extend(nodes.get(key, {}).get("children") or [])
+
+    def filter_scene_outliner(self) -> None:
+        tree = getattr(self, "scene_outliner", None)
+        field = getattr(self, "scene_outliner_filter", None)
+        if tree is None or field is None:
+            return
+        query = field.text().strip().casefold()
+        if query:
+            self._materialize_all_lazy_source_dags()
+
+        def apply(item: QTreeWidgetItem, ancestor_matched: bool = False) -> bool:
+            matched = ancestor_matched or not query or query in " ".join(
+                [item.text(column) for column in range(item.columnCount())]
+                + [item.toolTip(0)]
+            ).casefold()
+            child_matches = False
+            for index in range(item.childCount()):
+                if apply(item.child(index), matched):
+                    child_matches = True
+            visible = matched or child_matches
+            item.setHidden(not visible)
+            if query and child_matches:
+                item.setExpanded(True)
+            return visible
+
+        for index in range(tree.topLevelItemCount()):
+            apply(tree.topLevelItem(index))
+
+    @staticmethod
+    def _scene_outliner_payload_identity(payload: dict[str, Any]) -> tuple[str, ...]:
+        """Return a stable tree identity without retaining a Qt item."""
+        return (
+            str(payload.get("kind") or ""), str(payload.get("provider") or ""),
+            str(payload.get("native_id") or ""), str(payload.get("entity_id") or ""),
+            str(payload.get("folder") or ""),
+            str(payload.get("node_id") or payload.get("joint_id") or ""),
+            str(payload.get("take_id") or ""), str(payload.get("layer") or ""),
+        )
+
+    def _scene_outliner_structure_signature(self) -> tuple[Any, ...]:
+        """Describe only data which can change tree structure or labels."""
+        snapshots = getattr(self, "_dcc_scene_snapshots", {}) or {}
+        proxies = getattr(getattr(self, "mesh", None), "scene_proxy_objects", []) or []
+
+        proxy_rows = []
+        for proxy in proxies:
+            if not isinstance(proxy, (dict, SceneProxyInstance)):
+                continue
+            proxy_rows.append((
+                str(proxy.get("provider_id") or "provider"), str(proxy.get("native_id") or ""),
+                str(proxy.get("parent_native_id") or ""), str(proxy.get("entity_id") or ""),
+                str(proxy.get("name") or ""),
+                str(proxy.get("type") or proxy.get("object_type") or "object"),
+                bool(proxy.get("deleted", False)),
+            ))
+        camera_rows = []
+        for provider, snapshot in snapshots.items():
+            for camera in (snapshot.get("cameras") or []):
+                if isinstance(camera, dict):
+                    camera_rows.append((
+                        str(provider), str(camera.get("native_id") or ""),
+                        str(camera.get("name") or ""), str(snapshot.get("active_camera") or ""),
+                    ))
+        runtime = getattr(self, "_runtime_world_state", {}) or {}
+        entity_rows = tuple(sorted(
+            (str(entity.get("entity_id") or ""), str(entity.get("parent_entity_id") or ""),
+             str(entity.get("editor_folder") or ""))
+            for entity in (runtime.get("entities") or ()) if isinstance(entity, dict)
+        ))
+        rig = getattr(self, "editable_rig_graph", None)
+        rig_rows: tuple[Any, ...] = ()
+        if isinstance(rig, EditableRigGraph):
+            rig_rows = (
+                tuple(sorted((str(key), str(value.get("dag_parent_id") or ""), str(value.get("name") or "")) for key, value in rig.nodes.items())),
+                tuple(sorted((str(key), str(value.get("parent_id") or ""), str(value.get("name") or "")) for key, value in rig.joints.items())),
+                tuple(sorted(str(key) for key in rig.connections)), tuple(sorted(str(key) for key in rig.skins)),
+                tuple(sorted(str(key) for key in rig.constraints)), tuple(sorted(str(key) for key in rig.deformers)),
+            )
+        return (
+            tuple(sorted(proxy_rows)), tuple(sorted(camera_rows)), entity_rows,
+            tuple(sorted(str(value) for value in (runtime.get("editor_folders") or ()))), rig_rows,
+        )
+
+    def _refresh_scene_outliner_values(self) -> None:
+        """Update existing item values after a non-structural live scene tick."""
+        tree = getattr(self, "scene_outliner", None)
+        if tree is None:
+            return
+        selected = getattr(self, "_selected_scene_proxy", None)
+        selected_key = self._proxy_source_key(selected) if isinstance(selected, (dict, SceneProxyInstance)) else ""
+        proxies = {
+            self._proxy_source_key(proxy): proxy
+            for proxy in (getattr(getattr(self, "mesh", None), "scene_proxy_objects", []) or [])
+            if isinstance(proxy, (dict, SceneProxyInstance)) and not bool(proxy.get("deleted", False))
+        }
+        selected_item = None
+        tree.blockSignals(True)
+        try:
+            for token, payload in (getattr(self, "_scene_outliner_item_records", {}) or {}).items():
+                if payload.get("kind") != "object":
+                    continue
+                old_proxy = payload.get("proxy")
+                key = self._proxy_source_key(old_proxy) if isinstance(old_proxy, (dict, SceneProxyInstance)) else ""
+                proxy = proxies.get(key)
+                item = (getattr(self, "_scene_outliner_items_by_token", {}) or {}).get(token)
+                if proxy is None or item is None:
+                    continue
+                payload["proxy"] = proxy
+                visible = bool(proxy.get("visible", True))
+                state = str(proxy.get("sync_state") or proxy.get("representation") or "clean")
+                if not visible:
+                    state = "hidden"
+                elif bool(proxy.get("editor_locked", False)):
+                    state = "locked"
+                if item.text(2) != state:
+                    item.setText(2, state)
+                check_state = Qt.Checked if visible else Qt.Unchecked
+                if item.checkState(0) != check_state:
+                    item.setCheckState(0, check_state)
+                color = proxy.get("wire_color") or provider_view_colors(str(proxy.get("provider_id") or ""))[1]
+                if item.foreground(0).color() != color:
+                    item.setForeground(0, color)
+                if selected_key and key == selected_key:
+                    selected_item = item
+            if selected_item is None and isinstance(selected, (dict, SceneProxyInstance)):
+                selected_item = self._materialize_lazy_source_path(
+                    str(selected.get("provider_id") or ""),
+                    str(selected.get("native_id") or ""),
+                )
+            if selected_item is not tree.currentItem():
+                tree.clearSelection()
+                if selected_item is not None:
+                    selected_item.setSelected(True)
+                    tree.setCurrentItem(selected_item)
+        finally:
+            tree.blockSignals(False)
+        self.update_instance_details_panel()
+        self.update_viewport_status()
+        if hasattr(self, "canvas") and self.canvas:
+            self.canvas.update()
+
     def refresh_scene_outliner(self) -> None:
         tree = getattr(self, "scene_outliner", None)
         if tree is None:
             return
+        signature = self._scene_outliner_structure_signature()
+        if signature == getattr(self, "_scene_outliner_last_signature", None):
+            self._refresh_scene_outliner_values()
+            return
+        expanded_items: set[tuple[str, ...]] = set()
+        old_records = getattr(self, "_scene_outliner_item_records", {}) or {}
+        old_items = getattr(self, "_scene_outliner_items_by_token", {}) or {}
+        for token, payload in old_records.items():
+            item = old_items.get(token)
+            if item is not None and item.isExpanded():
+                expanded_items.add(self._scene_outliner_payload_identity(payload))
+        scroll_value = tree.verticalScrollBar().value()
+        selected_proxy = getattr(self, "_selected_scene_proxy", None)
+        selected_key = self._proxy_source_key(selected_proxy) if isinstance(selected_proxy, (dict, SceneProxyInstance)) else ""
+        selected_item = None
         tree.blockSignals(True)
         tree.clear()
+        self._scene_outliner_item_records = {}
+        self._scene_outliner_items_by_token = {}
+        self._scene_outliner_lazy_registry = {}
+        self._scene_outliner_lazy_items = {}
+        self._scene_outliner_last_signature = signature
         snapshots = getattr(self, "_dcc_scene_snapshots", {}) or {}
         proxies = getattr(self.mesh, "scene_proxy_objects", []) or []
         proxies_by_provider: dict[str, list[dict[str, Any]]] = {}
@@ -388,7 +719,7 @@ class ThreeDMeshPainterViewportMixin04:
             cameras = visible_outliner_cameras(provider)
             camera_count = len(cameras)
             provider_item = QTreeWidgetItem([provider, "app", f"{object_count} objects / {camera_count} cameras"])
-            provider_item.setData(0, Qt.UserRole, {"kind": "provider", "provider": provider})
+            self._set_scene_outliner_item_data(provider_item, {"kind": "provider", "provider": provider})
             provider_item.setForeground(0, provider_view_colors(provider)[1])
             provider_item.setToolTip(0, f"{provider} federated scene layer")
             tree.addTopLevelItem(provider_item)
@@ -396,34 +727,95 @@ class ThreeDMeshPainterViewportMixin04:
             objects_parent = QTreeWidgetItem(["Scene Elements", "group", str(object_count)])
             provider_item.addChild(objects_parent)
             proxy_items: list[tuple[SceneProxyInstance | dict[str, Any], QTreeWidgetItem]] = []
-            for proxy in proxies_by_provider.get(provider, []):
-                name = str(proxy.get("name") or proxy.get("native_id") or "object")
-                representation = str(proxy.get("representation") or "")
-                is_visible = bool(proxy.get("visible", True))
-                state = str(proxy.get("sync_state") or representation or "clean")
-                if not is_visible:
-                    state = "hidden"
-                elif bool(proxy.get("editor_locked", False)):
-                    state = "locked"
-                item = QTreeWidgetItem([name, str(proxy.get("type") or "object"), state])
-                item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
-                item.setCheckState(0, Qt.Checked if is_visible else Qt.Unchecked)
-                item.setData(0, Qt.UserRole, {"kind": "object", "provider": provider, "native_id": proxy.get("native_id"), "proxy": proxy})
-                item.setForeground(0, proxy.get("wire_color") or provider_view_colors(provider)[1])
-                item.setToolTip(0, str(proxy.get("native_id") or name))
-                proxy_items.append((proxy, item))
+            lazy_external_dag = provider != "tech_connector" and object_count > 75
+            if lazy_external_dag:
+                registry = self._build_lazy_source_dag_registry(
+                    provider, proxies_by_provider.get(provider, [])
+                )
+                self._scene_outliner_lazy_registry[provider] = registry
+                self._scene_outliner_lazy_items[provider] = {}
+                for root_key in registry.get("roots") or []:
+                    objects_parent.addChild(
+                        self._create_lazy_source_dag_item(provider, str(root_key))
+                    )
+                if isinstance(selected_proxy, (dict, SceneProxyInstance)):
+                    selected_provider = str(selected_proxy.get("provider_id") or "")
+                    selected_native_id = str(selected_proxy.get("native_id") or "")
+                    if selected_provider == provider and selected_native_id:
+                        selected_item = self._materialize_lazy_source_path(
+                            provider, selected_native_id
+                        )
+            else:
+                for proxy in proxies_by_provider.get(provider, []):
+                    name = str(proxy.get("name") or proxy.get("native_id") or "object")
+                    representation = str(proxy.get("representation") or "")
+                    is_visible = bool(proxy.get("visible", True))
+                    state = str(proxy.get("sync_state") or representation or "clean")
+                    if not is_visible:
+                        state = "hidden"
+                    elif bool(proxy.get("editor_locked", False)):
+                        state = "locked"
+                    item = QTreeWidgetItem([name, str(proxy.get("type") or "object"), state])
+                    item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+                    item.setCheckState(0, Qt.Checked if is_visible else Qt.Unchecked)
+                    self._set_scene_outliner_item_data(item, {"kind": "object", "provider": provider, "native_id": proxy.get("native_id"), "proxy": proxy})
+                    if proxy is selected_proxy or (selected_key and self._proxy_source_key(proxy) == selected_key):
+                        selected_item = item
+                    item.setForeground(0, proxy.get("wire_color") or provider_view_colors(provider)[1])
+                    item.setToolTip(0, str(proxy.get("native_id") or name))
+                    proxy_items.append((proxy, item))
             if provider == "tech_connector":
                 entity_by_id = {str(entity.get("entity_id") or ""): entity for entity in getattr(self, "_runtime_world_state", {}).get("entities") or () if isinstance(entity, dict)}
                 item_by_id = {str(proxy.get("entity_id") or proxy.get("native_id") or ""): item for proxy, item in proxy_items}
                 folder_items: dict[str, QTreeWidgetItem] = {}
                 for folder in sorted(set(getattr(self, "_runtime_world_state", {}).get("editor_folders") or ()) | {str(entity.get("editor_folder") or "") for entity in entity_by_id.values()} - {""}):
-                    folder_item = QTreeWidgetItem([folder, "folder", ""]); folder_item.setData(0, Qt.UserRole, {"kind": "actor_folder", "folder": folder}); objects_parent.addChild(folder_item); folder_items[folder] = folder_item
+                    folder_item = QTreeWidgetItem([folder, "folder", ""]); self._set_scene_outliner_item_data(folder_item, {"kind": "actor_folder", "folder": folder}); objects_parent.addChild(folder_item); folder_items[folder] = folder_item
                 for proxy, item in proxy_items:
                     entity_id = str(proxy.get("entity_id") or proxy.get("native_id") or ""); entity = entity_by_id.get(entity_id, {}); parent_id = str(entity.get("parent_entity_id") or ""); folder = str(entity.get("editor_folder") or "")
                     parent_item = item_by_id.get(parent_id) or folder_items.get(folder) or objects_parent; parent_item.addChild(item)
                 for folder_item in folder_items.values(): folder_item.setExpanded(True)
-            else:
-                for _proxy, item in proxy_items: objects_parent.addChild(item)
+            elif not lazy_external_dag:
+                # Maya native IDs are full DAG paths. Rebuild the source parent
+                # chain instead of flattening every transform under one group.
+                # A parent omitted by a capped or selected-only snapshot becomes
+                # a root; the source scene itself is never modified here.
+                item_by_native_id = {
+                    str(proxy.get("native_id") or ""): item
+                    for proxy, item in proxy_items if str(proxy.get("native_id") or "")
+                }
+                if dcc_provider_base_key(provider) == "maya":
+                    # Scene snapshots intentionally omit empty transform groups.
+                    # Recreate those missing DAG folders from each full Maya path
+                    # so the hierarchy matches Maya instead of showing a flat list.
+                    hierarchy_items: dict[str, QTreeWidgetItem] = dict(item_by_native_id)
+                    all_paths = sorted(
+                        item_by_native_id,
+                        key=lambda value: (value.count("|"), value.casefold()),
+                    )
+                    for native_id in all_paths:
+                        parent_item = objects_parent
+                        for prefix, segment in maya_dag_parent_segments(native_id):
+                            group_item = hierarchy_items.get(prefix)
+                            if group_item is None:
+                                group_item = QTreeWidgetItem([segment, "transform", ""])
+                                self._set_scene_outliner_item_data(group_item, {
+                                    "kind": "dag_group", "provider": provider, "native_id": prefix,
+                                })
+                                group_item.setForeground(0, provider_view_colors(provider)[1])
+                                group_item.setToolTip(0, prefix)
+                                parent_item.addChild(group_item)
+                                hierarchy_items[prefix] = group_item
+                            parent_item = group_item
+                        parent_item.addChild(item_by_native_id[native_id])
+                else:
+                    for proxy, item in proxy_items:
+                        native_id = str(proxy.get("native_id") or "")
+                        parent_id = str(proxy.get("parent_native_id") or "")
+                        parent_item = item_by_native_id.get(parent_id) if parent_id and parent_id != native_id else None
+                        (parent_item or objects_parent).addChild(item)
+                if dcc_provider_base_key(provider) == "maya" and object_count <= 100:
+                    for index in range(objects_parent.childCount()):
+                        objects_parent.child(index).setExpanded(False)
 
             cameras_parent = QTreeWidgetItem(["Cameras", "group", str(camera_count)])
             provider_item.addChild(cameras_parent)
@@ -431,12 +823,12 @@ class ThreeDMeshPainterViewportMixin04:
                 camera_name = str(camera.get("name") or camera.get("native_id") or "camera")
                 active = "active" if str(camera.get("native_id") or "").endswith(str(snapshots.get(provider, {}).get("active_camera") or "")) else ""
                 item = QTreeWidgetItem([camera_name, "camera", active])
-                item.setData(0, Qt.UserRole, {"kind": "camera", "provider": provider, "native_id": camera.get("native_id")})
+                self._set_scene_outliner_item_data(item, {"kind": "camera", "provider": provider, "native_id": camera.get("native_id")})
                 item.setToolTip(0, str(camera.get("native_id") or camera_name))
                 cameras_parent.addChild(item)
             provider_item.setExpanded(True)
-            objects_parent.setExpanded(True)
-            cameras_parent.setExpanded(True)
+            objects_parent.setExpanded(object_count <= 50)
+            cameras_parent.setExpanded(camera_count <= 20)
 
         rig_graph = getattr(self, "editable_rig_graph", None)
         if isinstance(rig_graph, EditableRigGraph) and (
@@ -452,7 +844,7 @@ class ThreeDMeshPainterViewportMixin04:
                     else f"{len(rig_graph.joints)} joints / {len(rig_graph.skins)} skins"
                 ),
             ])
-            rig_item.setData(0, Qt.UserRole, {"kind": "rig_root"})
+            self._set_scene_outliner_item_data(rig_item, {"kind": "rig_root"})
             rig_item.setForeground(0, QColor(255, 225, 105))
             tree.addTopLevelItem(rig_item)
             hierarchy_parent: QTreeWidgetItem
@@ -486,7 +878,7 @@ class ThreeDMeshPainterViewportMixin04:
                     node_type = str(node.get("node_type") or node.get("source_type") or "node")
                     state = str(node.get("evaluation_mode") or "source_proxy").replace("_", " ")
                     item = QTreeWidgetItem([str(node.get("name") or node_id), node_type, state])
-                    item.setData(0, Qt.UserRole, {"kind": "rig_node", "node_id": node_id})
+                    self._set_scene_outliner_item_data(item, {"kind": "rig_node", "node_id": node_id})
                     item.setToolTip(
                         0,
                         f"{str(node.get('native_id') or node_id)}\n{node_type} from {str(node.get('source_type') or 'unknown')}",
@@ -512,7 +904,7 @@ class ThreeDMeshPainterViewportMixin04:
                         str(node.get("node_type") or "source.opaque"),
                         state,
                     ])
-                    item.setData(0, Qt.UserRole, {"kind": "rig_node", "node_id": node_id})
+                    self._set_scene_outliner_item_data(item, {"kind": "rig_node", "node_id": node_id})
                     item.setToolTip(0, str(node.get("native_id") or node_id))
                     dependency_parent.addChild(item)
                 if len(dependency_nodes) > 1000:
@@ -543,7 +935,7 @@ class ThreeDMeshPainterViewportMixin04:
                             "->",
                             f"{target_label}.{connection.get('target_attribute')}",
                         ])
-                        item.setData(0, Qt.UserRole, {"kind": "rig_connection", "connection_id": connection.get("id")})
+                        self._set_scene_outliner_item_data(item, {"kind": "rig_connection", "connection_id": connection.get("id")})
                         type_parent.addChild(item)
                         shown_connections += 1
                 if len(rig_graph.connections) > shown_connections:
@@ -569,7 +961,7 @@ class ThreeDMeshPainterViewportMixin04:
                         "joint",
                         "linked" if policy == "source_driven" else "native",
                     ])
-                    item.setData(0, Qt.UserRole, {"kind": "rig_joint", "joint_id": joint_id})
+                    self._set_scene_outliner_item_data(item, {"kind": "rig_joint", "joint_id": joint_id})
                     item.setToolTip(0, joint_id)
                     parent_item.addChild(item)
                     for child_id in sorted(
@@ -597,7 +989,7 @@ class ThreeDMeshPainterViewportMixin04:
                     "skin",
                     str(skin.get("runtime_mode") or "editable"),
                 ])
-                item.setData(0, Qt.UserRole, {"kind": "rig_skin", "skin_id": skin_id})
+                self._set_scene_outliner_item_data(item, {"kind": "rig_skin", "skin_id": skin_id})
                 item.setToolTip(0, skin_id)
                 skins_parent.addChild(item)
             constraints_parent = QTreeWidgetItem(["Constraints", "group", str(len(rig_graph.constraints))])
@@ -621,7 +1013,7 @@ class ThreeDMeshPainterViewportMixin04:
                     "constraint",
                     "enabled" if constraint.get("enabled", True) else "muted",
                 ])
-                item.setData(0, Qt.UserRole, {"kind": "rig_constraint", "constraint_id": constraint_id})
+                self._set_scene_outliner_item_data(item, {"kind": "rig_constraint", "constraint_id": constraint_id})
                 item.setToolTip(
                     0,
                     "\n".join((
@@ -644,7 +1036,7 @@ class ThreeDMeshPainterViewportMixin04:
                     str(deformer.get("type") or "deformer").replace("_", " "),
                     str(deformer.get("evaluation_mode") or "source_proxy").replace("_", " "),
                 ])
-                item.setData(0, Qt.UserRole, {"kind": "rig_deformer", "deformer_id": deformer_id})
+                self._set_scene_outliner_item_data(item, {"kind": "rig_deformer", "deformer_id": deformer_id})
                 item.setToolTip(0, deformer_id)
                 deformers_parent.addChild(item)
             takes = {
@@ -660,7 +1052,7 @@ class ThreeDMeshPainterViewportMixin04:
                     "take",
                     f"{take.get('start_frame', 1)}-{take.get('end_frame', 120)} @ {take.get('frame_rate', 24)} fps",
                 ])
-                take_item.setData(0, Qt.UserRole, {"kind": "animation_take", "take_id": take_id})
+                self._set_scene_outliner_item_data(take_item, {"kind": "animation_take", "take_id": take_id})
                 take_item.setToolTip(0, f"{take_id}\nTimecode: {take.get('timecode_start') or '00:00:00:00'}")
                 takes_parent.addChild(take_item)
                 for layer_name, layer in layers.items():
@@ -670,21 +1062,40 @@ class ThreeDMeshPainterViewportMixin04:
                         "animation layer",
                         f"{key_count} keys / {float(layer.get('weight', 1.0)):.2f} weight",
                     ])
-                    layer_item.setData(0, Qt.UserRole, {"kind": "animation_layer", "take_id": take_id, "layer": layer_name})
+                    self._set_scene_outliner_item_data(layer_item, {"kind": "animation_layer", "take_id": take_id, "layer": layer_name})
                     take_item.addChild(layer_item)
-            rig_item.setExpanded(True)
-            hierarchy_parent.setExpanded(True)
+            rig_item.setExpanded(len(rig_graph.nodes) + len(rig_graph.joints) <= 100)
+            hierarchy_parent.setExpanded(len(rig_graph.nodes) + len(rig_graph.joints) <= 100)
 
-        tree.resizeColumnToContents(0)
-        tree.resizeColumnToContents(1)
+        # Content-based sizing walks every item and its Qt item data during an
+        # import. Keep predictable widths and leave large branches collapsed.
+        tree.setColumnWidth(0, 210)
+        tree.setColumnWidth(1, 90)
+        if expanded_items:
+            for identity in expanded_items:
+                _kind, provider, native_id, *_rest = identity
+                if provider and native_id:
+                    self._materialize_lazy_source_path(provider, native_id)
+            for token, payload in self._scene_outliner_item_records.items():
+                item = self._scene_outliner_items_by_token.get(token)
+                if item is not None and self._scene_outliner_payload_identity(payload) in expanded_items:
+                    item.setExpanded(True)
+        if selected_item is not None:
+            selected_item.setSelected(True)
+            tree.setCurrentItem(selected_item)
         tree.blockSignals(False)
+        self.filter_scene_outliner()
+        tree.verticalScrollBar().setValue(scroll_value)
+        self.sync_gpu_editor_state()
+        if hasattr(self, "canvas") and self.canvas:
+            self.canvas.update()
         self.update_instance_details_panel()
         self.update_viewport_status()
 
     def on_scene_outliner_item_changed(self, item: QTreeWidgetItem, column: int) -> None:
         if column != 0:
             return
-        data = item.data(0, Qt.UserRole) or {}
+        data = self._scene_outliner_item_data(item)
         if data.get("kind") != "object":
             return
         proxy = data.get("proxy")
@@ -719,11 +1130,12 @@ class ThreeDMeshPainterViewportMixin04:
         if not items:
             self._selected_scene_proxy = None
             self.update_instance_details_panel(); self.update_viewport_status()
+            self.sync_gpu_editor_state()
             if hasattr(self, "canvas") and self.canvas: self.canvas.update()
             return
         current = tree.currentItem()
         active_item = current if current in items else items[0]
-        data = active_item.data(0, Qt.UserRole) or {}
+        data = self._scene_outliner_item_data(active_item)
         kind = data.get("kind")
         if kind == "object":
             proxy = data.get("proxy")
@@ -816,6 +1228,10 @@ class ThreeDMeshPainterViewportMixin04:
                 )
             self.update_viewport_status()
 
+        self.sync_gpu_editor_state()
+        if hasattr(self, "canvas") and self.canvas:
+            self.canvas.update()
+
     def _scene_proxy_for_native_rig_joint(self, joint_id: str) -> dict[str, Any] | None:
         """Create a lightweight selectable joint proxy from the current local rig evaluation."""
         rig_graph = getattr(self, "editable_rig_graph", None)
@@ -907,7 +1323,35 @@ class ThreeDMeshPainterViewportMixin04:
 
         attributes = dict(node.get("attributes") or {})
         world_matrix = list(attributes.get("worldMatrix[0]") or [])
-        if len(world_matrix) < 16 and dcc_provider_base_key(provider) == "maya":
+        snapshot = next(
+            (
+                value for key, value in (getattr(self, "_dcc_scene_snapshots", {}) or {}).items()
+                if isinstance(value, dict)
+                and (str(key) == provider or dcc_provider_base_key(str(key)) == dcc_provider_base_key(provider))
+            ),
+            {},
+        )
+        snapshot_object = next(
+            (
+                item for item in snapshot.get("objects") or ()
+                if isinstance(item, dict) and str(item.get("native_id") or "") == native_id
+            ),
+            {},
+        )
+        if snapshot_object:
+            if len(world_matrix) < 16:
+                world_matrix = list(snapshot_object.get("world_matrix") or [])
+                if len(world_matrix) >= 16:
+                    attributes["worldMatrix[0]"] = world_matrix
+            for attribute_key, snapshot_key in (("translate", "translation"), ("rotate", "rotation"), ("scale", "scale")):
+                values = snapshot_object.get(snapshot_key)
+                if attribute_key not in attributes and isinstance(values, (list, tuple)) and len(values) >= 3:
+                    attributes[attribute_key] = [float(value) for value in values[:3]]
+        missing_channels = any(
+            not isinstance(attributes.get(key), (list, tuple)) or len(attributes.get(key) or ()) < 3
+            for key in ("translate", "rotate", "scale")
+        )
+        if (len(world_matrix) < 16 or missing_channels) and dcc_provider_base_key(provider) == "maya":
             try:
                 bridge = self._scene_snapshot_bridge(provider)
                 code = (
@@ -934,7 +1378,6 @@ class ThreeDMeshPainterViewportMixin04:
             return None
 
         native_center = tuple(float(world_matrix[index]) for index in (12, 13, 14))
-        snapshot = (getattr(self, "_dcc_scene_snapshots", {}) or {}).get(provider, {})
         shared_center = provider_world_to_view(
             provider,
             *native_center,
@@ -972,7 +1415,7 @@ class ThreeDMeshPainterViewportMixin04:
         if tree is None:
             return
         item = tree.itemAt(position)
-        data = item.data(0, Qt.UserRole) if item is not None else {"kind": "rig_root"}
+        data = self._scene_outliner_item_data(item) if item is not None else {"kind": "rig_root"}
         data = data if isinstance(data, dict) else {}
         kind = str(data.get("kind") or "")
         if kind == "object":
@@ -1005,6 +1448,8 @@ class ThreeDMeshPainterViewportMixin04:
             else:
                 menu.addSeparator(); source_action = menu.addAction("Select in Source DCC", self.select_selected_proxy_in_source)
                 source_action.setEnabled(dcc_provider_base_key(str(proxy.get("provider_id") or "")) in {"maya", "blender", "unreal"})
+                reset_action = menu.addAction("Reset Transform Channels to Defaults", self.reset_selected_dcc_channels_to_defaults)
+                reset_action.setEnabled(dcc_provider_base_key(str(proxy.get("provider_id") or "")) == "maya")
             menu.exec(tree.viewport().mapToGlobal(position))
             return
         if kind not in {"rig_root", "rig_joint", "rig_node", "rig_constraint"}:
@@ -1068,7 +1513,7 @@ class ThreeDMeshPainterViewportMixin04:
             items = [item for item in items if item is not current] + [current]
         result = []
         for selected_item in items:
-            selected_data = selected_item.data(0, Qt.UserRole) or {}
+            selected_data = self._scene_outliner_item_data(selected_item)
             selected_kind = str(selected_data.get("kind") or "")
             value = (
                 selected_data.get("joint_id") if selected_kind == "rig_joint"
@@ -1306,6 +1751,10 @@ class ThreeDMeshPainterViewportMixin04:
                 visible_checkbox.blockSignals(False)
             if visibility_section_btn is not None:
                 visibility_section_btn.setEnabled(False)
+            self._set_instance_transform_channel_values(None)
+            sync_editor = getattr(self, "sync_gpu_editor_state", None)
+            if callable(sync_editor):
+                sync_editor()
             return
         for button in (visibility_btn, show_only_btn, actions_btn):
             if button is not None:
@@ -1371,6 +1820,71 @@ class ThreeDMeshPainterViewportMixin04:
             visible_checkbox.setChecked(is_visible)
             visible_checkbox.blockSignals(False)
         context.setText("Context: " + self._selected_proxy_context_summary(provider, object_type, representation))
+        self._set_instance_transform_channel_values(local_transform)
+        sync_editor = getattr(self, "sync_gpu_editor_state", None)
+        if callable(sync_editor):
+            sync_editor()
+
+    def _set_instance_transform_channel_values(self, transform: dict[str, Any] | None) -> None:
+        controls = getattr(self, "instance_transform_channels", {}) or {}
+        self._updating_transform_channels = True
+        try:
+            for group, default in (("translation", (0.0, 0.0, 0.0)), ("rotation", (0.0, 0.0, 0.0)), ("scale", (1.0, 1.0, 1.0))):
+                values = list((transform or {}).get(group) or default)
+                values += list(default[len(values):])
+                for index, control in enumerate(controls.get(group, ())):
+                    enabled = transform is not None
+                    target = float(values[index])
+                    if control.isEnabled() != enabled:
+                        control.setEnabled(enabled)
+                    if abs(float(control.value()) - target) > 1.0e-9:
+                        control.blockSignals(True)
+                        control.setValue(target)
+                        control.blockSignals(False)
+        finally:
+            self._updating_transform_channels = False
+
+    def commit_instance_transform_channels(self, channel: str) -> None:
+        if bool(getattr(self, "_updating_transform_channels", False)):
+            return
+        proxy = getattr(self, "_selected_scene_proxy", None)
+        controls = getattr(self, "instance_transform_channels", {}) or {}
+        group = str(channel or "").strip().lower()
+        if not isinstance(proxy, (dict, SceneProxyInstance)) or group not in controls:
+            return
+        values = tuple(float(control.value()) for control in controls[group])
+        transform = dict(proxy.get("local_transform") or proxy.get("source_transform") or {})
+        self.push_viewer_undo_state(f"Edit {group} channels")
+        if group == "translation":
+            previous = list(transform.get("translation") or (0.0, 0.0, 0.0))
+            previous += [0.0] * (3 - len(previous))
+            native_delta = tuple(values[index] - float(previous[index]) for index in range(3))
+            provider = str(proxy.get("provider_id") or "")
+            snapshot = (getattr(self, "_dcc_scene_snapshots", {}) or {}).get(provider, {})
+            shared_delta = provider_world_to_view(
+                provider, *native_delta, str(snapshot.get("unit_linear") or ""), str(snapshot.get("up_axis") or "")
+            )
+            proxy["_pending_shared_delta"] = tuple(float(value) for value in shared_delta)
+            self._offset_proxy_preview(proxy, tuple(float(value) for value in shared_delta))
+            self.commit_selected_proxy_translation()
+        else:
+            transform[group] = list(values)
+            proxy["local_transform"] = transform
+            pending_key = "_pending_rotation_absolute" if group == "rotation" else "_pending_scale_absolute"
+            proxy[pending_key] = values
+            old_mode = str(getattr(self, "viewport_mode", "Selection") or "Selection")
+            self.viewport_mode = "Rotate" if group == "rotation" else "Scale"
+            try:
+                self.commit_selected_proxy_transform()
+            finally:
+                self.viewport_mode = old_mode
+        self.update_instance_details_panel()
+        provider_base = dcc_provider_base_key(str(proxy.get("provider_id") or ""))
+        if provider_base in {"maya", "blender", "motionbuilder", "houdini", "3dsmax", "unreal"}:
+            if getattr(self, "canvas", None) is not None:
+                self.canvas.update()
+        else:
+            self.sync_gpu_viewport(full=True)
 
     def set_instance_visibility_section_open(self, open_: bool) -> None:
         section = getattr(self, "instance_visibility_section", None)
@@ -1483,6 +1997,8 @@ class ThreeDMeshPainterViewportMixin04:
         action_select_source = menu.addAction(source_action_label)
         if provider_base not in {"maya", "blender", "unreal"}:
             action_select_source.setEnabled(False)
+        action_reset_channels = menu.addAction("Reset Transform Channels to Defaults")
+        action_reset_channels.setEnabled(provider_base == "maya")
         if "joint" in object_type or "bone" in object_type:
             menu.addAction("Context: joint/skeleton controls").setEnabled(False)
         elif "follicle" in object_type:
@@ -1502,6 +2018,65 @@ class ThreeDMeshPainterViewportMixin04:
             self.show_only_selected_proxy()
         elif chosen == action_select_source:
             self.select_selected_proxy_in_source()
+        elif chosen == action_reset_channels:
+            self.reset_selected_dcc_channels_to_defaults()
+
+    def reset_selected_dcc_channels_to_defaults(self) -> tuple[bool, str]:
+        """Reset a selected source-owned transform through its DCC channel defaults."""
+        proxy = getattr(self, "_selected_scene_proxy", None)
+        if not isinstance(proxy, (dict, SceneProxyInstance)):
+            return False, "No scene proxy is selected."
+        provider = str(proxy.get("provider_id") or "").lower()
+        native_id = str(proxy.get("native_id") or "")
+        if dcc_provider_base_key(provider) != "maya" or not native_id:
+            return False, "Channel reset currently requires a selected Maya object."
+        candidates = self._loaded_mesh_native_ids_for_provider(provider)
+        operation = lambda: self._execute_transform_and_resolve_affected_meshes(
+            provider,
+            native_id,
+            lambda: self._reset_maya_transform_channels(provider, native_id),
+            candidates,
+        )
+        self._queue_async_dcc_transform_commit(
+            provider,
+            operation,
+            {
+                "proxy": proxy,
+                "native_id": native_id,
+                "label": f"Reset Maya channels: {proxy.get('name') or native_id}",
+            },
+        )
+        self._resolved_shaded_status = "Resetting Maya transform channels to their authored defaults…"
+        self.update_viewport_status()
+        return True, self._resolved_shaded_status
+
+    def _reset_maya_transform_channels(self, provider: str, native_id: str) -> None:
+        bridge = self._scene_snapshot_bridge(provider)
+        code = (
+            "import maya.cmds as cmds\n"
+            f"node = {native_id!r}\n"
+            "if not cmds.objExists(node):\n"
+            "    raise RuntimeError('Object does not exist: ' + node)\n"
+            "attrs = ('translateX','translateY','translateZ','rotateX','rotateY','rotateZ','scaleX','scaleY','scaleZ')\n"
+            "changed = []\n"
+            "cmds.undoInfo(openChunk=True, chunkName='Tech Connector Reset Channels')\n"
+            "try:\n"
+            "    for attr in attrs:\n"
+            "        plug = node + '.' + attr\n"
+            "        if not cmds.objExists(plug) or not cmds.getAttr(plug, settable=True):\n"
+            "            continue\n"
+            "        defaults = cmds.attributeQuery(attr, node=node, listDefault=True) or []\n"
+            "        value = float(defaults[0]) if defaults else (1.0 if attr.startswith('scale') else 0.0)\n"
+            "        cmds.setAttr(plug, value)\n"
+            "        changed.append(attr)\n"
+            "    cmds.select(node, replace=True)\n"
+            "finally:\n"
+            "    cmds.undoInfo(closeChunk=True)\n"
+            "print('OK:' + ','.join(changed))"
+        )
+        ok, raw = bridge.execute(code, timeout=8.0)
+        if not ok:
+            raise RuntimeError(str(raw))
 
     def select_selected_proxy_in_source(self) -> tuple[bool, str]:
         proxy = getattr(self, "_selected_scene_proxy", None)
@@ -1708,7 +2283,7 @@ class ThreeDMeshPainterViewportMixin04:
             wire = "otherWire:on" if getattr(self, "show_dcc_context_wire", True) else "otherWire:off"
             display = f"DCC:{getattr(self, 'active_dcc_view_provider', '') or 'viewport'} {wire}"
         coord = str(getattr(self, "viewer_coord_space", "maya") or "maya")
-        drive = "selected" if getattr(self, "drive_dcc_camera_enabled", False) else "off"
+        drive = "locked" if getattr(self, "drive_dcc_camera_enabled", False) else "off"
         time_drive = "on" if getattr(self, "drive_dcc_time_enabled", False) else "off"
         if getattr(self, "drive_dcc_camera_enabled", False):
             _cached_at, drive_providers, skipped = getattr(self, "_camera_drive_provider_cache", (0.0, [], []))
@@ -1748,11 +2323,17 @@ class ThreeDMeshPainterViewportMixin04:
         apply_ms = float(getattr(self, "_last_geometry_apply_ms", 0.0) or 0.0)
         paint_ms = float(getattr(self, "_last_viewport_paint_ms", 0.0) or 0.0)
         total_ms = float(getattr(self, "_last_frame_total_ms", 0.0) or 0.0)
-        perf_text = f"   |   Perf: apply {apply_ms:.0f}ms / draw {paint_ms:.0f}ms / frame {total_ms:.0f}ms" if any((apply_ms, paint_ms, total_ms)) else ""
+        sync_ms = float(getattr(self, "_last_live_sample_ms", 0.0) or 0.0)
+        perf_text = f"   |   Perf: apply {apply_ms:.0f}ms / draw {paint_ms:.0f}ms / frame {total_ms:.0f}ms / sync {sync_ms:.0f}ms" if any((apply_ms, paint_ms, total_ms, sync_ms)) else ""
         label.setText(f"Mode: {mode}   |   Display: {display}   |   Coord: {coord}   |   Drive Cam: {drive}   |   Drive Time: {time_drive}   |   Providers: {providers}{scale_text}   |   Selected: {selected_text}{perf_text}   |   {resolved}")
 
     def refresh_loaded_dcc_scenes(self):
         if not self.isVisible():
+            return
+        # Camera navigation owns the frame budget. A live Maya sample that
+        # starts mid-orbit competes with both Qt Quick rendering and Maya's
+        # evaluation graph; the next timer tick catches up after release.
+        if any(bool(getattr(self, name, False)) for name in ("is_orbiting", "is_panning", "is_zooming", "is_transform_dragging")):
             return
         providers = list(getattr(self, "_loaded_scene_providers", []) or [])
         if not providers:
@@ -1814,15 +2395,17 @@ class ThreeDMeshPainterViewportMixin04:
                 target_items.append((native_id, max(0, vertex_count)))
             if not target_items:
                 return None
-            max_batch_items = 12
-            max_batch_vertices = 6000
-            cursor = int((getattr(self, "_dcc_fast_refresh_cursor", {}) or {}).get(provider, 0) or 0)
-            cursor = cursor % len(target_items)
+            # Prefer several ordinary deforming meshes (body, eyes, clothing)
+            # over one very dense accessory.  A single interactive sample can
+            # therefore show the rig result without pulling the whole scene.
+            max_batch_items = 8
+            max_batch_vertices = 120000
+            target_items.sort(key=lambda item: (item[1] > max_batch_vertices, item[1]))
             batch = []
             batch_vertices = 0
             visited = 0
             while visited < len(target_items) and len(batch) < max_batch_items:
-                native_id, vertex_count = target_items[(cursor + visited) % len(target_items)]
+                native_id, vertex_count = target_items[visited]
                 if batch and batch_vertices + vertex_count > max_batch_vertices:
                     break
                 batch.append(native_id)
@@ -1830,7 +2413,19 @@ class ThreeDMeshPainterViewportMixin04:
                 visited += 1
                 if vertex_count > max_batch_vertices:
                     break
-            self._dcc_fast_refresh_cursor[provider] = (cursor + max(1, visited)) % len(target_items)
+            selected = getattr(self, "_selected_scene_proxy", None)
+            if isinstance(selected, (dict, SceneProxyInstance)):
+                selected_provider = str(selected.get("provider_id") or "")
+                selected_native_id = str(selected.get("native_id") or "")
+                if (
+                    selected_native_id
+                    and selected_provider.lower() == str(provider).lower()
+                    and selected_native_id not in batch
+                ):
+                    # Keep the selected Maya control in the live sample as
+                    # well as the affected meshes. This keeps TC channels and
+                    # its manipulator aligned when Maya edits the control.
+                    batch.append(selected_native_id)
             kwargs.update(
                 {
                     "target_native_ids": batch,
@@ -1845,33 +2440,126 @@ class ThreeDMeshPainterViewportMixin04:
             )
         return kwargs
 
-    def _request_async_fast_dcc_scene_refresh(self, providers: list[str]) -> None:
+    def _request_async_fast_dcc_scene_refresh(
+        self,
+        providers: list[str],
+        *,
+        target_native_ids: dict[str, list[str]] | None = None,
+        sample_frame: int | float | None = None,
+    ) -> None:
+        if any(bool(getattr(self, name, False)) for name in ("is_orbiting", "is_panning", "is_zooming", "is_transform_dragging")):
+            return
+        targeted = bool(target_native_ids)
+        if not targeted and time.monotonic() < float(getattr(self, "_dcc_transform_echo_suppress_until", 0.0) or 0.0):
+            return
+        if not targeted and getattr(self, "_dcc_transform_commit_thread", None) is not None:
+            return
+        # The live timer can fire while a manual full refresh is fetching or
+        # compiling. Do not let its partial snapshot replace that full scene.
+        if (
+            getattr(self, "_dcc_full_scene_refresh_thread", None) is not None
+            or getattr(self, "_dcc_scene_model_thread", None) is not None
+        ):
+            return
         if getattr(self, "_dcc_async_scene_refresh_thread", None) is not None:
             self._dcc_async_scene_refresh_pending = True
+            if sample_frame is not None:
+                self._dcc_async_scene_refresh_pending_frame = sample_frame
+            if targeted:
+                pending_targets = dict(getattr(self, "_dcc_async_scene_refresh_pending_targets", {}) or {})
+                for provider, native_ids in (target_native_ids or {}).items():
+                    pending_targets[provider] = list(dict.fromkeys(
+                        list(pending_targets.get(provider, []) or []) + list(native_ids or [])
+                    ))
+                self._dcc_async_scene_refresh_pending_targets = pending_targets
             return
         requests = []
         for provider in providers:
             if dcc_provider_base_key(provider) == "maya":
-                targets = [
-                    str(proxy.get("native_id") or "")
-                    for proxy in (getattr(self.mesh, "scene_proxy_objects", []) or [])
-                    if isinstance(proxy, (dict, SceneProxyInstance))
-                    and str(proxy.get("provider_id") or "").lower() == str(provider).lower()
-                    and bool(proxy.get("visible", True))
-                    and str(proxy.get("native_id") or "")
-                ]
+                explicit_targets = list((target_native_ids or {}).get(provider, []) or [])
+                if explicit_targets:
+                    loaded_native_ids = {
+                        str(proxy.get("native_id") or "")
+                        for proxy in (getattr(self.mesh, "scene_proxy_objects", []) or [])
+                        if isinstance(proxy, (dict, SceneProxyInstance))
+                        and str(proxy.get("provider_id") or "").lower() == str(provider).lower()
+                        and bool(proxy.get("visible", True))
+                        and str(proxy.get("native_id") or "")
+                    }
+                    targets = [target for target in explicit_targets if target in loaded_native_ids]
+                else:
+                    fast_kwargs = self._fast_dcc_snapshot_kwargs_for_provider(provider) or {}
+                    targets = list(fast_kwargs.get("target_native_ids") or [])
+                selected = getattr(self, "_selected_scene_proxy", None)
+                if isinstance(selected, (dict, SceneProxyInstance)):
+                    selected_provider = str(selected.get("provider_id") or "")
+                    selected_native_id = str(selected.get("native_id") or "")
+                    same_provider = selected_provider.lower() == str(provider).lower()
+                    if not same_provider and (
+                        ":" not in selected_provider or ":" not in str(provider)
+                    ):
+                        same_provider = (
+                            dcc_provider_base_key(selected_provider)
+                            == dcc_provider_base_key(provider)
+                        )
+                    if same_provider and selected_native_id and selected_native_id not in targets:
+                        # Targeted post-edit refreshes must also return the
+                        # edited control. Otherwise the deformed meshes update
+                        # while TC leaves its gizmo/channel proxy at the drag
+                        # preview, producing the large yellow offset seen in
+                        # the viewport.
+                        targets.append(selected_native_id)
                 if targets:
-                    requests.append(
-                        {
+                    maya_gpu_skinning_enabled = str(provider).lower() in (
+                        getattr(self, "_gpu_render_deformation_bindings", lambda: {})() or {}
+                    )
+                    request = {
                             "provider": provider,
                             "kwargs": {"timeout": 10.0},
                             "maya_fast_live_targets": targets,
                             "maya_deformation_binding": (
                                 getattr(self, "_dcc_deformation_bindings", {}) or {}
-                            ).get(str(provider).lower()),
-                            "maya_gpu_skinning_enabled": bool(self.gpu_surface_active()),
-                        }
+                            ).get(str(provider).lower()) if maya_gpu_skinning_enabled else None,
+                            "maya_gpu_skinning_enabled": maya_gpu_skinning_enabled,
+                            "maya_sample_frame": sample_frame,
+                    }
+                    sampler_signatures = dict(
+                        getattr(self, "_maya_fast_sampler_signatures", {}) or {}
                     )
+                    request["maya_fast_sampler_ready"] = sampler_signatures.get(provider) == (
+                        tuple(targets),
+                        200000,
+                        "pivots-v1",
+                    )
+                    if not targeted and not maya_gpu_skinning_enabled:
+                        previous_snapshot = (
+                            getattr(self, "_dcc_scene_snapshots", {}) or {}
+                        ).get(provider, {})
+                        last_full_apply_s = float(
+                            (getattr(self, "_dcc_live_geometry_apply_times", {}) or {}).get(provider, 0.0)
+                            or 0.0
+                        )
+                        previous_revision = (
+                            previous_snapshot.get("scene_revision")
+                            if isinstance(previous_snapshot, dict)
+                            else None
+                        )
+                        previous_time = (
+                            previous_snapshot.get("current_time")
+                            if isinstance(previous_snapshot, dict)
+                            else None
+                        )
+                        # Idle polls should normally transfer only revision
+                        # metadata. A periodic full point sample remains as a
+                        # safety net for unusual Maya nodes without callbacks.
+                        if (
+                            previous_revision is not None
+                            and previous_time is not None
+                            and time.monotonic() - last_full_apply_s < 0.75
+                        ):
+                            request["maya_since_revision"] = int(previous_revision)
+                            request["maya_since_time"] = float(previous_time)
+                    requests.append(request)
                     continue
             if dcc_provider_base_key(provider) == "blender":
                 targets = []
@@ -1958,6 +2646,8 @@ class ThreeDMeshPainterViewportMixin04:
         if timer is not None:
             timer.stop()
         self._dcc_async_scene_refresh_pending = False
+        self._dcc_async_scene_refresh_pending_targets = {}
+        self._dcc_async_scene_refresh_pending_frame = None
         thread = getattr(self, "_dcc_async_scene_refresh_thread", None)
         worker = getattr(self, "_dcc_async_scene_refresh_worker", None)
         if thread is None:
@@ -1992,19 +2682,33 @@ class ThreeDMeshPainterViewportMixin04:
         self._dcc_async_scene_refresh_worker = None
         self._dcc_async_scene_refresh_result = None
         self._dcc_async_scene_refresh_started_s = 0.0
+        elapsed_ms = (time.perf_counter() - started_s) * 1000.0 if started_s > 0.0 else 0.0
+        self._last_live_sample_ms = elapsed_ms
         if result is not None:
             self._apply_async_fast_dcc_scene_snapshots(*result)
         pending = bool(getattr(self, "_dcc_async_scene_refresh_pending", False))
+        pending_targets = dict(getattr(self, "_dcc_async_scene_refresh_pending_targets", {}) or {})
+        pending_frame = getattr(self, "_dcc_async_scene_refresh_pending_frame", None)
         self._dcc_async_scene_refresh_pending = False
+        self._dcc_async_scene_refresh_pending_targets = {}
+        self._dcc_async_scene_refresh_pending_frame = None
         live_enabled = bool(getattr(self, "live_dcc_refresh_btn", None) and self.live_dcc_refresh_btn.isChecked())
-        if pending and live_enabled and self.isVisible():
-            elapsed_ms = (time.perf_counter() - started_s) * 1000.0 if started_s > 0.0 else 0.0
-            target_ms = float(getattr(self, "live_interactive_refresh_interval_ms", 83) or 83)
+        if pending and (live_enabled or pending_targets) and self.isVisible():
+            base_ms = float(getattr(self, "live_interactive_refresh_interval_ms", 200) or 200)
+            # Keep live sync below roughly one third of the frame budget.
+            # Over-budget samples previously used zero delay and formed an
+            # endless refresh loop that starved navigation and other UI input.
+            target_ms = min(1000.0, max(base_ms, elapsed_ms * 3.0))
             delay_ms = max(0, int(round(target_ms - elapsed_ms)))
-            providers = list(getattr(self, "_loaded_scene_providers", []) or [])
+            providers = list(pending_targets.keys()) or list(getattr(self, "_loaded_scene_providers", []) or [])
             timer = getattr(self, "live_refresh_timer", None)
-            if providers and not bool(timer is not None and timer.isActive()):
-                QTimer.singleShot(delay_ms, lambda keys=providers: self._request_async_fast_dcc_scene_refresh(keys))
+            if providers and (pending_targets or not bool(timer is not None and timer.isActive())):
+                QTimer.singleShot(
+                    delay_ms,
+                    lambda keys=providers, targets=pending_targets, frame=pending_frame: self._request_async_fast_dcc_scene_refresh(
+                        keys, target_native_ids=targets or None, sample_frame=frame
+                    ),
+                )
 
     def _apply_async_fast_dcc_scene_snapshots(
         self,
@@ -2017,23 +2721,95 @@ class ThreeDMeshPainterViewportMixin04:
                 self.update_viewport_status()
             return
         processed: dict[str, dict[str, Any]] = {}
+        structural_providers: list[str] = []
         for provider, snapshot in snapshots.items():
             try:
+                if (
+                    dcc_provider_base_key(provider) == "maya"
+                    and str(snapshot.get("sampler_schema") or "") == "evaluated-raw-object-v7"
+                ):
+                    isolation = snapshot.get("isolation") or {}
+                    sampled_targets = tuple(
+                        str(item) for item in (isolation.get("target_native_ids") or [])
+                    )
+                    if sampled_targets:
+                        signatures = dict(
+                            getattr(self, "_maya_fast_sampler_signatures", {}) or {}
+                        )
+                        signatures[provider] = (sampled_targets, 200000, "pivots-v1")
+                        self._maya_fast_sampler_signatures = signatures
+                if bool(snapshot.get("structure_changed")) or bool(snapshot.get("topology_changed_native_ids")):
+                    structural_providers.append(provider)
+                    continue
+                if bool(snapshot.get("unchanged")):
+                    continue
                 previous_snapshot = (getattr(self, "_dcc_scene_snapshots", {}) or {}).get(provider, {})
                 previous_revision = previous_snapshot.get("scene_revision") if isinstance(previous_snapshot, dict) else None
                 current_revision = snapshot.get("scene_revision")
+                previous_time = previous_snapshot.get("current_time") if isinstance(previous_snapshot, dict) else None
+                current_time = snapshot.get("current_time")
+                apply_times = dict(getattr(self, "_dcc_live_geometry_apply_times", {}) or {})
+                last_apply_s = float(apply_times.get(provider, 0.0) or 0.0)
+                expected_transactions = dict(
+                    getattr(self, "_dcc_expected_transform_transactions", {}) or {}
+                )
+                expected_transaction = str(expected_transactions.get(provider) or "")
+                sample_transaction = str(snapshot.get("transaction_id") or "")
+                transaction_acknowledged = bool(
+                    expected_transaction and sample_transaction == expected_transaction
+                )
+                if transaction_acknowledged:
+                    expected_transactions.pop(provider, None)
+                    self._dcc_expected_transform_transactions = expected_transactions
+                    expected_echoes = dict(getattr(self, "_dcc_expected_transform_echoes", {}) or {})
+                    expected_echoes.pop(provider, None)
+                    self._dcc_expected_transform_echoes = expected_echoes
+                    self._dcc_timeline_cache_status = (
+                        f"Acknowledged Garden transaction from {provider}; no write-back"
+                    )
+                echo_pending = bool(
+                    expected_transaction
+                    or provider in (getattr(self, "_dcc_expected_transform_echoes", {}) or {})
+                )
+                if (
+                    previous_revision is not None
+                    and current_revision is not None
+                    and int(previous_revision) == int(current_revision)
+                    and previous_time is not None
+                    and current_time is not None
+                    and abs(float(previous_time) - float(current_time)) <= 1.0e-6
+                    and not echo_pending
+                    and time.monotonic() - last_apply_s < 0.75
+                ):
+                    # Maya returned the same evaluated state. Avoid rewriting
+                    # the complete interleaved GPU vertex buffer and repainting
+                    # hundreds of thousands of unchanged vertices every tick.
+                    continue
                 if (
                     previous_revision is not None
                     and current_revision is not None
                     and int(previous_revision) != int(current_revision)
                 ):
-                    self._clear_dcc_timeline_snapshot_cache()
-                    self._dcc_deformation_bindings.pop(str(provider).lower(), None)
-                    self._dcc_deformation_binding_fingerprints.pop(str(provider).lower(), None)
-                    self._dcc_timeline_cache_status = (
-                        f"Source edit detected in {provider}; stale timeline cache cleared"
-                    )
-                    QTimer.singleShot(0, lambda key=str(provider).lower(): self._start_maya_deformation_binding(key))
+                    expected_echoes = dict(getattr(self, "_dcc_expected_transform_echoes", {}) or {})
+                    echo_deadline = float(expected_echoes.pop(provider, 0.0) or 0.0)
+                    self._dcc_expected_transform_echoes = expected_echoes
+                    if transaction_acknowledged or time.monotonic() <= echo_deadline:
+                        self._dcc_timeline_cache_status = (
+                            f"Acknowledged TC transform from {provider}; no write-back"
+                        )
+                    else:
+                        self._clear_dcc_timeline_snapshot_cache()
+                        binding_key = str(provider).lower()
+                        had_deformation_binding = binding_key in (
+                            getattr(self, "_dcc_deformation_bindings", {}) or {}
+                        )
+                        self._dcc_deformation_bindings.pop(str(provider).lower(), None)
+                        self._dcc_deformation_binding_fingerprints.pop(str(provider).lower(), None)
+                        self._dcc_timeline_cache_status = (
+                            f"Source edit detected in {provider}; stale timeline cache cleared"
+                        )
+                        if had_deformation_binding or os.environ.get("TECH_CONNECTOR_AUTO_MAYA_RIG_CACHE", "").strip() == "1":
+                            QTimer.singleShot(0, lambda key=binding_key: self._start_maya_deformation_binding(key))
                 snapshot = self._snapshot_for_viewer_scale_policy(provider, snapshot)
                 if isinstance(previous_snapshot, dict):
                     if not snapshot.get("cameras"):
@@ -2041,9 +2817,13 @@ class ThreeDMeshPainterViewportMixin04:
                     if not snapshot.get("active_camera"):
                         snapshot["active_camera"] = previous_snapshot.get("active_camera", "")
                 processed[provider] = snapshot
+                apply_times[provider] = time.monotonic()
+                self._dcc_live_geometry_apply_times = apply_times
             except Exception as exc:
                 errors.append(f"{provider}: {exc}")
         if not processed:
+            if structural_providers:
+                self._schedule_structural_dcc_scene_refresh(structural_providers)
             return
         gpu_pose_changed = False
         if self.gpu_surface_active():
@@ -2057,6 +2837,15 @@ class ThreeDMeshPainterViewportMixin04:
         gpu_point_changed = bool(
             self.gpu_surface_active() and self.gpu_viewport.update_fast_snapshots(processed)
         )
+        gpu_snapshot_error = str(
+            getattr(getattr(self, "gpu_viewport", None), "last_fast_snapshot_error", "") or ""
+        )
+        if gpu_snapshot_error:
+            self._resolved_shaded_status = (
+                f"Rejected unsafe Maya frame; keeping last good pose: {gpu_snapshot_error[:100]}"
+            )
+            self.update_viewport_status()
+            return
         gpu_changed = gpu_pose_changed or gpu_point_changed
         if gpu_changed:
             geometry = getattr(getattr(self, "gpu_viewport", None), "geometry", None)
@@ -2088,6 +2877,24 @@ class ThreeDMeshPainterViewportMixin04:
             })
             self._resolved_shaded_status = "Live sample cached; no visible delta"
             self.update_viewport_status()
+        if structural_providers:
+            self._schedule_structural_dcc_scene_refresh(structural_providers)
+
+    def _schedule_structural_dcc_scene_refresh(self, providers: list[str]) -> None:
+        """Reconcile added/deleted/topology-edited DCC assets in the background."""
+        keys = list(dict.fromkeys(str(provider) for provider in providers if str(provider)))
+        if not keys:
+            return
+        self._resolved_shaded_status = "Maya scene structure changed; reconciling assets…"
+        self.update_viewport_status()
+        QTimer.singleShot(
+            0,
+            lambda values=keys: self._request_async_full_dcc_scene_refresh(
+                values,
+                show_message=False,
+                replace_existing=False,
+            ),
+        )
 
     def refresh_loaded_dcc_scenes_for_current_frame(self):
         if not self.isVisible():
@@ -2100,6 +2907,16 @@ class ThreeDMeshPainterViewportMixin04:
         if cached and self._apply_cached_timeline_snapshots(cached, frame):
             return
         live_follow = bool(getattr(self, "live_dcc_refresh_btn", None) and self.live_dcc_refresh_btn.isChecked())
+        if live_follow:
+            # The old path called get_scene_snapshot synchronously on the UI
+            # thread for every timeline tick. Even with a 7 ms draw this made
+            # the displayed frame latency land around 400-500 ms. Keep Maya
+            # evaluation and packed-point transfer on the existing worker.
+            self._request_async_fast_dcc_scene_refresh(
+                providers,
+                sample_frame=(frame if getattr(self, "drive_dcc_time_enabled", True) else None),
+            )
+            return
         if getattr(self, "drive_dcc_time_enabled", True) and not live_follow:
             self.drive_loaded_dcc_time_from_view()
         if self._load_dcc_scene_providers(providers, show_message=False, fast_transform_only=True):
@@ -2130,6 +2947,10 @@ class ThreeDMeshPainterViewportMixin04:
             )
         self.apply_cached_simulation_frame(self._current_dcc_frame)
         native_changed, native_message = self._apply_native_fbx_animation_frame(self._current_dcc_frame)
+        # Paint the new frame/time HUD immediately. Evaluated DCC geometry can
+        # arrive asynchronously without making the viewport appear frozen.
+        if hasattr(self, "canvas") and self.canvas:
+            self.canvas.update()
         if not getattr(self, "_loaded_scene_providers", None):
             if native_message:
                 self._resolved_shaded_status = native_message
@@ -2138,7 +2959,10 @@ class ThreeDMeshPainterViewportMixin04:
         if getattr(self, "drive_dcc_time_enabled", True):
             self._resolved_shaded_status = f"Driving DCC time: frame {self._current_dcc_frame}"
             self.update_viewport_status()
-        self.timeline_refresh_timer.start()
+        # A 24 fps timeline advances every ~42 ms, the same interval as this
+        # single-shot refresh. Restarting it on every frame can starve it.
+        if not self.timeline_refresh_timer.isActive():
+            self.timeline_refresh_timer.start()
         if not getattr(self, "live_dcc_refresh_btn", None) or not self.live_dcc_refresh_btn.isChecked():
             self.schedule_resolved_shaded_refresh("timeline scrub")
 
@@ -2202,7 +3026,7 @@ class ThreeDMeshPainterViewportMixin04:
                 if getattr(self, "dcc_scene_provider_combo", None) is not None:
                     provider = str(self.dcc_scene_provider_combo.currentData() or "maya")
                 self._loaded_scene_providers = self._scene_snapshot_provider_keys(provider)
-            self.live_refresh_timer.setInterval(int(getattr(self, "live_interactive_refresh_interval_ms", 83) or 83))
+            self.live_refresh_timer.setInterval(int(getattr(self, "live_interactive_refresh_interval_ms", 200) or 200))
             self.live_refresh_timer.start()
         else:
             self.live_refresh_timer.stop()
@@ -2286,7 +3110,13 @@ class ThreeDMeshPainterViewportMixin04:
         self.drive_dcc_camera_enabled = bool(enabled)
         if enabled:
             self._camera_drive_provider_cache = (0.0, [], [])
+            self._last_dcc_camera_payload_keys.clear()
+            self._last_dcc_camera_sent_at.clear()
+            if self.isVisible():
+                self.camera_drive_lock_timer.start()
             self.schedule_dcc_camera_drive("drive enabled")
+        else:
+            self._suspend_async_dcc_camera_drive()
         self.update_viewport_status()
 
     def schedule_dcc_camera_drive(self, reason: str = "") -> None:
@@ -2304,6 +3134,9 @@ class ThreeDMeshPainterViewportMixin04:
         timer = getattr(self, "camera_drive_timer", None)
         if timer is not None:
             timer.stop()
+        lock_timer = getattr(self, "camera_drive_lock_timer", None)
+        if lock_timer is not None:
+            lock_timer.stop()
         self._dcc_camera_possession_pending = False
         thread = getattr(self, "_dcc_camera_possession_thread", None)
         worker = getattr(self, "_dcc_camera_possession_worker", None)
@@ -2359,6 +3192,8 @@ class ThreeDMeshPainterViewportMixin04:
     def drive_loaded_dcc_cameras_from_view(self) -> None:
         if not getattr(self, "drive_dcc_camera_enabled", False):
             return
+        if not self.isVisible():
+            return
         source = str(getattr(self, "viewport_display_source", "") or "").lower()
         reason = "stream navigation" if source == "dcc" else "camera navigation"
         self.request_dcc_camera_possession_async(include_unreal=True, reason=reason)
@@ -2371,11 +3206,17 @@ class ThreeDMeshPainterViewportMixin04:
         requests = []
         payload_keys: dict[str, str] = {}
         failures = []
+        now = time.monotonic()
+        keepalive_seconds = max(0.1, float(getattr(self, "camera_drive_keepalive_ms", 1500)) / 1000.0)
         for provider in providers:
             try:
                 payload = self._federated_camera_in_provider_space(provider)
                 payload_key = self._camera_payload_key(payload)
-                if getattr(self, "_last_dcc_camera_payload_keys", {}).get(provider) == payload_key:
+                last_sent_at = float(getattr(self, "_last_dcc_camera_sent_at", {}).get(provider, 0.0))
+                if not camera_drive_needs_update(
+                    getattr(self, "_last_dcc_camera_payload_keys", {}).get(provider),
+                    payload_key, last_sent_at, now, keepalive_seconds,
+                ):
                     continue
                 code, execution, timeout = self._camera_possession_request_for_payload(provider, payload)
                 requests.append(
@@ -2447,6 +3288,7 @@ class ThreeDMeshPainterViewportMixin04:
                 succeeded.append(provider)
                 if provider in payload_keys:
                     self._last_dcc_camera_payload_keys[provider] = payload_keys[provider]
+                    self._last_dcc_camera_sent_at[provider] = time.monotonic()
             else:
                 failures.append(f"{provider}: {str((result or {}).get('message') or '')[:90]}")
         if failures:
@@ -2488,12 +3330,39 @@ class ThreeDMeshPainterViewportMixin04:
         if not pivots:
             return False
         self._camera_pivot_source_key = self._proxy_source_key(proxy) if isinstance(proxy, (dict, SceneProxyInstance)) else ""
-        if len(pivots) == 1:
-            self.viewport_camera.focus(pivots[0])
-        else:
-            minimum = tuple(min(point[axis] for point in pivots) for axis in range(3))
-            maximum = tuple(max(point[axis] for point in pivots) for axis in range(3))
+        focus_points: list[tuple[float, float, float]] = []
+        scene_center = tuple(
+            float(value) for value in (getattr(self.mesh, "scene_center", (0.0, 0.0, 0.0)) or (0.0, 0.0, 0.0))[:3]
+        )
+        scene_scale = float(getattr(self.mesh, "scene_scale", 1.0) or 1.0)
+        for item in proxies:
+            source_bbox = item.get("source_bbox")
+            if isinstance(source_bbox, (list, tuple)) and len(source_bbox) >= 6:
+                for x, y, z in (
+                    (source_bbox[0], source_bbox[1], source_bbox[2]),
+                    (source_bbox[3], source_bbox[4], source_bbox[5]),
+                ):
+                    shared_local = (
+                        (float(x) - scene_center[0]) * scene_scale,
+                        (float(y) - scene_center[1]) * scene_scale,
+                        (float(z) - scene_center[2]) * scene_scale,
+                    )
+                    focus_points.append(self.shared_local_to_display_local(shared_local))
+            for path in item.get("curve_paths") or []:
+                focus_points.extend(
+                    self.shared_local_to_display_local(tuple(float(value) for value in point[:3]))
+                    for point in path
+                    if isinstance(point, (list, tuple)) and len(point) >= 3
+                )
+        focus_points.extend(pivots)
+        minimum = tuple(min(point[axis] for point in focus_points) for axis in range(3))
+        maximum = tuple(max(point[axis] for point in focus_points) for axis in range(3))
+        extent = max(maximum[axis] - minimum[axis] for axis in range(3))
+        if extent > 1.0e-5 or len(pivots) > 1:
             self.viewport_camera.frame_bounds(minimum, maximum)
+        else:
+            self.viewport_camera.focus(pivots[0])
+        self.sync_gpu_camera()
         self._resolved_shaded_status = f"Focused {len(pivots)} selected actor(s)"
         self.schedule_dcc_camera_drive("focus selection")
         self.schedule_resolved_shaded_refresh("focus selection")
@@ -2903,10 +3772,19 @@ class ThreeDMeshPainterViewportMixin04:
     def _possess_provider_camera_from_tc(self, provider: str) -> None:
         payload = self._federated_camera_in_provider_space(provider)
         payload_key = self._camera_payload_key(payload)
-        if getattr(self, "_last_dcc_camera_payload_keys", {}).get(provider) == payload_key:
+        now = time.monotonic()
+        keepalive_seconds = max(0.1, float(getattr(self, "camera_drive_keepalive_ms", 1500)) / 1000.0)
+        if not camera_drive_needs_update(
+            getattr(self, "_last_dcc_camera_payload_keys", {}).get(provider),
+            payload_key,
+            float(getattr(self, "_last_dcc_camera_sent_at", {}).get(provider, 0.0)),
+            now,
+            keepalive_seconds,
+        ):
             return
         self._possess_provider_camera_from_payload(provider, payload)
         self._last_dcc_camera_payload_keys[provider] = payload_key
+        self._last_dcc_camera_sent_at[provider] = time.monotonic()
 
     def _camera_payload_key(self, payload: dict[str, Any]) -> str:
         def rounded(value: Any) -> Any:

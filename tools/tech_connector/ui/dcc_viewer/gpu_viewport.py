@@ -7,11 +7,12 @@ import struct
 import time
 from typing import Any
 
-from PySide6.QtCore import QByteArray, QObject, QSize, QTimer, QUrl, Signal
-from PySide6.QtGui import QColor, QVector3D, QVector4D
+from PySide6.QtCore import QByteArray, QObject, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QBrush, QColor, QFont, QKeySequence, QPainter, QPen, QPolygonF, QVector3D, QVector4D
 from PySide6.QtQml import qmlRegisterType
 from PySide6.QtQuick3D import QQuick3DGeometry, QQuick3DInstancing, QQuick3DTextureData
 from PySide6.QtQuickWidgets import QQuickWidget
+from PySide6.QtWidgets import QLabel, QWidget
 
 from tech_connector.game_engine.scene.coordinate_space_service import provider_axis_basis, unit_to_centimeters
 from tech_connector.game_engine.deformation.gpu_skinning_contract import (
@@ -37,6 +38,32 @@ try:
     import numpy as np
 except Exception:  # pragma: no cover - exercised only in stripped runtime builds.
     np = None
+
+
+def static_scene_excluded_proxy_keys(mesh: Any, skinned_keys=()) -> set[tuple[str, str]]:
+    """Keep rig helpers out of the shaded static mesh without hiding mesh fallbacks."""
+    excluded = set(skinned_keys)
+    for proxy in getattr(mesh, "scene_proxy_objects", []) or []:
+        if proxy.get("curve_paths") or (
+            str(proxy.get("representation") or "").lower() == "bounds"
+            and str(proxy.get("object_type") or "").lower() != "mesh"
+            and not any("mesh" in str(kind).lower() for kind in (proxy.get("shape_types") or []))
+        ):
+            excluded.add((str(proxy.get("provider_id") or "").lower(), str(proxy.get("native_id") or "")))
+    return excluded
+
+
+def scene_requires_interactive_performance_mode(
+    mesh: Any,
+    *,
+    triangle_threshold: int = 250_000,
+    vertex_threshold: int = 200_000,
+) -> bool:
+    """Use a stable lighter render profile for dense editor scenes."""
+    return bool(
+        len(getattr(mesh, "faces", ()) or ()) >= max(1, int(triangle_threshold))
+        or len(getattr(mesh, "vertices", ()) or ()) >= max(1, int(vertex_threshold))
+    )
 
 
 class DynamicEditorGridGeometry(QQuick3DGeometry):
@@ -85,7 +112,7 @@ def _mesh_scene_bounds(mesh: Any) -> tuple[tuple[float, float, float], tuple[flo
 class DynamicSceneGeometry(QQuick3DGeometry):
     """Qt Quick 3D geometry backed by the viewer's static mesh cache."""
 
-    STRIDE = 8 * 4
+    STRIDE = 12 * 4
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -93,11 +120,12 @@ class DynamicSceneGeometry(QQuick3DGeometry):
         self._vertex_count = 0
         self._index_count = 0
         self._topology_signature = ""
-        self._proxy_render_maps: dict[tuple[str, str], tuple[int, int, Any]] = {}
+        self._proxy_render_maps: dict[tuple[str, str], tuple[int, int, Any, int]] = {}
         self._scene_center = (0.0, 0.0, 0.0)
         self._scene_scale = 1.0
         self.last_static_upload_ms = 0.0
         self.last_position_upload_ms = 0.0
+        self.last_position_upload_bytes = 0
 
     @property
     def vertex_count(self) -> int:
@@ -143,6 +171,25 @@ class DynamicSceneGeometry(QQuick3DGeometry):
             dtype=np.float32,
             count=len(vertices) * 2,
         ).reshape((-1, 2))
+        colors = np.ones((len(vertices), 4), dtype=np.float32)
+        for proxy in getattr(mesh, "scene_proxy_objects", []) or []:
+            mesh_data = proxy.get("mesh_data")
+            try:
+                vertex_start = int(mesh_data.get("vertex_start") if isinstance(mesh_data, dict) else mesh_data.vertex_start)
+                vertex_count = int(mesh_data.get("vertex_count") if isinstance(mesh_data, dict) else mesh_data.vertex_count)
+            except (AttributeError, TypeError, ValueError):
+                continue
+            materials = proxy.get("materials") or []
+            source_color = getattr(materials[0], "color", None) if materials else None
+            if not isinstance(source_color, QColor):
+                source_color = proxy.get("material_color") or proxy.get("fill_color")
+            color = QColor(source_color) if isinstance(source_color, QColor) else QColor(125, 145, 170, 255)
+            start = max(0, vertex_start)
+            end = min(len(colors), start + max(0, vertex_count))
+            if start < end:
+                colors[start:end] = (
+                    color.redF(), color.greenF(), color.blueF(), color.alphaF(),
+                )
         indices = np.asarray(faces, dtype=np.uint32).reshape((-1, 3))
         excluded = set(excluded_proxy_keys or ())
         if excluded:
@@ -173,10 +220,11 @@ class DynamicSceneGeometry(QQuick3DGeometry):
         normals[valid] /= lengths[valid, None]
         normals[~valid] = (0.0, 1.0, 0.0)
 
-        vertex_matrix = np.empty((len(vertices), 8), dtype=np.float32)
+        vertex_matrix = np.empty((len(vertices), 12), dtype=np.float32)
         vertex_matrix[:, 0:3] = positions
         vertex_matrix[:, 3:6] = normals
         vertex_matrix[:, 6:8] = texcoords
+        vertex_matrix[:, 8:12] = colors
 
         bounds_min = positions.min(axis=0)
         bounds_max = positions.max(axis=0)
@@ -196,6 +244,11 @@ class DynamicSceneGeometry(QQuick3DGeometry):
         self.addAttribute(
             QQuick3DGeometry.Attribute.Semantic.TexCoordSemantic,
             6 * 4,
+            QQuick3DGeometry.Attribute.ComponentType.F32Type,
+        )
+        self.addAttribute(
+            QQuick3DGeometry.Attribute.Semantic.ColorSemantic,
+            8 * 4,
             QQuick3DGeometry.Attribute.ComponentType.F32Type,
         )
         self.addAttribute(
@@ -231,15 +284,23 @@ class DynamicSceneGeometry(QQuick3DGeometry):
                 key = (str(proxy.get("provider_id") or "").lower(), str(proxy.get("native_id") or ""))
                 if key in excluded:
                     continue
+                expected_source_count = int(
+                    mesh_data.get("source_vertex_count", vertex_count)
+                    if isinstance(mesh_data, dict)
+                    else getattr(mesh_data, "source_vertex_count", vertex_count)
+                    or vertex_count
+                )
                 self._proxy_render_maps[key] = (
                     vertex_start,
                     vertex_count,
                     np.asarray(source_indices, dtype=np.int64),
+                    expected_source_count,
                 )
             except Exception:
                 continue
         self.last_static_upload_ms = (time.perf_counter() - started) * 1000.0
         self.update()
+
 
     def upload_positions(self, mesh: Any) -> bool:
         if np is None or self._vertex_matrix is None:
@@ -262,15 +323,25 @@ class DynamicSceneGeometry(QQuick3DGeometry):
             QVector3D(float(bounds_max[0]), float(bounds_max[1]), float(bounds_max[2])),
         )
         self.last_position_upload_ms = (time.perf_counter() - started) * 1000.0
+        self.last_position_upload_bytes = int(self._vertex_matrix.nbytes)
         self.update()
         return True
 
     def upload_fast_snapshots(self, snapshots: dict[str, dict[str, Any]]) -> bool:
-        """Map packed source points straight into render vertices and upload once."""
+        """Map packed source points into only the GPU ranges that changed.
+
+        Maya live samples intentionally contain a small affected set.  Replacing
+        the complete interleaved scene buffer here made a control edit stall the
+        UI in proportion to the whole loaded scene, rather than the edited DAG
+        branch.  Validate every range before mutation, then use Qt Quick 3D's
+        offset upload so static meshes remain resident.
+        """
+        self.last_fast_snapshot_error = ""
+        self.last_position_upload_bytes = 0
         if np is None or self._vertex_matrix is None or not snapshots:
             return False
         started = time.perf_counter()
-        changed = False
+        updates: list[tuple[int, int, Any]] = []
         center = np.asarray(self._scene_center, dtype=np.float32)
         for provider, snapshot in snapshots.items():
             if not isinstance(snapshot, dict) or snapshot.get("contract_errors"):
@@ -292,11 +363,18 @@ class DynamicSceneGeometry(QQuick3DGeometry):
                 packed = geometry.get("vertices_f32") if isinstance(geometry, dict) else None
                 if render_map is None or packed is None:
                     continue
-                vertex_start, vertex_count, source_indices = render_map
+                vertex_start, vertex_count, source_indices, expected_source_count = render_map
                 source_count = int(geometry.get("vertex_count", 0) or 0)
                 float_offset = max(0, int(geometry.get("vertex_float_offset", 0) or 0))
-                if source_count <= 0 or len(packed) < float_offset + source_count * 3:
-                    continue
+                if source_count <= 0 or source_count != expected_source_count:
+                    self.last_fast_snapshot_error = (
+                        f"{provider_key}:{obj.get('native_id')}: vertex count "
+                        f"{source_count} != loaded {expected_source_count}"
+                    )
+                    return False
+                if len(packed) < float_offset + source_count * 3:
+                    self.last_fast_snapshot_error = f"{provider_key}:{obj.get('native_id')}: incomplete point packet"
+                    return False
                 source = np.frombuffer(
                     packed, dtype=np.float32, count=source_count * 3, offset=float_offset * 4
                 ).reshape((-1, 3))
@@ -318,21 +396,154 @@ class DynamicSceneGeometry(QQuick3DGeometry):
                     source_world = source
                 shared = source_world[:, axis_indices] * axis_signs * unit_scale
                 local = (shared - center) * self._scene_scale
-                if int(source_indices.max(initial=0)) >= source_count:
-                    continue
-                self._vertex_matrix[vertex_start : vertex_start + vertex_count, 0:3] = local[source_indices]
-                changed = True
-        if not changed:
+                if not np.isfinite(local).all():
+                    self.last_fast_snapshot_error = f"{provider_key}:{obj.get('native_id')}: non-finite point packet"
+                    return False
+                if len(source_indices) != vertex_count or int(source_indices.max(initial=0)) >= source_count:
+                    self.last_fast_snapshot_error = f"{provider_key}:{obj.get('native_id')}: incompatible vertex mapping"
+                    return False
+                next_positions = local[source_indices]
+                previous_positions = self._vertex_matrix[vertex_start : vertex_start + vertex_count, 0:3]
+                previous_extent = np.linalg.norm(previous_positions.max(axis=0) - previous_positions.min(axis=0))
+                next_extent = np.linalg.norm(next_positions.max(axis=0) - next_positions.min(axis=0))
+                if previous_extent > 1.0e-5 and next_extent > previous_extent * 4.0:
+                    self.last_fast_snapshot_error = (
+                        f"{provider_key}:{obj.get('native_id')}: implausible deformation extent"
+                    )
+                    return False
+                updates.append((vertex_start, vertex_start + vertex_count, next_positions))
+        if not updates:
             return False
+
+        # All packets are known-safe at this point, preserving the previous
+        # atomic rejection behavior when one object has a bad count or extent.
+        for start, end, next_positions in updates:
+            self._vertex_matrix[start:end, 0:3] = next_positions
+
+        # Coalesce adjacent proxy ranges to minimize render-thread handoffs.
+        merged_ranges: list[list[int]] = []
+        for start, end, _positions in sorted(updates, key=lambda item: item[0]):
+            if merged_ranges and start <= merged_ranges[-1][1]:
+                merged_ranges[-1][1] = max(merged_ranges[-1][1], end)
+            else:
+                merged_ranges.append([start, end])
+        uploaded_bytes = 0
+        for start, end in merged_ranges:
+            payload = self._vertex_matrix[start:end].tobytes(order="C")
+            self.setVertexData(start * self.STRIDE, QByteArray(payload))
+            uploaded_bytes += len(payload)
+
         positions = self._vertex_matrix[:, 0:3]
         bounds_min = positions.min(axis=0)
         bounds_max = positions.max(axis=0)
-        self.setVertexData(QByteArray(self._vertex_matrix.tobytes(order="C")))
         self.setBounds(
             QVector3D(float(bounds_min[0]), float(bounds_min[1]), float(bounds_min[2])),
             QVector3D(float(bounds_max[0]), float(bounds_max[1]), float(bounds_max[2])),
         )
         self.last_position_upload_ms = (time.perf_counter() - started) * 1000.0
+        self.last_position_upload_bytes = uploaded_bytes
+        self.update()
+        return True
+
+
+class DynamicSceneWireGeometry(QQuick3DGeometry):
+    """Indexed edge buffer used by the editor's true wireframe display mode."""
+
+    def __init__(self, parent: QObject | None = None):
+        super().__init__(parent)
+        self.index_count = 0
+
+    def upload_mesh(self, mesh: Any, *, excluded_proxy_keys: set[tuple[str, str]] | None = None) -> None:
+        vertices = list(getattr(mesh, "vertices", []) or [])
+        faces = list(getattr(mesh, "faces", []) or [])
+        quads = list(getattr(mesh, "quad_faces", []) or [])
+        if np is None or not vertices or not (faces or quads):
+            self.clear(); self.index_count = 0; self.update(); return
+        excluded = set(excluded_proxy_keys or ())
+        proxies = list(getattr(mesh, "scene_proxy_objects", []) or [])
+        face_proxy_indices = list(getattr(mesh, "face_proxy_indices", []) or [])
+        quad_proxy_indices = list(getattr(mesh, "quad_proxy_indices", []) or [])
+
+        def included(proxy_index: int | None) -> bool:
+            if proxy_index is None or not (0 <= proxy_index < len(proxies)):
+                return True
+            proxy = proxies[proxy_index]
+            key = (str(proxy.get("provider_id") or "").lower(), str(proxy.get("native_id") or ""))
+            return bool(proxy.get("visible", True)) and key not in excluded
+
+        edge_batches = []
+        if faces:
+            face_array = np.asarray(faces, dtype=np.uint32).reshape((-1, 3))
+            if face_proxy_indices:
+                keep = np.fromiter(
+                    (included(face_proxy_indices[index] if index < len(face_proxy_indices) else None) for index in range(len(face_array))),
+                    dtype=bool,
+                    count=len(face_array),
+                )
+                face_array = face_array[keep]
+            if len(face_array):
+                edge_batches.append(face_array[:, (0, 1)])
+                edge_batches.append(face_array[:, (1, 2)])
+                edge_batches.append(face_array[:, (2, 0)])
+        # Compiled models already contain triangulated faces for source quads.
+        # Only use the quad list when no triangle list is available.
+        if quads and not faces:
+            quad_array = np.asarray(quads, dtype=np.uint32).reshape((-1, 4))
+            if quad_proxy_indices:
+                keep = np.fromiter(
+                    (included(quad_proxy_indices[index] if index < len(quad_proxy_indices) else None) for index in range(len(quad_array))),
+                    dtype=bool,
+                    count=len(quad_array),
+                )
+                quad_array = quad_array[keep]
+            if len(quad_array):
+                edge_batches.extend(quad_array[:, pair] for pair in ((0, 1), (1, 2), (2, 3), (3, 0)))
+        positions = np.fromiter(
+            (component for vertex in vertices for component in (vertex.x, vertex.y, vertex.z)),
+            dtype=np.float32,
+            count=len(vertices) * 3,
+        )
+        if edge_batches:
+            edge_matrix = np.concatenate(edge_batches, axis=0)
+            # Keep shared edges duplicated: avoiding a global unique/sort keeps the
+            # first wireframe switch responsive on production-scale meshes.
+            indices = edge_matrix.reshape(-1)
+        else:
+            indices = np.empty(0, dtype=np.uint32)
+        self.clear()
+        self.setStride(3 * 4)
+        self.setPrimitiveType(QQuick3DGeometry.PrimitiveType.Lines)
+        self.addAttribute(QQuick3DGeometry.Attribute.Semantic.PositionSemantic, 0, QQuick3DGeometry.Attribute.ComponentType.F32Type)
+        self.addAttribute(QQuick3DGeometry.Attribute.Semantic.IndexSemantic, 0, QQuick3DGeometry.Attribute.ComponentType.U32Type)
+        self.setVertexData(QByteArray(positions.tobytes()))
+        self.setIndexData(QByteArray(indices.tobytes()))
+        bounds = _mesh_scene_bounds(mesh)
+        if bounds is not None:
+            self.setBounds(QVector3D(*bounds[0]), QVector3D(*bounds[1]))
+        self.index_count = int(indices.size)
+        self.update()
+
+    def upload_positions(self, mesh: Any) -> bool:
+        vertices = list(getattr(mesh, "vertices", []) or [])
+        if np is None or not vertices:
+            return False
+        positions = np.fromiter(
+            (component for vertex in vertices for component in (vertex.x, vertex.y, vertex.z)),
+            dtype=np.float32,
+            count=len(vertices) * 3,
+        ).reshape((-1, 3))
+        return self.upload_position_matrix(positions)
+
+    def upload_position_matrix(self, positions) -> bool:
+        if np is None or positions is None or not len(positions):
+            return False
+        values = np.asarray(positions, dtype=np.float32).reshape((-1, 3))
+        self.setVertexData(QByteArray(values.reshape(-1).tobytes()))
+        minimum, maximum = values.min(axis=0), values.max(axis=0)
+        self.setBounds(
+            QVector3D(*(float(value) for value in minimum)),
+            QVector3D(*(float(value) for value in maximum)),
+        )
         self.update()
         return True
 
@@ -1112,6 +1323,7 @@ def _viewport_media_descriptor(payload: Any) -> dict[str, Any]:
 
 
 qmlRegisterType(DynamicSceneGeometry, "TechConnector", 1, 0, "DynamicSceneGeometry")
+qmlRegisterType(DynamicSceneWireGeometry, "TechConnector", 1, 0, "DynamicSceneWireGeometry")
 qmlRegisterType(DynamicEffectGeometry, "TechConnector", 1, 0, "DynamicEffectGeometry")
 qmlRegisterType(DynamicEffectMeshGeometry, "TechConnector", 1, 0, "DynamicEffectMeshGeometry")
 qmlRegisterType(DynamicEffectInstancing, "TechConnector", 1, 0, "DynamicEffectInstancing")
@@ -1122,14 +1334,82 @@ qmlRegisterType(DynamicProceduralTextureData, "TechConnector", 1, 0, "DynamicPro
 qmlRegisterType(DynamicEditorGridGeometry, "TechConnector", 1, 0, "DynamicEditorGridGeometry")
 
 
+class _EditorGizmoOverlay(QWidget):
+    """Mouse-transparent actor marker and projected world-axis transform gizmo."""
+
+    AXIS_COLORS = {
+        "x": QColor(244, 82, 82),
+        "y": QColor(92, 224, 126),
+        "z": QColor(82, 146, 255),
+    }
+
+    def __init__(self, owner: "ThreeDGpuViewport") -> None:
+        super().__init__(owner)
+        self.owner = owner
+        self.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAutoFillBackground(False)
+
+    def paintEvent(self, _event) -> None:
+        geometry = self.owner._selected_gizmo_geometry()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        hull = self.owner._selected_screen_hull()
+        if len(hull) >= 3:
+            painter.setPen(QPen(QColor(84, 214, 255, 225), 2))
+            painter.setBrush(QBrush(QColor(50, 180, 240, 28)))
+            painter.drawPolygon(QPolygonF(hull))
+        if geometry is not None:
+            center, endpoints = geometry
+            painter.setBrush(Qt.NoBrush)
+            painter.setPen(QPen(QColor(126, 224, 255, 220), 2))
+            painter.drawEllipse(center, 11, 11)
+            painter.setFont(QFont("Arial", 8, QFont.Bold))
+            if self.owner._editor_mode == "rotate":
+                for axis, radius in self.owner._rotation_ring_radii().items():
+                    color = self.AXIS_COLORS[axis]
+                    width = 4 if axis == self.owner._editor_axis else 2
+                    painter.setPen(QPen(color, width))
+                    painter.setBrush(Qt.NoBrush)
+                    painter.drawEllipse(center, radius, radius)
+                    painter.drawText(int(center.x() + radius + 4), int(center.y() + 4), axis.upper())
+            elif self.owner._editor_mode != "select":
+                for axis, endpoint in endpoints.items():
+                    color = self.AXIS_COLORS[axis]
+                    width = 4 if axis == self.owner._editor_axis else 2
+                    painter.setPen(QPen(QColor(0, 0, 0, 190), width + 3))
+                    painter.drawLine(center, endpoint)
+                    painter.setPen(QPen(color, width))
+                    painter.drawLine(center, endpoint)
+                    painter.setBrush(QBrush(color))
+                    if self.owner._editor_mode == "scale":
+                        painter.drawRect(QRectF(endpoint.x() - 5, endpoint.y() - 5, 10, 10))
+                    else:
+                        painter.drawEllipse(endpoint, 5, 5)
+                    painter.setPen(QPen(color, 1))
+                    painter.drawText(int(endpoint.x() + 7), int(endpoint.y() + 4), axis.upper())
+        if self.owner._marquee_start is not None and self.owner._marquee_end is not None:
+            rect = QRectF(self.owner._marquee_start, self.owner._marquee_end).normalized()
+            painter.setPen(QPen(QColor(95, 215, 255, 230), 1, Qt.DashLine))
+            painter.setBrush(QBrush(QColor(40, 160, 230, 38)))
+            painter.drawRect(rect)
+        painter.end()
+
+
 class ThreeDGpuViewport(QQuickWidget):
     """Embedded Qt Quick 3D viewport for the compiled scene surface."""
 
     backend_failed = Signal(str)
+    camera_changed = Signal(object, object, float)
+    editor_selection_requested = Signal(str, bool)
+    editor_multi_selection_requested = Signal(object, bool)
+    editor_transform_requested = Signal(str, object)
+    editor_action_requested = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.geometry: DynamicSceneGeometry | None = None
+        self.wire_geometry: DynamicSceneWireGeometry | None = None
         self.skin_geometry: DynamicSkinnedSceneGeometry | None = None
         self.skin_influence_texture: DynamicRgba32TextureData | None = None
         self.skin_matrix_texture: DynamicRgba32TextureData | None = None
@@ -1153,15 +1433,55 @@ class ThreeDGpuViewport(QQuickWidget):
         self._pending_camera_state: tuple[Any, ...] | None = None
         self._last_lighting_profile = ""
         self._pending_lighting_profile = ""
-        self._viewport_mode = "lit"
+        self._viewport_mode = "shaded"
         self._viewport_exposure = 1.0
         self._grid_visible = True
         self._last_material_state: tuple[Any, ...] | None = None
         self._last_scene_key: tuple[Any, ...] | None = None
         self._pending_scene_key: tuple[Any, ...] | None = None
+        self._wire_mesh_dirty = True
         self._last_error = ""
         self._pending_mesh: Any = None
         self._pending_topology_signature = ""
+        self._scene_mesh: Any = None
+        self._editor_mode = "select"
+        self._editor_axis = ""
+        self._editor_orientation = "world"
+        self._editor_snap_increment = 0.0
+        self._editor_snap_target = "increment"
+        self._editor_parent_rotation = (0.0, 0.0, 0.0)
+        self._editor_pivot_mode = "object"
+        self._editor_custom_pivot: tuple[float, float, float] | None = None
+        self._editor_selected_actor_id = ""
+        self._editor_selected_actor_ids: set[str] = set()
+        self._pointer_start = QPointF()
+        self._pointer_last = QPointF()
+        self._pointer_button = Qt.NoButton
+        self._pointer_navigation = ""
+        self._pointer_actor_id = ""
+        self._pointer_moved = False
+        self._marquee_start: QPointF | None = None
+        self._marquee_end: QPointF | None = None
+        self._fly_keys: set[int] = set()
+        self._fly_fast = False
+        self._fly_timer = QTimer(self)
+        self._fly_timer.setInterval(16)
+        self._fly_timer.timeout.connect(self._fly_tick)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setMouseTracking(True)
+        self._editor_feedback_label = QLabel("SELECT · FREE", self)
+        self._editor_feedback_label.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+        self._editor_feedback_label.setStyleSheet(
+            "background:rgba(5,12,18,210); color:#8fdcff; border:1px solid #28516b; "
+            "border-radius:4px; padding:4px 8px; font-size:10px; font-weight:700;"
+        )
+        self._editor_feedback_label.adjustSize()
+        self._editor_feedback_label.move(12, 12)
+        self._editor_gizmo_overlay = _EditorGizmoOverlay(self)
+        self._editor_gizmo_overlay.setGeometry(self.rect())
+        self._editor_gizmo_overlay.show()
+        self._editor_gizmo_overlay.raise_()
+        self._editor_feedback_label.raise_()
         self.setResizeMode(QQuickWidget.ResizeMode.SizeRootObjectToView)
         self.statusChanged.connect(self._on_status_changed)
         qml_path = Path(__file__).resolve().parent / "qml" / "ThreeDMeshGpuViewport.qml"
@@ -1176,6 +1496,7 @@ class ThreeDGpuViewport(QQuickWidget):
         if root is None:
             return
         self.geometry = root.findChild(DynamicSceneGeometry, "sceneGeometry")
+        self.wire_geometry = root.findChild(DynamicSceneWireGeometry, "sceneWireGeometry")
         self.skin_geometry = root.findChild(DynamicSkinnedSceneGeometry, "skinGeometry")
         self.skin_influence_texture = root.findChild(DynamicRgba32TextureData, "skinInfluenceTexture")
         self.skin_matrix_texture = root.findChild(DynamicRgba32TextureData, "skinMatrixTexture")
@@ -1230,12 +1551,22 @@ class ThreeDGpuViewport(QQuickWidget):
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        self._editor_gizmo_overlay.raise_()
+        self._editor_feedback_label.raise_()
         QTimer.singleShot(0, self._flush_pending_mesh)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._editor_gizmo_overlay.setGeometry(self.rect())
+        self._editor_gizmo_overlay.raise_()
+        self._editor_feedback_label.move(12, 12)
+        self._editor_feedback_label.raise_()
 
     def _flush_pending_mesh(self) -> None:
         if self.geometry is None or self._pending_mesh is None or not self.isVisible():
             return
         mesh = self._pending_mesh
+        self._sync_scene_performance_mode(mesh)
         topology_signature = self._pending_topology_signature
         scene_key = self._pending_scene_key
         self._pending_mesh = None
@@ -1251,11 +1582,16 @@ class ThreeDGpuViewport(QQuickWidget):
                 self.skin_influence_texture,
                 self.skin_matrix_texture,
             )
+        excluded = static_scene_excluded_proxy_keys(mesh, excluded)
         self.geometry.upload_mesh(
             mesh,
             topology_signature=topology_signature,
             excluded_proxy_keys=excluded,
         )
+        self._wire_mesh_dirty = True
+        if self.wire_geometry is not None and self._viewport_mode == "wireframe":
+            self.wire_geometry.upload_mesh(mesh, excluded_proxy_keys=excluded)
+            self._wire_mesh_dirty = False
         self._last_scene_key = scene_key
         root = self.rootObject()
         if root is not None:
@@ -1289,6 +1625,15 @@ class ThreeDGpuViewport(QQuickWidget):
         topology_signature: str = "",
         geometry_revision: int | None = None,
     ) -> None:
+        self._scene_mesh = mesh
+        self._sync_scene_performance_mode(mesh)
+        root = self.rootObject()
+        if root is not None:
+            root.setProperty(
+                "twoSidedScene",
+                bool(getattr(mesh, "scene_proxy_objects", []) or []),
+            )
+        self._editor_gizmo_overlay.update()
         bindings = dict(deformation_bindings or {})
         binding_token = tuple(sorted(
             (
@@ -1321,6 +1666,14 @@ class ThreeDGpuViewport(QQuickWidget):
         self._pending_scene_key = scene_key
         self.set_mesh(mesh, topology_signature=topology_signature)
 
+    def _sync_scene_performance_mode(self, mesh: Any) -> bool:
+        enabled = scene_requires_interactive_performance_mode(mesh)
+        root = self.rootObject()
+        if root is not None:
+            root.setProperty("largeScenePerformanceMode", enabled)
+        self._large_scene_performance_mode = enabled
+        return enabled
+
     def update_deformation_pose(
         self,
         provider: str,
@@ -1340,10 +1693,26 @@ class ThreeDGpuViewport(QQuickWidget):
         return changed
 
     def update_positions(self, mesh: Any) -> bool:
-        return bool(self.geometry and self.geometry.upload_positions(mesh))
+        changed = bool(self.geometry and self.geometry.upload_positions(mesh))
+        if changed and self.wire_geometry is not None and self._viewport_mode == "wireframe":
+            self.wire_geometry.upload_positions(mesh)
+            self._wire_mesh_dirty = False
+        elif changed:
+            self._wire_mesh_dirty = True
+        return changed
 
     def update_fast_snapshots(self, snapshots: dict[str, dict[str, Any]]) -> bool:
-        return bool(self.geometry and self.geometry.upload_fast_snapshots(snapshots))
+        changed = bool(self.geometry and self.geometry.upload_fast_snapshots(snapshots))
+        self.last_fast_snapshot_error = (
+            str(getattr(self.geometry, "last_fast_snapshot_error", "") or "")
+            if self.geometry is not None else ""
+        )
+        if changed and self.wire_geometry is not None and self._viewport_mode == "wireframe":
+            self.wire_geometry.upload_position_matrix(self.geometry._vertex_matrix[:, 0:3])
+            self._wire_mesh_dirty = False
+        elif changed:
+            self._wire_mesh_dirty = True
+        return changed
 
     def set_camera(
         self,
@@ -1360,6 +1729,8 @@ class ThreeDGpuViewport(QQuickWidget):
         )
         self._camera_eye = state[0]
         self._camera_target = state[1]
+        if hasattr(self, "_editor_gizmo_overlay"):
+            self._editor_gizmo_overlay.update()
         if state == self._last_camera_state:
             return
         self._pending_camera_state = state
@@ -1408,7 +1779,700 @@ class ThreeDGpuViewport(QQuickWidget):
         distance = max(0.1, radius * max(1.0, float(padding)) / math.sin(limiting_half))
         eye = tuple(center[axis] + direction[axis] * distance for axis in range(3))
         self.set_camera(eye, center, fov_degrees, aspect_ratio)
+        self.camera_changed.emit(self._camera_eye, self._camera_target, float(fov_degrees))
         return True
+
+    def set_editor_mode(self, mode: str) -> str:
+        """Choose how an ordinary left drag is interpreted by an editor host."""
+        value = str(mode or "select").strip().lower()
+        aliases = {"selection": "select", "move": "translate"}
+        value = aliases.get(value, value)
+        if value not in {"select", "translate", "rotate", "scale"}:
+            value = "select"
+        self._editor_mode = value
+        self._update_editor_feedback()
+        self._editor_gizmo_overlay.update()
+        return value
+
+    def set_editor_axis(self, axis: str = "") -> str:
+        value = str(axis or "").strip().lower()
+        self._editor_axis = value if value in {"x", "y", "z"} else ""
+        self._update_editor_feedback()
+        self._editor_gizmo_overlay.update()
+        return self._editor_axis
+
+    def set_editor_orientation(self, orientation: str = "world") -> str:
+        value = str(orientation or "world").strip().lower()
+        self._editor_orientation = value if value in {"world", "local", "parent"} else "world"
+        self._update_editor_feedback()
+        self._editor_gizmo_overlay.update()
+        return self._editor_orientation
+
+    def set_editor_snap_increment(self, increment: float = 0.0) -> float:
+        self._editor_snap_increment = max(0.0, float(increment or 0.0))
+        self._update_editor_feedback()
+        return self._editor_snap_increment
+
+    def set_editor_snap_target(self, target: str = "increment") -> str:
+        value = str(target or "increment").strip().lower()
+        self._editor_snap_target = value if value in {"increment", "grid", "vertex", "surface"} else "increment"
+        self._update_editor_feedback()
+        return self._editor_snap_target
+
+    def set_editor_parent_rotation(self, rotation) -> tuple[float, float, float]:
+        values = list(rotation or (0.0, 0.0, 0.0)); values += [0.0] * (3 - len(values))
+        self._editor_parent_rotation = tuple(float(values[index]) for index in range(3))
+        self._editor_gizmo_overlay.update()
+        return self._editor_parent_rotation
+
+    def set_editor_pivot(self, mode: str = "object", position=None) -> str:
+        value = str(mode or "object").strip().lower()
+        self._editor_pivot_mode = value if value in {"object", "selection", "world", "custom"} else "object"
+        if position is not None:
+            values = list(position); values += [0.0] * (3 - len(values))
+            self._editor_custom_pivot = tuple(float(values[index]) for index in range(3))
+        self._update_editor_feedback()
+        self._editor_gizmo_overlay.update()
+        return self._editor_pivot_mode
+
+    def set_editor_selection(self, actor_id: str = "", actor_ids=None) -> str:
+        self._editor_selected_actor_id = str(actor_id or "")
+        values = {str(value) for value in list(actor_ids or ()) if str(value)}
+        if self._editor_selected_actor_id:
+            values.add(self._editor_selected_actor_id)
+        self._editor_selected_actor_ids = values
+        self._update_editor_feedback("SELECTED" if self._editor_selected_actor_id else "")
+        self._editor_gizmo_overlay.update()
+        return self._editor_selected_actor_id
+
+    def _update_editor_feedback(self, suffix: str = "") -> None:
+        axis = self._editor_axis.upper() if self._editor_axis else "FREE"
+        snap = (
+            self._editor_snap_target.upper()
+            if self._editor_snap_target in {"vertex", "surface"}
+            else f"{self._editor_snap_target.upper()} {self._editor_snap_increment:g}"
+            if self._editor_snap_increment > 0.0 else "SNAP OFF"
+        )
+        text = (
+            f"{self._editor_mode.upper()} · {self._editor_orientation.upper()} · {axis} · "
+            f"PIVOT {self._editor_pivot_mode.upper()} · {snap}"
+        )
+        if suffix:
+            text += f" · {suffix}"
+        self._editor_feedback_label.setText(text)
+        self._editor_feedback_label.adjustSize()
+        self._editor_feedback_label.raise_()
+
+    @staticmethod
+    def _normal(vector: tuple[float, float, float]) -> tuple[float, float, float]:
+        length = math.sqrt(sum(value * value for value in vector))
+        if length <= 1.0e-9:
+            return (0.0, 0.0, 0.0)
+        return tuple(value / length for value in vector)
+
+    @staticmethod
+    def _cross(a: tuple[float, float, float], b: tuple[float, float, float]) -> tuple[float, float, float]:
+        return (
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        )
+
+    @staticmethod
+    def _proxy_center(proxy: Any) -> tuple[float, float, float] | None:
+        getter = proxy.get if hasattr(proxy, "get") else lambda key, default=None: getattr(proxy, key, default)
+        values = getter("center")
+        if not isinstance(values, (list, tuple)) or len(values) < 3:
+            transform = getter("local_transform", {}) or {}
+            values = transform.get("translation") or transform.get("position")
+        if not isinstance(values, (list, tuple)) or len(values) < 3:
+            return None
+        try:
+            return tuple(float(values[index]) for index in range(3))
+        except (TypeError, ValueError):
+            return None
+
+    def _project_point(self, point: tuple[float, float, float]) -> tuple[float, float, float] | None:
+        forward = self._normal(tuple(self._camera_target[i] - self._camera_eye[i] for i in range(3)))
+        right = self._normal(self._cross(forward, (0.0, 1.0, 0.0)))
+        if right == (0.0, 0.0, 0.0):
+            right = self._normal(self._cross(forward, (0.0, 0.0, 1.0)))
+        up = self._normal(self._cross(right, forward))
+        relative = tuple(point[i] - self._camera_eye[i] for i in range(3))
+        depth = sum(relative[i] * forward[i] for i in range(3))
+        if depth <= 1.0e-5:
+            return None
+        horizontal = sum(relative[i] * right[i] for i in range(3))
+        vertical = sum(relative[i] * up[i] for i in range(3))
+        tangent = math.tan(math.radians(45.0) * 0.5)
+        if self._last_camera_state is not None:
+            tangent = math.tan(math.radians(float(self._last_camera_state[2])) * 0.5)
+        aspect = max(0.01, self.width() / max(1.0, float(self.height())))
+        x = self.width() * (0.5 + horizontal / (2.0 * depth * tangent * aspect))
+        y = self.height() * (0.5 - vertical / (2.0 * depth * tangent))
+        return x, y, depth
+
+    def _selected_proxy(self) -> Any | None:
+        actor_id = self._editor_selected_actor_id
+        if not actor_id:
+            return None
+        for proxy in list(getattr(self._scene_mesh, "scene_proxy_objects", []) or []):
+            getter = proxy.get if hasattr(proxy, "get") else lambda key, default=None: getattr(proxy, key, default)
+            if str(getter("entity_id") or getter("native_id") or "") == actor_id:
+                return proxy
+        return None
+
+    def _proxy_render_center(self, proxy: Any) -> tuple[float, float, float] | None:
+        """Find the selected actor's center from the geometry actually rendered."""
+        mesh = self._scene_mesh
+        vertices = list(getattr(mesh, "vertices", []) or [])
+        faces = list(getattr(mesh, "faces", []) or [])
+        getter = proxy.get if hasattr(proxy, "get") else lambda key, default=None: getattr(proxy, key, default)
+        mesh_data = getter("mesh_data")
+        if vertices and mesh_data is not None:
+            value = mesh_data.get if hasattr(mesh_data, "get") else lambda key, default=None: getattr(mesh_data, key, default)
+            start = max(0, int(value("vertex_start", 0) or 0))
+            count = max(0, int(value("vertex_count", 0) or 0))
+            indices = list(range(start, min(len(vertices), start + count))) if count else []
+            if not indices and faces:
+                face_start = max(0, int(value("face_start", 0) or 0))
+                face_count = max(0, int(value("face_count", 0) or 0))
+                indices = sorted({
+                    int(index)
+                    for face in faces[face_start : min(len(faces), face_start + face_count)]
+                    for index in face[:3]
+                    if 0 <= int(index) < len(vertices)
+                })
+            if indices:
+                try:
+                    return tuple(
+                        sum(float(getattr(vertices[index], axis)) for index in indices) / len(indices)
+                        for axis in ("x", "y", "z")
+                    )
+                except (AttributeError, TypeError, ValueError):
+                    pass
+        return self._proxy_center(proxy)
+
+    def _proxy_vertex_indices(self, proxy: Any) -> list[int]:
+        mesh = self._scene_mesh
+        vertices = list(getattr(mesh, "vertices", []) or [])
+        faces = list(getattr(mesh, "faces", []) or [])
+        getter = proxy.get if hasattr(proxy, "get") else lambda key, default=None: getattr(proxy, key, default)
+        mesh_data = getter("mesh_data")
+        if not vertices or mesh_data is None:
+            return []
+        value = mesh_data.get if hasattr(mesh_data, "get") else lambda key, default=None: getattr(mesh_data, key, default)
+        start = max(0, int(value("vertex_start", 0) or 0)); count = max(0, int(value("vertex_count", 0) or 0))
+        if count:
+            return list(range(start, min(len(vertices), start + count)))
+        face_start = max(0, int(value("face_start", 0) or 0)); face_count = max(0, int(value("face_count", 0) or 0))
+        result: set[int] = set()
+        for face in faces[face_start : min(len(faces), face_start + face_count)]:
+            for raw in face[:3]:
+                try: index = int(raw)
+                except (TypeError, ValueError): continue
+                if 0 <= index < len(vertices): result.add(index)
+        return sorted(result)
+
+    @staticmethod
+    def _convex_hull(points: list[QPointF]) -> list[QPointF]:
+        values = sorted({(round(point.x(), 3), round(point.y(), 3)) for point in points})
+        if len(values) <= 2:
+            return [QPointF(x, y) for x, y in values]
+        def cross(origin, a, b): return (a[0] - origin[0]) * (b[1] - origin[1]) - (a[1] - origin[1]) * (b[0] - origin[0])
+        lower = []
+        for point in values:
+            while len(lower) >= 2 and cross(lower[-2], lower[-1], point) <= 0: lower.pop()
+            lower.append(point)
+        upper = []
+        for point in reversed(values):
+            while len(upper) >= 2 and cross(upper[-2], upper[-1], point) <= 0: upper.pop()
+            upper.append(point)
+        return [QPointF(x, y) for x, y in lower[:-1] + upper[:-1]]
+
+    def _selected_screen_hull(self) -> list[QPointF]:
+        proxy = self._selected_proxy()
+        if proxy is None:
+            return []
+        vertices = list(getattr(self._scene_mesh, "vertices", []) or [])
+        indices = self._proxy_vertex_indices(proxy)
+        stride = max(1, len(indices) // 1024)
+        points: list[QPointF] = []
+        for index in indices[::stride]:
+            try: point = tuple(float(getattr(vertices[index], axis)) for axis in ("x", "y", "z"))
+            except (AttributeError, IndexError, TypeError, ValueError): continue
+            projected = self._project_point(point)
+            if projected is not None: points.append(QPointF(projected[0], projected[1]))
+        return self._convex_hull(points)
+
+    def _editor_pivot_position(self) -> tuple[float, float, float] | None:
+        if self._editor_pivot_mode == "world":
+            return (0.0, 0.0, 0.0)
+        if self._editor_pivot_mode == "custom" and self._editor_custom_pivot is not None:
+            return self._editor_custom_pivot
+        if self._editor_pivot_mode == "selection" and self._editor_selected_actor_ids:
+            centers = []
+            for proxy in list(getattr(self._scene_mesh, "scene_proxy_objects", []) or []):
+                getter = proxy.get if hasattr(proxy, "get") else lambda key, default=None: getattr(proxy, key, default)
+                actor_id = str(getter("entity_id") or getter("native_id") or "")
+                if actor_id in self._editor_selected_actor_ids:
+                    center = self._proxy_render_center(proxy)
+                    if center is not None: centers.append(center)
+            if centers:
+                return tuple(sum(center[index] for center in centers) / len(centers) for index in range(3))
+        proxy = self._selected_proxy()
+        return self._proxy_render_center(proxy) if proxy is not None else None
+
+    def _selected_gizmo_geometry(self) -> tuple[QPointF, dict[str, QPointF]] | None:
+        center = self._editor_pivot_position()
+        projected = self._project_point(center) if center is not None else None
+        if projected is None:
+            return None
+        center_screen = QPointF(projected[0], projected[1])
+        distance = math.sqrt(sum((center[i] - self._camera_eye[i]) ** 2 for i in range(3)))
+        world_length = max(0.05, distance * 0.14)
+        endpoints: dict[str, QPointF] = {}
+        for axis, vector in {
+            "x": (world_length, 0.0, 0.0),
+            "y": (0.0, world_length, 0.0),
+            "z": (0.0, 0.0, world_length),
+        }.items():
+            vector = self._orient_translation(vector)
+            endpoint = tuple(center[i] + vector[i] for i in range(3))
+            screen = self._project_point(endpoint)
+            if screen is not None:
+                endpoints[axis] = QPointF(screen[0], screen[1])
+        return center_screen, endpoints
+
+    @staticmethod
+    def _rotation_ring_radii() -> dict[str, float]:
+        return {"x": 36.0, "y": 45.0, "z": 54.0}
+
+    @staticmethod
+    def _point_segment_distance(point: QPointF, start: QPointF, end: QPointF) -> float:
+        dx = end.x() - start.x(); dy = end.y() - start.y()
+        length_squared = dx * dx + dy * dy
+        if length_squared <= 1.0e-9:
+            return math.hypot(point.x() - start.x(), point.y() - start.y())
+        amount = max(0.0, min(1.0, ((point.x() - start.x()) * dx + (point.y() - start.y()) * dy) / length_squared))
+        nearest_x = start.x() + amount * dx; nearest_y = start.y() + amount * dy
+        return math.hypot(point.x() - nearest_x, point.y() - nearest_y)
+
+    def _gizmo_axis_at(self, position: QPointF) -> str:
+        geometry = self._selected_gizmo_geometry()
+        if geometry is None or self._editor_mode == "select":
+            return ""
+        center, endpoints = geometry
+        if self._editor_mode == "rotate":
+            radial = math.hypot(position.x() - center.x(), position.y() - center.y())
+            matches = sorted((abs(radial - radius), axis) for axis, radius in self._rotation_ring_radii().items())
+            return matches[0][1] if matches and matches[0][0] <= 7.0 else ""
+        matches = [
+            (self._point_segment_distance(position, center, endpoint), axis)
+            for axis, endpoint in endpoints.items()
+        ]
+        matches.sort()
+        return matches[0][1] if matches and matches[0][0] <= 9.0 else ""
+
+    def _orient_translation(self, values: tuple[float, float, float]) -> tuple[float, float, float]:
+        if self._editor_orientation == "world":
+            return values
+        if self._editor_orientation == "parent":
+            raw = list(self._editor_parent_rotation)
+        else:
+            proxy = self._selected_proxy()
+            getter = proxy.get if hasattr(proxy, "get") else lambda key, default=None: getattr(proxy, key, default)
+            transform = getter("local_transform", {}) if proxy is not None else {}
+            raw = list((transform or {}).get("rotation") or (0.0, 0.0, 0.0))
+        raw += [0.0] * (3 - len(raw))
+        rx, ry, rz = (math.radians(float(raw[index])) for index in range(3))
+        x, y, z = values
+        y, z = y * math.cos(rx) - z * math.sin(rx), y * math.sin(rx) + z * math.cos(rx)
+        x, z = x * math.cos(ry) + z * math.sin(ry), -x * math.sin(ry) + z * math.cos(ry)
+        x, y = x * math.cos(rz) - y * math.sin(rz), x * math.sin(rz) + y * math.cos(rz)
+        return x, y, z
+
+    def _snap_transform_payload(self, mode: str, values: tuple[float, float, float]) -> tuple[float, float, float]:
+        increment = self._editor_snap_increment
+        if increment <= 0.0:
+            return values
+        if mode == "scale":
+            step = increment / 100.0
+            return tuple(1.0 + round((value - 1.0) / step) * step for value in values)
+        return tuple(round(value / increment) * increment for value in values)
+
+    def _screen_ray(self, position: QPointF) -> tuple[tuple[float, float, float], tuple[float, float, float]]:
+        forward = self._normal(tuple(self._camera_target[i] - self._camera_eye[i] for i in range(3)))
+        right = self._normal(self._cross(forward, (0.0, 1.0, 0.0)))
+        if right == (0.0, 0.0, 0.0):
+            right = self._normal(self._cross(forward, (0.0, 0.0, 1.0)))
+        up = self._normal(self._cross(right, forward))
+        fov = float(self._last_camera_state[2]) if self._last_camera_state is not None else 45.0
+        tangent = math.tan(math.radians(fov) * 0.5)
+        aspect = max(0.01, self.width() / max(1.0, float(self.height())))
+        nx = (float(position.x()) / max(1.0, float(self.width())) - 0.5) * 2.0
+        ny = (0.5 - float(position.y()) / max(1.0, float(self.height()))) * 2.0
+        direction = self._normal(tuple(
+            forward[i] + right[i] * nx * tangent * aspect + up[i] * ny * tangent
+            for i in range(3)
+        ))
+        return self._camera_eye, direction
+
+    @staticmethod
+    def _ray_triangle_distance(origin, direction, a, b, c) -> float | None:
+        edge_a = tuple(b[i] - a[i] for i in range(3))
+        edge_b = tuple(c[i] - a[i] for i in range(3))
+        pvec = ThreeDGpuViewport._cross(direction, edge_b)
+        determinant = sum(edge_a[i] * pvec[i] for i in range(3))
+        if abs(determinant) <= 1.0e-9:
+            return None
+        inverse = 1.0 / determinant
+        tvec = tuple(origin[i] - a[i] for i in range(3))
+        u = sum(tvec[i] * pvec[i] for i in range(3)) * inverse
+        if u < 0.0 or u > 1.0:
+            return None
+        qvec = ThreeDGpuViewport._cross(tvec, edge_a)
+        v = sum(direction[i] * qvec[i] for i in range(3)) * inverse
+        if v < 0.0 or u + v > 1.0:
+            return None
+        distance = sum(edge_b[i] * qvec[i] for i in range(3)) * inverse
+        return distance if distance > 1.0e-6 else None
+
+    def _proxy_ray_distance(self, proxy: Any, origin, direction) -> float | None:
+        mesh = self._scene_mesh
+        vertices = list(getattr(mesh, "vertices", []) or [])
+        faces = list(getattr(mesh, "faces", []) or [])
+        getter = proxy.get if hasattr(proxy, "get") else lambda key, default=None: getattr(proxy, key, default)
+        mesh_data = getter("mesh_data")
+        if not vertices or not faces or mesh_data is None:
+            return None
+        value = mesh_data.get if hasattr(mesh_data, "get") else lambda key, default=None: getattr(mesh_data, key, default)
+        start = max(0, int(value("face_start", 0) or 0))
+        count = max(0, int(value("face_count", 0) or 0))
+        if count <= 0:
+            return None
+        nearest = None
+        # Picking remains responsive on production meshes while still testing
+        # the actor's actual rendered surface rather than its label/center.
+        stride = max(1, count // 12000)
+        for face in faces[start : min(len(faces), start + count) : stride]:
+            try:
+                indices = tuple(int(index) for index in face[:3])
+                points = [
+                    tuple(float(getattr(vertices[index], axis)) for axis in ("x", "y", "z"))
+                    for index in indices
+                ]
+            except (AttributeError, IndexError, TypeError, ValueError):
+                continue
+            distance = self._ray_triangle_distance(origin, direction, *points)
+            if distance is not None and (nearest is None or distance < nearest):
+                nearest = distance
+        return nearest
+
+    def _surface_snap_point(self, position: QPointF) -> tuple[float, float, float] | None:
+        origin, direction = self._screen_ray(position)
+        nearest: float | None = None
+        for proxy in list(getattr(self._scene_mesh, "scene_proxy_objects", []) or []):
+            getter = proxy.get if hasattr(proxy, "get") else lambda key, default=None: getattr(proxy, key, default)
+            actor_id = str(getter("entity_id") or getter("native_id") or "")
+            if actor_id in self._editor_selected_actor_ids:
+                continue
+            distance = self._proxy_ray_distance(proxy, origin, direction)
+            if distance is not None and (nearest is None or distance < nearest): nearest = distance
+        if nearest is None:
+            return None
+        return tuple(origin[index] + direction[index] * nearest for index in range(3))
+
+    def _vertex_snap_point(self, position: QPointF) -> tuple[float, float, float] | None:
+        mesh = self._scene_mesh
+        vertices = list(getattr(mesh, "vertices", []) or [])
+        excluded: set[int] = set()
+        for proxy in list(getattr(mesh, "scene_proxy_objects", []) or []):
+            getter = proxy.get if hasattr(proxy, "get") else lambda key, default=None: getattr(proxy, key, default)
+            actor_id = str(getter("entity_id") or getter("native_id") or "")
+            if actor_id in self._editor_selected_actor_ids: excluded.update(self._proxy_vertex_indices(proxy))
+        best = None
+        stride = max(1, len(vertices) // 25000)
+        for index in range(0, len(vertices), stride):
+            if index in excluded: continue
+            try: point = tuple(float(getattr(vertices[index], axis)) for axis in ("x", "y", "z"))
+            except (AttributeError, TypeError, ValueError): continue
+            projected = self._project_point(point)
+            if projected is None: continue
+            distance = math.hypot(projected[0] - position.x(), projected[1] - position.y())
+            candidate = (distance, projected[2], point)
+            if distance <= 24.0 and (best is None or candidate[:2] < best[:2]): best = candidate
+        return best[2] if best else None
+
+    def _actors_in_rect(self, rectangle: QRectF) -> list[str]:
+        result = []
+        for proxy in list(getattr(self._scene_mesh, "scene_proxy_objects", []) or []):
+            getter = proxy.get if hasattr(proxy, "get") else lambda key, default=None: getattr(proxy, key, default)
+            actor_id = str(getter("entity_id") or getter("native_id") or "")
+            if not actor_id or bool(getter("deleted", False)) or not bool(getter("visible", True)): continue
+            center = self._proxy_render_center(proxy)
+            projected = self._project_point(center) if center is not None else None
+            if projected is not None and rectangle.contains(QPointF(projected[0], projected[1])): result.append(actor_id)
+        return result
+
+    def _constrain_world_delta(self, delta: tuple[float, float, float]) -> tuple[float, float, float]:
+        if not self._editor_axis:
+            return delta
+        axis_index = {"x": 0, "y": 1, "z": 2}[self._editor_axis]
+        basis = [0.0, 0.0, 0.0]; basis[axis_index] = 1.0
+        oriented = self._orient_translation(tuple(basis))
+        amount = sum(delta[index] * oriented[index] for index in range(3))
+        return tuple(oriented[index] * amount for index in range(3))
+
+    def _apply_translation_snap_target(self, payload, position: QPointF) -> tuple[float, float, float]:
+        pivot = self._editor_pivot_position()
+        if pivot is None: return payload
+        if self._editor_snap_target == "vertex": target = self._vertex_snap_point(position)
+        elif self._editor_snap_target == "surface": target = self._surface_snap_point(position)
+        else: target = None
+        if target is not None:
+            return self._constrain_world_delta(tuple(target[index] - pivot[index] for index in range(3)))
+        if self._editor_snap_target == "grid":
+            step = self._editor_snap_increment if self._editor_snap_increment > 0.0 else 1.0
+            destination = tuple(pivot[index] + payload[index] for index in range(3))
+            snapped = tuple(round(value / step) * step for value in destination)
+            return self._constrain_world_delta(tuple(snapped[index] - pivot[index] for index in range(3)))
+        return payload
+
+    def actor_at(self, position: QPointF) -> str:
+        """Return the closest editable actor projected under a viewport position."""
+        mesh = self._scene_mesh
+        origin, direction = self._screen_ray(position)
+        surface_hit: tuple[float, str] | None = None
+        best: tuple[float, float, str] | None = None
+        for proxy in list(getattr(mesh, "scene_proxy_objects", []) or []):
+            getter = proxy.get if hasattr(proxy, "get") else lambda key, default=None: getattr(proxy, key, default)
+            actor_id = str(getter("entity_id") or getter("native_id") or "")
+            if not actor_id or bool(getter("deleted", False)) or not bool(getter("visible", True)):
+                continue
+            ray_distance = self._proxy_ray_distance(proxy, origin, direction)
+            if ray_distance is not None and (surface_hit is None or ray_distance < surface_hit[0]):
+                surface_hit = (ray_distance, actor_id)
+            center = self._proxy_center(proxy)
+            projected = self._project_point(center) if center is not None else None
+            if projected is None:
+                continue
+            distance = math.hypot(projected[0] - position.x(), projected[1] - position.y())
+            if distance > 36.0:
+                continue
+            candidate = (distance, projected[2], actor_id)
+            if best is None or candidate[:2] < best[:2]:
+                best = candidate
+        return surface_hit[1] if surface_hit else best[2] if best else ""
+
+    def _emit_camera(self) -> None:
+        fov = float(self._last_camera_state[2]) if self._last_camera_state is not None else 45.0
+        self.set_camera(self._camera_eye, self._camera_target, fov, self.width() / max(1, self.height()))
+        self.camera_changed.emit(self._camera_eye, self._camera_target, fov)
+        self._editor_gizmo_overlay.update()
+
+    def _orbit(self, dx: float, dy: float) -> None:
+        offset = tuple(self._camera_eye[i] - self._camera_target[i] for i in range(3))
+        radius = max(0.01, math.sqrt(sum(value * value for value in offset)))
+        yaw = math.atan2(offset[0], offset[2]) - dx * 0.008
+        pitch = math.asin(max(-0.99, min(0.99, offset[1] / radius))) + dy * 0.008
+        pitch = max(-1.52, min(1.52, pitch))
+        horizontal = radius * math.cos(pitch)
+        self._camera_eye = (
+            self._camera_target[0] + math.sin(yaw) * horizontal,
+            self._camera_target[1] + math.sin(pitch) * radius,
+            self._camera_target[2] + math.cos(yaw) * horizontal,
+        )
+        self._emit_camera()
+
+    def _pan(self, dx: float, dy: float) -> None:
+        forward = self._normal(tuple(self._camera_target[i] - self._camera_eye[i] for i in range(3)))
+        right = self._normal(self._cross(forward, (0.0, 1.0, 0.0)))
+        up = self._normal(self._cross(right, forward))
+        distance = math.sqrt(sum((self._camera_target[i] - self._camera_eye[i]) ** 2 for i in range(3)))
+        scale = max(0.001, distance * 0.0015)
+        delta = tuple((-dx * right[i] + dy * up[i]) * scale for i in range(3))
+        self._camera_eye = tuple(self._camera_eye[i] + delta[i] for i in range(3))
+        self._camera_target = tuple(self._camera_target[i] + delta[i] for i in range(3))
+        self._emit_camera()
+
+    def _fly(self, key: int, fast: bool = False) -> None:
+        forward = self._normal(tuple(self._camera_target[i] - self._camera_eye[i] for i in range(3)))
+        right = self._normal(self._cross(forward, (0.0, 1.0, 0.0)))
+        distance = math.sqrt(sum((self._camera_target[i] - self._camera_eye[i]) ** 2 for i in range(3)))
+        speed = max(0.002, distance * (0.018 if fast else 0.006))
+        directions = {
+            Qt.Key_W: forward,
+            Qt.Key_S: tuple(-value for value in forward),
+            Qt.Key_D: right,
+            Qt.Key_A: tuple(-value for value in right),
+            Qt.Key_E: (0.0, 1.0, 0.0),
+            Qt.Key_Q: (0.0, -1.0, 0.0),
+        }
+        direction = directions.get(key)
+        if direction is None:
+            return
+        delta = tuple(value * speed for value in direction)
+        self._camera_eye = tuple(self._camera_eye[i] + delta[i] for i in range(3))
+        self._camera_target = tuple(self._camera_target[i] + delta[i] for i in range(3))
+        self._emit_camera()
+
+    def _fly_tick(self) -> None:
+        if self._pointer_navigation != "orbit" or not self._fly_keys:
+            self._fly_timer.stop(); return
+        for key in tuple(self._fly_keys): self._fly(key, self._fly_fast)
+
+    def mousePressEvent(self, event) -> None:
+        self.setFocus(Qt.MouseFocusReason)
+        self._pointer_start = QPointF(event.position())
+        self._pointer_last = QPointF(event.position())
+        self._pointer_button = event.button()
+        self._pointer_moved = False
+        alt = bool(event.modifiers() & Qt.AltModifier)
+        if event.button() == Qt.MiddleButton or (alt and event.button() == Qt.MiddleButton):
+            self._pointer_navigation = "pan"
+        elif event.button() == Qt.RightButton or (alt and event.button() == Qt.LeftButton):
+            self._pointer_navigation = "orbit"
+        else:
+            self._pointer_navigation = ""
+            gizmo_axis = self._gizmo_axis_at(event.position())
+            if gizmo_axis:
+                self.set_editor_axis(gizmo_axis)
+                self.editor_action_requested.emit(f"axis:{gizmo_axis}")
+                self._pointer_actor_id = self._editor_selected_actor_id
+            else:
+                self._pointer_actor_id = self.actor_at(event.position())
+            if self._pointer_actor_id:
+                self.set_editor_selection(self._pointer_actor_id)
+                self._update_editor_feedback("SELECTED")
+                self.editor_selection_requested.emit(
+                    self._pointer_actor_id, bool(event.modifiers() & Qt.ControlModifier)
+                )
+            elif self._editor_mode == "select":
+                self._marquee_start = QPointF(event.position())
+                self._marquee_end = QPointF(event.position())
+                self._editor_gizmo_overlay.update()
+        event.accept()
+
+    def mouseMoveEvent(self, event) -> None:
+        delta = event.position() - self._pointer_last
+        total = event.position() - self._pointer_start
+        self._pointer_last = QPointF(event.position())
+        self._pointer_moved = self._pointer_moved or abs(total.x()) + abs(total.y()) > 3.0
+        if self._pointer_navigation == "orbit":
+            self._orbit(delta.x(), delta.y())
+        elif self._pointer_navigation == "pan":
+            self._pan(delta.x(), delta.y())
+        elif self._marquee_start is not None:
+            self._marquee_end = QPointF(event.position())
+            self._editor_gizmo_overlay.update()
+        event.accept()
+
+    def mouseReleaseEvent(self, event) -> None:
+        total = event.position() - self._pointer_start
+        if self._marquee_start is not None and self._marquee_end is not None:
+            self._marquee_end = QPointF(event.position())
+            rectangle = QRectF(self._marquee_start, self._marquee_end).normalized()
+            actor_ids = self._actors_in_rect(rectangle) if rectangle.width() > 3.0 or rectangle.height() > 3.0 else []
+            self._marquee_start = None; self._marquee_end = None
+            self._editor_gizmo_overlay.update()
+            if actor_ids:
+                self.editor_multi_selection_requested.emit(actor_ids, bool(event.modifiers() & Qt.ControlModifier))
+        if (
+            not self._pointer_navigation and self._pointer_moved and self._pointer_actor_id
+            and self._editor_mode in {"translate", "rotate", "scale"}
+        ):
+            distance = math.sqrt(sum((self._camera_target[i] - self._camera_eye[i]) ** 2 for i in range(3)))
+            if self._editor_mode == "translate":
+                forward = self._normal(tuple(self._camera_target[i] - self._camera_eye[i] for i in range(3)))
+                right = self._normal(self._cross(forward, (0.0, 1.0, 0.0)))
+                up = self._normal(self._cross(right, forward))
+                scale = distance * 0.0015
+                payload = tuple(
+                    right[i] * float(total.x()) * scale + up[i] * float(-total.y()) * scale
+                    for i in range(3)
+                )
+                if self._editor_axis:
+                    axis_index = {"x": 0, "y": 1, "z": 2}[self._editor_axis]
+                    payload = tuple(payload[i] if i == axis_index else 0.0 for i in range(3))
+                payload = self._orient_translation(payload)
+                payload = self._apply_translation_snap_target(payload, event.position())
+            elif self._editor_mode == "rotate":
+                axis_index = {"x": 0, "y": 1, "z": 2}.get(self._editor_axis, 1)
+                amount = float(total.x() - total.y()) * 0.5
+                payload = tuple(amount if i == axis_index else 0.0 for i in range(3))
+            else:
+                factor = max(0.05, 1.0 + float(total.x() - total.y()) * 0.01)
+                if self._editor_axis:
+                    axis_index = {"x": 0, "y": 1, "z": 2}[self._editor_axis]
+                    payload = tuple(factor if i == axis_index else 1.0 for i in range(3))
+                else:
+                    payload = (factor, factor, factor)
+            if self._editor_snap_target == "increment":
+                payload = self._snap_transform_payload(self._editor_mode, payload)
+            self.editor_transform_requested.emit(self._editor_mode, payload)
+            self._update_editor_feedback("APPLIED")
+        self._pointer_navigation = ""
+        self._pointer_button = Qt.NoButton
+        self._pointer_actor_id = ""
+        self._fly_keys.clear(); self._fly_timer.stop()
+        event.accept()
+
+    def wheelEvent(self, event) -> None:
+        delta = float(event.angleDelta().y())
+        if not delta:
+            return
+        forward = self._normal(tuple(self._camera_target[i] - self._camera_eye[i] for i in range(3)))
+        distance = math.sqrt(sum((self._camera_target[i] - self._camera_eye[i]) ** 2 for i in range(3)))
+        step = max(0.01, distance * min(0.8, abs(delta) / 1200.0)) * (1.0 if delta > 0 else -1.0)
+        if step > 0:
+            step = min(step, max(0.0, distance - 0.02))
+        self._camera_eye = tuple(self._camera_eye[i] + forward[i] * step for i in range(3))
+        self._emit_camera()
+        event.accept()
+
+    def keyPressEvent(self, event) -> None:
+        if self._pointer_navigation == "orbit" and event.key() in {
+            Qt.Key_W, Qt.Key_A, Qt.Key_S, Qt.Key_D, Qt.Key_Q, Qt.Key_E,
+        }:
+            self._fly_keys.add(event.key()); self._fly_fast = bool(event.modifiers() & Qt.ShiftModifier)
+            if not self._fly_timer.isActive(): self._fly_timer.start()
+            event.accept(); return
+        if event.matches(QKeySequence.Undo):
+            self.editor_action_requested.emit("undo"); event.accept(); return
+        if event.matches(QKeySequence.Redo):
+            self.editor_action_requested.emit("redo"); event.accept(); return
+        if event.key() == Qt.Key_D and bool(event.modifiers() & Qt.ControlModifier):
+            self.editor_action_requested.emit("duplicate"); event.accept(); return
+        actions = {
+            Qt.Key_Q: "select", Qt.Key_W: "translate", Qt.Key_E: "rotate",
+            Qt.Key_S: "scale", Qt.Key_R: "scale", Qt.Key_K: "key_selected",
+            Qt.Key_F: "frame_selected", Qt.Key_Delete: "delete",
+        }
+        action = actions.get(event.key()) if not (
+            event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)
+        ) else None
+        if action:
+            if action == "key_selected" and event.isAutoRepeat():
+                event.accept(); return
+            if action in {"select", "translate", "rotate", "scale"}:
+                self.set_editor_mode(action)
+            self.editor_action_requested.emit(action); event.accept(); return
+        if event.key() in {Qt.Key_X, Qt.Key_Y, Qt.Key_Z} and self._editor_mode != "select":
+            axis = {Qt.Key_X: "x", Qt.Key_Y: "y", Qt.Key_Z: "z"}[event.key()]
+            self.set_editor_axis("" if self._editor_axis == axis else axis)
+            self.editor_action_requested.emit(f"axis:{self._editor_axis}")
+            event.accept(); return
+        if event.key() == Qt.Key_Escape and self._editor_axis:
+            self.set_editor_axis(""); self.editor_action_requested.emit("axis:"); event.accept(); return
+        super().keyPressEvent(event)
+
+    def keyReleaseEvent(self, event) -> None:
+        if event.key() in self._fly_keys:
+            self._fly_keys.discard(event.key())
+            if not self._fly_keys: self._fly_timer.stop()
+            event.accept(); return
+        super().keyReleaseEvent(event)
 
     def update_effects(self, world: Any) -> bool:
         started = time.perf_counter()
@@ -1590,10 +2654,22 @@ class ThreeDGpuViewport(QQuickWidget):
     def set_viewport_mode(self, mode: str) -> str:
         """Switch editor-only visualization without changing scene assets."""
         normalized = str(mode or "lit").strip().casefold().replace(" ", "_")
-        normalized = {"lighting": "lighting_only", "lightingonly": "lighting_only"}.get(normalized, normalized)
-        if normalized not in {"lit", "unlit", "lighting_only"}:
-            raise ValueError("Viewport mode must be lit, unlit, or lighting_only.")
+        normalized = {
+            "lighting": "lighting_only", "lightingonly": "lighting_only",
+            "solid": "shaded", "shader": "textured", "lit": "textured",
+        }.get(normalized, normalized)
+        if normalized not in {"wireframe", "shaded", "textured", "unlit", "lighting_only"}:
+            raise ValueError("Viewport mode must be wireframe, shaded, textured, unlit, or lighting_only.")
         self._viewport_mode = normalized
+        if (
+            normalized == "wireframe"
+            and self._wire_mesh_dirty
+            and self.wire_geometry is not None
+            and self._scene_mesh is not None
+        ):
+            excluded = static_scene_excluded_proxy_keys(self._scene_mesh)
+            self.wire_geometry.upload_mesh(self._scene_mesh, excluded_proxy_keys=excluded)
+            self._wire_mesh_dirty = False
         ThreeDGpuViewport._apply_viewport_options(self)
         return normalized
 

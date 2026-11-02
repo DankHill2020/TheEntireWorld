@@ -7,6 +7,21 @@ from textwrap import dedent
 from typing import Any
 
 
+def camera_drive_needs_update(
+    previous_payload_key: str | None,
+    payload_key: str,
+    last_sent_at: float,
+    now: float,
+    keepalive_seconds: float,
+) -> bool:
+    """Send changed views immediately and periodically reassert an unchanged lock."""
+    return (
+        previous_payload_key != payload_key
+        or last_sent_at <= 0.0
+        or now - last_sent_at >= keepalive_seconds
+    )
+
+
 def build_camera_possession_code(provider: str, payload: dict[str, Any]) -> str:
     """Build a standalone host script that applies a shared camera payload.
 
@@ -283,10 +298,20 @@ def _maya_possession_code(data: str) -> str:
 
         data = json.loads({data!r})
         name = "TechConnector_Camera"
-        transforms = cmds.ls(name, long=True, type="transform") or []
-        if transforms:
-            transform = transforms[0]
-        else:
+        # Query camera shapes first: Maya can suffix or namespace the transform,
+        # and an exact transform lookup can miss a camera it already owns.
+        candidates = []
+        for camera_shape in cmds.ls(type="camera", long=True) or []:
+            parents = cmds.listRelatives(camera_shape, parent=True, fullPath=True) or []
+            for parent in parents:
+                short_name = parent.rsplit("|", 1)[-1].rsplit(":", 1)[-1]
+                if short_name == name or (short_name.startswith(name) and short_name[len(name):].isdigit()):
+                    candidates.append(parent)
+        candidates = sorted(set(candidates), key=lambda node: (
+            node.rsplit("|", 1)[-1].rsplit(":", 1)[-1] != name, node
+        ))
+        transform = candidates[0] if candidates else None
+        if transform is None:
             transform, _shape = cmds.camera(name=name)
         shapes = cmds.listRelatives(transform, shapes=True, type="camera", fullPath=True) or []
         if not shapes:
@@ -335,13 +360,18 @@ def _blender_possession_code(data: str) -> str:
 
         data = json.loads({data!r})
         name = "TechConnector_Camera"
+        scene = bpy.context.scene or next(iter(bpy.data.scenes), None)
+        if scene is None:
+            raise RuntimeError("No Blender scene is available for camera drive")
         obj = bpy.data.objects.get(name)
         if obj is None:
             camera = bpy.data.cameras.new(name)
             obj = bpy.data.objects.new(name, camera)
-            bpy.context.collection.objects.link(obj)
+            scene.collection.objects.link(obj)
         elif obj.type != "CAMERA":
             raise RuntimeError(name + " exists but is not a camera")
+        elif obj.name not in scene.objects:
+            scene.collection.objects.link(obj)
         eye = Vector(data["eye"])
         target = Vector(data["target"])
         obj.location = eye
@@ -351,12 +381,23 @@ def _blender_possession_code(data: str) -> str:
         obj.data.angle_y = math.radians(float(data.get("fov_degrees", 45.0)))
         obj.data.clip_start = float(data.get("near_clip", 0.1))
         obj.data.clip_end = float(data.get("far_clip", 100000.0))
-        render = bpy.context.scene.render
+        render = scene.render
         render.resolution_x = max(1, int(round(render.resolution_y * aspect_ratio)))
-        bpy.context.scene.camera = obj
-        for area in bpy.context.screen.areas:
-            if area.type == "VIEW_3D":
-                area.spaces.active.region_3d.view_perspective = "CAMERA"
+        scene.camera = obj
+        window_manager = bpy.context.window_manager
+        for window in (window_manager.windows if window_manager is not None else ()):
+            window_scene = window.scene
+            if window_scene is not None:
+                if obj.name not in window_scene.objects:
+                    window_scene.collection.objects.link(obj)
+                window_scene.camera = obj
+        # Bridge calls often have no active screen. Update every open 3D view.
+        for screen in bpy.data.screens:
+            for area in screen.areas:
+                if area.type == "VIEW_3D":
+                    space = area.spaces.active
+                    space.camera = obj
+                    space.region_3d.view_perspective = "CAMERA"
         print("OK")
     ''')
 

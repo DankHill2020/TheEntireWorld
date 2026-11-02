@@ -7,6 +7,7 @@ import array
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field, replace
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -269,6 +270,12 @@ class ThreeDMeshPainterViewportMixin05:
             selected = list(getattr(self, "selected_level_actor_proxies", lambda: [])())
             centers = [value for value in (self._proxy_center_display(item) for item in selected) if value is not None]
             if centers: return tuple(sum(point[index] for point in centers) / len(centers) for index in range(3))
+        if isinstance(proxy, (dict, SceneProxyInstance)):
+            pivot = proxy.get("transform_pivot")
+            if isinstance(pivot, (list, tuple)) and len(pivot) >= 3:
+                return self.shared_local_to_display_local(
+                    (float(pivot[0]), float(pivot[1]), float(pivot[2]))
+                )
         return self._proxy_center_display(proxy) if isinstance(proxy, (dict, SceneProxyInstance)) else None
 
     def toggle_transform_pivot_edit(self, enabled: bool | None = None) -> bool:
@@ -419,6 +426,7 @@ class ThreeDMeshPainterViewportMixin05:
             "name": instance_name,
             "transform": {"position": [float(value) for value in position]},
             "asset_instance": {"asset_id": asset_id, "type_id": type_id, "source": path},
+            "participation": {"editor": True, "play": True, "build": True, "reason": "tc_asset"},
             "components": [{"component_id": uuid.uuid4().hex, "type": "transform", "enabled": True}],
         }
         if type_id in {"tc.static_mesh", "tc.skeletal_mesh", "tc.prefab"}:
@@ -479,6 +487,7 @@ class ThreeDMeshPainterViewportMixin05:
             "entity_id": entity_id, "name": unique_name,
             "transform": {"position": list(position), "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
             "asset_instance": {"asset_id": "", "type_id": f"tc.{kind}", "source": f"builtin:{kind}"},
+            "participation": {"editor": True, "play": True, "build": True, "reason": "engine_actor"},
             "components": [{"component_id": uuid.uuid4().hex, "type": "transform", "enabled": True}],
         }
         if kind in {"point_light", "directional_light"}:
@@ -511,17 +520,124 @@ class ThreeDMeshPainterViewportMixin05:
     def selected_level_actor_proxies(self) -> list[SceneProxyInstance | dict[str, Any]]:
         tree = getattr(self, "scene_outliner", None); result: list[SceneProxyInstance | dict[str, Any]] = []
         for item in tree.selectedItems() if tree is not None else ():
-            data = item.data(0, Qt.UserRole) or {}; proxy = data.get("proxy") if isinstance(data, dict) else None
+            data = self._scene_outliner_item_data(item); proxy = data.get("proxy")
             if isinstance(proxy, (dict, SceneProxyInstance)) and str(proxy.get("provider_id") or "") == "tech_connector" and proxy not in result: result.append(proxy)
         selected = getattr(self, "_selected_scene_proxy", None)
         if not result and isinstance(selected, (dict, SceneProxyInstance)) and str(selected.get("provider_id") or "") == "tech_connector": result.append(selected)
         return result
 
-    def is_scene_proxy_selected(self, proxy: SceneProxyInstance | dict[str, Any]) -> bool:
+    def is_scene_proxy_selected(self, proxy: SceneProxyInstance | dict[str, Any] | None) -> bool:
         """Return selection state for both the primary actor and outliner multi-selection."""
+        if not isinstance(proxy, (dict, SceneProxyInstance)):
+            return False
         if str(proxy.get("provider_id") or "") != "tech_connector":
             return proxy is getattr(self, "_selected_scene_proxy", None)
         return any(candidate is proxy for candidate in self.selected_level_actor_proxies())
+
+    @staticmethod
+    def _gpu_editor_actor_id(proxy: SceneProxyInstance | dict[str, Any] | None) -> str:
+        if not isinstance(proxy, (dict, SceneProxyInstance)):
+            return ""
+        return str(proxy.get("entity_id") or proxy.get("native_id") or "")
+
+    def sync_gpu_editor_state(self) -> None:
+        gpu = getattr(self, "gpu_viewport", None)
+        if gpu is None:
+            return
+        primary = getattr(self, "_selected_scene_proxy", None)
+        actor_id = self._gpu_editor_actor_id(primary)
+        selected_ids = [self._gpu_editor_actor_id(proxy) for proxy in self.selected_level_actor_proxies()]
+        selected_ids = [value for value in selected_ids if value]
+        gpu.set_editor_selection(actor_id, selected_ids)
+        gpu.set_editor_mode({
+            "Selection": "select", "Translate": "translate", "Rotate": "rotate", "Scale": "scale",
+        }.get(str(getattr(self, "viewport_mode", "Selection") or "Selection"), "select"))
+        gpu.set_editor_axis(str(getattr(self, "active_transform_axis", "") or "").lower())
+        gpu.set_editor_orientation(str(getattr(self, "transform_orientation_mode", "world") or "world").lower())
+        settings = dict(getattr(self, "_transform_snap_settings", {}) or {})
+        target = str(settings.get("target") or "increment").lower()
+        gpu.set_editor_snap_target({"point": "vertex", "off": "increment"}.get(target, target))
+        gpu.set_editor_snap_increment(float(settings.get("translation", 0.0) or 0.0))
+
+    def _proxy_for_gpu_editor_actor(self, actor_id: str):
+        key = str(actor_id or "")
+        return next((
+            proxy for proxy in getattr(self.mesh, "scene_proxy_objects", []) or []
+            if self._gpu_editor_actor_id(proxy) == key
+        ), None)
+
+    def select_gpu_editor_actor(self, actor_id: str, additive: bool = False) -> None:
+        proxy = self._proxy_for_gpu_editor_actor(actor_id)
+        if proxy is None:
+            return
+        self.select_level_actor_proxy(proxy, additive=bool(additive), toggle=bool(additive))
+        self.refresh_scene_outliner()
+        self.update_instance_details_panel()
+        self.sync_gpu_editor_state()
+
+    def select_gpu_editor_actors(self, actor_ids, additive: bool = False) -> None:
+        proxies = [self._proxy_for_gpu_editor_actor(value) for value in list(actor_ids or ())]
+        proxies = [proxy for proxy in proxies if proxy is not None]
+        level_ids = [
+            self._gpu_editor_actor_id(proxy) for proxy in proxies
+            if str(proxy.get("provider_id") or "") == "tech_connector"
+        ]
+        if level_ids:
+            self.set_selected_level_actor_ids(level_ids, primary_id=level_ids[-1])
+        elif proxies:
+            self._selected_scene_proxy = proxies[-1]
+            self.update_instance_details_panel()
+        self.refresh_scene_outliner()
+        self.sync_gpu_editor_state()
+
+    def apply_gpu_editor_transform(self, mode: str, payload) -> None:
+        proxy = getattr(self, "_selected_scene_proxy", None)
+        if not isinstance(proxy, (dict, SceneProxyInstance)):
+            return
+        values = tuple(float(value) for value in list(payload or ())[:3])
+        if len(values) != 3:
+            return
+        self.push_viewer_undo_state(f"{str(mode).title()} with viewport manipulator")
+        transform = dict(proxy.get("local_transform") or proxy.get("source_transform") or {})
+        if str(mode) == "translate":
+            scene_scale = max(1.0e-9, float(getattr(self.mesh, "scene_scale", 1.0) or 1.0))
+            display_delta = tuple(value / scene_scale for value in values)
+            shared_delta = self.display_local_to_shared_local(display_delta)
+            proxy["_pending_shared_delta"] = shared_delta
+            self._offset_proxy_preview(proxy, shared_delta)
+            self.commit_selected_proxy_translation()
+        elif str(mode) == "rotate":
+            current = list(transform.get("rotation") or (0.0, 0.0, 0.0)); current += [0.0] * (3 - len(current))
+            updated = tuple(float(current[index]) + values[index] for index in range(3))
+            transform["rotation"] = list(updated); proxy["local_transform"] = transform
+            proxy["_pending_rotation_absolute"] = updated
+            old_mode = self.viewport_mode; self.viewport_mode = "Rotate"
+            try: self.commit_selected_proxy_transform()
+            finally: self.viewport_mode = old_mode
+        elif str(mode) == "scale":
+            current = list(transform.get("scale") or (1.0, 1.0, 1.0)); current += [1.0] * (3 - len(current))
+            updated = tuple(max(0.001, float(current[index]) * values[index]) for index in range(3))
+            transform["scale"] = list(updated); proxy["local_transform"] = transform
+            proxy["_pending_scale_absolute"] = updated
+            old_mode = self.viewport_mode; self.viewport_mode = "Scale"
+            try: self.commit_selected_proxy_transform()
+            finally: self.viewport_mode = old_mode
+        self.update_instance_details_panel()
+        self.sync_gpu_viewport(full=True)
+
+    def handle_gpu_editor_action(self, action: str) -> None:
+        value = str(action or "").strip().lower()
+        if value in {"select", "translate", "rotate", "scale"}:
+            self.set_viewport_interaction_mode({"select": "Selection"}.get(value, value.title()))
+        elif value.startswith("axis:"):
+            self.active_transform_axis = value.partition(":")[2].upper()
+            self.sync_gpu_editor_state()
+        elif value == "frame_selected": self.focus_selected_scene_element()
+        elif value == "key_selected": self.key_selected_scene_element()
+        elif value == "delete": self.delete_selected_level_actors()
+        elif value == "duplicate": self.duplicate_selected_level_actors()
+        elif value == "undo": self.undo_viewer_action()
+        elif value == "redo": self.redo_viewer_action()
 
     def set_selected_level_actor_ids(self, entity_ids: list[str] | tuple[str, ...], *, primary_id: str = "") -> int:
         tree = getattr(self, "scene_outliner", None)
@@ -531,7 +647,7 @@ class ThreeDMeshPainterViewportMixin05:
 
         def visit(item) -> None:
             nonlocal selected_proxy
-            data = item.data(0, Qt.UserRole) or {}
+            data = self._scene_outliner_item_data(item)
             proxy = data.get("proxy") if isinstance(data, dict) else None
             entity_id = str(proxy.get("entity_id") or proxy.get("native_id") or "") if isinstance(proxy, (dict, SceneProxyInstance)) else ""
             item.setSelected(entity_id in wanted)
@@ -551,6 +667,7 @@ class ThreeDMeshPainterViewportMixin05:
         self._selected_scene_proxy = selected_proxy
         self.update_instance_details_panel()
         self.update_viewport_status()
+        self.sync_gpu_editor_state()
         if getattr(self, "canvas", None) is not None: self.canvas.update()
         return len(wanted)
 
@@ -563,6 +680,8 @@ class ThreeDMeshPainterViewportMixin05:
         if str(proxy.get("provider_id") or "") != "tech_connector" or not entity_id:
             self._selected_scene_proxy = proxy
             self.update_instance_details_panel(); self.update_viewport_status()
+            self.sync_gpu_editor_state()
+            if getattr(self, "canvas", None) is not None: self.canvas.update()
             return 1
         selected = {
             str(item.get("entity_id") or item.get("native_id") or "")
@@ -2202,6 +2321,7 @@ class ThreeDMeshPainterViewportMixin05:
         timeline = getattr(self, "anim_timeline", None)
         sequence = getattr(timeline, "sequence", None)
         if sequence is not None:
+            timeline.scrub_slider.frame_start = self._dcc_timeline_frame_start
             sequence.current_frame_index = max(
                 0,
                 min(len(sequence.frames) - 1, self._current_dcc_frame - self._dcc_timeline_frame_start),
@@ -2290,11 +2410,11 @@ class ThreeDMeshPainterViewportMixin05:
         # Import Scene is intentionally global: it always shows every available
         # DCC session, regardless of the quick picker selection or preference.
         sources = self.discover_importable_dcc_scene_sources()
-        if not sources:
+        if not any(str(source.get("status") or "ready").lower() in {"ready", "connected"} for source in sources):
             QMessageBox.information(
                 self,
                 "Import DCC Scene",
-                "No live DCC scene bridge sessions were found. Start a DCC bridge, then try Import Scene again.",
+                "No importable DCC scenes were found. Check the DCC bridge connection and scene, then try again.",
             )
             return
         dialog = DccSceneImportDialog(sources, self)
@@ -2304,7 +2424,14 @@ class ThreeDMeshPainterViewportMixin05:
         if keys:
             for key in keys:
                 self.remember_dcc_session_choice(key)
-            self._load_dcc_scene_providers(keys, show_message=True, replace_existing=False, force_rebuild=True)
+            # Let the modal picker and its native Qt widgets finish closing before
+            # scene compilation refreshes the outliner and viewport.
+            QTimer.singleShot(
+                0,
+                lambda selected_keys=tuple(keys): self._request_async_full_dcc_scene_refresh(
+                    list(selected_keys), show_message=True, replace_existing=False,
+                ),
+            )
 
     def discover_importable_dcc_scene_sources(self, providers: list[str] | tuple[str, ...] | None = None) -> list[dict[str, Any]]:
         sources: list[dict[str, Any]] = []
@@ -2336,20 +2463,19 @@ class ThreeDMeshPainterViewportMixin05:
                 kwargs = {
                     "selected_only": False,
                     "include_geometry": False,
+                    "include_materials": False,
+                    "include_cameras": False,
+                    "include_faces": False,
                     "limit": 500,
-                    "timeout": 3.0,
+                    "timeout": 8.0,
                 }
-                if provider_base in {
-                    "blender", "3dsmax", "houdini", "substance_painter", "unreal", "unity",
-                }:
-                    kwargs["include_materials"] = False
                 if provider_base == "maya":
                     kwargs["meshes_only"] = False
                 try:
                     ok, snapshot = session_bridge.get_scene_snapshot(**kwargs)
                 except TypeError:
                     try:
-                        ok, snapshot = session_bridge.get_scene_snapshot(selected_only=False, limit=500, timeout=3.0)
+                        ok, snapshot = session_bridge.get_scene_snapshot(selected_only=False, limit=500, timeout=8.0)
                     except Exception as exc:
                         ok, snapshot = False, str(exc)
                 except Exception as exc:
@@ -2365,7 +2491,12 @@ class ThreeDMeshPainterViewportMixin05:
                             "scene_modified": None,
                             "object_count": "",
                             "selection_count": "",
-                            "status": str(snapshot)[:160],
+                            # find_ports() already proved that the provider endpoint is
+                            # listening. A failed metadata preview must not turn an open
+                            # DCC into a disabled, falsely "Unavailable" row. The actual
+                            # import performs its own full snapshot and reports failures.
+                            "status": "connected",
+                            "status_detail": str(snapshot)[:500],
                         }
                     )
                     continue
@@ -2744,6 +2875,7 @@ class ThreeDMeshPainterViewportMixin05:
             timeline = getattr(self, "anim_timeline", None)
             sequence = getattr(timeline, "sequence", None)
             if sequence is not None:
+                timeline.scrub_slider.frame_start = self._dcc_timeline_frame_start
                 from tech_connector.ui.game_engine.animation_timeline import LayerStack
 
                 frame_count = max(1, self._dcc_timeline_frame_end - self._dcc_timeline_frame_start + 1)
@@ -2795,6 +2927,8 @@ class ThreeDMeshPainterViewportMixin05:
     def reset_demo_sphere(self):
         """Reset 3D camera transform and restore pristine default checkered grid & sci-fi emblem sample PBR texture map."""
         self.push_viewer_undo_state("Reset sphere")
+        self._detach_scene_model_compile()
+        self._detach_native_fbx_import_worker()
         self.camera_rot_x = 15.0
         self.camera_rot_y = -30.0
         self.camera_zoom = 4.0
@@ -2805,12 +2939,20 @@ class ThreeDMeshPainterViewportMixin05:
         self._native_fbx_asset = None
         self._native_fbx_current_pose = None
         self._dcc_deformation_bindings.pop("native_fbx", None)
+        self._dcc_scene_snapshots = {}
+        self._dcc_snapshot_signatures = {}
+        self._loaded_scene_providers = []
+        self._selected_scene_proxy = None
+        self._clear_dcc_timeline_snapshot_cache()
         self.sync_gpu_viewport(full=True)
         self.frame_mesh_camera()
+        self.refresh_scene_outliner()
+        self.update_instance_details_panel()
+        self._refresh_camera_authority_choices()
+        self._resolved_shaded_status = "Scene reset to the demo sphere"
+        self.update_viewport_status()
         if hasattr(self, 'canvas') and self.canvas:
             self.canvas.update()
-        if self.isVisible():
-            QMessageBox.information(self, "3D Sphere Reset", "Successfully reset 3D camera transform and restored pristine checkered grid & sci-fi emblem texture map!")
 
     def proxy_at_viewport_position(
         self,
@@ -2828,6 +2970,25 @@ class ThreeDMeshPainterViewportMixin05:
             if not isinstance(proxy, (dict, SceneProxyInstance)) or not bool(proxy.get("visible", True)):
                 continue
             if candidate_filter is not None and not bool(candidate_filter(proxy)):
+                continue
+            curve_paths = proxy.get("curve_paths") or []
+            if curve_paths:
+                for path in curve_paths:
+                    previous = None
+                    for curve_point in path:
+                        display_point = self.shared_local_to_display_local(tuple(curve_point))
+                        x, y, depth = camera.project_world_to_screen(
+                            display_point, max(1.0, projection_rect.width()), max(1.0, projection_rect.height()),
+                        )
+                        current = (x + projection_rect.x(), y + projection_rect.y()) if depth > camera.near_clip else None
+                        if previous is not None and current is not None:
+                            dx, dy = current[0] - previous[0], current[1] - previous[1]
+                            length_sq = dx * dx + dy * dy
+                            along = max(0.0, min(1.0, ((float(pos.x()) - previous[0]) * dx + (float(pos.y()) - previous[1]) * dy) / length_sq)) if length_sq > 0 else 0.0
+                            distance = math.hypot(float(pos.x()) - (previous[0] + along * dx), float(pos.y()) - (previous[1] + along * dy))
+                            if distance <= best_distance:
+                                best_proxy, best_distance = proxy, distance
+                        previous = current
                 continue
             center = proxy.get("center") or (0.0, 0.0, 0.0)
             point = self.shared_local_to_display_local((float(center[0]), float(center[1]), float(center[2])))
@@ -2894,13 +3055,13 @@ class ThreeDMeshPainterViewportMixin05:
             "Z": self.shared_local_to_display_local((0.0, 0.0, 1.0)),
         }
         if mode == "world":
-            return {axis: _vec_normalize(vector) for axis, vector in world_basis.items()}
+            return {axis: _vec_normalize(vector, (1.0, 0.0, 0.0)) for axis, vector in world_basis.items()}
         transform = dict(proxy.get("local_transform") or proxy.get("source_transform") or {})
         rotation = transform.get("rotation")
         object_basis = self._rotation_basis_display(proxy, rotation)
         if object_basis:
             return object_basis
-        return {axis: _vec_normalize(vector) for axis, vector in world_basis.items()}
+        return {axis: _vec_normalize(vector, (1.0, 0.0, 0.0)) for axis, vector in world_basis.items()}
 
     def _rotation_basis_display(
         self,
@@ -2925,9 +3086,9 @@ class ThreeDMeshPainterViewportMixin05:
             return x, y, z
 
         return {
-            "X": _vec_normalize(self.shared_local_to_display_local(rotate((1.0, 0.0, 0.0)))),
-            "Y": _vec_normalize(self.shared_local_to_display_local(rotate((0.0, 1.0, 0.0)))),
-            "Z": _vec_normalize(self.shared_local_to_display_local(rotate((0.0, 0.0, 1.0)))),
+            "X": _vec_normalize(self.shared_local_to_display_local(rotate((1.0, 0.0, 0.0))), (1.0, 0.0, 0.0)),
+            "Y": _vec_normalize(self.shared_local_to_display_local(rotate((0.0, 1.0, 0.0))), (0.0, 1.0, 0.0)),
+            "Z": _vec_normalize(self.shared_local_to_display_local(rotate((0.0, 0.0, 1.0))), (0.0, 0.0, 1.0)),
         }
 
     def hit_test_transform_gizmo_axis(self, pos: QPointF) -> str:
@@ -2964,34 +3125,96 @@ class ThreeDMeshPainterViewportMixin05:
         cx, cy = ax + dx * t, ay + dy * t
         return math.hypot(px - cx, py - cy)
 
+    def begin_selected_proxy_transform_drag(self) -> None:
+        """Freeze drag calibration so evaluated rig motion cannot change sensitivity."""
+        proxy = getattr(self, "_selected_scene_proxy", None)
+        axis = str(getattr(self, "active_transform_axis", "") or "").upper()
+        calibration: dict[str, Any] = {"axis": axis}
+        if proxy:
+            calibration["start_center_local"] = tuple(float(value) for value in (
+                proxy.get("transform_pivot") or proxy.get("center") or (0.0, 0.0, 0.0)
+            ))
+        if proxy and axis in {"X", "Y", "Z"}:
+            handle = self.transform_gizmo_screen_handles(proxy).get(axis, {})
+            start, end = handle.get("start"), handle.get("end")
+            vector = handle.get("vector_display")
+            if isinstance(start, QPointF) and isinstance(end, QPointF) and isinstance(vector, tuple):
+                sx, sy = float(end.x()) - float(start.x()), float(end.y()) - float(start.y())
+                length = math.hypot(sx, sy)
+                if length > 1.0e-6:
+                    calibration.update({
+                        "screen_axis": (sx / length, sy / length),
+                        "display_units_per_pixel": self._transform_axis_display_units_per_pixel(proxy, length),
+                        "vector_display": _vec_normalize(vector, (1.0, 0.0, 0.0)),
+                    })
+        self._transform_drag_calibration = calibration
+
+    def end_selected_proxy_transform_drag(self) -> None:
+        self._transform_drag_calibration = None
+
+    def _transform_axis_display_units_per_pixel(
+        self,
+        proxy: SceneProxyInstance | dict[str, Any],
+        projected_handle_length: float,
+    ) -> float:
+        camera = getattr(self, "viewport_camera", MayaViewportCamera())
+        handle_world = max(0.25, min(2.0, float(camera.distance) * 0.12))
+        return self._transform_proxy_drag_sensitivity(proxy) * handle_world / max(1.0e-6, float(projected_handle_length))
+
+    def _transform_proxy_drag_sensitivity(
+        self,
+        proxy: SceneProxyInstance | dict[str, Any],
+    ) -> float:
+        sensitivity = 1.0
+        if dcc_provider_base_key(str(proxy.get("provider_id") or "")) == "maya":
+            kinds = " ".join([
+                str(proxy.get("object_type") or proxy.get("type") or ""),
+                " ".join(str(value) for value in (proxy.get("shape_types") or [])),
+            ]).lower()
+            # Rig controls drive broad deformations, so their channel values
+            # need finer movement than ordinary scene objects.
+            if proxy.get("curve_paths") or any(token in kinds for token in ("nurbscurve", "joint", "ikhandle")):
+                sensitivity = 0.10
+        return sensitivity
+
     def preview_translate_selected_proxy_from_screen_delta(self, delta_x: float, delta_y: float) -> None:
         proxy = getattr(self, "_selected_scene_proxy", None)
         if not proxy:
             return
         scale = max(1.0e-6, float(getattr(self.mesh, "scene_scale", 1.0) or 1.0))
-        screen_to_view = max(0.001, float(self.camera_zoom) / 500.0)
+        camera = getattr(self, "viewport_camera", MayaViewportCamera())
+        rect = self.canvas.dcc_viewport_projection_rect()
+        center = self.transform_pivot_display(proxy)
+        depth = camera.distance
+        if center is not None:
+            _sx, _sy, projected_depth = camera.project_world_to_screen(
+                center, max(1.0, rect.width()), max(1.0, rect.height())
+            )
+            depth = max(camera.near_clip, projected_depth)
+        screen_to_view = 2.0 * depth * math.tan(math.radians(camera.fov_degrees * 0.5)) / max(1.0, rect.height())
         axis = str(getattr(self, "active_transform_axis", "") or "").upper()
         if axis in {"X", "Y", "Z"}:
-            handles = self.transform_gizmo_screen_handles(proxy)
-            handle = handles.get(axis, {})
-            start = handle.get("start")
-            end = handle.get("end")
-            vector_display = handle.get("vector_display")
-            if isinstance(start, QPointF) and isinstance(end, QPointF) and isinstance(vector_display, tuple):
-                sx = float(end.x()) - float(start.x())
-                sy = float(end.y()) - float(start.y())
-                length = max(1.0e-6, math.hypot(sx, sy))
-                signed_pixels = (float(delta_x) * sx + float(delta_y) * sy) / length
-                display_delta = _vec_scale(_vec_normalize(vector_display), signed_pixels * screen_to_view / scale)
-                shared_delta = self.display_local_to_shared_local(display_delta)
+            calibration = dict(getattr(self, "_transform_drag_calibration", None) or {})
+            if calibration.get("axis") != axis or "screen_axis" not in calibration:
+                self.begin_selected_proxy_transform_drag()
+                calibration = dict(getattr(self, "_transform_drag_calibration", None) or {})
+            screen_axis = calibration.get("screen_axis")
+            vector_display = calibration.get("vector_display")
+            units_per_pixel = float(calibration.get("display_units_per_pixel", 0.0) or 0.0)
+            if isinstance(screen_axis, tuple) and isinstance(vector_display, tuple) and units_per_pixel > 0.0:
+                signed_pixels = float(delta_x) * screen_axis[0] + float(delta_y) * screen_axis[1]
+                display_delta = _vec_scale(vector_display, signed_pixels * units_per_pixel)
+                shared_delta = tuple(value / scale for value in self.display_local_to_shared_local(display_delta))
             else:
                 shared_delta = (0.0, 0.0, 0.0)
         else:
-            shared_delta = (
-                float(delta_x) * screen_to_view / scale,
-                -float(delta_y) * screen_to_view / scale,
-                0.0,
+            forward, right, up = camera.view_axes()
+            sensitivity = self._transform_proxy_drag_sensitivity(proxy)
+            display_delta = tuple(
+                (float(delta_x) * right[index] - float(delta_y) * up[index]) * screen_to_view * sensitivity
+                for index in range(3)
             )
+            shared_delta = tuple(value / scale for value in self.display_local_to_shared_local(display_delta))
         if bool(getattr(self, "pivot_edit_mode", False)):
             display = self.transform_pivot_display(proxy)
             if display is None: return
@@ -3008,14 +3231,102 @@ class ThreeDMeshPainterViewportMixin05:
         proxy["_pending_shared_delta"] = raw_total
         settings = dict(getattr(self, "_transform_snap_settings", {}) or {})
         transient = str(getattr(self, "_transient_snap_target", "") or "")
-        snapping = bool(settings.get("enabled", False) or transient)
-        snap = float(settings.get("translation", 0.0) or (1.0 if snapping else 0.0))
-        if snap > 0.0:
+        snap_target = transient or (str(settings.get("target") or "off") if settings.get("enabled", False) else "off")
+        snap = float(settings.get("translation", 0.0) or (1.0 if snap_target in {"grid", "increment"} else 0.0))
+        if snap_target == "grid" and snap > 0.0:
+            calibration = getattr(self, "_transform_drag_calibration", None) or {}
+            start_local = tuple(calibration.get("start_center_local") or proxy.get("center") or (0.0, 0.0, 0.0))
+            scale = max(1.0e-6, float(getattr(self.mesh, "scene_scale", 1.0) or 1.0))
+            scene_center = tuple(float(value) for value in (getattr(self.mesh, "scene_center", None) or (0.0, 0.0, 0.0)))
+            start_shared = tuple(float(start_local[index]) / scale + scene_center[index] for index in range(3))
+            desired_shared = tuple(start_shared[index] + raw_total[index] for index in range(3))
+            snap_axis = str(calibration.get("axis") or "XYZ").upper()
+            snap_mask = self._axis_mask_from_label(snap_axis if snap_axis in {"X", "Y", "Z"} else "XYZ")
+            snapped_shared = tuple(
+                round(value / snap) * snap if snap_mask[index] else value
+                for index, value in enumerate(desired_shared)
+            )
+            snapped_total = tuple(snapped_shared[index] - start_shared[index] for index in range(3))
+            previous = tuple(proxy.get("_pending_shared_snapped_delta") or (0.0, 0.0, 0.0))
+            shared_delta = tuple(snapped_total[i] - float(previous[i]) for i in range(3))
+            proxy["_pending_shared_snapped_delta"] = snapped_total
+        elif snap_target == "increment" and snap > 0.0:
             snapped_total = tuple(round(value / snap) * snap for value in raw_total)
             previous = tuple(proxy.get("_pending_shared_snapped_delta") or (0.0, 0.0, 0.0))
             shared_delta = tuple(snapped_total[i] - float(previous[i]) for i in range(3))
             proxy["_pending_shared_snapped_delta"] = snapped_total
+        else:
+            proxy.pop("_pending_shared_snapped_delta", None)
         self._offset_proxy_preview(proxy, shared_delta)
+
+    def preview_snap_selected_proxy_to_viewport_target(self, position: QPointF, target: str) -> bool:
+        """Snap the selected Move pivot to the mesh vertex or curve under the cursor."""
+        proxy = getattr(self, "_selected_scene_proxy", None)
+        if not isinstance(proxy, (dict, SceneProxyInstance)):
+            return False
+        target_key = str(target or "").casefold()
+        target_local: tuple[float, float, float] | None = None
+        if target_key in {"point", "vertex"}:
+            try:
+                topology, _raycast, projected, camera = self._project_mesh_component_data()
+                indexer = getattr(self, "_component_screen_index", None)
+                vertex_index = (
+                    indexer.nearest_vertex(position.x(), position.y(), tolerance=28.0)
+                    if indexer is not None
+                    else nearest_vertex_index(
+                        projected,
+                        position.x(),
+                        position.y(),
+                        tolerance=28.0,
+                        near_clip=camera.near_clip,
+                    )
+                )
+                if vertex_index is not None and 0 <= int(vertex_index) < len(topology.vertices):
+                    target_local = tuple(float(value) for value in tuple(topology.vertices[int(vertex_index)])[:3])
+            except Exception:
+                target_local = None
+        elif target_key == "curve":
+            camera = getattr(self, "viewport_camera", MayaViewportCamera())
+            rect = self.canvas.dcc_viewport_projection_rect()
+            best: tuple[float, tuple[float, float, float]] | None = None
+            for candidate in getattr(self.mesh, "scene_proxy_objects", []) or []:
+                if candidate is proxy or not isinstance(candidate, (dict, SceneProxyInstance)):
+                    continue
+                for path in candidate.get("curve_paths") or []:
+                    for first, second in zip(path, path[1:]):
+                        first_display = self.shared_local_to_display_local(tuple(first))
+                        second_display = self.shared_local_to_display_local(tuple(second))
+                        ax, ay, ad = camera.project_world_to_screen(first_display, max(1.0, rect.width()), max(1.0, rect.height()))
+                        bx, by, bd = camera.project_world_to_screen(second_display, max(1.0, rect.width()), max(1.0, rect.height()))
+                        if min(ad, bd) <= camera.near_clip:
+                            continue
+                        ax, ay, bx, by = ax + rect.x(), ay + rect.y(), bx + rect.x(), by + rect.y()
+                        dx, dy = bx - ax, by - ay
+                        length_sq = dx * dx + dy * dy
+                        amount = max(0.0, min(1.0, ((position.x() - ax) * dx + (position.y() - ay) * dy) / length_sq)) if length_sq > 1.0e-9 else 0.0
+                        distance = math.hypot(position.x() - (ax + dx * amount), position.y() - (ay + dy * amount))
+                        if distance <= 28.0 and (best is None or distance < best[0]):
+                            point = tuple(float(first[index]) + (float(second[index]) - float(first[index])) * amount for index in range(3))
+                            best = (distance, point)
+            if best is not None:
+                target_local = best[1]
+        if target_local is None:
+            return False
+        current = tuple(float(value) for value in (
+            proxy.get("transform_pivot") or proxy.get("center") or (0.0, 0.0, 0.0)
+        ))
+        scale = max(1.0e-6, float(getattr(self.mesh, "scene_scale", 1.0) or 1.0))
+        active_axis = str(getattr(self, "active_transform_axis", "") or "XYZ").upper()
+        axis_mask = self._axis_mask_from_label(active_axis if active_axis in {"X", "Y", "Z"} else "XYZ")
+        delta_shared = tuple(
+            (target_local[index] - current[index]) / scale if axis_mask[index] else 0.0
+            for index in range(3)
+        )
+        pending = tuple(float(value) for value in (proxy.get("_pending_shared_delta") or (0.0, 0.0, 0.0)))
+        proxy["_pending_shared_delta"] = tuple(pending[index] + delta_shared[index] for index in range(3))
+        proxy["_pending_shared_snapped_delta"] = proxy.get("_pending_shared_delta")
+        self._offset_proxy_preview(proxy, delta_shared)
+        return True
 
     def _offset_proxy_preview(
         self,
@@ -3027,6 +3338,25 @@ class ThreeDMeshPainterViewportMixin05:
         view_delta = self._shared_delta_to_view_delta(shared_delta)
         center = proxy.get("center") or (0.0, 0.0, 0.0)
         proxy["center"] = tuple(float(center[i]) + view_delta[i] for i in range(3))
+        transform_pivot = proxy.get("transform_pivot")
+        if isinstance(transform_pivot, (list, tuple)) and len(transform_pivot) >= 3:
+            proxy["transform_pivot"] = tuple(
+                float(transform_pivot[i]) + view_delta[i] for i in range(3)
+            )
+        curve_paths = proxy.get("curve_paths") or []
+        if curve_paths:
+            # Control curves are stored in normalized viewport-local units,
+            # exactly like proxy centers and render vertices. shared_delta is
+            # still in scene centimeters here; adding it directly made curves
+            # overshoot their pivots by 1 / scene_scale.
+            proxy["curve_paths"] = [
+                [
+                    tuple(float(point[index]) + float(view_delta[index]) for index in range(3))
+                    for point in path
+                    if isinstance(point, (list, tuple)) and len(point) >= 3
+                ]
+                for path in curve_paths
+            ]
         local_transform = dict(proxy.get("local_transform") or proxy.get("source_transform") or {})
         translation = local_transform.get("translation")
         if isinstance(translation, (list, tuple)) and len(translation) >= 3:
@@ -3072,6 +3402,7 @@ class ThreeDMeshPainterViewportMixin05:
             axis = "XYZ"
         axis_mask = self._axis_mask_from_label(axis)
         local_transform = dict(proxy.get("local_transform") or proxy.get("source_transform") or {})
+        curve_delta: tuple[str, tuple[float, float, float]] | None = None
         if mode == "Rotate":
             rotation = list(local_transform.get("rotation") or (0.0, 0.0, 0.0))
             if len(rotation) < 3:
@@ -3084,6 +3415,10 @@ class ThreeDMeshPainterViewportMixin05:
             if snap > 0.0: rotation = [round(float(value) / snap) * snap for value in rotation]
             local_transform["rotation"] = rotation[:3]
             proxy["_pending_rotation_absolute"] = tuple(float(v) for v in rotation[:3])
+            curve_delta = (
+                "rotate",
+                tuple(delta_degrees if enabled else 0.0 for enabled in axis_mask),
+            )
         elif mode == "Scale":
             values = list(local_transform.get("scale") or (1.0, 1.0, 1.0))
             if len(values) < 3:
@@ -3096,6 +3431,39 @@ class ThreeDMeshPainterViewportMixin05:
             if snap > 0.0: values = [max(0.001, round(float(value) / snap) * snap) for value in values]
             local_transform["scale"] = values[:3]
             proxy["_pending_scale_absolute"] = tuple(float(v) for v in values[:3])
+            curve_delta = (
+                "scale",
+                tuple(factor if enabled else 1.0 for enabled in axis_mask),
+            )
+        paths = proxy.get("curve_paths") or []
+        center = proxy.get("transform_pivot") or proxy.get("center") or (0.0, 0.0, 0.0)
+        if paths and curve_delta is not None:
+            kind, values = curve_delta
+
+            def transform_curve_point(point: tuple[float, float, float]) -> tuple[float, float, float]:
+                x = float(point[0]) - float(center[0])
+                y = float(point[1]) - float(center[1])
+                z = float(point[2]) - float(center[2])
+                if kind == "scale":
+                    x, y, z = x * values[0], y * values[1], z * values[2]
+                else:
+                    rx, ry, rz = (math.radians(float(value)) for value in values)
+                    if abs(rx) > 1.0e-12:
+                        y, z = y * math.cos(rx) - z * math.sin(rx), y * math.sin(rx) + z * math.cos(rx)
+                    if abs(ry) > 1.0e-12:
+                        x, z = x * math.cos(ry) + z * math.sin(ry), -x * math.sin(ry) + z * math.cos(ry)
+                    if abs(rz) > 1.0e-12:
+                        x, y = x * math.cos(rz) - y * math.sin(rz), x * math.sin(rz) + y * math.cos(rz)
+                return (
+                    x + float(center[0]),
+                    y + float(center[1]),
+                    z + float(center[2]),
+                )
+
+            proxy["curve_paths"] = [
+                [transform_curve_point(tuple(point[:3])) for point in path if len(point) >= 3]
+                for path in paths
+            ]
         proxy["local_transform"] = local_transform
         self._resolved_shaded_status = f"{mode} {axis}"
         self.update_viewport_status()
@@ -3321,20 +3689,29 @@ class ThreeDMeshPainterViewportMixin05:
                 self.auto_key_committed_transform(proxy, "rotate" if rotation is not None else "scale")
                 self.update_viewport_status()
                 return True, self._resolved_shaded_status
-            selected_key = str(proxy.get("source_key") or f"{provider}:{native_id}")
-            self.apply_shared_transform_to_native_object(
+            transaction_id = self._next_dcc_transform_transaction_id(provider, native_id)
+            candidates = self._post_edit_sample_targets(provider, native_id)
+            operation = lambda: self._execute_transform_and_resolve_affected_meshes(
                 provider,
                 native_id,
-                rotation=tuple(float(v) for v in rotation) if rotation is not None else None,
-                scale=tuple(float(v) for v in scale) if scale is not None else None,
+                lambda: self.apply_shared_transform_to_native_object(
+                    provider, native_id,
+                    rotation=tuple(float(v) for v in rotation) if rotation is not None else None,
+                    scale=tuple(float(v) for v in scale) if scale is not None else None,
+                    transaction_id=transaction_id,
+                ),
+                candidates,
             )
-            self._load_dcc_scene_providers([provider], show_message=False)
-            for candidate in getattr(self.mesh, "scene_proxy_objects", []) or []:
-                if candidate.get("source_key") == selected_key:
-                    self._selected_scene_proxy = candidate
-                    break
-            self.refresh_scene_outliner()
-            self._resolved_shaded_status = f"{mode} committed: {provider}:{proxy.get('name') or native_id}"
+            self._queue_async_dcc_transform_commit(
+                provider, operation,
+                {
+                    "proxy": proxy,
+                    "native_id": native_id,
+                    "transaction_id": transaction_id,
+                    "label": f"{mode} {provider}:{proxy.get('name') or native_id}",
+                },
+            )
+            self._resolved_shaded_status = f"{mode} preview applied; syncing {provider}…"
             self.auto_key_committed_transform(proxy, "rotate" if rotation is not None else "scale")
             self.update_viewport_status()
             return True, self._resolved_shaded_status
@@ -3397,21 +3774,30 @@ class ThreeDMeshPainterViewportMixin05:
                 self.auto_key_committed_transform(proxy, "translate")
                 self.update_viewport_status()
                 return True, self._resolved_shaded_status
-            selected_key = str(proxy.get("source_key") or f"{provider}:{native_id}")
-            self.apply_shared_translation_to_native_object(provider, native_id, shared_delta)
-            if isinstance(proxy, SceneProxyInstance):
-                proxy.sync_state = "clean"
-                proxy.local_transform = dict(proxy.source_transform)
-            self._load_dcc_scene_providers([provider], show_message=False)
-            for candidate in getattr(self.mesh, "scene_proxy_objects", []) or []:
-                if candidate.get("source_key") == selected_key:
-                    self._selected_scene_proxy = candidate
-                    break
-            self.refresh_scene_outliner()
-            self._resolved_shaded_status = f"Moved {provider}:{proxy.get('name') or native_id}"
+            transaction_id = self._next_dcc_transform_transaction_id(provider, native_id)
+            candidates = self._post_edit_sample_targets(provider, native_id)
+            operation = lambda: self._execute_transform_and_resolve_affected_meshes(
+                provider,
+                native_id,
+                lambda: self._apply_shared_translation_transaction(
+                    provider, native_id, shared_delta, transaction_id=transaction_id
+                ),
+                candidates,
+            )
+            self._queue_async_dcc_transform_commit(
+                provider, operation,
+                {
+                    "proxy": proxy,
+                    "native_id": native_id,
+                    "transaction_id": transaction_id,
+                    "rollback_delta": tuple(-value for value in shared_delta),
+                    "label": f"Move {provider}:{proxy.get('name') or native_id}",
+                },
+            )
+            self._resolved_shaded_status = f"Move preview applied; syncing {provider}…"
             self.auto_key_committed_transform(proxy, "translate")
             self.update_viewport_status()
-            return True, f"Moved {provider}:{native_id} by shared delta {shared_delta}."
+            return True, self._resolved_shaded_status
         except Exception as exc:
             inverse = tuple(-v for v in shared_delta)
             self._offset_proxy_preview(proxy, inverse)
@@ -3419,11 +3805,326 @@ class ThreeDMeshPainterViewportMixin05:
                 QMessageBox.warning(self, "Transform Commit Failed", str(exc))
             return False, str(exc)
 
+    def _queue_async_dcc_transform_commit(
+        self,
+        provider: str,
+        operation: Any,
+        context: dict[str, Any],
+    ) -> None:
+        """Commit a DCC edit without blocking Qt or rebuilding the scene."""
+        # Lightweight headless mixin harnesses are not QObjects and cannot own
+        # a QThread.  Keep their deterministic direct-execution behavior; the
+        # real viewer is a QWidget and always takes the asynchronous path.
+        if not isinstance(self, QObject):
+            operation()
+            return
+        # Live polling must not race a TC-authored Maya edit and then treat its
+        # intermediate evaluation state as a new user edit.
+        self._dcc_transform_echo_suppress_until = time.monotonic() + 1.0
+        queue = getattr(self, "_dcc_transform_commit_queue", None)
+        if queue is None:
+            queue = []
+            self._dcc_transform_commit_queue = queue
+        item = (str(provider), operation, dict(context or {}))
+        if getattr(self, "_dcc_transform_commit_thread", None) is not None:
+            queue.append(item)
+            self._resolved_shaded_status = f"Queued {context.get('label') or 'DCC transform'}"
+            self.update_viewport_status()
+            return
+        self._start_async_dcc_transform_commit(*item)
+
+    def _loaded_mesh_native_ids_for_provider(self, provider: str) -> list[str]:
+        """Return loaded mesh transforms that can be updated in place."""
+        result = []
+        for proxy in getattr(self.mesh, "scene_proxy_objects", []) or []:
+            if not isinstance(proxy, (dict, SceneProxyInstance)):
+                continue
+            if str(proxy.get("provider_id") or "").lower() != str(provider).lower():
+                continue
+            mesh_data = proxy.get("mesh_data")
+            topology_state = str(
+                mesh_data.get("topology_state", "")
+                if isinstance(mesh_data, dict)
+                else getattr(mesh_data, "topology_state", "")
+                or ""
+            )
+            native_id = str(proxy.get("native_id") or "")
+            if native_id and topology_state == "mesh" and bool(proxy.get("visible", True)):
+                result.append(native_id)
+        return list(dict.fromkeys(result))
+
+    def _next_dcc_transform_transaction_id(self, provider: str, native_id: str) -> str:
+        sequence = int(getattr(self, "_dcc_transform_transaction_sequence", 0) or 0) + 1
+        self._dcc_transform_transaction_sequence = sequence
+        provider_key = dcc_provider_base_key(provider) or "dcc"
+        return f"tc-{provider_key}-{sequence}-{time.monotonic_ns()}"
+
+    def _apply_shared_translation_transaction(
+        self,
+        provider: str,
+        native_id: str,
+        shared_delta: tuple[float, float, float],
+        *,
+        transaction_id: str,
+    ) -> None:
+        operation = self.apply_shared_translation_to_native_object
+        # Preserve compatibility with small host/test adapters which override
+        # the legacy three-argument method while the full viewer uses the
+        # transaction-aware bridge implementation.
+        if "transaction_id" in inspect.signature(operation).parameters:
+            operation(provider, native_id, shared_delta, transaction_id=transaction_id)
+        else:
+            operation(provider, native_id, shared_delta)
+
+    def _post_edit_sample_targets(self, provider: str, native_id: str) -> list[str]:
+        """Return a bounded settled-pose sample for one outbound DCC edit.
+
+        Maya owns rig evaluation. Garden authors only the selected control,
+        then reads back a small visible result after release instead of
+        traversing the dependency graph on the interaction's critical path.
+        """
+        if dcc_provider_base_key(provider) == "maya":
+            target_builder = getattr(self, "_fast_dcc_snapshot_kwargs_for_provider", None)
+            kwargs = target_builder(provider) if callable(target_builder) else {}
+            kwargs = kwargs or {}
+            targets = [str(value) for value in (kwargs.get("target_native_ids") or []) if str(value)]
+            if native_id and native_id not in targets:
+                targets.append(native_id)
+            return list(dict.fromkeys(targets))
+        return self._loaded_mesh_native_ids_for_provider(provider)
+
+    def _execute_transform_and_resolve_affected_meshes(
+        self,
+        provider: str,
+        native_id: str,
+        operation: Any,
+        candidate_mesh_ids: list[str],
+    ) -> dict[str, Any]:
+        """Apply one authored edit and describe the bounded settled sample."""
+        operation()
+        affected: list[str] = []
+        dependency_resolved = False
+        if dcc_provider_base_key(provider) == "maya":
+            # Do not run listHistory/listConnections after every mouse release.
+            # Maya has already evaluated the rig after the xform command. The
+            # next command samples this bounded set, including the authored
+            # control, and returns the authoritative evaluated result to TC.
+            affected = list(dict.fromkeys(str(value) for value in candidate_mesh_ids if str(value)))
+            dependency_resolved = True
+        return {
+            "affected_native_ids": affected,
+            "dependency_resolved": dependency_resolved,
+            "node_transform": {},
+        }
+
+    def _query_maya_affected_meshes(
+        self,
+        provider: str,
+        native_id: str,
+        candidate_mesh_ids: list[str],
+    ) -> dict[str, Any] | None:
+        """Resolve transform/control dependencies using a Maya-side cached index."""
+        candidates_json = json.dumps(list(dict.fromkeys(str(item) for item in candidate_mesh_ids if str(item))))
+        code = f'''
+import json
+import maya.cmds as cmds
+
+_tc_changed = {str(native_id)!r}
+_tc_candidates = json.loads({candidates_json!r})
+_tc_scene = cmds.file(q=True, sceneName=True) or ""
+_tc_cache_key = (_tc_scene, tuple(_tc_candidates))
+_tc_cache = globals().get("_tech_connector_dependency_mesh_index")
+if not isinstance(_tc_cache, dict) or _tc_cache.get("key") != _tc_cache_key:
+    _tc_entries = []
+    for _tc_mesh in _tc_candidates:
+        if not cmds.objExists(_tc_mesh):
+            continue
+        _tc_drivers = set([_tc_mesh])
+        _tc_shapes = cmds.listRelatives(_tc_mesh, shapes=True, fullPath=True) or []
+        _tc_drivers.update(_tc_shapes)
+        try:
+            _tc_history = cmds.listHistory(_tc_shapes or [_tc_mesh], pruneDagObjects=False) or []
+        except Exception:
+            _tc_history = []
+        _tc_drivers.update(_tc_history)
+        for _tc_skin in cmds.ls(_tc_history, type="skinCluster") or []:
+            try:
+                _tc_drivers.update(cmds.skinCluster(_tc_skin, q=True, influence=True) or [])
+            except Exception:
+                pass
+        _tc_entries.append((_tc_mesh, _tc_drivers))
+    _tc_cache = {{"key": _tc_cache_key, "entries": _tc_entries, "affected_by_node": {{}}}}
+    globals()["_tech_connector_dependency_mesh_index"] = _tc_cache
+
+_tc_affected = _tc_cache.get("affected_by_node", {{}}).get(_tc_changed)
+if _tc_affected is None:
+    _tc_downstream = set()
+    _tc_frontier = [_tc_changed]
+    while _tc_frontier and len(_tc_downstream) < 10000:
+        _tc_node = _tc_frontier.pop()
+        if not _tc_node or _tc_node in _tc_downstream or not cmds.objExists(_tc_node):
+            continue
+        _tc_downstream.add(_tc_node)
+        try:
+            _tc_downstream.update(cmds.listRelatives(_tc_node, allDescendents=True, fullPath=True) or [])
+        except Exception:
+            pass
+        try:
+            for _tc_next in cmds.listConnections(
+                _tc_node, source=False, destination=True, skipConversionNodes=True
+            ) or []:
+                if _tc_next not in _tc_downstream:
+                    _tc_frontier.append(_tc_next)
+        except Exception:
+            pass
+
+    _tc_affected = [
+        _tc_mesh for _tc_mesh, _tc_drivers in _tc_cache.get("entries", [])
+        if _tc_downstream.intersection(_tc_drivers)
+    ]
+    if _tc_changed in _tc_candidates and _tc_changed not in _tc_affected:
+        _tc_affected.append(_tc_changed)
+    _tc_cache.setdefault("affected_by_node", {{}})[_tc_changed] = list(_tc_affected)
+_tc_node_transform = {{}}
+if cmds.objExists(_tc_changed):
+    try:
+        _tc_node_transform = {{
+            "translation": [float(value) for value in cmds.xform(_tc_changed, q=True, ws=True, translation=True)],
+            "rotation": [float(value) for value in cmds.xform(_tc_changed, q=True, ws=True, rotation=True)],
+            "scale": [float(value) for value in cmds.xform(_tc_changed, q=True, relative=True, scale=True)],
+            "world_matrix": [float(value) for value in cmds.xform(_tc_changed, q=True, ws=True, matrix=True)],
+        }}
+    except Exception:
+        _tc_node_transform = {{}}
+print(json.dumps({{
+    "affected_native_ids": _tc_affected,
+    "node_transform": _tc_node_transform,
+}}, separators=(",", ":")))
+'''
+        bridge = self._scene_snapshot_bridge(provider)
+        ok, raw = bridge.execute(code, timeout=5.0)
+        if not ok:
+            return None
+        try:
+            payload = json.loads(str(raw or "{}"))
+        except (TypeError, ValueError):
+            return None
+        allowed = set(candidate_mesh_ids)
+        affected = [
+            str(item) for item in payload.get("affected_native_ids") or []
+            if str(item) in allowed
+        ]
+        return {
+            "affected_native_ids": affected,
+            "node_transform": dict(payload.get("node_transform") or {}),
+        }
+
+    def _start_async_dcc_transform_commit(
+        self,
+        provider: str,
+        operation: Any,
+        context: dict[str, Any],
+    ) -> None:
+        thread = QThread(self)
+        worker = DccCameraPossessionWorker([
+            {"provider": provider, "operation": operation, "timeout": 10.0}
+        ])
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._capture_async_dcc_transform_commit)
+        worker.finished.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(self._finish_async_dcc_transform_commit)
+        thread.finished.connect(thread.deleteLater)
+        self._dcc_transform_commit_thread = thread
+        self._dcc_transform_commit_worker = worker
+        self._dcc_transform_commit_context = dict(context or {})
+        self._dcc_transform_commit_provider = str(provider)
+        self._dcc_transform_commit_result = None
+        self._dcc_transform_echo_suppress_until = time.monotonic() + 1.0
+        thread.start()
+
+    @Slot(dict)
+    def _capture_async_dcc_transform_commit(self, results: dict[str, dict[str, Any]]) -> None:
+        self._dcc_transform_commit_result = dict(results or {})
+
+    @Slot()
+    def _finish_async_dcc_transform_commit(self) -> None:
+        sender = self.sender()
+        current = getattr(self, "_dcc_transform_commit_thread", None)
+        if current is None or (sender is not None and sender is not current):
+            return
+        provider = str(getattr(self, "_dcc_transform_commit_provider", "") or "")
+        context = dict(getattr(self, "_dcc_transform_commit_context", {}) or {})
+        result = (getattr(self, "_dcc_transform_commit_result", {}) or {}).get(provider.lower(), {})
+        self._dcc_transform_commit_thread = None
+        self._dcc_transform_commit_worker = None
+        self._dcc_transform_commit_context = None
+        self._dcc_transform_commit_result = None
+        proxy = context.get("proxy")
+        if bool(result.get("ok")):
+            acknowledged_transform = result.get("node_transform")
+            if proxy is not None and isinstance(acknowledged_transform, dict) and acknowledged_transform:
+                source_transform = dict(proxy.get("source_transform") or {})
+                source_transform.update(copy.deepcopy(acknowledged_transform))
+                proxy["source_transform"] = source_transform
+                proxy["local_transform"] = copy.deepcopy(source_transform)
+                update_details = getattr(self, "update_instance_details_panel", None)
+                if callable(update_details):
+                    update_details()
+            if isinstance(proxy, SceneProxyInstance):
+                proxy.sync_state = "clean"
+            self._resolved_shaded_status = f"{context.get('label') or 'Transform'} applied; sampling visible geometry…"
+        else:
+            rollback_delta = context.get("rollback_delta")
+            if proxy is not None and rollback_delta is not None:
+                self._offset_proxy_preview(proxy, tuple(float(value) for value in rollback_delta), mark_dirty=False)
+            message = str(result.get("message") or "DCC transform failed")
+            self._resolved_shaded_status = f"Transform failed: {message[:120]}"
+        self.update_viewport_status()
+
+        queue = getattr(self, "_dcc_transform_commit_queue", []) or []
+        if queue:
+            next_provider, next_operation, next_context = queue.pop(0)
+            self._start_async_dcc_transform_commit(next_provider, next_operation, next_context)
+            return
+        if bool(result.get("ok")) and provider:
+            self._dcc_transform_echo_suppress_until = time.monotonic() + 1.0
+            expected_echoes = dict(getattr(self, "_dcc_expected_transform_echoes", {}) or {})
+            expected_echoes[provider] = time.monotonic() + 2.0
+            self._dcc_expected_transform_echoes = expected_echoes
+            transaction_id = str(context.get("transaction_id") or "")
+            if transaction_id:
+                expected_transactions = dict(
+                    getattr(self, "_dcc_expected_transform_transactions", {}) or {}
+                )
+                expected_transactions[provider] = transaction_id
+                self._dcc_expected_transform_transactions = expected_transactions
+            # This preserves topology/material/outliner state and fetches only
+            # the loaded mesh buffers downstream of the edited Maya node.
+            affected = [str(item) for item in result.get("affected_native_ids") or [] if str(item)]
+            if affected:
+                QTimer.singleShot(
+                    0,
+                    lambda key=provider, ids=affected: self._request_async_fast_dcc_scene_refresh(
+                        [key], target_native_ids={key: ids}
+                    ),
+                )
+            elif not bool(result.get("dependency_resolved")):
+                QTimer.singleShot(0, lambda key=provider: self._request_async_fast_dcc_scene_refresh([key]))
+            else:
+                self._resolved_shaded_status = f"{context.get('label') or 'Transform'} applied; no mesh dependency changed"
+                self.update_viewport_status()
+        if hasattr(self, "canvas") and self.canvas:
+            self.canvas.update()
+
     def apply_shared_translation_to_native_object(
         self,
         provider: str,
         native_id: str,
         shared_delta: tuple[float, float, float],
+        *,
+        transaction_id: str = "",
     ) -> None:
         if dcc_provider_base_key(provider) == "native_fbx":
             self._commit_native_fbx_transform_override(
@@ -3443,11 +4144,18 @@ class ThreeDMeshPainterViewportMixin05:
                 "import maya.cmds as cmds\n"
                 f"node = {native_id!r}\n"
                 f"delta = {tuple(float(v) for v in native_delta)!r}\n"
+                f"transaction_id = {str(transaction_id or '')!r}\n"
                 "if not cmds.objExists(node):\n"
                 "    raise RuntimeError('Object does not exist: ' + node)\n"
-                "pos = cmds.xform(node, q=True, ws=True, translation=True) or [0.0, 0.0, 0.0]\n"
-                "cmds.xform(node, ws=True, translation=[float(pos[0]) + delta[0], float(pos[1]) + delta[1], float(pos[2]) + delta[2]])\n"
-                "cmds.select(node, replace=True)\n"
+                "globals()['_tech_connector_active_transaction_id'] = transaction_id\n"
+                "cmds.undoInfo(openChunk=True, chunkName='Tech Connector Move')\n"
+                "try:\n"
+                "    pos = cmds.xform(node, q=True, ws=True, translation=True) or [0.0, 0.0, 0.0]\n"
+                "    cmds.xform(node, ws=True, translation=[float(pos[0]) + delta[0], float(pos[1]) + delta[1], float(pos[2]) + delta[2]])\n"
+                "    cmds.select(node, replace=True)\n"
+                "finally:\n"
+                "    cmds.undoInfo(closeChunk=True)\n"
+                "    globals()['_tech_connector_active_transaction_id'] = ''\n"
                 "print('OK')"
             )
             ok, raw = bridge.execute(code, timeout=5.0)

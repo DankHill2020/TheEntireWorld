@@ -13,7 +13,7 @@ import time
 from typing import Any
 
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal, Slot
-from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPixmap, QShortcut
+from PySide6.QtGui import QColor, QImage, QKeySequence, QPainter, QPen, QPolygonF, QPixmap, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
     QFileDialog,
@@ -23,7 +23,6 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
-    QSlider,
     QSpinBox,
     QVBoxLayout,
     QWidget,
@@ -48,6 +47,111 @@ def playback_frame_for_elapsed(
         int(math.floor(max(0.0, float(elapsed_seconds)) * max(1.0, float(fps)) + 1.0e-9)),
     )
     return (int(start_index) + steps) % count, steps
+
+
+def playback_tick_for_deadline(
+    current_index: int,
+    now_seconds: float,
+    deadline_seconds: float,
+    fps: float,
+    frame_count: int,
+) -> tuple[int, float, bool]:
+    """Advance at most one presented frame and return its next deadline.
+
+    DCC evaluation can stall the UI for hundreds of milliseconds. Playback
+    must not convert that stall into a burst of skipped frames, which appears
+    much faster than the selected FPS.
+    """
+    now = float(now_seconds)
+    deadline = float(deadline_seconds)
+    period = 1.0 / max(1.0, float(fps))
+    if now + 1.0e-6 < deadline:
+        return int(current_index), deadline, False
+    count = max(1, int(frame_count))
+    next_index = (int(current_index) + 1) % count
+    # A late callback begins a fresh presentation interval. Never schedule
+    # overdue deadlines that would fire back-to-back to catch up.
+    next_deadline = max(deadline + period, now + period)
+    return next_index, next_deadline, True
+
+
+def timeline_major_step(frame_count: int, width: int) -> int:
+    """Choose readable ruler labels at roughly 65 pixel intervals."""
+    target = max(1, math.ceil(max(1, frame_count - 1) * 65 / max(1, width - 32)))
+    magnitude = 10 ** int(math.floor(math.log10(target)))
+    return next((unit * magnitude for unit in (1, 2, 5, 10) if unit * magnitude >= target), 10 * magnitude)
+
+
+class FrameRuler(QWidget):
+    """A full-width, draggable frame ruler with a persistent playhead."""
+
+    frame_requested = Signal(int)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.frame_count = 1
+        self.frame_index = 0
+        self.frame_start = 1
+        self.setMinimumHeight(46)
+        self.setMinimumWidth(240)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setAccessibleName("Animation frame ruler")
+        self.setToolTip("Click or drag to choose a frame. Use Left and Right to step through frames.")
+
+    def set_frames(self, count: int, index: int, start: int = 1) -> None:
+        self.frame_count = max(1, int(count))
+        self.frame_index = max(0, min(self.frame_count - 1, int(index)))
+        self.frame_start = int(start)
+        self.update()
+
+    def _x_for_index(self, index: int) -> float:
+        return 16 + (self.width() - 32) * index / max(1, self.frame_count - 1)
+
+    def _index_for_x(self, x: float) -> int:
+        return max(0, min(self.frame_count - 1, round((x - 16) * max(1, self.frame_count - 1) / max(1, self.width() - 32))))
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.LeftButton:
+            self.setFocus()
+            self.frame_requested.emit(self._index_for_x(event.position().x()))
+            event.accept()
+            return
+        super().mousePressEvent(event)
+
+    def mouseMoveEvent(self, event) -> None:
+        if event.buttons() & Qt.LeftButton:
+            self.frame_requested.emit(self._index_for_x(event.position().x()))
+            event.accept()
+            return
+        super().mouseMoveEvent(event)
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.fillRect(self.rect(), QColor("#0b1520"))
+        painter.setPen(QPen(QColor("#36546a"), 1))
+        painter.drawLine(16, 32, max(16, self.width() - 16), 32)
+        step = timeline_major_step(self.frame_count, self.width())
+        minor = max(1, step // 5)
+        first = (self.frame_start // minor) * minor
+        last = self.frame_start + self.frame_count - 1
+        for frame in range(first, last + 1, minor):
+            index = frame - self.frame_start
+            if index < 0:
+                continue
+            x = round(self._x_for_index(index))
+            major = frame % step == 0 or index == 0
+            painter.setPen(QPen(QColor("#86a7bb") if major else QColor("#426078"), 1))
+            painter.drawLine(x, 26 if major else 30, x, 36)
+            if major:
+                painter.setPen(QColor("#b8d4e6"))
+                painter.drawText(x + 3, 22, str(frame))
+        x = round(self._x_for_index(self.frame_index))
+        painter.setPen(QPen(QColor("#5ee2b3"), 2))
+        painter.drawLine(x, 7, x, 40)
+        painter.setBrush(QColor("#5ee2b3"))
+        painter.drawPolygon(QPolygonF([QPointF(x - 5, 7), QPointF(x + 5, 7), QPointF(x, 14)]))
+        painter.end()
 
 
 class AnimationFrameSequence:
@@ -150,6 +254,7 @@ class AnimationTimelineBar(QFrame):
         self._playback_epoch_s = 0.0
         self._playback_start_index = 0
         self._playback_step = 0
+        self._playback_next_deadline_s = 0.0
 
         self.setStyleSheet(component_stylesheet())
         set_ui_role(self, "panel")
@@ -169,6 +274,11 @@ class AnimationTimelineBar(QFrame):
             tip="Block the motion at 12 FPS, then add in-between frames only where the action needs more detail.",
         ), self, expanded=False)
         outer_layout.addWidget(self.workflow_guide)
+
+        self.scrub_slider = FrameRuler(self)
+        self.scrub_slider.set_frames(len(self.sequence.frames), self.sequence.current_frame_index)
+        self.scrub_slider.frame_requested.connect(self._scrub_to_frame)
+        outer_layout.addWidget(self.scrub_slider)
 
         toolbar = QWidget(self)
         layout = QHBoxLayout(toolbar)
@@ -191,15 +301,18 @@ class AnimationTimelineBar(QFrame):
         next_btn.clicked.connect(self._step_next_frame)
         layout.addWidget(next_btn)
 
-        # Frame Scrubbing Slider & Counter
+        # The ruler gets the available width; transport controls can scroll independently.
         self.frame_lbl = QLabel(f"Frame: 1 / {len(self.sequence.frames)}")
         layout.addWidget(self.frame_lbl)
 
-        self.scrub_slider = QSlider(Qt.Horizontal)
-        self.scrub_slider.setRange(0, max(0, len(self.sequence.frames) - 1))
-        self.scrub_slider.setValue(0)
-        self.scrub_slider.valueChanged.connect(self._scrub_to_frame)
-        layout.addWidget(self.scrub_slider, 1)
+        self.frame_spin = QSpinBox(self)
+        self.frame_spin.setRange(1, max(1, len(self.sequence.frames)))
+        self.frame_spin.setValue(1)
+        self.frame_spin.setFixedWidth(72)
+        self.frame_spin.setAccessibleName("Current frame")
+        self.frame_spin.setToolTip("Enter a frame number to jump directly to it.")
+        self.frame_spin.valueChanged.connect(lambda frame: self._scrub_to_frame(frame - self.scrub_slider.frame_start))
+        layout.addWidget(self.frame_spin)
 
         # Frame Management Actions
         add_frame_btn = QPushButton("+ Frame")
@@ -320,7 +433,7 @@ class AnimationTimelineBar(QFrame):
             self._restart_playback_clock()
 
     def _scrub_to_frame(self, index: int):
-        if 0 <= index < len(self.sequence.frames):
+        if 0 <= index < len(self.sequence.frames) and index != self.sequence.current_frame_index:
             self.sequence.current_frame_index = index
             self.update_timeline_ui()
             if self.is_playing:
@@ -330,30 +443,33 @@ class AnimationTimelineBar(QFrame):
         self._playback_epoch_s = time.perf_counter()
         self._playback_start_index = int(self.sequence.current_frame_index)
         self._playback_step = 0
+        self._playback_next_deadline_s = (
+            self._playback_epoch_s + 1.0 / max(1.0, float(self.sequence.fps))
+        )
         self._schedule_playback_tick()
 
     def _schedule_playback_tick(self) -> None:
         if not self.is_playing:
             return
-        fps = max(1.0, float(self.sequence.fps))
-        next_deadline = self._playback_epoch_s + (self._playback_step + 1) / fps
+        next_deadline = float(self._playback_next_deadline_s)
         delay_ms = max(1, int(math.ceil((next_deadline - time.perf_counter()) * 1000.0)))
         self.timer.start(delay_ms)
 
     def _playback_tick(self) -> None:
         if not self.is_playing:
             return
-        elapsed = max(0.0, time.perf_counter() - self._playback_epoch_s)
-        frame_index, step = playback_frame_for_elapsed(
-            self._playback_start_index,
-            elapsed,
+        frame_index, next_deadline, advanced = playback_tick_for_deadline(
+            self.sequence.current_frame_index,
+            time.perf_counter(),
+            self._playback_next_deadline_s,
             self.sequence.fps,
             len(self.sequence.frames),
         )
-        if step <= self._playback_step:
+        if not advanced:
             self._schedule_playback_tick()
             return
-        self._playback_step = step
+        self._playback_step += 1
+        self._playback_next_deadline_s = next_deadline
         self.sequence.current_frame_index = frame_index
         self.update_timeline_ui()
         self._schedule_playback_tick()
@@ -392,13 +508,16 @@ class AnimationTimelineBar(QFrame):
             self.fps_spin.setValue(60)
 
     def update_timeline_ui(self):
-        self.scrub_slider.setRange(0, max(0, len(self.sequence.frames) - 1))
-        self.scrub_slider.blockSignals(True)
+        count = len(self.sequence.frames)
+        start = self.scrub_slider.frame_start
+        self.scrub_slider.set_frames(count, self.sequence.current_frame_index, start)
+        self.frame_spin.blockSignals(True)
         try:
-            self.scrub_slider.setValue(self.sequence.current_frame_index)
+            self.frame_spin.setRange(start, start + max(0, count - 1))
+            self.frame_spin.setValue(start + self.sequence.current_frame_index)
         finally:
-            self.scrub_slider.blockSignals(False)
-        self.frame_lbl.setText(f"Frame: {self.sequence.current_frame_index + 1} / {len(self.sequence.frames)}")
+            self.frame_spin.blockSignals(False)
+        self.frame_lbl.setText(f"Frame {start + self.sequence.current_frame_index} / {start + count - 1}")
         self.frame_changed.emit(self.sequence.current_frame_index)
 
     def export_spritesheet(self):

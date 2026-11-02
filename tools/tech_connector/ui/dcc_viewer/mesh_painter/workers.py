@@ -280,7 +280,9 @@ class SceneProxyInstance:
     object_type: str = "mesh"
     representation: str = "mesh"
     center: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    transform_pivot: tuple[float, float, float] | None = None
     source_bbox: tuple[float, float, float, float, float, float] | None = None
+    curve_paths: list[list[tuple[float, float, float]]] = field(default_factory=list)
     mesh_data: SceneProxyMeshData = field(default_factory=SceneProxyMeshData)
     materials: list[SceneProxyMaterialBinding] = field(default_factory=list)
     material_color: QColor = field(default_factory=lambda: QColor(125, 145, 170, 220))
@@ -989,48 +991,49 @@ class DccSceneImportDialog(QDialog):
         header = QLabel(message or "Select one or more live DCC scenes to reference into the viewer.")
         header.setStyleSheet("color:#d7f7ff;")
         layout.addWidget(header)
-        self.tree = QTreeWidget(self)
-        self.tree.setHeaderLabels(["DCC", "Session", "Open File", "Objects", "Selection"])
-        self.tree.setSelectionMode(QAbstractItemView.ExtendedSelection)
-        self.tree.setRootIsDecorated(False)
-        self.tree.setAlternatingRowColors(True)
-        self.tree.setStyleSheet(
-            "QTreeWidget { background:#071018; alternate-background-color:#091722; color:#d7f7ff; border:1px solid #1a2938; } "
-            "QTreeWidget::item:selected { background:#12324a; color:#16f26a; } "
-            "QHeaderView::section { background:#0b1118; color:#9cc7d8; border:0; padding:4px; }"
-        )
+        self._source_choices: list[tuple[QCheckBox, dict[str, Any]]] = []
+        source_scroll = QScrollArea(self)
+        source_scroll.setWidgetResizable(True)
+        source_scroll.setStyleSheet("QScrollArea { background:#071018; border:1px solid #1a2938; }")
+        source_list = QWidget(source_scroll)
+        source_layout = QVBoxLayout(source_list)
+        importable_states = {"ready", "connected"}
+        ready_count = sum(str(item.get("status") or "ready").lower() in importable_states for item in sources)
         for source in sources:
-            scene = str(source.get("scene") or "Untitled")
-            item = QTreeWidgetItem(
-                [
-                    str(source.get("provider") or "").title(),
-                    str(source.get("key") or ""),
-                    Path(scene).name if scene else "Untitled",
-                    str(source.get("object_count", "")),
-                    str(source.get("selection_count", "")),
-                ]
-            )
-            item.setToolTip(2, scene)
-            item.setData(0, Qt.UserRole, source)
-            self.tree.addTopLevelItem(item)
-        for col in range(5):
-            self.tree.resizeColumnToContents(col)
-        layout.addWidget(self.tree, 1)
+            scene = str(source.get("scene") or "")
+            status = str(source.get("status") or "ready").lower()
+            ready = status in importable_states
+            label_parts = [str(source.get("provider") or "").title(), str(source.get("key") or "")]
+            if scene:
+                label_parts.append(Path(scene).name)
+            object_count = source.get("object_count")
+            selection_count = source.get("selection_count")
+            if isinstance(object_count, int):
+                label_parts.append(f"{object_count} objects")
+            if isinstance(selection_count, int):
+                label_parts.append(f"{selection_count} selected")
+            if status == "connected":
+                label_parts.append("Connected — scene details pending")
+            elif not ready:
+                label_parts.append("Unavailable")
+            label = " · ".join(label_parts)
+            choice = QCheckBox(label, source_list)
+            detail = str(source.get("status_detail") or "").strip()
+            choice.setToolTip(detail or scene or ("Connected; scene details will be loaded during import." if ready else "Scene probe failed"))
+            choice.setEnabled(ready)
+            choice.setChecked(ready and ready_count == 1)
+            source_layout.addWidget(choice)
+            self._source_choices.append((choice, source))
+        source_layout.addStretch(1)
+        source_scroll.setWidget(source_list)
+        layout.addWidget(source_scroll, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         layout.addWidget(buttons)
 
     def accept(self) -> None:
-        self.selected_sources = [
-            item.data(0, Qt.UserRole)
-            for item in self.tree.selectedItems()
-            if isinstance(item.data(0, Qt.UserRole), dict)
-        ]
-        if not self.selected_sources and self.tree.topLevelItemCount() == 1:
-            source = self.tree.topLevelItem(0).data(0, Qt.UserRole)
-            if isinstance(source, dict):
-                self.selected_sources = [source]
+        self.selected_sources = [source for choice, source in self._source_choices if choice.isEnabled() and choice.isChecked()]
         if not self.selected_sources:
             QMessageBox.information(self, "Import DCC Scene", "Select at least one scene to import.")
             return
@@ -1248,6 +1251,7 @@ class DccTimelineCacheWorker(QObject):
                 port=port,
                 target_native_ids=self.target_native_ids,
                 max_vertices_per_object=200000,
+                session_key="timeline_cache",
                 timeout=self.timeout,
                 cancel_event=self._cancel_event,
             )
@@ -1271,6 +1275,7 @@ class DccTimelineCacheWorker(QObject):
                         port=port,
                         frame=frame,
                         include_cameras=include_cameras,
+                        session_key="timeline_cache",
                         timeout=self.timeout,
                         cancel_event=self._cancel_event,
                     )
@@ -1469,6 +1474,7 @@ class DccSceneSnapshotWorker(QObject):
                     if not port:
                         errors.append(f"{provider}: no authenticated Maya bridge found")
                         continue
+                    maya_sample_frame = request.get("maya_sample_frame")
                     deformation_binding = request.get("maya_deformation_binding")
                     gpu_skinning_enabled = bool(request.get("maya_gpu_skinning_enabled"))
                     runtime_summary = (
@@ -1492,7 +1498,7 @@ class DccSceneSnapshotWorker(QObject):
                     ):
                         pose_ok, pose = raw_bridge.get_fast_deformation_sample(
                             port=int(port),
-                            frame=None,
+                            frame=maya_sample_frame,
                             timeout=float(kwargs.get("timeout", 10.0) or 10.0),
                         )
                         if not pose_ok or not isinstance(pose, dict):
@@ -1504,7 +1510,7 @@ class DccSceneSnapshotWorker(QObject):
                             if ready:
                                 pose_ok, pose = raw_bridge.get_fast_deformation_sample(
                                     port=int(port),
-                                    frame=None,
+                                    frame=maya_sample_frame,
                                     timeout=float(kwargs.get("timeout", 10.0) or 10.0),
                                 )
                         if pose_ok and isinstance(pose, dict):
@@ -1524,8 +1530,9 @@ class DccSceneSnapshotWorker(QObject):
                             if fallback_targets:
                                 ok, fallback_or_error = raw_bridge.get_fast_timeline_sample(
                                     port=int(port),
-                                    frame=None,
+                                    frame=maya_sample_frame,
                                     include_cameras=True,
+                                    session_key="deformation_live_fallback",
                                     timeout=float(kwargs.get("timeout", 10.0) or 10.0),
                                 )
                                 sampled_targets = (
@@ -1533,18 +1540,25 @@ class DccSceneSnapshotWorker(QObject):
                                     if ok and isinstance(fallback_or_error, dict)
                                     else []
                                 )
-                                if not ok or sampled_targets != fallback_targets:
+                                sampler_schema = (
+                                    str(fallback_or_error.get("sampler_schema") or "")
+                                    if ok and isinstance(fallback_or_error, dict)
+                                    else ""
+                                )
+                                if not ok or sampled_targets != fallback_targets or sampler_schema != "evaluated-raw-object-v7":
                                     ready, _message = raw_bridge.prepare_fast_timeline_sampler(
                                         port=int(port),
                                         target_native_ids=fallback_targets,
                                         max_vertices_per_object=500000,
+                                        session_key="deformation_live_fallback",
                                         timeout=float(kwargs.get("timeout", 10.0) or 10.0),
                                     )
                                     if ready:
                                         ok, fallback_or_error = raw_bridge.get_fast_timeline_sample(
                                             port=int(port),
-                                            frame=None,
+                                            frame=maya_sample_frame,
                                             include_cameras=True,
+                                            session_key="deformation_live_fallback",
                                             timeout=float(kwargs.get("timeout", 10.0) or 10.0),
                                         )
                                 if ok and isinstance(fallback_or_error, dict):
@@ -1603,18 +1617,36 @@ class DccSceneSnapshotWorker(QObject):
                             })
                             snapshots[provider] = normalize_frame_delta(packet, provider)
                             continue
+                    sampler_matches = bool(request.get("maya_fast_sampler_ready"))
+                    if not sampler_matches:
+                        sampler_matches = raw_bridge.fast_timeline_sampler_matches(
+                            port=int(port),
+                            target_native_ids=fast_live_targets,
+                            max_vertices_per_object=200000,
+                            timeout=min(3.0, float(kwargs.get("timeout", 10.0) or 10.0)),
+                        )
+                    if not sampler_matches:
+                        ready, _message = raw_bridge.prepare_fast_timeline_sampler(
+                            port=int(port),
+                            target_native_ids=fast_live_targets,
+                            max_vertices_per_object=200000,
+                            timeout=float(kwargs.get("timeout", 10.0) or 10.0),
+                        )
+                        if not ready:
+                            errors.append(f"{provider}: {str(_message)[:180]}")
+                            continue
                     ok, snapshot_or_error = raw_bridge.get_fast_timeline_sample(
                         port=int(port),
-                        frame=None,
+                        frame=maya_sample_frame,
                         include_cameras=True,
+                        since_revision=request.get("maya_since_revision"),
+                        since_time=request.get("maya_since_time"),
                         timeout=float(kwargs.get("timeout", 10.0) or 10.0),
                     )
-                    sampled_targets = (
-                        list((snapshot_or_error.get("isolation") or {}).get("target_native_ids") or [])
-                        if ok and isinstance(snapshot_or_error, dict)
-                        else []
-                    )
-                    if not ok or sampled_targets != fast_live_targets:
+                    if not ok and bool(request.get("maya_fast_sampler_ready")):
+                        # Maya may have reloaded scripts or opened a new scene
+                        # while TC retained its readiness hint. Repair once and
+                        # retry without requiring a manual scene refresh.
                         ready, _message = raw_bridge.prepare_fast_timeline_sampler(
                             port=int(port),
                             target_native_ids=fast_live_targets,
@@ -1624,8 +1656,10 @@ class DccSceneSnapshotWorker(QObject):
                         if ready:
                             ok, snapshot_or_error = raw_bridge.get_fast_timeline_sample(
                                 port=int(port),
-                                frame=None,
+                                frame=maya_sample_frame,
                                 include_cameras=True,
+                                since_revision=request.get("maya_since_revision"),
+                                since_time=request.get("maya_since_time"),
                                 timeout=float(kwargs.get("timeout", 10.0) or 10.0),
                             )
                     if ok and isinstance(snapshot_or_error, dict):
@@ -1717,12 +1751,14 @@ class DccSceneModelCompileWorker(QObject):
         scene_center: tuple[float, float, float] | None = None,
         scene_scale: float | None = None,
         retained_models: list[Any] | None = None,
+        use_texture_coordinates: bool = True,
     ):
         super().__init__()
         self.snapshots = list(snapshots or [])
         self.scene_center = scene_center
         self.scene_scale = scene_scale
         self.retained_models = list(retained_models or [])
+        self.use_texture_coordinates = bool(use_texture_coordinates)
         self._cancel_event = threading.Event()
 
     @Slot()
@@ -1736,8 +1772,10 @@ class DccSceneModelCompileWorker(QObject):
                 scene_center=self.scene_center,
                 scene_scale=self.scene_scale,
                 retained_models=self.retained_models,
+                use_texture_coordinates=self.use_texture_coordinates,
                 cancel_event=self._cancel_event,
             )
+            model.texture_coordinates_compiled = self.use_texture_coordinates
             if self._cancel_event.is_set():
                 raise RuntimeError("Scene model compilation canceled.")
             self.finished.emit(model, "", (time.perf_counter() - started) * 1000.0)
@@ -1849,6 +1887,7 @@ class TCSceneConversionWorker(QObject):
                 scope=str(self.payload.get("scope") or "scene"),
                 include_animation=bool(self.payload.get("include_animation", True)),
                 include_materials=bool(self.payload.get("include_materials", True)),
+                output_path=str(self.payload.get("output_path") or "") or None,
                 progress_callback=self.progress.emit,
                 cancel_event=self._cancel_event,
             )
@@ -1949,6 +1988,7 @@ class DccDeformationBindingWorker(QObject):
                 port=int(port),
                 target_native_ids=self.target_native_ids,
                 max_vertices_per_object=500000,
+                session_key="deformation_binding",
                 timeout=30.0,
                 cancel_event=self._cancel_event,
             )
@@ -2010,6 +2050,7 @@ class DccDeformationBindingWorker(QObject):
                     port=int(port),
                     frame=None,
                     include_cameras=False,
+                    session_key="deformation_binding",
                     timeout=30.0,
                     cancel_event=self._cancel_event,
                 )
@@ -2137,6 +2178,7 @@ class DccDeformationBindingWorker(QObject):
                         port=int(port),
                         target_native_ids=fallback_targets,
                         max_vertices_per_object=500000,
+                        session_key="deformation_binding",
                         timeout=30.0,
                         cancel_event=self._cancel_event,
                     )
@@ -2146,6 +2188,7 @@ class DccDeformationBindingWorker(QObject):
                         port=int(port),
                         frame=None,
                         include_cameras=False,
+                        session_key="deformation_binding",
                         timeout=30.0,
                         cancel_event=self._cancel_event,
                     )
@@ -2164,6 +2207,7 @@ class DccDeformationBindingWorker(QObject):
                     port=int(port),
                     target_native_ids=self.target_native_ids,
                     max_vertices_per_object=500000,
+                    session_key="deformation_binding",
                     timeout=30.0,
                     cancel_event=self._cancel_event,
                 )
@@ -2174,6 +2218,7 @@ class DccDeformationBindingWorker(QObject):
                     port=int(port),
                     frame=None,
                     include_cameras=False,
+                    session_key="deformation_binding",
                     timeout=30.0,
                     cancel_event=self._cancel_event,
                 )
@@ -2196,6 +2241,7 @@ class DccDeformationBindingWorker(QObject):
                 port=int(port),
                 target_native_ids=sampler_targets,
                 max_vertices_per_object=500000,
+                session_key="deformation_binding",
                 timeout=30.0,
                 cancel_event=self._cancel_event,
             )
@@ -2442,6 +2488,14 @@ class DccCameraPossessionWorker(QObject):
             if not provider:
                 return "", {"ok": False, "message": "Missing camera provider."}
             try:
+                operation = request.get("operation")
+                if callable(operation):
+                    outcome = operation()
+                    result = {"ok": True, "message": "OK"}
+                    if isinstance(outcome, dict):
+                        result.update(outcome)
+                        result["ok"] = bool(outcome.get("ok", True))
+                    return provider, result
                 if self._bridge_factory is not None:
                     bridge = self._bridge_factory(provider)
                 else:

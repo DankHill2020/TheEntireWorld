@@ -8,9 +8,11 @@ Rectangle {
     color: "#090e14"
     property color sceneClearColor: "#090e14"
     property string lightingModel: "physically_based"
-    property string viewportMode: "lit"
+    property string viewportMode: "shaded"
     property real viewportExposure: 1.0
     property bool showEditorGrid: true
+    property bool largeScenePerformanceMode: false
+    property bool twoSidedScene: false
     property color keyLightColor: "#fff2db"
     property real keyLightBrightness: 1.15
     property real keyLightEulerX: -38
@@ -78,6 +80,46 @@ Rectangle {
     MediaTextureSource { id: metalnessMedia; x: -10000; descriptor: root.mediaDescriptor("metalness", root.metalnessTexture); timelineSeconds: root.mediaTimelineSeconds; timelinePlaying: root.mediaTimelinePlaying }
     MediaTextureSource { id: emissionMedia; x: -10000; descriptor: root.mediaDescriptor("emission_color", root.emissionTexture); timelineSeconds: root.mediaTimelineSeconds; timelinePlaying: root.mediaTimelinePlaying }
     MediaTextureSource { id: opacityMedia; x: -10000; descriptor: root.mediaDescriptor("opacity", root.opacityTexture); timelineSeconds: root.mediaTimelineSeconds; timelinePlaying: root.mediaTimelinePlaying }
+    Texture {
+        id: sceneNormalMap
+        source: normalMedia.animated ? "" : root.normalTexture
+        sourceItem: normalMedia.animated ? normalMedia : null
+        generateMipmaps: true
+        minFilter: Texture.LinearMipMapLinear
+        magFilter: Texture.Linear
+    }
+    Texture {
+        id: sceneRoughnessMap
+        source: roughnessMedia.animated ? "" : root.roughnessTexture
+        sourceItem: roughnessMedia.animated ? roughnessMedia : null
+        generateMipmaps: true
+        minFilter: Texture.LinearMipMapLinear
+        magFilter: Texture.Linear
+    }
+    Texture {
+        id: sceneMetalnessMap
+        source: metalnessMedia.animated ? "" : root.metalnessTexture
+        sourceItem: metalnessMedia.animated ? metalnessMedia : null
+        generateMipmaps: true
+        minFilter: Texture.LinearMipMapLinear
+        magFilter: Texture.Linear
+    }
+    Texture {
+        id: sceneEmissionMap
+        source: emissionMedia.animated ? "" : root.emissionTexture
+        sourceItem: emissionMedia.animated ? emissionMedia : null
+        generateMipmaps: true
+        minFilter: Texture.LinearMipMapLinear
+        magFilter: Texture.Linear
+    }
+    Texture {
+        id: sceneOpacityMap
+        source: opacityMedia.animated ? "" : root.opacityTexture
+        sourceItem: opacityMedia.animated ? opacityMedia : null
+        generateMipmaps: true
+        minFilter: Texture.LinearMipMapLinear
+        magFilter: Texture.Linear
+    }
     DynamicProceduralTextureData {
         id: proceduralTextureData
         objectName: "proceduralTexture"
@@ -180,15 +222,21 @@ Rectangle {
             backgroundMode: SceneEnvironment.Color
             clearColor: root.sceneClearColor
             antialiasingMode: SceneEnvironment.MSAA
-            antialiasingQuality: SceneEnvironment.High
+            antialiasingQuality: root.largeScenePerformanceMode
+                ? SceneEnvironment.Medium : SceneEnvironment.High
             tonemapMode: SceneEnvironment.TonemapModeAces
-            temporalAAEnabled: true
-            glowEnabled: true
+            // Temporal accumulation blurs thin rig controls and moving mesh
+            // edges while orbiting, then visibly snaps sharp after release.
+            // High-quality MSAA is stable on every interactive camera frame.
+            temporalAAEnabled: false
+            // Keep asset colors legible in the editor. Bloom washed out neutral
+            // source materials and obscured the difference between gray faces.
+            glowEnabled: false
             glowStrength: 1.25
             glowBloom: 0.35
             glowHDRMinimumValue: 0.8
             ditheringEnabled: true
-            aoEnabled: true
+            aoEnabled: !root.largeScenePerformanceMode
             aoStrength: 35
             probeExposure: root.environmentExposure * root.viewportExposure
             lightProbe: root.environmentTexture.toString().length > 0 ? environmentProbe : null
@@ -225,7 +273,7 @@ Rectangle {
                 eulerRotation.y: root.keyLightEulerY
                 brightness: root.keyLightBrightness * root.viewportExposure
                 color: root.keyLightColor
-                castsShadow: true
+                castsShadow: !root.largeScenePerformanceMode
                 shadowFactor: 35
             }
 
@@ -252,6 +300,9 @@ Rectangle {
             }
 
             Model {
+                visible: root.viewportMode !== "wireframe"
+                castsShadows: !root.largeScenePerformanceMode
+                receivesShadows: !root.largeScenePerformanceMode
                 geometry: DynamicSceneGeometry {
                     objectName: "sceneGeometry"
                 }
@@ -261,7 +312,8 @@ Rectangle {
                     lighting: root.viewportMode === "unlit" || root.lightingModel === "unlit"
                         ? PrincipledMaterial.NoLighting
                         : PrincipledMaterial.FragmentLighting
-                    baseColor: root.viewportMode === "lighting_only" ? "#b8bec7" : root.materialColor
+                    baseColor: root.viewportMode === "lighting_only" ? "#b8bec7" : "#ffffff"
+                    vertexColorsEnabled: root.viewportMode !== "lighting_only"
                     roughness: root.materialRoughness
                     metalness: root.materialMetalness
                     opacity: root.materialOpacity
@@ -272,7 +324,10 @@ Rectangle {
                     clearcoatAmount: root.materialClearcoat
                     attenuationColor: root.materialAttenuationColor
                     attenuationDistance: root.materialAttenuationDistance
-                    cullMode: Material.BackFaceCulling
+                    // Closed local meshes should never reveal their dark
+                    // interior. Imported scenes remain two-sided because DCC
+                    // transforms can legitimately reverse winding.
+                    cullMode: root.twoSidedScene ? Material.NoCulling : Material.BackFaceCulling
                     baseColorMap: Texture {
                         source: root.viewportMode === "lighting_only" || root.proceduralTextureReady || baseColorMedia.animated ? "" : root.baseColorTexture
                         sourceItem: root.viewportMode !== "lighting_only" && !root.proceduralTextureReady && baseColorMedia.animated ? baseColorMedia : null
@@ -281,48 +336,32 @@ Rectangle {
                         minFilter: Texture.LinearMipMapLinear
                         magFilter: Texture.Linear
                     }
-                    normalMap: Texture {
-                        source: normalMedia.animated ? "" : root.normalTexture
-                        sourceItem: normalMedia.animated ? normalMedia : null
-                        generateMipmaps: true
-                        minFilter: Texture.LinearMipMapLinear
-                        magFilter: Texture.Linear
-                    }
-                    roughnessMap: Texture {
-                        source: roughnessMedia.animated ? "" : root.roughnessTexture
-                        sourceItem: roughnessMedia.animated ? roughnessMedia : null
-                        generateMipmaps: true
-                        minFilter: Texture.LinearMipMapLinear
-                        magFilter: Texture.Linear
-                    }
-                    metalnessMap: Texture {
-                        source: metalnessMedia.animated ? "" : root.metalnessTexture
-                        sourceItem: metalnessMedia.animated ? metalnessMedia : null
-                        generateMipmaps: true
-                        minFilter: Texture.LinearMipMapLinear
-                        magFilter: Texture.Linear
-                    }
+                    normalMap: root.normalTexture.toString().length > 0 || normalMedia.animated ? sceneNormalMap : null
+                    roughnessMap: root.roughnessTexture.toString().length > 0 || roughnessMedia.animated ? sceneRoughnessMap : null
+                    metalnessMap: root.metalnessTexture.toString().length > 0 || metalnessMedia.animated ? sceneMetalnessMap : null
                     emissiveFactor: Qt.vector3d(root.materialEmission.r, root.materialEmission.g, root.materialEmission.b)
-                    emissiveMap: Texture {
-                        source: emissionMedia.animated ? "" : root.emissionTexture
-                        sourceItem: emissionMedia.animated ? emissionMedia : null
-                        generateMipmaps: true
-                        minFilter: Texture.LinearMipMapLinear
-                        magFilter: Texture.Linear
-                    }
-                    opacityMap: Texture {
-                        source: opacityMedia.animated ? "" : root.opacityTexture
-                        sourceItem: opacityMedia.animated ? opacityMedia : null
-                        generateMipmaps: true
-                        minFilter: Texture.LinearMipMapLinear
-                        magFilter: Texture.Linear
-                    }
+                    emissiveMap: root.emissionTexture.toString().length > 0 || emissionMedia.animated ? sceneEmissionMap : null
+                    opacityMap: root.opacityTexture.toString().length > 0 || opacityMedia.animated ? sceneOpacityMap : null
                 }
                 ProceduralMaterial {
                     id: nativeProceduralMaterial
                     tcFragmentShader: root.proceduralFragmentShader
                     tcTime: root.mediaTimelineSeconds
                 }
+            }
+
+            Model {
+                visible: root.viewportMode === "wireframe"
+                geometry: DynamicSceneWireGeometry {
+                    objectName: "sceneWireGeometry"
+                }
+                castsShadows: false
+                receivesShadows: false
+                materials: [PrincipledMaterial {
+                    lighting: PrincipledMaterial.NoLighting
+                    baseColor: "#b9e9ff"
+                    cullMode: Material.NoCulling
+                }]
             }
 
             Model {
@@ -418,6 +457,8 @@ Rectangle {
             Model {
                 id: skinModel
                 visible: root.skinReady
+                castsShadows: !root.largeScenePerformanceMode
+                receivesShadows: !root.largeScenePerformanceMode
                 geometry: DynamicSkinnedSceneGeometry {
                     objectName: "skinGeometry"
                 }

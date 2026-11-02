@@ -228,6 +228,7 @@ class ThreeDMeshPainterViewportMixin06:
         look_at_shared: tuple[float, float, float] | None = None,
         aim_axis: tuple[float, float, float] = (0.0, 0.0, 1.0),
         up_axis_vector: tuple[float, float, float] = (0.0, 1.0, 0.0),
+        transaction_id: str = "",
     ) -> None:
         provider_key = str(provider or "").lower()
         if not provider_key or not native_id:
@@ -277,6 +278,7 @@ class ThreeDMeshPainterViewportMixin06:
             code = (
                 "import maya.cmds as cmds\n"
                 f"node = {native_id!r}\n"
+                f"transaction_id = {str(transaction_id or '')!r}\n"
                 f"translation = {tuple(float(v) for v in translation_native)!r} if {translation_native is not None!r} else None\n"
                 f"rotation = {tuple(float(v) for v in rotation)!r} if {rotation is not None!r} else None\n"
                 f"scale = {tuple(float(v) for v in scale)!r} if {scale is not None!r} else None\n"
@@ -285,18 +287,22 @@ class ThreeDMeshPainterViewportMixin06:
                 f"up_axis = {tuple(float(v) for v in up_axis_vector)!r}\n"
                 "if not cmds.objExists(node):\n"
                 "    raise RuntimeError('Object does not exist: ' + node)\n"
-                "if translation is not None:\n"
-                "    cmds.xform(node, ws=True, translation=list(translation))\n"
-                "if rotation is not None:\n"
-                "    cmds.xform(node, ws=True, rotation=list(rotation))\n"
-                "if scale is not None:\n"
-                "    cmds.xform(node, r=False, scale=list(scale))\n"
-                "if look_at is not None:\n"
-                "    locator = cmds.spaceLocator(name='TechConnector_AimTarget_tmp')[0]\n"
-                "    cmds.xform(locator, ws=True, translation=list(look_at))\n"
-                "    constraint = cmds.aimConstraint(locator, node, aimVector=aim_axis, upVector=up_axis, worldUpType='scene')[0]\n"
-                "    cmds.delete(constraint, locator)\n"
-                "cmds.select(node, replace=True)\n"
+                "globals()['_tech_connector_active_transaction_id'] = transaction_id\n"
+                "try:\n"
+                "    if translation is not None:\n"
+                "        cmds.xform(node, ws=True, translation=list(translation))\n"
+                "    if rotation is not None:\n"
+                "        cmds.xform(node, ws=True, rotation=list(rotation))\n"
+                "    if scale is not None:\n"
+                "        cmds.xform(node, r=False, scale=list(scale))\n"
+                "    if look_at is not None:\n"
+                "        locator = cmds.spaceLocator(name='TechConnector_AimTarget_tmp')[0]\n"
+                "        cmds.xform(locator, ws=True, translation=list(look_at))\n"
+                "        constraint = cmds.aimConstraint(locator, node, aimVector=aim_axis, upVector=up_axis, worldUpType='scene')[0]\n"
+                "        cmds.delete(constraint, locator)\n"
+                "    cmds.select(node, replace=True)\n"
+                "finally:\n"
+                "    globals()['_tech_connector_active_transaction_id'] = ''\n"
                 "print('OK')"
             )
             ok, raw = bridge.execute(code, timeout=5.0)

@@ -1,0 +1,27 @@
+{
+  "date": "2026-11-02",
+  "method": "Actual Qt widgets captured offscreen with sample assets; production theme; no live DCC/native player proof",
+  "script": "scripts/capture_engine_ui_guide.py",
+  "captures": [
+    {
+      "file": "11-skeleton-editor.png",
+      "sha256": "fb919b9b59fdb6694de640fd3d5afb7b9ca2cf0e7d3c6984454172f3abe07dd2"
+    },
+    {
+      "file": "12-reference-pose-options.png",
+      "sha256": "75fa42745e6893181779d3dab046fc0defd5dece7359781fc6258891c955a3ae"
+    },
+    {
+      "file": "13-blend-space.png",
+      "sha256": "65fdc5527812b4e1a42c51ffa0395dc9035e3122a0adcbc461b9ba0cf9f5d7ca"
+    },
+    {
+      "file": "14-controller-debugger.png",
+      "sha256": "9629f5f5cdf9c45b43257d0b966e60b7a773d1618370433983fa077ef671052a"
+    },
+    {
+      "file": "15-populated-assets.png",
+      "sha256": "4ca026c90fd36901db31b1763df1590c557c479d2a1d34aeaca964308f94969d"
+    }
+  ]
+}

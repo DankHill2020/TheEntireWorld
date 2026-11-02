@@ -743,7 +743,10 @@ class ThreeDMeshPainterViewportMixin02:
         binding = (getattr(self, "_dcc_deformation_bindings", {}) or {}).get(snapshot_key)
         topology = binding.get("rig_topology") if isinstance(binding, dict) else None
         if provider_base == "maya" and not isinstance(topology, dict):
-            raise ValueError("The Maya rig warmup is still running. Wait for 'Skeletal cache ready' and convert again.")
+            self._start_maya_deformation_binding(snapshot_key)
+            raise ValueError(
+                "Preparing the Maya rig cache in the background. Convert again when 'Skeletal cache ready' appears."
+            )
 
         self.push_viewer_undo_state("Convert scene to TC")
         result = convert_scene_packets_to_tc(
@@ -791,12 +794,18 @@ class ThreeDMeshPainterViewportMixin02:
 
     @Slot(bool, object, str)
     def _on_live_tc_scene_conversion_finished(self, ok: bool, result: object, message: str) -> None:
+        details = getattr(self.window(), "actor_details", None)
+        promote_button = getattr(details, "promote_source", None)
+        if promote_button is not None:
+            promote_button.setEnabled(True)
         if not ok or result is None:
             self._resolved_shaded_status = f"TC scene conversion failed: {message}"
             self.update_viewport_status()
             return
         try:
             self._install_tc_scene_conversion_result(result)
+            if details is not None:
+                details.refresh()
         except Exception as exc:
             self._resolved_shaded_status = f"TC scene conversion install failed: {exc}"
             self.update_viewport_status()
@@ -826,6 +835,9 @@ class ThreeDMeshPainterViewportMixin02:
         scene_snapshot = getattr(result, "scene_snapshot")
         report = getattr(result, "report")
         blobs = getattr(result, "blobs")
+        output_path = str(output_path or report.get("output_path") or "")
+        if output_path:
+            self._federated_scene_path = str(Path(output_path).resolve())
         self.editable_rig_graph = document.rig_graph
         self._federated_scene_blobs = dict(blobs)
         self._tc_native_scene_snapshot = scene_snapshot
@@ -850,7 +862,47 @@ class ThreeDMeshPainterViewportMixin02:
             message += f"; {warning_count} item(s) retained with conversion warnings"
         self._resolved_shaded_status = message
         self.update_viewport_status()
+        workspace = self.window()
+        asset_browser = getattr(workspace, "asset_browser", None)
+        refresh_assets = getattr(asset_browser, "refresh_async", None)
+        if output_path and callable(refresh_assets):
+            QTimer.singleShot(0, refresh_assets)
         return {"message": message, "report": report, "output_path": output_path}
+
+    def promote_selected_dcc_object_to_tc_asset(self, project_root: str | Path | None = None) -> dict[str, Any]:
+        """Save the selected live DCC object as a standalone, runtime-ready TC level asset."""
+        selected = getattr(self, "_selected_scene_proxy", None)
+        if selected is None:
+            raise ValueError("Select a live DCC object before creating a TC asset.")
+        getter = selected.get if hasattr(selected, "get") else lambda key, default=None: getattr(selected, key, default)
+        provider = str(getter("provider_id", getter("provider", "")) or "").strip()
+        native_id = str(getter("native_id", "") or "").strip()
+        if not provider or not native_id or dcc_provider_base_key(provider) in {"tech_connector", "tc_native_converted"}:
+            raise ValueError("The selected object is already TC content or is not linked to a live DCC source.")
+        root = Path(project_root or getattr(self.window(), "project_root", Path.cwd())).expanduser().resolve()
+        display_name = str(getter("name", "") or native_id.rsplit("|", 1)[-1] or "DCC_Asset")
+        safe_name = "".join(character if character.isalnum() or character in "_.-" else "_" for character in display_name).strip("._") or "DCC_Asset"
+        output_dir = root / "Assets" / "Converted" / dcc_provider_base_key(provider).title()
+        output_dir.mkdir(parents=True, exist_ok=True)
+        output_path = output_dir / f"{safe_name}.tcscene"
+        suffix = 2
+        while output_path.exists():
+            output_path = output_dir / f"{safe_name}_{suffix}.tcscene"
+            suffix += 1
+        result = self.execute_adaptive_scene_command(
+            "scene.convert_selection_to_tc",
+            {
+                "source_provider": provider,
+                "source_native_id": native_id,
+                "include_animation": True,
+                "include_materials": True,
+                "output_path": str(output_path),
+            },
+        )
+        if bool(result.get("started")):
+            result["output_path"] = str(output_path)
+            result["message"] = f"Creating runtime-ready TC asset: {output_path.name}"
+        return result
 
     def convert_loaded_dcc_scene_to_tc(self, *, selection: bool = False) -> None:
         """Run the migration command from the Scene menu without adding toolbar clutter."""

@@ -15,6 +15,10 @@ from typing import Any, Iterable
 from tech_connector.game_engine.scene.federated_scene_service import load_federated_scene
 from tech_connector.game_engine.rendering.upscaling_service import create_upscaling_profile
 from tech_connector.game_engine.rendering.lighting_profile_service import resolve_lighting_settings
+from tech_connector.game_engine.runtime.runtime_participation_service import (
+    runtime_entity_copy,
+    runtime_participation_audit,
+)
 
 
 RUNTIME_MANIFEST_SCHEMA = "tech_connector.runtime_manifest.v1"
@@ -111,6 +115,7 @@ def compile_tcscene_for_runtime(
     rig_graph = document.rig_graph.to_dict()
     _materialize_rig_blobs(rig_graph, blobs, destination)
     graphs = _runtime_graphs(document.metadata, runtime)
+    participation_audit = runtime_participation_audit(list(runtime.get("entities") or ()))
     entities = _runtime_entities(rig_graph, runtime)
     for entity in entities:
         if not isinstance(entity.get("light"), dict):
@@ -120,6 +125,11 @@ def compile_tcscene_for_runtime(
         entity["light"] = light
     assets = _runtime_assets(entities, runtime, blobs, graphs, rig_graph)
     warnings: list[str] = []
+    if participation_audit["excluded_count"]:
+        warnings.append(
+            f"Excluded {participation_audit['excluded_count']} editor-only/source-reference "
+            "actor(s) from the isolated runtime snapshot."
+        )
     scene_key = hashlib.sha256(str(document.scene_id).encode("utf-8")).hexdigest()[:24]
     records = ["TCRUNTIME\t1", f"SCENEID\t{scene_key}"]
     for asset in assets:
@@ -383,8 +393,15 @@ def _rig_animation_records(rig_graph: dict[str, Any], warnings: list[str]) -> li
         fps = max(1.0e-6, float(take.get("frame_rate", 24.0) or 24.0))
         records.append("\t".join((
             "ANIMATION", _encode(str(take_id)), _encode(str(take.get("name") or take_id)),
-            _encode(skeleton_id), str(start), str(max(start, end)), _real(fps), _flag(take.get("loop", True)),
+            _encode(skeleton_id), str(start), str(max(start, end)), _real(fps), _flag(take.get("loop", True)), _real(take.get("reference_speed", 0.0)), _real(take.get("direction_degrees", 0.0)), _real(((take.get("contact_windows") or {}).get("left") or [0.0, 0.5])[1]),
         )))
+        for event in take.get("events") or ():
+            if not isinstance(event, dict) or not str(event.get("name") or ""):
+                raise ValueError(f"Animation {take_id} has an unnamed contact event.")
+            event_frame = float(event.get("frame", start))
+            if not math.isfinite(event_frame) or not start <= event_frame <= end:
+                raise ValueError(f"Animation {take_id} event is outside the clip range.")
+            records.append("\t".join(("ANIMEVENT", _encode(str(take_id)), _real(event_frame), _encode(str(event["name"])))))
         pose_cache = dict(take.get("pose_cache") or {})
         if pose_cache:
             source = str(pose_cache.get("source") or "")
@@ -832,12 +849,20 @@ def launch_play_in_editor(
 
 
 def _runtime_entities(rig_graph: dict[str, Any], runtime: dict[str, Any]) -> list[dict[str, Any]]:
-    explicit = [dict(item) for item in runtime.get("entities") or () if isinstance(item, dict)]
+    explicit = [
+        runtime_row for item in runtime.get("entities") or ()
+        if isinstance(item, dict) and (runtime_row := runtime_entity_copy(item)) is not None
+    ]
     if explicit:
         return explicit
     entities: list[dict[str, Any]] = []
     for node_id, node in dict(rig_graph.get("nodes") or {}).items():
         node = dict(node or {})
+        node_policy = dict(node.get("participation") or {})
+        if not bool(node_policy.get("play", False)):
+            # A DCC rig graph is authoring data, not an implicit runtime asset.
+            # TC assets materialize explicit runtime entities when placed.
+            continue
         node_type = str(node.get("node_type") or node.get("contract_node_type") or "")
         if "mesh" not in node_type and "transform" not in node_type:
             continue
@@ -848,14 +873,8 @@ def _runtime_entities(rig_graph: dict[str, Any], runtime: dict[str, Any]) -> lis
             "render": {"mesh": str(node.get("mesh_asset") or "builtin:cube")},
             "collider": {"half_extents": [0.5, 0.5, 0.5]},
         })
-    if not entities:
-        entities.append({
-            "name": "Player",
-            "transform": {"position": [0.0, 2.0, 0.0]},
-            "render": {"mesh": "builtin:cube", "base_color": [0.08, 0.62, 0.88], "roughness": 0.32},
-            "rigid_body": {"dynamic": True, "mass": 1.0},
-            "collider": {"half_extents": [0.5, 0.5, 0.5]},
-        })
+    # An empty runtime world remains empty. Never replace connected DCC
+    # references with a synthetic playable cube.
     names = {str(item.get("name") or "") for item in entities}
     if "RuntimeCamera" not in names:
         entities.append({"name": "RuntimeCamera", "transform": {"position": [0.0, 4.0, -14.0]}, "camera": {"active": True}})
@@ -1064,6 +1083,7 @@ def _entity_records(entity: dict[str, Any], assets: list[dict[str, str]], warnin
             _number(collider.get("restitution", 0.2)),
             stable_runtime_asset_id("collision", collision_source) if collision_source else "",
             _flag(collider.get("world_up", False)),
+            *map(_real, _vector(collider.get("center_offset"), 3, (0.0, 0.0, 0.0))),
         )))
     particle = dict(entity.get("particle_physics") or {})
     if particle:
@@ -1131,7 +1151,24 @@ def _graph_arguments(operation: str, instruction: dict[str, Any]) -> list[Any]:
             "crouch_idle", "crouch_move", "crawl_idle", "crawl_move",
         ),
     }[operation]
+    if operation == "character.move" and "step_height" in inputs:
+        keys += ("step_height", "ground_snap", "maximum_slope")
+    if operation == "animation.locomotion":
+        # Append optional phase clips only when authored; preserve legacy arity.
+        if "jump_start" in inputs or "fall" in inputs or any(key.startswith("run_") for key in inputs):
+            keys += ("jump_start", "fall")
+        if any(key in inputs for key in ("run_forward_right", "run_right", "run_backward_right", "run_backward", "run_backward_left", "run_left", "run_forward_left")):
+            keys += ("run_forward_right", "run_right", "run_backward_right", "run_backward", "run_backward_left", "run_left", "run_forward_left")
     values = [binding_value(key) for key in keys]
+    if operation == "character.move" and len(values) > 6:
+        for index, fallback in ((6, "0.25"), (7, "0.25"), (8, "45.0")):
+            if values[index] is None or values[index] == "":
+                values[index] = fallback
+    if operation == "animation.locomotion" and len(values) > 20:
+        values[20] = values[20] or values[11]
+        values[21] = values[21] or values[11]
+        if len(values) > 22:
+            values[22:] = [value or values[10] for value in values[22:]]
     if operation == "audio.play" and values:
         return [stable_runtime_asset_id("audio", str(values[0]))]
     return values

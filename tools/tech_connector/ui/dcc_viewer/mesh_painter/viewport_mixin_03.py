@@ -123,6 +123,48 @@ from tech_connector.ui.dcc_viewer.component_picker import (
 LOGGER = logging.getLogger(__name__)
 
 
+def maya_oversize_mesh_targets(snapshots: dict[str, dict[str, Any]]) -> dict[str, list[str]]:
+    """Collect Maya meshes intentionally deferred by the quick first-pass limit."""
+    targets: dict[str, list[str]] = {}
+    for provider, snapshot in (snapshots or {}).items():
+        if dcc_provider_base_key(provider) != "maya" or not isinstance(snapshot, dict):
+            continue
+        native_ids = [
+            str(obj.get("native_id") or "")
+            for obj in snapshot.get("objects") or []
+            if isinstance(obj, dict)
+            and str(obj.get("native_id") or "")
+            and isinstance(obj.get("geometry"), dict)
+            and str((obj.get("geometry") or {}).get("reason") or "") == "mesh_too_large"
+        ]
+        if native_ids:
+            targets[str(provider)] = list(dict.fromkeys(native_ids))
+    return targets
+
+
+def merge_scene_detail_snapshot(base: dict[str, Any], detail: dict[str, Any]) -> dict[str, Any]:
+    """Replace matching first-pass objects with their hydrated high-detail records."""
+    merged = copy.deepcopy(base or {})
+    detail_by_id = {
+        str(obj.get("native_id") or ""): obj
+        for obj in (detail or {}).get("objects") or []
+        if isinstance(obj, dict) and str(obj.get("native_id") or "")
+    }
+    if not detail_by_id:
+        return merged
+    objects = []
+    consumed: set[str] = set()
+    for obj in merged.get("objects") or []:
+        native_id = str(obj.get("native_id") or "") if isinstance(obj, dict) else ""
+        replacement = detail_by_id.get(native_id)
+        objects.append(copy.deepcopy(replacement) if replacement is not None else obj)
+        if replacement is not None:
+            consumed.add(native_id)
+    objects.extend(copy.deepcopy(obj) for key, obj in detail_by_id.items() if key not in consumed)
+    merged["objects"] = objects
+    return merged
+
+
 THE_GARDEN_DCC_VIEWER_NAME = "The Garden"
 THE_GARDEN_DCC_VIEWER_WINDOW_TITLE = f"{THE_GARDEN_DCC_VIEWER_NAME} - Adaptive DCC Scene"
 WHOLE_PICTURE_VIEWER_NAME = "Ophanim"
@@ -408,12 +450,15 @@ class ThreeDMeshPainterViewportMixin03:
                 widget = item.widget() if item is not None else None
                 if widget is not None:
                     widget.setVisible(bool(expanded))
+        scroll = getattr(self, "_dcc_toolbar_scroll", None)
+        if scroll is not None:
+            scroll.setVisible(bool(expanded))
         frame = getattr(self, "_mesh_toolbar_frame", None)
         if frame is not None:
-            frame.setFixedHeight(76 if expanded else 46)
+            frame.setFixedHeight(140 if expanded else 54)
         button = getattr(self, "dcc_toolbar_toggle_btn", None)
         if button is not None:
-            button.setText("Hide DCC" if expanded else "DCC")
+            button.setText("Hide DCC tools" if expanded else "DCC tools")
             if button.isChecked() != bool(expanded):
                 button.blockSignals(True)
                 button.setChecked(bool(expanded))
@@ -453,7 +498,7 @@ class ThreeDMeshPainterViewportMixin03:
                 "Paint": "Paint (P)",
                 "Translate": "Translate (W)",
                 "Rotate": "Rotate (E)",
-                "Scale": "Scale (R/S)",
+                "Scale": "Scale (S)",
                 "Vertex": "Vertex (F8)",
                 "Edge": "Edge (F9)",
                 "Face": "Face (F10)",
@@ -464,6 +509,9 @@ class ThreeDMeshPainterViewportMixin03:
                 self.gizmo_mode_combo.setCurrentText(target)
                 self.gizmo_mode_combo.blockSignals(False)
         self.refresh_viewport_cursor()
+        sync_editor = getattr(self, "sync_gpu_editor_state", None)
+        if callable(sync_editor):
+            sync_editor()
         self.update_viewport_status()
         if getattr(self, "canvas", None) is not None:
             self.canvas.update()
@@ -499,14 +547,20 @@ class ThreeDMeshPainterViewportMixin03:
             self.transform_orientation_mode = "world"
         self.active_transform_axis = ""
         self.hover_transform_axis = ""
+        sync_editor = getattr(self, "sync_gpu_editor_state", None)
+        if callable(sync_editor):
+            sync_editor()
         self.update_viewport_status()
         if getattr(self, "canvas", None) is not None:
             self.canvas.update()
 
     def change_transform_snap_target(self, text: str) -> None:
         label = str(text or "off").casefold()
-        target = "point" if "point" in label else "grid" if "grid" in label else "increment" if "increment" in label else "off"
+        target = "curve" if "curve" in label else "point" if ("point" in label or "vertex" in label) else "grid" if "grid" in label else "increment" if "increment" in label else "off"
         self.configure_transform_snapping(enabled=target != "off", target=target)
+        sync_editor = getattr(self, "sync_gpu_editor_state", None)
+        if callable(sync_editor):
+            sync_editor()
         self.update_viewport_status()
         if getattr(self, "canvas", None) is not None:
             self.canvas.update()
@@ -626,8 +680,7 @@ class ThreeDMeshPainterViewportMixin03:
 
     def _selected_skin_or_deformer(self) -> tuple[str, str, str]:
         item = self.scene_outliner.currentItem() if getattr(self, "scene_outliner", None) is not None else None
-        data = item.data(0, Qt.UserRole) if item is not None else None
-        data = data if isinstance(data, dict) else {}
+        data = self._scene_outliner_item_data(item)
         kind = str(data.get("kind") or "")
         if kind == "rig_skin":
             source_id = str(data.get("skin_id") or "")
@@ -1130,11 +1183,12 @@ class ThreeDMeshPainterViewportMixin03:
         return bool(
             getattr(self, "gpu_viewport_enabled", False)
             and str(getattr(presentation, "visual_style", "") or "") not in reference_cpu_styles
-            and self.material_preview_active()
+            and str(getattr(self, "viewport_display_source", "compiled") or "compiled").lower() == "compiled"
             and gpu is not None
             and gpu.isVisible()
             and gpu.ready
             and geometry is not None
+            and geometry.index_count > 0
             and geometry.vertex_count == len(getattr(self.mesh, "vertices", []) or [])
         )
 
@@ -1207,6 +1261,27 @@ class ThreeDMeshPainterViewportMixin03:
             "attenuation_color": "#ffffff",
             "attenuation_distance": 1000.0,
         }
+
+    def _scene_has_distinct_proxy_materials(self) -> bool:
+        """The non-skinned GPU mesh has one material for the entire scene."""
+        signatures = set()
+        for proxy in getattr(self.mesh, "scene_proxy_objects", []) or []:
+            if not isinstance(proxy, (dict, SceneProxyInstance)) or not proxy.get("visible", True):
+                continue
+            materials = proxy.get("materials") or []
+            if materials and isinstance(materials[0], SceneProxyMaterialBinding):
+                binding = materials[0]
+                signatures.add((
+                    binding.color.rgba(),
+                    str(binding.texture_paths.get("base_color") or "") if self.show_texture else "",
+                    round(float(binding.roughness), 4),
+                    round(float(binding.metalness), 4),
+                ))
+            elif isinstance(proxy.get("material_color"), QColor):
+                signatures.add((proxy["material_color"].rgba(), "", 0.5, 0.0))
+            if len(signatures) > 1:
+                return True
+        return False
 
     @staticmethod
     def _load_viewport_render_preferences() -> tuple[str, float, str]:
@@ -1337,7 +1412,7 @@ class ThreeDMeshPainterViewportMixin03:
         presentation = getattr(getattr(self, "game_experience_profile", None), "presentation", None)
         reference_cpu_styles = {"pixel_8bit", "pixel_16bit", "retro_3d", "toon", "vector_flat"}
         requested = (
-            self.material_preview_active()
+            str(getattr(self, "viewport_display_source", "compiled") or "compiled").lower() == "compiled"
             and str(getattr(presentation, "visual_style", "") or "") not in reference_cpu_styles
         )
         gpu.setVisible(requested)
@@ -1355,19 +1430,36 @@ class ThreeDMeshPainterViewportMixin03:
         if full or geometry is None or geometry.topology_signature != topology_signature:
             gpu.set_scene(
                 self.mesh,
-                getattr(self, "_dcc_deformation_bindings", {}) or {},
+                self._gpu_render_deformation_bindings(),
                 topology_signature=topology_signature,
                 geometry_revision=int(getattr(self, "_paint_geometry_revision", 0)),
             )
         material = self._representative_gpu_material()
+        gpu.set_viewport_mode(str(getattr(self, "_viewport_display_preset", "shaded") or "shaded"))
         gpu.set_lighting_profile(self.viewport_lighting_profile)
         material["environment_texture"] = str(self.viewport_environment_texture or "")
         material["exposure"] = float(self.viewport_environment_exposure)
         gpu.set_material(**material)
         self.sync_gpu_camera()
+        sync_editor = getattr(self, "sync_gpu_editor_state", None)
+        if callable(sync_editor):
+            sync_editor()
         if getattr(self, "canvas", None) is not None:
             self.canvas.raise_()
         return True
+
+    def _gpu_render_deformation_bindings(self) -> dict[str, dict[str, Any]]:
+        """Use evaluated Maya snapshot vertices unless experimental GPU skinning is explicitly enabled."""
+        bindings = dict(getattr(self, "_dcc_deformation_bindings", {}) or {})
+        maya_gpu_skinning = os.environ.get("TECH_CONNECTOR_MAYA_GPU_SKINNING", "0").strip().lower() in {
+            "1", "true", "yes", "on",
+        }
+        if not maya_gpu_skinning:
+            bindings = {
+                provider: binding for provider, binding in bindings.items()
+                if dcc_provider_base_key(provider) != "maya"
+            }
+        return bindings
 
     def invalidate_paint_raycast_cache(self) -> None:
         self._paint_geometry_revision = int(getattr(self, "_paint_geometry_revision", 0)) + 1
@@ -1401,22 +1493,31 @@ class ThreeDMeshPainterViewportMixin03:
 
     def set_viewport_display_preset(self, preset: str) -> None:
         preset_key = str(preset or "").strip().lower()
+        preset_key = {"wire": "wireframe", "solid": "shaded", "shader": "textured"}.get(preset_key, preset_key)
         self.viewport_display_source = "compiled"
         self.active_dcc_view_provider = ""
         self.stop_dcc_viewport_stream()
-        if preset_key == "wire":
+        if preset_key == "wireframe":
             self.viewport_shading_mode = "Highlight"
             self.show_texture = False
             self.show_wireframe = True
-        elif preset_key == "shader":
+        elif preset_key == "textured":
             self.viewport_shading_mode = "Shader"
             self.show_texture = True
             self.show_wireframe = False
             self.schedule_resolved_shaded_refresh("shader hotkey")
         else:
-            self.viewport_shading_mode = "Highlight"
+            # Shaded is a lit material view, not the provider/debug highlight
+            # pass.  The old mapping flattened light Maya materials toward
+            # white and made the same mesh much less readable than Kingdom.
+            self.viewport_shading_mode = "Shaded"
             self.show_texture = False
             self.show_wireframe = False
+        self._viewport_display_preset = preset_key if preset_key in {"wireframe", "shaded", "textured"} else "shaded"
+        if self._viewport_display_preset == "textured":
+            ensure_textured = getattr(self, "_ensure_textured_scene_model", None)
+            if callable(ensure_textured):
+                ensure_textured()
         if not self.material_preview_active():
             self._stop_material_refresh_work()
         self.sync_gpu_viewport(full=False)
@@ -1424,6 +1525,39 @@ class ThreeDMeshPainterViewportMixin03:
         self.update_viewport_status()
         if hasattr(self, "canvas") and self.canvas:
             self.canvas.update()
+        self._resolved_shaded_status = {
+            "wireframe": "Wireframe mode (4)", "shaded": "Shaded mode (5)", "textured": "Textured mode (6)",
+        }.get(self._viewport_display_preset, "Shaded mode (5)")
+        self.update_viewport_status()
+
+    def _ensure_textured_scene_model(self) -> bool:
+        """Compile UV-split render vertices lazily when mode 6 needs them."""
+        if not (getattr(self, "_dcc_scene_snapshots", {}) or {}):
+            return False
+        if bool(getattr(getattr(self, "mesh", None), "texture_coordinates_compiled", True)):
+            return False
+        if getattr(self, "_dcc_scene_model_thread", None) is not None:
+            return False
+        context = {
+            "previous_proxy_state": self._capture_proxy_refresh_state(),
+            "replace_existing": False,
+            "show_message": False,
+            "had_existing_snapshots": True,
+            "new_provider_keys": [],
+            "new_snapshots": {},
+            "refresh_errors": [],
+            "detail_hydration_attempted": True,
+        }
+        started = self._start_scene_model_compile(
+            scene_center=getattr(self.mesh, "scene_center", None),
+            scene_scale=getattr(self.mesh, "scene_scale", None),
+            context=context,
+            complexity=self._scene_model_compile_complexity(),
+        )
+        if started:
+            self._resolved_shaded_status = "Preparing texture coordinates in background"
+            self.update_viewport_status()
+        return started
 
     def set_dcc_viewport_display(self, provider: str) -> None:
         provider_key = str(provider or "").strip().lower()
@@ -1449,7 +1583,7 @@ class ThreeDMeshPainterViewportMixin03:
             self.resolved_shaded_frame_timer.stop()
         self.sync_gpu_viewport(full=False)
         self.start_dcc_viewport_stream(provider_key)
-        self.drive_dcc_camera_enabled = True
+        self.set_drive_dcc_camera_enabled(True)
         self._set_button_checked_quietly("drive_camera_btn", True)
         self.request_dcc_camera_possession_async(include_unreal=True, reason=f"{provider_base} stream mode")
         self._resolved_shaded_status = f"{provider_base.title()} isolation: source surfaces hidden; controls remain selectable"
@@ -1673,7 +1807,229 @@ class ThreeDMeshPainterViewportMixin03:
         if dcc_provider_base_key(provider) != "all_open":
             provider = self.resolve_dcc_session_key(provider, purpose="import scene", interactive=True)
         providers = self._scene_snapshot_provider_keys(provider)
-        self._load_dcc_scene_providers(providers, show_message=True, replace_existing=False)
+        loaded = {
+            str(value).lower()
+            for value in (getattr(self, "_loaded_scene_providers", []) or [])
+        }
+        existing = [value for value in providers if str(value).lower() in loaded]
+        new = [value for value in providers if str(value).lower() not in loaded]
+        if new:
+            self._request_async_full_dcc_scene_refresh(
+                new,
+                show_message=True,
+                replace_existing=False,
+            )
+            return
+        if existing:
+            # The fast sampler compares Maya's mesh inventory and topology
+            # revision. It schedules a full reconcile only when assets were
+            # added/deleted or topology changed; ordinary pose refreshes keep
+            # the already compiled scene and material state intact.
+            self._resolved_shaded_status = "Checking loaded scene for changes…"
+            self.update_viewport_status()
+            self._request_async_fast_dcc_scene_refresh(existing)
+
+    def _request_async_full_dcc_scene_refresh(
+        self,
+        providers: list[str],
+        *,
+        show_message: bool = False,
+        replace_existing: bool = False,
+        request_overrides: dict[str, dict[str, Any]] | None = None,
+        detail_merge: bool = False,
+    ) -> bool:
+        """Fetch full DCC geometry away from Qt's UI thread."""
+        if (
+            getattr(self, "_dcc_full_scene_refresh_thread", None) is not None
+            or getattr(self, "_dcc_async_scene_refresh_thread", None) is not None
+            or getattr(self, "_dcc_scene_model_thread", None) is not None
+        ):
+            self._resolved_shaded_status = "Scene refresh already running"
+            self.update_viewport_status()
+            return False
+        selected_only = bool(
+            getattr(self, "maya_selected_only_checkbox", None) is not None
+            and self.maya_selected_only_checkbox.isChecked()
+        )
+        requests = []
+        for provider in list(dict.fromkeys(str(value) for value in providers if str(value))):
+            provider_base = dcc_provider_base_key(provider)
+            kwargs: dict[str, Any] = {
+                "selected_only": selected_only,
+                "include_geometry": True,
+                "limit": 500,
+                "timeout": 20.0,
+            }
+            if provider_base in {"blender", "3dsmax", "houdini", "unreal", "unity", "substance_painter"}:
+                kwargs["include_materials"] = True
+            if provider_base == "maya":
+                kwargs["meshes_only"] = False
+                # The former 50k limit displayed dense characters as a white
+                # bounds box, then fetched and compiled the same scene again.
+                # Current Maya raw-point sampling handles production meshes in
+                # one pass, avoiding that misleading intermediate viewport.
+                kwargs["max_vertices_per_object"] = 500000
+                kwargs["max_faces_per_object"] = 1000000
+            kwargs.update(dict((request_overrides or {}).get(provider) or {}))
+            requests.append({"provider": provider, "kwargs": kwargs})
+        if not requests:
+            return False
+        thread = QThread(self)
+        worker = DccSceneSnapshotWorker(requests)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.snapshots_ready.connect(self._capture_async_full_dcc_scene_refresh)
+        worker.snapshots_ready.connect(thread.quit)
+        worker.snapshots_ready.connect(worker.deleteLater)
+        thread.finished.connect(self._finish_async_full_dcc_scene_refresh)
+        thread.finished.connect(thread.deleteLater)
+        self._dcc_full_scene_refresh_thread = thread
+        self._dcc_full_scene_refresh_worker = worker
+        self._dcc_full_scene_refresh_result = None
+        self._dcc_full_scene_refresh_context = {
+            "show_message": bool(show_message),
+            "replace_existing": bool(replace_existing),
+            "detail_merge": bool(detail_merge),
+        }
+        button = getattr(self, "load_dcc_btn", None)
+        if button is not None:
+            button.setEnabled(False)
+            button.setText("Refreshing…")
+        self._resolved_shaded_status = "Reading DCC scene in background"
+        self.update_viewport_status()
+        thread.start()
+        return True
+
+    @Slot(dict, list)
+    def _capture_async_full_dcc_scene_refresh(
+        self,
+        snapshots: dict[str, dict[str, Any]],
+        errors: list[str],
+    ) -> None:
+        self._dcc_full_scene_refresh_result = (dict(snapshots or {}), list(errors or []))
+
+    @Slot()
+    def _finish_async_full_dcc_scene_refresh(self) -> None:
+        sender = self.sender()
+        current = getattr(self, "_dcc_full_scene_refresh_thread", None)
+        if current is None or (sender is not None and sender is not current):
+            return
+        result = getattr(self, "_dcc_full_scene_refresh_result", None)
+        context = dict(getattr(self, "_dcc_full_scene_refresh_context", None) or {})
+        self._dcc_full_scene_refresh_thread = None
+        self._dcc_full_scene_refresh_worker = None
+        self._dcc_full_scene_refresh_result = None
+        self._dcc_full_scene_refresh_context = None
+        button = getattr(self, "load_dcc_btn", None)
+        if button is not None:
+            button.setEnabled(True)
+            button.setText("Refresh")
+        if result is not None:
+            self._apply_async_full_dcc_scene_refresh(*result, **context)
+
+    def _suspend_async_full_dcc_scene_refresh(self) -> None:
+        thread = getattr(self, "_dcc_full_scene_refresh_thread", None)
+        worker = getattr(self, "_dcc_full_scene_refresh_worker", None)
+        if thread is None:
+            return
+        if worker is not None:
+            try:
+                worker.snapshots_ready.disconnect(self._capture_async_full_dcc_scene_refresh)
+            except Exception:
+                pass
+        try:
+            thread.finished.disconnect(self._finish_async_full_dcc_scene_refresh)
+        except Exception:
+            pass
+        self._dcc_full_scene_refresh_thread = None
+        self._dcc_full_scene_refresh_worker = None
+        self._dcc_full_scene_refresh_result = None
+        self._dcc_full_scene_refresh_context = None
+        button = getattr(self, "load_dcc_btn", None)
+        if button is not None:
+            button.setEnabled(True)
+            button.setText("Refresh")
+        thread.setParent(QApplication.instance())
+
+    def _apply_async_full_dcc_scene_refresh(
+        self,
+        snapshots: dict[str, dict[str, Any]],
+        errors: list[str],
+        *,
+        show_message: bool,
+        replace_existing: bool,
+        detail_merge: bool = False,
+    ) -> bool:
+        processed: dict[str, dict[str, Any]] = {}
+        for provider, snapshot in snapshots.items():
+            try:
+                processed[provider] = self._snapshot_for_viewer_scale_policy(provider, snapshot)
+            except Exception as exc:
+                errors.append(f"{provider}: {exc}")
+        if not processed:
+            self._resolved_shaded_status = "DCC scene refresh failed: " + ("; ".join(errors)[:140] or "no scene data")
+            self.update_viewport_status()
+            if show_message and self.isVisible():
+                QMessageBox.warning(self, "DCC Scene Load Failed", "\n".join(errors) or "No connected providers returned scene data.")
+            return False
+        if detail_merge:
+            processed = {
+                provider: merge_scene_detail_snapshot(
+                    (getattr(self, "_dcc_scene_snapshots", {}) or {}).get(provider, {}),
+                    snapshot,
+                )
+                for provider, snapshot in processed.items()
+            }
+        previous_proxy_state = self._capture_proxy_refresh_state()
+        had_existing_snapshots = bool(getattr(self, "_dcc_scene_snapshots", {})) and not replace_existing
+        if replace_existing:
+            self._dcc_scene_snapshots = {}
+            self._dcc_snapshot_signatures = {}
+            self._clear_dcc_timeline_snapshot_cache()
+        self._dcc_scene_snapshots.update(processed)
+        self._dcc_snapshot_signatures.update({
+            provider: self._snapshot_dirty_signature(snapshot)
+            for provider, snapshot in processed.items()
+        })
+        self._loaded_scene_providers = list(self._dcc_scene_snapshots.keys())
+        has_renderable = any(
+            isinstance(obj, dict) and len(obj.get("bbox") or []) == 6
+            for snapshot in self._dcc_scene_snapshots.values()
+            for obj in snapshot.get("objects") or []
+        )
+        if not has_renderable and not self._retained_scene_models():
+            self._resolved_shaded_status = "Linked scene contains metadata but no renderable objects"
+            self.refresh_scene_outliner()
+            self.update_viewport_status()
+            return True
+        context = {
+            "previous_proxy_state": previous_proxy_state,
+            "replace_existing": bool(replace_existing),
+            "show_message": bool(show_message),
+            "had_existing_snapshots": bool(had_existing_snapshots),
+            "new_provider_keys": list(processed.keys()),
+            "new_snapshots": processed,
+            "refresh_errors": list(errors),
+            "detail_hydration_attempted": bool(detail_merge),
+        }
+        preserved_center = None
+        preserved_scale = None
+        if had_existing_snapshots and not replace_existing and not show_message:
+            preserved_center = getattr(self.mesh, "scene_center", None)
+            preserved_scale = getattr(self.mesh, "scene_scale", None)
+        complexity = self._scene_model_compile_complexity()
+        if self.isVisible():
+            return self._start_scene_model_compile(
+                scene_center=preserved_center,
+                scene_scale=preserved_scale,
+                context=context,
+                complexity=complexity,
+            )
+        model = self._compose_loaded_scene_model(
+            scene_center=preserved_center,
+            scene_scale=preserved_scale,
+        )
+        return self._apply_compiled_scene_model(model, context, compile_ms=0.0)
 
     def _load_dcc_preferred_session_keys(self) -> dict[str, str]:
         try:
@@ -1785,8 +2141,12 @@ class ThreeDMeshPainterViewportMixin03:
         force_rebuild: bool = False,
         fast_transform_only: bool = False,
     ) -> bool:
-        if getattr(self, "_dcc_scene_model_thread", None) is not None:
-            self._resolved_shaded_status = "Scene model compilation already running"
+        if (
+            getattr(self, "_dcc_scene_model_thread", None) is not None
+            or getattr(self, "_dcc_full_scene_refresh_thread", None) is not None
+            or getattr(self, "_dcc_async_scene_refresh_thread", None) is not None
+        ):
+            self._resolved_shaded_status = "DCC scene refresh already running"
             self.update_viewport_status()
             return False
         if getattr(self, "_dcc_scene_refresh_busy", False):
@@ -1840,7 +2200,9 @@ class ThreeDMeshPainterViewportMixin03:
                 not force_rebuild
                 and not show_message
                 and not replace_existing
+                and not fast_transform_only
                 and provider in getattr(self, "_dcc_scene_snapshots", {})
+                and self._provider_has_rendered_proxy(provider)
             )
             kwargs = {
                 "selected_only": selected_only,
@@ -1965,6 +2327,8 @@ class ThreeDMeshPainterViewportMixin03:
                 if errors:
                     detail += f" | {'; '.join(errors)[:90]}"
                 self._resolved_shaded_status = detail
+                if show_message:
+                    self.refresh_scene_outliner()
                 self.update_viewport_status()
                 return True
             if show_message:
@@ -2021,11 +2385,15 @@ class ThreeDMeshPainterViewportMixin03:
                 "Linked metadata/lookdev source(s): " + ", ".join(self._loaded_scene_providers)
             )
             self._refresh_camera_authority_choices()
+            self.refresh_scene_outliner()
             self.update_viewport_status()
             return True
         preserved_center = None
         preserved_scale = None
-        if had_existing_snapshots and not replace_existing:
+        # An explicit import can add a new mesh after a helper-only source.
+        # Reusing that first source's normalization would shrink the new mesh
+        # to a subpixel speck even though its Outliner entry is present.
+        if had_existing_snapshots and not replace_existing and not show_message:
             preserved_center = getattr(self.mesh, "scene_center", None)
             preserved_scale = getattr(self.mesh, "scene_scale", None)
         context = {
@@ -2085,6 +2453,7 @@ class ThreeDMeshPainterViewportMixin03:
             scene_center=scene_center,
             scene_scale=scene_scale,
             retained_models=self._retained_scene_models(),
+            use_texture_coordinates=bool(getattr(self, "show_texture", False)),
         )
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
@@ -2096,6 +2465,7 @@ class ThreeDMeshPainterViewportMixin03:
         self._dcc_scene_model_thread = thread
         self._dcc_scene_model_worker = worker
         self._dcc_scene_model_context = dict(context)
+        self._dcc_scene_model_result = None
         self._resolved_shaded_status = f"Compiling {complexity:,} scene elements in background"
         self.update_viewport_status()
         thread.start()
@@ -2103,14 +2473,19 @@ class ThreeDMeshPainterViewportMixin03:
 
     @Slot(object, str, float)
     def _on_scene_model_compiled(self, model: Any, error: str, compile_ms: float) -> None:
-        context = dict(getattr(self, "_dcc_scene_model_context", None) or {})
+        # The worker can still be unwinding here. Keep Qt/model mutations out
+        # of this signal handler and apply only after QThread.finished.
+        self._dcc_scene_model_result = (model, str(error or ""), float(compile_ms or 0.0))
+
+    def _apply_scene_model_compile_result(self, result: tuple[Any, str, float], context: dict[str, Any]) -> None:
+        model, error, compile_ms = result
         if error or model is None:
             self._resolved_shaded_status = f"Scene model compilation failed: {str(error)[:140]}"
             self.update_viewport_status()
             if context.get("show_message") and self.isVisible():
                 QMessageBox.warning(self, "DCC Scene Load Failed", self._resolved_shaded_status)
             return
-        self._apply_compiled_scene_model(model, context, compile_ms=float(compile_ms or 0.0))
+        self._apply_compiled_scene_model(model, context, compile_ms=compile_ms)
 
     @Slot()
     def _finish_scene_model_compile(self) -> None:
@@ -2118,9 +2493,14 @@ class ThreeDMeshPainterViewportMixin03:
         current = getattr(self, "_dcc_scene_model_thread", None)
         if current is None or (sender is not None and sender is not current):
             return
+        result = getattr(self, "_dcc_scene_model_result", None)
+        context = dict(getattr(self, "_dcc_scene_model_context", None) or {})
         self._dcc_scene_model_thread = None
         self._dcc_scene_model_worker = None
         self._dcc_scene_model_context = None
+        self._dcc_scene_model_result = None
+        if result is not None:
+            self._apply_scene_model_compile_result(result, context)
         pending = dict(getattr(self, "_pending_restored_live_snapshots", {}) or {})
         self._pending_restored_live_snapshots = {}
         if pending:
@@ -2144,6 +2524,7 @@ class ThreeDMeshPainterViewportMixin03:
         self._dcc_scene_model_thread = None
         self._dcc_scene_model_worker = None
         self._dcc_scene_model_context = None
+        self._dcc_scene_model_result = None
         thread.setParent(QApplication.instance())
 
     def _apply_saved_mesh_default_pose(self, mesh: FBXMeshModel | None) -> bool:
@@ -2168,11 +2549,8 @@ class ThreeDMeshPainterViewportMixin03:
         self._sync_timeline_range_from_snapshots()
         self._refresh_camera_authority_choices()
         self.refresh_scene_outliner()
-        self.show_texture = False
         self._sync_display_button_states()
-        if context.get("replace_existing") or (
-            context.get("show_message") and not context.get("had_existing_snapshots")
-        ):
+        if context.get("replace_existing") or context.get("show_message"):
             self.frame_mesh_camera()
         if hasattr(self, "canvas") and self.canvas:
             self.canvas.update()
@@ -2180,32 +2558,97 @@ class ThreeDMeshPainterViewportMixin03:
         if compile_ms > 0.0:
             self._resolved_shaded_status = f"Scene model compiled in {compile_ms:.0f} ms"
             self.update_viewport_status()
-        if context.get("show_message") and self.isVisible():
-            active_snapshots = list(self._dcc_scene_snapshots.values())
-            object_count = sum(len(snapshot.get("objects") or []) for snapshot in active_snapshots)
-            camera_count = sum(len(snapshot.get("cameras") or []) for snapshot in active_snapshots)
+        if context.get("show_message"):
             real_mesh_count = sum(
                 1 for obj in getattr(self.mesh, "scene_proxy_objects", [])
                 if obj.get("representation") == "mesh"
             )
-            bounds_count = max(0, len(getattr(self.mesh, "scene_proxy_objects", [])) - real_mesh_count)
-            QMessageBox.information(
-                self,
-                "DCC Scene Loaded",
-                (
-                    f"Added/refreshed {', '.join(new_provider_keys)}.\n"
-                    f"Active federated scene: {object_count} isolated visible elements from "
-                    f"{', '.join(self._loaded_scene_providers)} and {camera_count} cameras.\n\n"
-                    f"True mesh geometry: {real_mesh_count}\n"
-                    f"Bounds fallback elements: {bounds_count}\n\n"
-                    f"Coordinate scale: {getattr(self, '_coordinate_scale_status', '') or 'not available'}\n\n"
-                    "The Tech Connector viewer renders this locally for fluid navigation."
-                ),
+            mesh_bounds_count = sum(
+                1 for obj in getattr(self.mesh, "scene_proxy_objects", [])
+                if obj.get("representation") == "bounds"
+                and str(obj.get("object_type") or "").lower() == "mesh"
             )
+            self._resolved_shaded_status = (
+                f"Refreshed {', '.join(new_provider_keys)}: "
+                f"{real_mesh_count} mesh object(s), {mesh_bounds_count} mesh bounds fallback(s)"
+            )
+            self.update_viewport_status()
         self.schedule_resolved_shaded_refresh("scene refreshed")
         self._maybe_auto_start_timeline_cache(dict(context.get("new_snapshots") or {}))
-        QTimer.singleShot(0, self._start_maya_deformation_bindings_for_loaded_scenes)
+        detail_started = False
+        if not bool(context.get("detail_hydration_attempted", False)):
+            detail_started = self._start_maya_oversize_mesh_hydration(
+                dict(context.get("new_snapshots") or {})
+            )
+        if not detail_started:
+            QTimer.singleShot(0, self._start_maya_deformation_bindings_for_loaded_scenes)
+        live_enabled = bool(
+            getattr(self, "live_dcc_refresh_btn", None)
+            and self.live_dcc_refresh_btn.isChecked()
+        )
+        if live_enabled and new_provider_keys:
+            # Warm the persistent sampler immediately after the resident model
+            # becomes visible. Waiting for the periodic timer left the first
+            # loaded pose/pivot stale and made the first manual refresh appear
+            # ineffective.
+            QTimer.singleShot(
+                0,
+                lambda providers=list(new_provider_keys): self._request_async_fast_dcc_scene_refresh(
+                    providers
+                ),
+            )
+        if (
+            bool(getattr(self, "show_texture", False))
+            and not bool(getattr(model, "texture_coordinates_compiled", True))
+        ):
+            QTimer.singleShot(0, self._ensure_textured_scene_model)
         return True
+
+    def _start_maya_oversize_mesh_hydration(
+        self,
+        snapshots: dict[str, dict[str, Any]],
+    ) -> bool:
+        """Fill deferred Maya meshes after the first useful viewport is visible."""
+        targets_by_provider = maya_oversize_mesh_targets(snapshots)
+        if not targets_by_provider:
+            return False
+        if any((
+            getattr(self, "_dcc_full_scene_refresh_thread", None),
+            getattr(self, "_dcc_async_scene_refresh_thread", None),
+            getattr(self, "_dcc_scene_model_thread", None),
+        )):
+            QTimer.singleShot(
+                250,
+                lambda pending=copy.deepcopy(snapshots): self._start_maya_oversize_mesh_hydration(pending),
+            )
+            return True
+        overrides = {
+            provider: {
+                "selected_only": False,
+                "meshes_only": True,
+                "include_geometry": True,
+                "include_materials": True,
+                "include_cameras": False,
+                "target_native_ids": native_ids,
+                "limit": len(native_ids),
+                "max_vertices_per_object": 500000,
+                "max_faces_per_object": 500000,
+                "timeout": 30.0,
+            }
+            for provider, native_ids in targets_by_provider.items()
+        }
+        started = self._request_async_full_dcc_scene_refresh(
+            list(targets_by_provider),
+            show_message=False,
+            replace_existing=False,
+            request_overrides=overrides,
+            detail_merge=True,
+        )
+        if started:
+            count = sum(len(values) for values in targets_by_provider.values())
+            self._resolved_shaded_status = f"Scene ready; loading {count} high-detail Maya mesh(es) in background"
+            self.update_viewport_status()
+        return started
 
     def _compose_loaded_scene_model(
         self,
@@ -2219,6 +2662,7 @@ class ThreeDMeshPainterViewportMixin03:
             scene_center=scene_center,
             scene_scale=scene_scale,
             retained_models=self._retained_scene_models(),
+            use_texture_coordinates=bool(getattr(self, "show_texture", False)),
         )
 
     def _dcc_timeline_cache_fingerprint(self, provider: str) -> str:
@@ -2256,7 +2700,21 @@ class ThreeDMeshPainterViewportMixin03:
             return str(payload)
 
     def _start_maya_deformation_bindings_for_loaded_scenes(self) -> None:
+        # Viewing an evaluated Maya snapshot does not require extracting every
+        # joint, bind matrix, and skin weight. Keep that expensive cache lazy;
+        # rig conversion and explicit animation workflows request it directly.
+        if os.environ.get("TECH_CONNECTOR_AUTO_MAYA_RIG_CACHE", "0").strip().lower() not in {
+            "1", "true", "yes", "on",
+        }:
+            return
         if not self.isVisible():
+            return
+        if (
+            getattr(self, "_dcc_full_scene_refresh_thread", None) is not None
+            or getattr(self, "_dcc_async_scene_refresh_thread", None) is not None
+            or getattr(self, "_dcc_scene_model_thread", None) is not None
+        ):
+            QTimer.singleShot(500, self._start_maya_deformation_bindings_for_loaded_scenes)
             return
         for provider in list(getattr(self, "_loaded_scene_providers", []) or []):
             if dcc_provider_base_key(provider) == "maya":
@@ -2499,6 +2957,7 @@ class ThreeDMeshPainterViewportMixin03:
         timeline = getattr(self, "anim_timeline", None)
         sequence = getattr(timeline, "sequence", None)
         if sequence is not None:
+            timeline.scrub_slider.frame_start = int(start)
             frame_count = max(1, int(end) - int(start) + 1)
             current_count = len(getattr(sequence, "frames", []) or [])
             if current_count != frame_count:
@@ -2511,6 +2970,8 @@ class ThreeDMeshPainterViewportMixin03:
                         timeline.update_timeline_ui()
                 except Exception as exc:
                     self.record_nonfatal_diagnostic("Could not resize the animation timeline", exc, surface=True)
+            else:
+                timeline.update_timeline_ui()
             if fps:
                 sequence.fps = max(1, int(fps))
                 if getattr(timeline, "fps_spin", None) is not None and timeline.fps_spin.value() != sequence.fps:
@@ -2901,6 +3362,22 @@ class ThreeDMeshPainterViewportMixin03:
                 (float(z) - float(center[2])) * float(scale),
             )
 
+        def offset_curve_paths(
+            proxy: SceneProxyInstance | dict[str, Any],
+            delta_local: tuple[float, float, float],
+        ) -> None:
+            paths = proxy.get("curve_paths") or []
+            if not paths or max(abs(float(value)) for value in delta_local) <= 1.0e-12:
+                return
+            proxy["curve_paths"] = [
+                [
+                    tuple(float(point[index]) + float(delta_local[index]) for index in range(3))
+                    for point in path
+                    if isinstance(point, (list, tuple)) and len(point) >= 3
+                ]
+                for path in paths
+            ]
+
         changed = 0
         for provider, snapshot in snapshots.items():
             unit_linear = str(snapshot.get("unit_linear") or "")
@@ -2917,6 +3394,25 @@ class ThreeDMeshPainterViewportMixin03:
                 proxy = proxy_by_key.get((provider, str(obj.get("native_id") or "")))
                 if proxy is None:
                     continue
+                display_color = obj.get("display_color")
+                if isinstance(display_color, (list, tuple)) and len(display_color) >= 3:
+                    proxy["wire_color"] = QColor.fromRgbF(
+                        max(0.0, min(1.0, float(display_color[0]))),
+                        max(0.0, min(1.0, float(display_color[1]))),
+                        max(0.0, min(1.0, float(display_color[2]))),
+                        1.0,
+                    )
+                raw_transform_pivot = obj.get("rotate_pivot")
+                if isinstance(raw_transform_pivot, (list, tuple)) and len(raw_transform_pivot) >= 3:
+                    shared_pivot = provider_world_to_view(
+                        provider_base,
+                        float(raw_transform_pivot[0]),
+                        float(raw_transform_pivot[1]),
+                        float(raw_transform_pivot[2]),
+                        unit_linear,
+                        up_axis,
+                    )
+                    proxy["transform_pivot"] = normalize_point(*shared_pivot)
                 mesh_data = proxy.get("mesh_data")
                 topology_state = str(mesh_data.get("topology_state") if isinstance(mesh_data, dict) else getattr(mesh_data, "topology_state", ""))
                 vertex_start = int(mesh_data.get("vertex_start") if isinstance(mesh_data, dict) else getattr(mesh_data, "vertex_start", 0) or 0)
@@ -2934,6 +3430,29 @@ class ThreeDMeshPainterViewportMixin03:
                     or []
                 )
                 geometry = obj.get("geometry") if isinstance(obj.get("geometry"), dict) else {}
+                authoritative_curve_paths = False
+                raw_curve_paths = obj.get("curve_paths") or []
+                if raw_curve_paths:
+                    converted_paths = []
+                    for path in raw_curve_paths:
+                        converted_path = []
+                        for point in path if isinstance(path, (list, tuple)) else []:
+                            if not isinstance(point, (list, tuple)) or len(point) < 3:
+                                continue
+                            shared_point = provider_world_to_view(
+                                provider_base,
+                                float(point[0]),
+                                float(point[1]),
+                                float(point[2]),
+                                unit_linear,
+                                up_axis,
+                            )
+                            converted_path.append(normalize_point(*shared_point))
+                        if converted_path:
+                            converted_paths.append(converted_path)
+                    if converted_paths:
+                        proxy["curve_paths"] = converted_paths
+                        authoritative_curve_paths = True
                 source_vertices = geometry.get("vertices") if isinstance(geometry, dict) else None
                 source_vertices_f32 = geometry.get("vertices_f32") if isinstance(geometry, dict) else None
                 vertex_float_offset = max(0, int(geometry.get("vertex_float_offset", 0) or 0))
@@ -3055,6 +3574,8 @@ class ThreeDMeshPainterViewportMixin03:
                                 vertex.z += delta_local[2]
                             old_center = proxy.get("center") or (0.0, 0.0, 0.0)
                             proxy["center"] = _vec_add(tuple(old_center), delta_local)
+                            if not authoritative_curve_paths:
+                                offset_curve_paths(proxy, delta_local)
                             old_bbox = proxy.get("source_bbox")
                             if isinstance(old_bbox, (list, tuple)) and len(old_bbox) >= 6:
                                 proxy["source_bbox"] = (
@@ -3066,11 +3587,65 @@ class ThreeDMeshPainterViewportMixin03:
                                     float(old_bbox[5]) + delta_shared[2],
                                 )
                             updated_transform = dict(previous_transform)
-                            updated_transform["translation"] = list(translation)
+                            updated_transform.update({
+                                "translation": list(translation),
+                                "rotation": obj.get("rotation", updated_transform.get("rotation")),
+                                "scale": obj.get("scale", updated_transform.get("scale")),
+                                "world_matrix": obj.get("world_matrix", updated_transform.get("world_matrix")),
+                            })
                             proxy["source_transform"] = updated_transform
                             proxy["local_transform"] = dict(updated_transform)
                             changed += 1
                             continue
+                if (
+                    topology_state not in {"bounds", "mesh"}
+                    and isinstance(translation, (list, tuple))
+                    and len(translation) >= 3
+                ):
+                    previous_transform = proxy.get("source_transform") or {}
+                    previous_translation = (
+                        previous_transform.get("translation")
+                        if isinstance(previous_transform, dict)
+                        else None
+                    )
+                    updated_transform = dict(previous_transform) if isinstance(previous_transform, dict) else {}
+                    updated_transform.update({
+                        "translation": list(translation),
+                        "rotation": obj.get("rotation", updated_transform.get("rotation")),
+                        "scale": obj.get("scale", updated_transform.get("scale")),
+                        "world_matrix": obj.get("world_matrix", updated_transform.get("world_matrix")),
+                    })
+                    proxy["source_transform"] = updated_transform
+                    proxy["local_transform"] = dict(updated_transform)
+                    if isinstance(previous_translation, (list, tuple)) and len(previous_translation) >= 3:
+                        old_shared = provider_world_to_view(
+                            dcc_provider_base_key(provider),
+                            float(previous_translation[0]),
+                            float(previous_translation[1]),
+                            float(previous_translation[2]),
+                            unit_linear,
+                            up_axis,
+                        )
+                        new_shared = provider_world_to_view(
+                            dcc_provider_base_key(provider),
+                            float(translation[0]),
+                            float(translation[1]),
+                            float(translation[2]),
+                            unit_linear,
+                            up_axis,
+                        )
+                        old_center = proxy.get("center") or (0.0, 0.0, 0.0)
+                        proxy["center"] = _vec_add(
+                            tuple(old_center),
+                            _vec_scale(_vec_sub(new_shared, old_shared), float(scale)),
+                        )
+                        if not authoritative_curve_paths:
+                            offset_curve_paths(
+                                proxy,
+                                _vec_scale(_vec_sub(new_shared, old_shared), float(scale)),
+                            )
+                    changed += 1
+                    continue
                 if topology_state != "bounds" or vertex_count != 8:
                     continue
                 if not isinstance(raw_bbox, (list, tuple)) or len(raw_bbox) < 6:

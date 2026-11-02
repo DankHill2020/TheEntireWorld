@@ -30,6 +30,7 @@ from tech_connector.ui.pipeline_node_view import PipelineNodeView
 from tech_connector.ui.growing_prompt_edit import GrowingPromptEdit
 from tech_connector.ui.status_bar import format_status_card
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QCheckBox,
     QComboBox,
@@ -580,7 +581,7 @@ class MainWindowUiMixin:
         self.project_directories_label.setWordWrap(True)
         project_setup_layout.addWidget(self.project_directories_label)
 
-        self.project_scope_label = QLabel("1 indexed folder • Tech Connector included")
+        self.project_scope_label = QLabel("1 indexed folder • tools/ included")
         self.project_scope_label.setStyleSheet("color: #89a6bd; font-size: 10px;")
         self.project_scope_label.setWordWrap(True)
         project_setup_layout.addWidget(self.project_scope_label)
@@ -671,14 +672,13 @@ class MainWindowUiMixin:
         self.project_tree.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         sidebar_body_layout.addWidget(self.project_tree)
 
-        sidebar_body_layout.addWidget(QLabel("Chat History"))
+        self.chat_history_label = QLabel("Chat History")
         self.history = QListWidget()
         self.history.itemClicked.connect(self.load_history_item)
         self.history.setContextMenuPolicy(Qt.CustomContextMenu)
         self.history.customContextMenuRequested.connect(self.show_history_context_menu)
         self.history.setMinimumHeight(150)
         self.history.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        sidebar_body_layout.addWidget(self.history)
 
         hrow = QHBoxLayout()
         save_btn = QPushButton("Save")
@@ -687,9 +687,8 @@ class MainWindowUiMixin:
         new_btn = QPushButton("New")
         new_btn.clicked.connect(self.new_chat)
         hrow.addWidget(new_btn)
-        sidebar_body_layout.addLayout(hrow)
 
-        sidebar_body_layout.addWidget(QLabel("Code Snippets"))
+        self.code_snippets_label = QLabel("Code Snippets")
         self.code_list = QListWidget()
         self.code_list.itemDoubleClicked.connect(self.open_selected_snippet_in_editor)
         self.code_list.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -698,10 +697,8 @@ class MainWindowUiMixin:
         )
         self.code_list.setMinimumHeight(240)
         self.code_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        sidebar_body_layout.addWidget(self.code_list)
         open_snippet_btn = QPushButton("Open in Editor")
         open_snippet_btn.clicked.connect(self.open_selected_snippet_in_editor)
-        sidebar_body_layout.addWidget(open_snippet_btn)
 
         self.left_panel = left
         self.main_splitter.addWidget(left)
@@ -832,6 +829,12 @@ class MainWindowUiMixin:
         self.chat_more_btn.setMenu(chat_more_menu)
         chat_top.addWidget(self.chat_more_btn)
 
+        self.chat_library_toggle_btn = QPushButton("Library")
+        self.chat_library_toggle_btn.setCheckable(True)
+        self.chat_library_toggle_btn.setChecked(True)
+        self.chat_library_toggle_btn.setToolTip("Show or hide chat history and saved code snippets")
+        chat_top.addWidget(self.chat_library_toggle_btn)
+
         self.simple_response_checkbox = QCheckBox("Simple")
         self.simple_response_checkbox.setChecked(
             bool(self.settings.get("simple_chat_responses", False))
@@ -866,7 +869,42 @@ class MainWindowUiMixin:
             "QScrollBar::handle:vertical { background: #243041; border-radius: 5px; min-height: 24px; }"
             "QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height: 0px; }"
         )
-        chat_layout.addWidget(self.log, 1)
+        self.chat_content_splitter = QSplitter(Qt.Horizontal)
+        self.chat_content_splitter.setHandleWidth(6)
+        self.chat_content_splitter.addWidget(self.log)
+
+        self.chat_library_panel = QFrame(chat_tab)
+        self.chat_library_panel.setObjectName("chatLibraryPanel")
+        self.chat_library_panel.setMinimumWidth(190)
+        self.chat_library_panel.setMaximumWidth(320)
+        library_panel_layout = QVBoxLayout(self.chat_library_panel)
+        library_panel_layout.setContentsMargins(5, 0, 0, 0)
+        library_panel_layout.setSpacing(0)
+        library_scroll = QScrollArea(self.chat_library_panel)
+        library_scroll.setWidgetResizable(True)
+        library_scroll.setFrameShape(QFrame.NoFrame)
+        library_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        library_body = QWidget()
+        library_layout = QVBoxLayout(library_body)
+        library_layout.setContentsMargins(6, 4, 6, 4)
+        library_layout.setSpacing(6)
+        library_layout.addWidget(self.chat_history_label)
+        library_layout.addWidget(self.history)
+        library_layout.addLayout(hrow)
+        library_layout.addWidget(self.code_snippets_label)
+        library_layout.addWidget(self.code_list)
+        library_layout.addWidget(open_snippet_btn)
+        library_layout.addStretch(1)
+        library_scroll.setWidget(library_body)
+        library_panel_layout.addWidget(library_scroll)
+        self.chat_content_splitter.addWidget(self.chat_library_panel)
+        self.chat_content_splitter.setCollapsible(0, False)
+        self.chat_content_splitter.setCollapsible(1, True)
+        self.chat_content_splitter.setStretchFactor(0, 1)
+        self.chat_content_splitter.setStretchFactor(1, 0)
+        self.chat_content_splitter.setSizes([900, 240])
+        self.chat_library_toggle_btn.toggled.connect(self.chat_library_panel.setVisible)
+        chat_layout.addWidget(self.chat_content_splitter, 1)
         self.workspace_tabs.addTab(chat_tab, "Chat")
 
         code_tab = QWidget()
@@ -876,18 +914,20 @@ class MainWindowUiMixin:
         self.normal_editor_widget = QWidget()
         normal_layout = QVBoxLayout(self.normal_editor_widget)
         normal_layout.setContentsMargins(0, 0, 0, 0)
-
-
+        normal_layout.setSpacing(5)
 
         editor_tools = QHBoxLayout()
         editor_tools.setSpacing(6)
         file_top = QHBoxLayout()
         self.file_path_label = QLabel("No file open")
+        self.file_path_label.setMinimumWidth(220)
+        self.file_path_label.setMaximumWidth(460)
+        self.file_path_label.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         file_top.addWidget(self.file_path_label, 1)
         editor_tools.addLayout(file_top)
         self.editor_find = QLineEdit()
         self.editor_find.setPlaceholderText("Find in file...")
-        self.editor_find.setMinimumWidth(260)
+        self.editor_find.setMinimumWidth(220)
         self.editor_find.returnPressed.connect(self.find_in_current_file)
         editor_tools.addWidget(self.editor_find, 1)
 
@@ -1004,7 +1044,28 @@ class MainWindowUiMixin:
         self.trim_spaces_btn.clicked.connect(self.trim_trailing_spaces)
         self.trim_spaces_btn.setVisible(False)
 
+        # Keep navigation/search separate from code operations. A single long
+        # toolbar compressed the file path and made every control harder to scan.
+        editor_action_tools = QHBoxLayout()
+        editor_action_tools.setContentsMargins(0, 0, 0, 0)
+        editor_action_tools.setSpacing(6)
+        editor_action_label = QLabel("Code actions")
+        editor_action_label.setStyleSheet("color:#6f8598; padding:0 4px;")
+        editor_action_tools.addWidget(editor_action_label)
+        for action_widget in (
+            self.editor_analyze_btn,
+            self.editor_reformat_btn,
+            self.editor_fix_btn,
+            self.editor_build_configuration,
+            self.editor_build_btn,
+            self.comment_btn,
+        ):
+            editor_tools.removeWidget(action_widget)
+            editor_action_tools.addWidget(action_widget)
+        editor_action_tools.addStretch(1)
+
         normal_layout.addLayout(editor_tools)
+        normal_layout.addLayout(editor_action_tools)
 
         editor_splitter = QSplitter(Qt.Horizontal)
         structure_panel = QWidget()
@@ -1022,8 +1083,9 @@ class MainWindowUiMixin:
         structure_layout.addLayout(structure_row)
         self.editor_structure_tree = QTreeWidget()
         self.editor_structure_tree.setHeaderHidden(True)
-        self.editor_structure_tree.setMinimumWidth(150)
-        self.editor_structure_tree.setMaximumWidth(280)
+        structure_panel.setMinimumWidth(210)
+        self.editor_structure_tree.setMinimumWidth(200)
+        self.editor_structure_tree.setMaximumWidth(360)
         self.editor_structure_tree.setIndentation(14)
         self.editor_structure_tree.setSortingEnabled(False)
         self.editor_structure_tree.setUniformRowHeights(True)
@@ -1040,10 +1102,16 @@ class MainWindowUiMixin:
         self.editor_tabs.currentChanged.connect(self.on_editor_tab_changed)
         self.editor_tabs.tabActivated.connect(self.on_editor_tab_activated_from_container)
         editor_splitter.addWidget(self.editor_tabs)
+        editor_splitter.setChildrenCollapsible(False)
+        editor_splitter.setHandleWidth(6)
         editor_splitter.setStretchFactor(0, 0)
         editor_splitter.setStretchFactor(1, 1)
-        editor_splitter.setSizes([190, 900])
-        normal_layout.addWidget(editor_splitter, 1)
+        editor_splitter.setSizes([240, 960])
+        editor_splitter.setMinimumHeight(170)
+        editor_splitter.splitterMoved.connect(
+            lambda *_args: self.schedule_window_state_save()
+        )
+        self.editor_content_splitter = editor_splitter
 
         self.editor_structure_timer = QTimer(self)
         self.editor_structure_timer.setSingleShot(True)
@@ -1066,7 +1134,6 @@ class MainWindowUiMixin:
         self.engine_console_toggle.setToolTip("Show the explicit Python and TC command console")
         self.engine_console_toggle.toggled.connect(self.set_engine_console_visible)
         editor_status_row.addWidget(self.engine_console_toggle)
-        normal_layout.addLayout(editor_status_row)
 
         self.editor_problems_list = QListWidget()
         self.editor_problems_list.setMaximumHeight(96)
@@ -1077,7 +1144,14 @@ class MainWindowUiMixin:
         self.editor_problems_list.itemEntered.connect(self.preview_editor_problem_item)
         self.editor_problems_list.itemDoubleClicked.connect(self.jump_to_editor_problem_item)
         self.editor_problems_list.setVisible(False)
-        normal_layout.addWidget(self.editor_problems_list)
+
+        self.editor_primary_panel = QWidget()
+        editor_primary_layout = QVBoxLayout(self.editor_primary_panel)
+        editor_primary_layout.setContentsMargins(0, 0, 0, 0)
+        editor_primary_layout.setSpacing(4)
+        editor_primary_layout.addWidget(self.editor_content_splitter, 1)
+        editor_primary_layout.addLayout(editor_status_row)
+        editor_primary_layout.addWidget(self.editor_problems_list)
 
         self.engine_console_panel = QWidget()
         engine_console_layout = QVBoxLayout(self.engine_console_panel)
@@ -1116,22 +1190,40 @@ class MainWindowUiMixin:
         engine_console_splitter = QSplitter(Qt.Vertical)
         self.engine_console_input = CodeEditor()
         self.engine_console_input.setPlaceholderText("engine.create_game_experience('orbit_lab', ['realistic_simulation', 'educational'])")
-        self.engine_console_input.setMinimumHeight(72)
+        self.engine_console_input.setMinimumHeight(40)
         self.engine_console_output = NavigableOutputEdit()
         self.engine_console_output.setReadOnly(True)
         self.engine_console_output.setLineWrapMode(QPlainTextEdit.NoWrap)
         self.engine_console_output.setPlaceholderText("Execution output")
-        self.engine_console_output.setMinimumHeight(54)
+        self.engine_console_output.setMinimumHeight(34)
         self.engine_console_output.setToolTip("Build and runtime output. Click a diagnostic line to open its source location.")
         self.engine_console_output.sourceLocationActivated.connect(self.open_output_source_location)
         engine_console_splitter.addWidget(self.engine_console_input)
         engine_console_splitter.addWidget(self.engine_console_output)
-        engine_console_splitter.setSizes([100, 80])
+        engine_console_splitter.setSizes([72, 50])
         engine_console_layout.addWidget(engine_console_splitter)
         self.engine_console_shortcut = QShortcut(QKeySequence("Ctrl+Return"), self.engine_console_input)
         self.engine_console_shortcut.activated.connect(self.execute_engine_console)
+        self.engine_console_panel.setMinimumHeight(112)
         self.engine_console_panel.setVisible(self.engine_console_toggle.isChecked())
-        normal_layout.addWidget(self.engine_console_panel)
+
+        self.editor_vertical_splitter = QSplitter(Qt.Vertical)
+        self.editor_vertical_splitter.setChildrenCollapsible(True)
+        self.editor_vertical_splitter.setHandleWidth(7)
+        self.editor_vertical_splitter.addWidget(self.editor_primary_panel)
+        self.editor_vertical_splitter.addWidget(self.engine_console_panel)
+        self.editor_vertical_splitter.setCollapsible(0, False)
+        self.editor_vertical_splitter.setCollapsible(1, True)
+        self.editor_vertical_splitter.setStretchFactor(0, 1)
+        self.editor_vertical_splitter.setStretchFactor(1, 0)
+        if self.engine_console_toggle.isChecked():
+            self.editor_vertical_splitter.setSizes([620, 170])
+        else:
+            self.editor_vertical_splitter.setSizes([790, 0])
+        self.editor_vertical_splitter.splitterMoved.connect(
+            lambda *_args: self.schedule_window_state_save()
+        )
+        normal_layout.addWidget(self.editor_vertical_splitter, 1)
 
         # The old editor-specific prompt row has been collapsed into the single
         # global Ask line at the bottom of the window. These widgets remain as
@@ -1303,6 +1395,10 @@ class MainWindowUiMixin:
         left_wf_layout.addWidget(self.wf_filter_input)
 
         self.workflows_list = QListWidget()
+        self.workflows_list.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.workflows_list.setToolTip(
+            "Select multiple pipelines with Ctrl-click or Shift-click, then use Delete."
+        )
         self.workflows_list.itemSelectionChanged.connect(
             self.on_workflow_selection_changed
         )
@@ -1401,6 +1497,7 @@ class MainWindowUiMixin:
 
         self.wf_delete_btn = QPushButton("Delete")
         configure_button(self.wf_delete_btn, "trash", text="Delete", role="danger")
+        self.wf_delete_btn.setToolTip("Delete every selected pipeline and its generated companion files")
         self.wf_delete_btn.clicked.connect(self.delete_selected_workflow)
         self.wf_delete_btn.setEnabled(False)
         actions_row.addWidget(self.wf_delete_btn)
@@ -1652,6 +1749,12 @@ class MainWindowUiMixin:
             self.wf_node_view.nodeDeleted.connect(self._handle_pipeline_node_deleted)
             self.wf_node_view.toolNodeRequested.connect(lambda symbol: self.add_builder_step(custom_sym=symbol))
             self.wf_node_view.statusMessage.connect(self._report_workflow_builder_event)
+            self.wf_node_view.sourceLocationRequested.connect(
+                lambda location: self._open_or_focus_file_at_line(
+                    str((location or {}).get("path") or ""),
+                    int((location or {}).get("line") or 1),
+                )
+            )
         except Exception:
             pass
         try:
@@ -1765,7 +1868,6 @@ class MainWindowUiMixin:
         self.attachment_strip_layout.setContentsMargins(6, 5, 6, 5)
         self.attachment_strip_layout.setSpacing(6)
         self.attachment_strip.setWidget(self.attachment_strip_inner)
-        main_layout.addWidget(self.attachment_strip)
 
         # Backward compatibility for older methods that reference image_label.
         self.image_label = QLabel("")
@@ -1781,8 +1883,14 @@ class MainWindowUiMixin:
         self.bottom_controls_widget = QWidget()
         bottom_layout = QVBoxLayout(self.bottom_controls_widget)
         bottom_layout.setContentsMargins(0, 0, 0, 0)
+        self.code_agent_composer_widget = QWidget(self.bottom_controls_widget)
+        composer_layout = QVBoxLayout(self.code_agent_composer_widget)
+        composer_layout.setContentsMargins(0, 0, 0, 0)
+        bottom_layout.addWidget(self.code_agent_composer_widget)
 
-        compact_actions = QHBoxLayout()
+        self.code_agent_actions_widget = QWidget(self.bottom_controls_widget)
+        compact_actions = QHBoxLayout(self.code_agent_actions_widget)
+        compact_actions.setContentsMargins(0, 0, 0, 0)
         compact_actions.setSpacing(6)
 
         def _small_action_button(icon_name, tooltip, callback, role="quiet"):
@@ -1835,10 +1943,9 @@ class MainWindowUiMixin:
         self.workflow_action_btn.setMenu(self.add_editor_answer_workflow_menu)
         self.add_editor_answer_workflow_btn = self.workflow_action_btn
 
-        compact_actions.addStretch(1)
-        bottom_layout.addLayout(compact_actions)
+        composer_layout.addWidget(self.attachment_strip)
 
-        self.clarification_controls_widget = QWidget(self.bottom_controls_widget)
+        self.clarification_controls_widget = QWidget(self.code_agent_composer_widget)
         self.clarification_controls_layout = QHBoxLayout(self.clarification_controls_widget)
         self.clarification_controls_layout.setContentsMargins(6, 4, 6, 4)
         self.clarification_controls_layout.setSpacing(6)
@@ -1848,11 +1955,29 @@ class MainWindowUiMixin:
             "QComboBox, QLineEdit { padding: 3px 6px; }"
         )
         self.clarification_controls_widget.setVisible(False)
-        bottom_layout.addWidget(self.clarification_controls_widget)
+        composer_layout.addWidget(self.clarification_controls_widget)
 
-        prompt_profile_row = QHBoxLayout()
+        code_agent_header = QHBoxLayout()
+        code_agent_header.setContentsMargins(0, 0, 0, 0)
+        self.code_prompt_options_toggle = QToolButton(self.bottom_controls_widget)
+        self.code_prompt_options_toggle.setText("Chat")
+        self.code_prompt_options_toggle.setCheckable(True)
+        self.code_prompt_options_toggle.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.code_prompt_options_toggle.setAccessibleName("Show or hide chat and code agent composer")
+        self.code_prompt_options_toggle.setToolTip("Show or hide the chat controls, code agent options, and message input")
+        self.code_prompt_options_toggle.setMaximumWidth(78)
+        self.code_prompt_options_toggle.setFixedHeight(28)
+        code_agent_header.addWidget(self.code_prompt_options_toggle)
+        code_agent_header.addWidget(self.code_agent_actions_widget)
+        self.code_prompt_options_summary = QLabel(self.bottom_controls_widget)
+        code_agent_header.addWidget(self.code_prompt_options_summary)
+        code_agent_header.addStretch(1)
+        bottom_layout.insertLayout(0, code_agent_header)
+
+        self.code_prompt_profile_widget = QWidget(self.code_agent_composer_widget)
+        prompt_profile_row = QHBoxLayout(self.code_prompt_profile_widget)
+        prompt_profile_row.setContentsMargins(0, 0, 0, 0)
         prompt_profile_row.setSpacing(6)
-        prompt_profile_row.addWidget(QLabel("Code agent:"))
 
         self.code_prompt_mode_box = QComboBox()
         for label, value in (
@@ -1908,8 +2033,16 @@ class MainWindowUiMixin:
             "Maximum mutation authority. Destructive and external actions always require separate approval."
         )
         prompt_profile_row.addWidget(self.code_prompt_permission_box)
+        self.codex_manager_for_prompt_checkbox = QCheckBox("Codex plan once")
+        self.codex_manager_for_prompt_checkbox.setChecked(False)
+        self.codex_manager_for_prompt_checkbox.setToolTip(
+            "Use Codex for planning and review in this project-edit prompt. "
+            "Prompt context is sent to OpenAI when connected; otherwise the "
+            "selected local model runs. This resets after Send."
+        )
+        prompt_profile_row.addWidget(self.codex_manager_for_prompt_checkbox)
         prompt_profile_row.addStretch(1)
-        bottom_layout.addLayout(prompt_profile_row)
+        composer_layout.addWidget(self.code_prompt_profile_widget)
 
         for box, key, default in (
             (self.code_prompt_mode_box, "code_prompt_mode", "auto"),
@@ -1919,6 +2052,43 @@ class MainWindowUiMixin:
         ):
             index = box.findData(self.settings.get(key, default))
             box.setCurrentIndex(index if index >= 0 else box.findData(default))
+
+        def update_code_agent_summary(*_args):
+            self.code_prompt_options_summary.setText(
+                f"{self.code_prompt_mode_box.currentText()} · "
+                f"{self.code_prompt_permission_box.currentText()}"
+            )
+            self.code_prompt_options_summary.setToolTip(
+                " · ".join(box.currentText() for box in (
+                    self.code_prompt_mode_box, self.code_prompt_scope_box,
+                    self.code_prompt_depth_box, self.code_prompt_permission_box,
+                ))
+            )
+
+        def toggle_code_agent_options(expanded: bool):
+            self.code_agent_composer_widget.setVisible(expanded)
+            self.code_agent_actions_widget.setVisible(expanded)
+            self.code_prompt_options_toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+            self.code_prompt_options_summary.setVisible(not expanded)
+            self.settings["code_prompt_options_expanded"] = expanded
+            try:
+                self.service.settings.update(self.settings)
+                self.service.save_settings()
+            except Exception:
+                pass
+
+        self.code_prompt_options_toggle.toggled.connect(toggle_code_agent_options)
+        for box in (self.code_prompt_mode_box, self.code_prompt_scope_box, self.code_prompt_depth_box, self.code_prompt_permission_box):
+            box.currentIndexChanged.connect(update_code_agent_summary)
+        update_code_agent_summary()
+        expanded = bool(self.settings.get("code_prompt_options_expanded", True))
+        self.code_prompt_options_toggle.blockSignals(True)
+        self.code_prompt_options_toggle.setChecked(expanded)
+        self.code_prompt_options_toggle.blockSignals(False)
+        self.code_agent_composer_widget.setVisible(expanded)
+        self.code_agent_actions_widget.setVisible(expanded)
+        self.code_prompt_options_toggle.setArrowType(Qt.DownArrow if expanded else Qt.RightArrow)
+        self.code_prompt_options_summary.setVisible(not expanded)
 
         def persist_code_prompt_profile(*_args):
             from tech_connector.services.code_prompt_profile_service import (
@@ -2029,7 +2199,7 @@ class MainWindowUiMixin:
         configure_button(attach_btn, "image", text="Image", role="secondary")
         attach_btn.clicked.connect(self.attach_images)
         input_row.addWidget(attach_btn)
-        bottom_layout.addLayout(input_row)
+        composer_layout.addLayout(input_row)
 
         self.prompt_context_label = QLabel("Context: Chat • Project • Model")
         set_ui_role(self.prompt_context_label, "context")
@@ -2092,23 +2262,24 @@ class MainWindowUiMixin:
         bottom_status_details_layout.addLayout(index_row)
         bottom_status_layout.addWidget(self.bottom_status_details_widget)
 
-        def _toggle_bottom_status(checked):
+        def _toggle_bottom_status(checked, *, persist=True):
             self.bottom_status_details_widget.setVisible(bool(checked))
             self.bottom_system_status_toggle_btn.setText("Hide details" if checked else "Show details")
             self.bottom_system_status_toggle_btn.setIcon(
                 icon("chevron_up" if checked else "chevron_down")
             )
-            try:
-                self.settings["show_system_status"] = bool(checked)
-                self.service.save_settings(self.settings)
-            except Exception:
-                pass
-            self.schedule_window_state_save()
+            self.settings["show_system_status"] = bool(checked)
+            # Window-state saving below persists this setting after the UI has
+            # redrawn. Writing the full settings file here blocks every click.
+            if persist:
+                self.schedule_window_state_save()
 
         self.bottom_system_status_toggle_btn.toggled.connect(_toggle_bottom_status)
         initial_status_visible = bool(self.settings.get("show_system_status", False))
+        self.bottom_system_status_toggle_btn.blockSignals(True)
         self.bottom_system_status_toggle_btn.setChecked(initial_status_visible)
-        _toggle_bottom_status(initial_status_visible)
+        self.bottom_system_status_toggle_btn.blockSignals(False)
+        _toggle_bottom_status(initial_status_visible, persist=False)
         bottom_layout.addWidget(self.bottom_system_status_widget)
 
         # ── Model & Safety collapsible bar ─────────────────────────────────
@@ -2356,7 +2527,7 @@ class MainWindowUiMixin:
         header_row.addStretch(1)
         layout.addLayout(header_row)
 
-        subtitle = QLabel("Garden authors the level. Kingdom plays the same saved .tcscene as an isolated runtime copy.")
+        subtitle = QLabel("Garden and Kingdom edit one shared level document. Play launches its saved .tcscene as an isolated runtime copy.")
         subtitle.setStyleSheet("color:#91a8ba; font-size:11px;")
         layout.addWidget(subtitle)
 
@@ -2412,10 +2583,13 @@ class MainWindowUiMixin:
         hierarchy_layout.setContentsMargins(7, 7, 7, 7)
         hierarchy_layout.addWidget(QLabel("WORLD OUTLINER"))
         self.kingdom_world_outliner = QTreeWidget(hierarchy_panel)
-        self.kingdom_world_outliner.setHeaderLabels(["Actor", "Type"])
-        self.kingdom_world_outliner.setAccessibleName("Kingdom runtime world outliner")
+        self.kingdom_world_outliner.setHeaderLabels(["Actor", "Type", "State"])
+        self.kingdom_world_outliner.setSelectionMode(QAbstractItemView.ExtendedSelection)
+        self.kingdom_world_outliner.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.kingdom_world_outliner.customContextMenuRequested.connect(self._show_kingdom_outliner_context_menu)
+        self.kingdom_world_outliner.setAccessibleName("Kingdom level world outliner")
         self.kingdom_world_outliner.setAccessibleDescription(
-            "Actors synchronized from Garden. Select an actor to inspect its runtime details."
+            "Actors in the level document shared with Garden. Select an actor to inspect and edit it."
         )
         self.kingdom_world_outliner.setMinimumWidth(210)
         hierarchy_layout.addWidget(self.kingdom_world_outliner, 1)
@@ -2425,9 +2599,101 @@ class MainWindowUiMixin:
         viewport_panel.setObjectName("kingdomViewportPanel")
         viewport_layout = QVBoxLayout(viewport_panel)
         viewport_layout.setContentsMargins(0, 0, 0, 0)
-        viewport_toolbar = QHBoxLayout()
+        viewport_toolbar_widget = QWidget(viewport_panel)
+        viewport_toolbar = QHBoxLayout(viewport_toolbar_widget)
         viewport_toolbar.setContentsMargins(8, 5, 8, 5)
-        viewport_toolbar.addWidget(QLabel("RUNTIME PREVIEW"))
+        viewport_toolbar.addWidget(QLabel("LEVEL VIEWPORT"))
+
+        for label, action, tooltip in (
+            ("Undo", "undo", "Undo the last shared level edit (Ctrl+Z)."),
+            ("Redo", "redo", "Redo the last shared level edit (Ctrl+Y)."),
+        ):
+            button = QPushButton(label, viewport_panel)
+            button.setToolTip(tooltip)
+            button.clicked.connect(lambda _checked=False, value=action: self._run_kingdom_editor_action(value))
+            viewport_toolbar.addWidget(button)
+
+        self.kingdom_editor_mode_buttons = {}
+        for label, mode, shortcut in (
+            ("Select", "select", "Q"), ("Move", "translate", "W"),
+            ("Rotate", "rotate", "E"), ("Scale", "scale", "R"),
+        ):
+            button = QPushButton(label, viewport_panel)
+            button.setCheckable(True)
+            button.setToolTip(f"{label} actors directly in this viewport ({shortcut}).")
+            button.clicked.connect(lambda _checked=False, value=mode: self._set_kingdom_editor_mode(value))
+            self.kingdom_editor_mode_buttons[mode] = button
+            viewport_toolbar.addWidget(button)
+        self.kingdom_editor_mode_buttons["select"].setChecked(True)
+
+        self.kingdom_editor_axis_buttons = {}
+        for axis in ("X", "Y", "Z"):
+            button = QPushButton(axis, viewport_panel)
+            button.setCheckable(True)
+            button.setFixedWidth(28)
+            button.setToolTip(f"Constrain the active transform to world {axis} ({axis}).")
+            button.clicked.connect(
+                lambda checked=False, value=axis.lower(): self._set_kingdom_editor_axis(value if checked else "")
+            )
+            self.kingdom_editor_axis_buttons[axis.lower()] = button
+            viewport_toolbar.addWidget(button)
+
+        self.kingdom_orientation_combo = QComboBox(viewport_panel)
+        self.kingdom_orientation_combo.setToolTip("Transform in world or selected-actor local coordinates.")
+        self.kingdom_orientation_combo.addItem("World", "world")
+        self.kingdom_orientation_combo.addItem("Local", "local")
+        self.kingdom_orientation_combo.addItem("Parent", "parent")
+        self.kingdom_orientation_combo.currentIndexChanged.connect(
+            lambda _index: self._set_kingdom_editor_orientation(
+                str(self.kingdom_orientation_combo.currentData() or "world")
+            )
+        )
+        viewport_toolbar.addWidget(self.kingdom_orientation_combo)
+
+        self.kingdom_pivot_combo = QComboBox(viewport_panel)
+        self.kingdom_pivot_combo.setToolTip("Choose the pivot used by the Kingdom transform gizmo.")
+        for label, value in (("Pivot: Object", "object"), ("Pivot: Selection", "selection"), ("Pivot: World", "world"), ("Pivot: Custom", "custom")):
+            self.kingdom_pivot_combo.addItem(label, value)
+        self.kingdom_pivot_combo.currentIndexChanged.connect(
+            lambda _index: self._set_kingdom_editor_pivot(str(self.kingdom_pivot_combo.currentData() or "object"))
+        )
+        viewport_toolbar.addWidget(self.kingdom_pivot_combo)
+        center_pivot_btn = QPushButton("Center Pivot", viewport_panel)
+        center_pivot_btn.setToolTip("Move the custom pivot to the selected actor or selection center.")
+        center_pivot_btn.clicked.connect(self._center_kingdom_editor_pivot)
+        viewport_toolbar.addWidget(center_pivot_btn)
+
+        self.kingdom_snap_target_combo = QComboBox(viewport_panel)
+        self.kingdom_snap_target_combo.setToolTip("Snap transforms by increment, grid position, scene vertex, or rendered surface.")
+        for label, value in (("Increment", "increment"), ("Grid", "grid"), ("Vertex", "vertex"), ("Surface", "surface")):
+            self.kingdom_snap_target_combo.addItem(label, value)
+        self.kingdom_snap_target_combo.currentIndexChanged.connect(
+            lambda _index: self._set_kingdom_editor_snap_target(
+                str(self.kingdom_snap_target_combo.currentData() or "increment")
+            )
+        )
+        viewport_toolbar.addWidget(self.kingdom_snap_target_combo)
+
+        self.kingdom_snap_combo = QComboBox(viewport_panel)
+        self.kingdom_snap_combo.setToolTip("Snap move/rotation units and scale percentages.")
+        for label, increment in (("Snap Off", 0.0), ("Snap 1", 1.0), ("Snap 5", 5.0), ("Snap 10", 10.0), ("Snap 50", 50.0)):
+            self.kingdom_snap_combo.addItem(label, increment)
+        self.kingdom_snap_combo.currentIndexChanged.connect(
+            lambda _index: self._set_kingdom_editor_snap(
+                float(self.kingdom_snap_combo.currentData() or 0.0)
+            )
+        )
+        viewport_toolbar.addWidget(self.kingdom_snap_combo)
+
+        duplicate_btn = QPushButton("Duplicate", viewport_panel)
+        duplicate_btn.setToolTip("Duplicate the selected actor (Ctrl+D).")
+        duplicate_btn.clicked.connect(lambda: self._run_kingdom_editor_action("duplicate"))
+        viewport_toolbar.addWidget(duplicate_btn)
+        delete_btn = QPushButton("Delete", viewport_panel)
+        delete_btn.setToolTip("Delete the selected actor; Undo restores it (Delete).")
+        delete_btn.clicked.connect(lambda: self._run_kingdom_editor_action("delete"))
+        viewport_toolbar.addWidget(delete_btn)
+
         from tech_connector.game_engine.rendering.lighting_profile_service import lighting_profile_groups
 
         viewport_toolbar.addWidget(QLabel("Lighting:"))
@@ -2499,14 +2765,23 @@ class MainWindowUiMixin:
         self.kingdom_viewport_status = QLabel("Waiting for a Garden level")
         self.kingdom_viewport_status.setStyleSheet("color:#7fd7ff; font-size:10px;")
         viewport_toolbar.addWidget(self.kingdom_viewport_status)
-        viewport_layout.addLayout(viewport_toolbar)
+        viewport_toolbar_widget.setMinimumWidth(viewport_toolbar.sizeHint().width())
+        viewport_toolbar_widget.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
+        viewport_toolbar_scroll = QScrollArea(viewport_panel)
+        viewport_toolbar_scroll.setWidgetResizable(True)
+        viewport_toolbar_scroll.setFrameShape(QFrame.NoFrame)
+        viewport_toolbar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        viewport_toolbar_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        viewport_toolbar_scroll.setFixedHeight(42)
+        viewport_toolbar_scroll.setWidget(viewport_toolbar_widget)
+        viewport_layout.addWidget(viewport_toolbar_scroll)
         try:
             from tech_connector.ui.three_d_gpu_viewport import ThreeDGpuViewport
 
             self.kingdom_runtime_viewport = ThreeDGpuViewport(viewport_panel)
-            self.kingdom_runtime_viewport.setAccessibleName("Kingdom runtime level preview")
+            self.kingdom_runtime_viewport.setAccessibleName("Kingdom editable level viewport")
             self.kingdom_runtime_viewport.setAccessibleDescription(
-                "Interactive rendered preview of the level synchronized from Garden."
+                "Editable rendered view of the authoritative level shared with Garden. Alt-left or right drag orbits, middle drag pans, and the wheel zooms."
             )
             self.kingdom_runtime_viewport.setMinimumSize(440, 300)
             self.kingdom_runtime_viewport.set_lighting_profile(
@@ -2515,6 +2790,11 @@ class MainWindowUiMixin:
             self.kingdom_runtime_viewport.set_viewport_mode(saved_view_mode)
             self.kingdom_runtime_viewport.set_viewport_exposure(saved_exposure)
             self.kingdom_runtime_viewport.set_grid_visible(self.kingdom_grid_toggle.isChecked())
+            self.kingdom_runtime_viewport.set_editor_mode("select")
+            self.kingdom_runtime_viewport.editor_selection_requested.connect(self._select_kingdom_actor)
+            self.kingdom_runtime_viewport.editor_multi_selection_requested.connect(self._select_kingdom_actors)
+            self.kingdom_runtime_viewport.editor_transform_requested.connect(self._apply_kingdom_viewport_transform)
+            self.kingdom_runtime_viewport.editor_action_requested.connect(self._run_kingdom_editor_action)
             backend_failed = getattr(self.kingdom_runtime_viewport, "backend_failed", None)
             if backend_failed is not None and hasattr(backend_failed, "connect"):
                 backend_failed.connect(self._show_kingdom_preview_failure)
@@ -2536,17 +2816,32 @@ class MainWindowUiMixin:
         details_panel = QFrame(workspace)
         details_layout = QVBoxLayout(details_panel)
         details_layout.setContentsMargins(8, 7, 8, 7)
-        details_layout.addWidget(QLabel("DETAILS"))
+        details_layout.addWidget(QLabel("DETAILS · SHARED WITH GARDEN"))
         self.kingdom_details_title = QLabel("Nothing selected")
         self.kingdom_details_title.setStyleSheet("color:#e7f6ff; font-weight:700; font-size:13px;")
         details_layout.addWidget(self.kingdom_details_title)
         self.kingdom_details_body = QLabel(
-            "Select an actor to inspect it. Asset transforms and materials are edited in Garden; gameplay behavior runs here."
+            "Select an actor in the Outliner or viewport. Transform and component edits update the same level document used by Garden."
         )
         self.kingdom_details_body.setWordWrap(True)
         self.kingdom_details_body.setStyleSheet("color:#91a8ba;")
         details_layout.addWidget(self.kingdom_details_body)
-        details_layout.addStretch(1)
+        try:
+            from tech_connector.ui.game_engine.engine_workspace import ActorDetailsPanel
+            self.kingdom_actor_details = ActorDetailsPanel(self._garden_viewer_widget(), details_panel)
+            self.kingdom_actor_details.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+            details_scroll = QScrollArea(details_panel)
+            details_scroll.setWidgetResizable(True)
+            details_scroll.setFrameShape(QFrame.NoFrame)
+            details_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+            details_scroll.setWidget(self.kingdom_actor_details)
+            details_layout.addWidget(details_scroll, 1)
+            self.kingdom_actor_details.apply_button.clicked.connect(
+                lambda: QTimer.singleShot(0, self._sync_kingdom_preview_from_garden)
+            )
+        except Exception:
+            self.kingdom_actor_details = None
+            details_layout.addStretch(1)
         details_panel.setMinimumWidth(220)
         workspace.addWidget(details_panel)
         workspace.setStretchFactor(0, 0)
@@ -2559,11 +2854,29 @@ class MainWindowUiMixin:
             item = self.kingdom_world_outliner.currentItem()
             if item is None:
                 return
+            actor_ids = [
+                str(selected.data(0, Qt.UserRole) or "")
+                for selected in self.kingdom_world_outliner.selectedItems()
+                if str(selected.data(0, Qt.UserRole) or "")
+            ]
+            viewer = self._garden_viewer_widget()
+            setter = getattr(viewer, "set_selected_level_actor_ids", None)
+            if actor_ids and callable(setter):
+                primary_id = str(item.data(0, Qt.UserRole) or actor_ids[-1])
+                setter(actor_ids, primary_id=primary_id)
+                preview_selection = getattr(getattr(self, "kingdom_runtime_viewport", None), "set_editor_selection", None)
+                if callable(preview_selection):
+                    preview_selection(primary_id, actor_ids)
             self.kingdom_details_title.setText(item.text(0))
             self.kingdom_details_body.setText(
                 f"Type: {item.text(1) or 'Scene object'}\n\n"
-                "Authoring source: Garden\nRuntime source: synchronized level snapshot"
+                "Authoring source: shared Garden/Kingdom level document\n"
+                "Play source: isolated saved runtime snapshot"
             )
+            inspector = getattr(self, "kingdom_actor_details", None)
+            if inspector is not None:
+                inspector.refresh()
+            self._update_kingdom_editor_spatial_context()
 
         self.kingdom_world_outliner.itemSelectionChanged.connect(_inspect_runtime_actor)
 
@@ -2606,6 +2919,11 @@ class MainWindowUiMixin:
         )
         layout.addWidget(advanced_panel)
         self._update_kingdom_level_context()
+        self._kingdom_last_editor_revision = -1
+        self.kingdom_editor_sync_timer = QTimer(container)
+        self.kingdom_editor_sync_timer.setInterval(160)
+        self.kingdom_editor_sync_timer.timeout.connect(self._sync_kingdom_editor_if_changed)
+        self.kingdom_editor_sync_timer.start()
         QTimer.singleShot(0, self._sync_kingdom_preview_from_garden)
         return container
 
@@ -2896,6 +3214,265 @@ class MainWindowUiMixin:
             self._update_kingdom_level_context()
         return framed
 
+    def _set_kingdom_editor_mode(self, mode: str) -> str:
+        value = str(mode or "select").strip().lower()
+        aliases = {"move": "translate", "selection": "select"}
+        value = aliases.get(value, value)
+        if value not in {"select", "translate", "rotate", "scale"}:
+            value = "select"
+        for key, button in dict(getattr(self, "kingdom_editor_mode_buttons", {}) or {}).items():
+            button.blockSignals(True)
+            button.setChecked(key == value)
+            button.blockSignals(False)
+        preview = getattr(self, "kingdom_runtime_viewport", None)
+        setter = getattr(preview, "set_editor_mode", None)
+        if callable(setter):
+            setter(value)
+        viewer = self._garden_viewer_widget()
+        garden_mode = {"select": "Selection", "translate": "Translate", "rotate": "Rotate", "scale": "Scale"}[value]
+        set_mode = getattr(viewer, "set_viewport_interaction_mode", None)
+        if callable(set_mode):
+            set_mode(garden_mode)
+        return value
+
+    def _set_kingdom_editor_axis(self, axis: str = "") -> str:
+        value = str(axis or "").strip().lower()
+        if value not in {"x", "y", "z"}:
+            value = ""
+        buttons = dict(getattr(self, "kingdom_editor_axis_buttons", {}) or {})
+        for key, button in buttons.items():
+            button.blockSignals(True)
+            button.setChecked(key == value)
+            button.blockSignals(False)
+        preview = getattr(self, "kingdom_runtime_viewport", None)
+        setter = getattr(preview, "set_editor_axis", None)
+        if callable(setter):
+            setter(value)
+        viewer = self._garden_viewer_widget()
+        if viewer is not None:
+            viewer.active_transform_axis = value.upper()
+            canvas = getattr(viewer, "canvas", None)
+            if canvas is not None:
+                canvas.update()
+        return value
+
+    def _set_kingdom_editor_orientation(self, orientation: str = "world") -> str:
+        value = str(orientation or "world").strip().lower()
+        if value not in {"world", "local", "parent"}:
+            value = "world"
+        preview = getattr(self, "kingdom_runtime_viewport", None)
+        setter = getattr(preview, "set_editor_orientation", None)
+        if callable(setter):
+            setter(value)
+        viewer = self._garden_viewer_widget()
+        garden_value = {"local": "object", "parent": "parent"}.get(value, "world")
+        change = getattr(viewer, "change_transform_orientation_mode", None)
+        if callable(change):
+            change(garden_value)
+        elif viewer is not None:
+            viewer.transform_orientation_mode = garden_value
+        self._update_kingdom_editor_spatial_context()
+        return value
+
+    def _set_kingdom_editor_snap(self, increment: float = 0.0) -> float:
+        value = max(0.0, float(increment or 0.0))
+        preview = getattr(self, "kingdom_runtime_viewport", None)
+        setter = getattr(preview, "set_editor_snap_increment", None)
+        if callable(setter):
+            setter(value)
+        viewer = self._garden_viewer_widget()
+        configure = getattr(viewer, "configure_transform_snapping", None)
+        if callable(configure):
+            configure(
+                enabled=value > 0.0,
+                translation=value,
+                rotation=value,
+                scale=value / 100.0 if value > 0.0 else 0.0,
+            )
+        return value
+
+    def _set_kingdom_editor_snap_target(self, target: str = "increment") -> str:
+        value = str(target or "increment").strip().lower()
+        if value not in {"increment", "grid", "vertex", "surface"}:
+            value = "increment"
+        preview = getattr(self, "kingdom_runtime_viewport", None)
+        setter = getattr(preview, "set_editor_snap_target", None)
+        if callable(setter): setter(value)
+        viewer = self._garden_viewer_widget()
+        configure = getattr(viewer, "configure_transform_snapping", None)
+        if callable(configure):
+            configure(enabled=True, target="point" if value in {"vertex", "surface"} else value)
+        return value
+
+    def _set_kingdom_editor_pivot(self, mode: str = "object") -> str:
+        value = str(mode or "object").strip().lower()
+        if value not in {"object", "selection", "world", "custom"}: value = "object"
+        viewer = self._garden_viewer_widget()
+        configure = getattr(viewer, "configure_transform_pivot", None)
+        if callable(configure): configure(value)
+        self._update_kingdom_editor_spatial_context()
+        return value
+
+    def _center_kingdom_editor_pivot(self) -> bool:
+        viewer = self._garden_viewer_widget()
+        center = getattr(viewer, "center_selected_transform_pivot", None)
+        changed = bool(center()) if callable(center) else False
+        combo = getattr(self, "kingdom_pivot_combo", None)
+        if combo is not None:
+            index = combo.findData("custom")
+            if index >= 0: combo.setCurrentIndex(index)
+        self._update_kingdom_editor_spatial_context()
+        return changed
+
+    def _update_kingdom_editor_spatial_context(self) -> None:
+        viewer = self._garden_viewer_widget()
+        preview = getattr(self, "kingdom_runtime_viewport", None)
+        if viewer is None or preview is None: return
+        selected = getattr(viewer, "_selected_scene_proxy", None)
+        entity = getattr(viewer, "_runtime_entity_for_proxy", lambda _proxy: None)(selected)
+        parent_rotation = (0.0, 0.0, 0.0)
+        if isinstance(entity, dict):
+            parent_id = str(entity.get("parent_entity_id") or "")
+            parent = next((item for item in getattr(viewer, "_runtime_world_state", {}).get("entities") or () if str(item.get("entity_id") or "") == parent_id), None)
+            if isinstance(parent, dict): parent_rotation = tuple(dict(parent.get("transform") or {}).get("rotation") or parent_rotation)
+        set_parent = getattr(preview, "set_editor_parent_rotation", None)
+        if callable(set_parent): set_parent(parent_rotation)
+        pivot_mode = str(getattr(viewer, "transform_pivot_mode", "object") or "object")
+        pivot_position = getattr(viewer, "transform_pivot_display", lambda _proxy=None: None)(selected)
+        set_pivot = getattr(preview, "set_editor_pivot", None)
+        if callable(set_pivot): set_pivot(pivot_mode, pivot_position)
+
+    def _select_kingdom_actors(self, actor_ids, additive: bool = False, primary_id: str = "") -> bool:
+        viewer = self._garden_viewer_widget()
+        requested = [str(value) for value in list(actor_ids or ()) if str(value)]
+        if viewer is None or not requested:
+            return False
+        selected_ids = list(requested)
+        if additive:
+            selected_ids = [
+                str(proxy.get("entity_id") or proxy.get("native_id") or "")
+                for proxy in list(getattr(viewer, "selected_level_actor_proxies", lambda: [])() or [])
+            ] + selected_ids
+        selected_ids = list(dict.fromkeys(value for value in selected_ids if value))
+        primary = str(primary_id or requested[-1])
+        setter = getattr(viewer, "set_selected_level_actor_ids", None)
+        if not callable(setter):
+            return False
+        setter(selected_ids, primary_id=primary)
+        preview_selection = getattr(getattr(self, "kingdom_runtime_viewport", None), "set_editor_selection", None)
+        if callable(preview_selection):
+            preview_selection(primary, selected_ids)
+        outliner = getattr(self, "kingdom_world_outliner", None)
+        if outliner is not None:
+            outliner.blockSignals(True)
+            selected_set = set(selected_ids)
+
+            def visit(item):
+                item.setSelected(str(item.data(0, Qt.UserRole) or "") in selected_set)
+                if str(item.data(0, Qt.UserRole) or "") == primary:
+                    outliner.setCurrentItem(item)
+                    self.kingdom_details_title.setText(item.text(0))
+                for child_index in range(item.childCount()):
+                    visit(item.child(child_index))
+
+            for index in range(outliner.topLevelItemCount()):
+                visit(outliner.topLevelItem(index))
+            outliner.blockSignals(False)
+        inspector = getattr(self, "kingdom_actor_details", None)
+        if inspector is not None:
+            inspector.refresh()
+        self._update_kingdom_editor_spatial_context()
+        return True
+
+    def _select_kingdom_actor(self, actor_id: str, additive: bool = False) -> bool:
+        return self._select_kingdom_actors([actor_id], additive, primary_id=str(actor_id or ""))
+
+    def _show_kingdom_outliner_context_menu(self, position) -> None:
+        tree = getattr(self, "kingdom_world_outliner", None)
+        if tree is None:
+            return
+        item = tree.itemAt(position)
+        if item is not None and not item.isSelected():
+            tree.setCurrentItem(item)
+        menu = QMenu(tree)
+        menu.addAction("Frame Selected", lambda: self._run_kingdom_editor_action("frame_selected"))
+        menu.addAction("Duplicate", lambda: self._run_kingdom_editor_action("duplicate"))
+        menu.addSeparator()
+        menu.addAction("Delete", lambda: self._run_kingdom_editor_action("delete"))
+        menu.exec(tree.viewport().mapToGlobal(position))
+
+    def _apply_kingdom_viewport_transform(self, mode: str, values) -> bool:
+        viewer = self._garden_viewer_widget()
+        transform = getattr(viewer, "transform_selected_level_actors", None)
+        if not callable(transform):
+            return False
+        vector = tuple(float(value) for value in list(values or ())[:3])
+        if len(vector) != 3:
+            return False
+        kind = str(mode or "")
+        if kind == "translate":
+            changed = int(transform(translation=vector) or 0)
+        elif kind == "rotate":
+            changed = int(transform(rotation=vector) or 0)
+        elif kind == "scale":
+            changed = int(transform(scale_multiplier=vector) or 0)
+        else:
+            return False
+        if changed:
+            self._sync_kingdom_preview_from_garden()
+            inspector = getattr(self, "kingdom_actor_details", None)
+            if inspector is not None:
+                inspector.refresh()
+        return changed > 0
+
+    def _run_kingdom_editor_action(self, action: str) -> bool:
+        viewer = self._garden_viewer_widget()
+        if viewer is None:
+            return False
+        key = str(action or "").strip().lower()
+        if key.startswith("axis:"):
+            self._set_kingdom_editor_axis(key.partition(":")[2])
+            return True
+        if key in {"select", "translate", "rotate", "scale"}:
+            self._set_kingdom_editor_mode(key)
+            return True
+        handlers = {
+            "undo": "undo_viewer_action",
+            "redo": "redo_viewer_action",
+            "duplicate": "duplicate_selected_level_actors",
+            "delete": "delete_selected_level_actors",
+        }
+        if key == "frame_selected":
+            handler = getattr(viewer, "focus_selected_scene_element", None)
+            changed = bool(handler()) if callable(handler) else False
+            if changed:
+                camera = getattr(viewer, "viewport_camera", None)
+                preview = getattr(self, "kingdom_runtime_viewport", None)
+                if camera is not None and preview is not None:
+                    preview.set_camera(camera.eye, camera.target, camera.fov_degrees, camera.aspect_ratio)
+            return changed
+        handler = getattr(viewer, handlers.get(key, ""), None)
+        if not callable(handler):
+            return False
+        result = handler()
+        self._sync_kingdom_preview_from_garden()
+        inspector = getattr(self, "kingdom_actor_details", None)
+        if inspector is not None:
+            inspector.refresh()
+        return result is None or bool(result)
+
+    def _sync_kingdom_editor_if_changed(self) -> None:
+        viewer = self._garden_viewer_widget()
+        lifecycle = getattr(viewer, "_scene_lifecycle", None)
+        revision = int(getattr(lifecycle, "revision", 0) or 0)
+        if revision == int(getattr(self, "_kingdom_last_editor_revision", -1)):
+            return
+        self._kingdom_last_editor_revision = revision
+        self._sync_kingdom_preview_from_garden()
+        inspector = getattr(self, "kingdom_actor_details", None)
+        if inspector is not None:
+            inspector.refresh()
+
     def _garden_level_changed(self, path: str) -> None:
         self._remember_garden_level(path)
         self._sync_kingdom_preview_from_garden()
@@ -2925,20 +3502,56 @@ class MainWindowUiMixin:
             level_label.setText(f"Level: {level_name}{'  •  Unsaved changes' if dirty else '  •  Synced'}")
         if outliner is not None:
             proxies = list(getattr(getattr(viewer, "mesh", None), "scene_proxy_objects", []) or [])
+            entities = {
+                str(entity.get("entity_id") or ""): entity
+                for entity in list(getattr(viewer, "_runtime_world_state", {}).get("entities") or [])
+                if isinstance(entity, dict) and str(entity.get("entity_id") or "")
+            }
             rows = []
             for index, proxy in enumerate(proxies):
                 getter = proxy.get if hasattr(proxy, "get") else lambda key, default=None: getattr(proxy, key, default)
                 name = str(getter("name") or getter("object_name") or getter("path") or f"Actor {index + 1}")
                 kind = str(getter("type") or getter("object_type") or getter("provider_id") or "Scene object")
-                rows.append((name, kind))
+                actor_id = str(getter("entity_id") or getter("native_id") or "")
+                entity = entities.get(actor_id, {})
+                parent_id = str(entity.get("parent_entity_id") or "")
+                if bool(entity.get("editor_locked", False)):
+                    state = "Locked"
+                elif not bool(entity.get("visible", getter("visible", True))):
+                    state = "Hidden"
+                elif str(getter("provider_id") or "") != "tech_connector":
+                    state = "Source-owned"
+                else:
+                    state = "Editable"
+                rows.append((name, kind, actor_id, parent_id, state))
             if not rows:
-                rows.append(("No compiled actors yet", "Open or create assets in Garden"))
+                rows.append(("No compiled actors yet", "Open or create assets in Garden", "", "", ""))
             signature = tuple(rows)
             if signature != getattr(self, "_kingdom_outliner_signature", None):
                 outliner.clear()
-                for name, kind in rows:
-                    outliner.addTopLevelItem(QTreeWidgetItem([name, kind]))
+                selected_ids = {
+                    str(proxy.get("entity_id") or proxy.get("native_id") or "")
+                    for proxy in list(getattr(viewer, "selected_level_actor_proxies", lambda: [])() or [])
+                }
+                items = {}
+                for name, kind, actor_id, _parent_id, state in rows:
+                    item = QTreeWidgetItem([name, kind, state])
+                    item.setData(0, Qt.UserRole, actor_id)
+                    item.setSelected(bool(actor_id and actor_id in selected_ids))
+                    items[actor_id] = item
+                for _name, _kind, actor_id, parent_id, _state in rows:
+                    item = items[actor_id]
+                    parent_item = items.get(parent_id)
+                    if parent_item is not None and parent_item is not item:
+                        parent_item.addChild(item)
+                    else:
+                        outliner.addTopLevelItem(item)
+                outliner.expandAll()
+                outliner.resizeColumnToContents(0)
                 self._kingdom_outliner_signature = signature
+                preview_selection = getattr(getattr(self, "kingdom_runtime_viewport", None), "set_editor_selection", None)
+                if callable(preview_selection):
+                    preview_selection(next(iter(selected_ids), ""), selected_ids)
         if status_label is not None:
             preview_error = str(getattr(self, "_kingdom_preview_error", "") or "")
             mesh = getattr(viewer, "mesh", None)
@@ -2980,11 +3593,13 @@ class MainWindowUiMixin:
                 self._kingdom_preview_error = ""
                 mesh = viewer.mesh
                 topology_signature = str(getattr(viewer, "_last_scene_topology_signature", "") or "")
+                lifecycle_revision = int(getattr(getattr(viewer, "_scene_lifecycle", None), "revision", 0) or 0)
+                paint_revision = int(getattr(viewer, "_paint_geometry_revision", 0) or 0)
                 preview.set_scene(
                     mesh,
                     dict(getattr(viewer, "_dcc_deformation_bindings", {}) or {}),
                     topology_signature=topology_signature,
-                    geometry_revision=int(getattr(viewer, "_paint_geometry_revision", 0)),
+                    geometry_revision=(paint_revision << 32) + lifecycle_revision,
                 )
                 camera = getattr(viewer, "viewport_camera", None)
                 if camera is not None:
@@ -3113,7 +3728,7 @@ class MainWindowUiMixin:
         except Exception as exc:
             QMessageBox.warning(self, "Ophanim unavailable", str(exc))
             return None
-        return ImageEditorWidget(parent=self)
+        return ImageEditorWidget(parent=self, session_scope="workspace")
 
     def _build_garden_workspace_tab(self):
         try:
@@ -3124,6 +3739,11 @@ class MainWindowUiMixin:
             return None
         directories = resolve_project_directories(getattr(self, "settings", {}) or {})
         workspace = EngineWorkspaceWindow(directories.game_project, parent=self)
+        # This QMainWindow is an embedded workspace, never a transient native
+        # window.  Keeping it explicitly widget-scoped avoids a hide/show or
+        # taskbar-state transition while the Garden tab is being attached.
+        workspace.setWindowFlag(Qt.Window, False)
+        workspace.setAnimated(False)
         workspace.garden_viewer = workspace.viewport
         workspace.viewport.invert_orbit_x = bool(self.settings.get("garden_invert_orbit_x", False))
         workspace.viewport.invert_orbit_y = bool(self.settings.get("garden_invert_orbit_y", False))
@@ -3138,7 +3758,8 @@ class MainWindowUiMixin:
         self.garden_play_mode_btn = workspace.play_action
         self.garden_sync_status = workspace.status_label
         self.engine_workspace = workspace
-        QTimer.singleShot(0, self._restore_last_garden_level)
+        # Do not let a large saved level block the Garden tab's first visible frame.
+        QTimer.singleShot(150, self._restore_last_garden_level)
         return workspace
 
     def _set_garden_workspace_mode(self, mode: str) -> bool:
@@ -3178,23 +3799,22 @@ class MainWindowUiMixin:
         self._ensure_visible_workspace_tab("Pipelines")
 
     def open_the_kingdom_workspace_tab(self):
+        # Garden and Kingdom are tool contexts around one authoritative editor
+        # viewport.  Do not construct a second renderer, camera, selection, or
+        # GPU scene cache when the user enters through the engine surface.
         self._show_workspace_tab(
-            "The Kingdom (Game Engine Runtime Suite)",
-            "_the_kingdom_workspace_tab",
-            self._build_the_kingdom_workspace_tab,
+            "World Editor (Garden + Kingdom)",
+            "_garden_workspace_tab",
+            self._build_garden_workspace_tab,
         )
+        workspace = getattr(self, "_garden_workspace_tab", None)
+        self._the_kingdom_workspace_tab = workspace
+        set_context = getattr(workspace, "set_authoring_context", None)
+        if callable(set_context):
+            set_context("all")
         last_level = str(self.settings.get("last_tc_player_scene") or "")
         if self._garden_viewer_widget() is None and last_level and Path(last_level).is_file():
-            self.open_garden_workspace_tab()
             self._restore_last_garden_level()
-            self._show_workspace_tab(
-                "The Kingdom (Game Engine Runtime Suite)",
-                "_the_kingdom_workspace_tab",
-                self._build_the_kingdom_workspace_tab,
-            )
-        # Activating an existing tab must refresh too; previously only the
-        # first construction queued a refresh, leaving a black stale preview.
-        QTimer.singleShot(0, self._sync_kingdom_preview_from_garden)
 
     def open_ophanim_workspace_tab(self):
         self._show_workspace_tab(
@@ -3205,10 +3825,14 @@ class MainWindowUiMixin:
 
     def open_garden_workspace_tab(self):
         self._show_workspace_tab(
-            "The Garden (DCC Integration Suite)",
+            "World Editor (Garden + Kingdom)",
             "_garden_workspace_tab",
             self._build_garden_workspace_tab,
         )
+        workspace = getattr(self, "_garden_workspace_tab", None)
+        set_context = getattr(workspace, "set_authoring_context", None)
+        if callable(set_context):
+            set_context("all")
 
     def close_workspace_tab(self, _container: DetachableTabWidget, index: int) -> None:
         tabs = getattr(self, "workspace_tabs", None)
@@ -3294,11 +3918,15 @@ class MainWindowUiMixin:
     def on_workspace_tab_changed(self, index):
         title = self.workspace_tabs.tabText(index)
         self._active_workspace_title = title or "Chat"
+        if str(title or "").strip().casefold() == "pipelines":
+            QTimer.singleShot(0, self.ensure_pipeline_library_loaded)
         self.schedule_unified_prompt_context_label_update()
         self.schedule_window_state_save()
 
     def on_workspace_tab_activated(self, title, widget, container):
         self._active_workspace_title = title or "Chat"
+        if str(title or "").strip().casefold() == "pipelines":
+            QTimer.singleShot(0, self.ensure_pipeline_library_loaded)
         self.schedule_unified_prompt_context_label_update()
         self.schedule_window_state_save()
 

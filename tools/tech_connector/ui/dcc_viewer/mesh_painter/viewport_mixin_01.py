@@ -26,7 +26,7 @@ try:
 except ImportError:  # The painter keeps a slower compatibility path for minimal installs.
     np = None
 
-from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, Signal, Slot
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, Signal, Slot
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QActionGroup, QBrush, QColor, QCursor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QVector3D
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -37,11 +37,15 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QDialog,
     QDialogButtonBox,
+    QDoubleSpinBox,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
+    QLineEdit,
+    QLayout,
     QMenu,
     QMessageBox,
     QPushButton,
@@ -51,6 +55,7 @@ from PySide6.QtWidgets import (
     QSpinBox,
     QSplitter,
     QStackedLayout,
+    QTabWidget,
     QTreeWidget,
     QTreeWidgetItem,
     QVBoxLayout,
@@ -194,6 +199,7 @@ from tech_connector.ui.dcc_viewer.mesh_painter.geometry import (
     _vec_scale,
     _vec_sub,
     dcc_provider_base_key,
+    frameable_scene_points,
     provider_view_colors,
     provider_view_to_world,
     provider_world_to_view,
@@ -221,6 +227,20 @@ from tech_connector.ui.dcc_viewer.mesh_painter.support import (
 
 
 class ThreeDMeshPainterViewportMixin01:
+    def eventFilter(self, watched, event):
+        tree = getattr(self, "scene_outliner", None)
+        if (
+            tree is not None
+            and (watched is tree or watched is tree.viewport())
+            and event.type() == QEvent.KeyPress
+            and event.key() == Qt.Key_F
+            and event.modifiers() == Qt.NoModifier
+        ):
+            self.focus_selected_scene_element()
+            event.accept()
+            return True
+        return super().eventFilter(watched, event)
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setWindowTitle(WHOLE_PICTURE_WINDOW_TITLE)
@@ -245,8 +265,11 @@ class ThreeDMeshPainterViewportMixin01:
         self.is_resizing_brush = False
         self.is_b_key_held = False
         self._suppress_next_context_menu = False
-        self.show_texture = True
-        self.show_wireframe = True
+        # Start in the same readable, material-lit presentation used by the
+        # Kingdom viewport.  Textures remain an explicit "6" mode and the
+        # wire overlay remains an explicit "4" mode.
+        self.show_texture = False
+        self.show_wireframe = False
         self.viewport_environment_texture, self.viewport_environment_exposure, self.viewport_lighting_profile = (
             self._load_viewport_render_preferences()
         )
@@ -260,7 +283,8 @@ class ThreeDMeshPainterViewportMixin01:
             self.show_simulation_diagnostics,
         ) = self._load_viewport_debug_preferences()
         self.show_resolved_shaded_frames = False
-        self.viewport_shading_mode = "Highlight"
+        self.viewport_shading_mode = "Shaded"
+        self._viewport_display_preset = "shaded"
         self.viewport_display_source = "compiled"
         self.active_dcc_view_provider = ""
         self.show_dcc_context_wire = True
@@ -269,10 +293,15 @@ class ThreeDMeshPainterViewportMixin01:
         self.drive_dcc_time_enabled = True
         self.viewport_mode = "Selection"
         self.live_refresh_interval_ms = 2500
-        self.live_interactive_refresh_interval_ms = 83
+        # A Maya command-port reply has a meaningful fixed cost even when no
+        # geometry changes. Five polls per second preserves responsive sync
+        # while leaving Maya and the Garden time for direct interaction.
+        self.live_interactive_refresh_interval_ms = 200
+        self._last_live_sample_ms = 0.0
         self.timeline_refresh_interval_ms = 42
         self.resolved_shaded_refresh_interval_ms = 650
         self.camera_drive_interval_ms = 33
+        self.camera_drive_keepalive_ms = 1500
 
         self.primary_color = QColor(22, 242, 106)
         self._last_paint_color = QColor(self.primary_color)
@@ -311,6 +340,7 @@ class ThreeDMeshPainterViewportMixin01:
         self._dcc_timeline_frame_end = 120
         self._suppress_camera_combo_update = False
         self._last_dcc_camera_payload_keys: dict[str, str] = {}
+        self._last_dcc_camera_sent_at: dict[str, float] = {}
         self._camera_drive_provider_cache: tuple[float, list[str], list[str]] = (0.0, [], [])
         self._dcc_snapshot_signatures: dict[str, str] = {}
         self._dcc_timeline_snapshot_cache: dict[tuple[str, int, str], dict[str, Any]] = {}
@@ -329,10 +359,16 @@ class ThreeDMeshPainterViewportMixin01:
         self._dcc_async_scene_refresh_worker: DccSceneSnapshotWorker | None = None
         self._dcc_async_scene_refresh_result: tuple[dict[str, dict[str, Any]], list[str]] | None = None
         self._dcc_async_scene_refresh_pending = False
+        self._dcc_async_scene_refresh_pending_frame: int | float | None = None
         self._dcc_async_scene_refresh_started_s = 0.0
+        self._dcc_full_scene_refresh_thread: QThread | None = None
+        self._dcc_full_scene_refresh_worker: DccSceneSnapshotWorker | None = None
+        self._dcc_full_scene_refresh_result: tuple[dict[str, dict[str, Any]], list[str]] | None = None
+        self._dcc_full_scene_refresh_context: dict[str, Any] | None = None
         self._dcc_scene_model_thread: QThread | None = None
         self._dcc_scene_model_worker: DccSceneModelCompileWorker | None = None
         self._dcc_scene_model_context: dict[str, Any] | None = None
+        self._dcc_scene_model_result: tuple[Any, str, float] | None = None
         self._dcc_scene_restore_thread: QThread | None = None
         self._dcc_scene_restore_worker: DccSceneRestoreWorker | None = None
         self._dcc_scene_restore_report: dict[str, Any] | None = None
@@ -478,6 +514,9 @@ class ThreeDMeshPainterViewportMixin01:
         self.camera_drive_timer.setSingleShot(True)
         self.camera_drive_timer.setInterval(self.camera_drive_interval_ms)
         self.camera_drive_timer.timeout.connect(self.drive_loaded_dcc_cameras_from_view)
+        self.camera_drive_lock_timer = QTimer(self)
+        self.camera_drive_lock_timer.setInterval(self.camera_drive_keepalive_ms)
+        self.camera_drive_lock_timer.timeout.connect(self.drive_loaded_dcc_cameras_from_view)
         self.scene_autosave_timer = QTimer(self)
         self.scene_autosave_timer.setInterval(120_000)
         self.scene_autosave_timer.timeout.connect(self.autosave_federated_scene)
@@ -493,9 +532,10 @@ class ThreeDMeshPainterViewportMixin01:
         if str(getattr(self, "viewport_display_source", "") or "").lower() == "dcc":
             QTimer.singleShot(0, lambda: self.start_dcc_viewport_stream(self.active_dcc_view_provider))
         if bool(getattr(self, "live_dcc_refresh_btn", None) and self.live_dcc_refresh_btn.isChecked()):
-            self.live_refresh_timer.setInterval(int(getattr(self, "live_interactive_refresh_interval_ms", 83) or 83))
+            self.live_refresh_timer.setInterval(int(getattr(self, "live_interactive_refresh_interval_ms", 200) or 200))
             self.live_refresh_timer.start()
         if getattr(self, "drive_dcc_camera_enabled", False):
+            self.camera_drive_lock_timer.start()
             QTimer.singleShot(0, lambda: self.schedule_dcc_camera_drive("viewer shown"))
         QTimer.singleShot(0, self._start_maya_deformation_bindings_for_loaded_scenes)
         if not self._startup_recovery_checked and os.environ.get("QT_QPA_PLATFORM", "").casefold() != "offscreen":
@@ -505,6 +545,7 @@ class ThreeDMeshPainterViewportMixin01:
     def hideEvent(self, event) -> None:
         self._suspend_async_dcc_camera_drive()
         self._suspend_async_dcc_scene_refresh()
+        self._suspend_async_full_dcc_scene_refresh()
         self._detach_deformation_binding_workers()
         self._detach_native_fbx_import_worker()
         self._detach_usd_composition_worker()
@@ -547,6 +588,7 @@ class ThreeDMeshPainterViewportMixin01:
             bake_thread.quit()
             bake_thread.wait(2000)
         self._detach_timeline_cache_for_close()
+        self._suspend_async_full_dcc_scene_refresh()
         self._detach_scene_model_compile()
         self._detach_dcc_scene_restore()
         self._detach_deformation_binding_workers()
@@ -684,15 +726,15 @@ class ThreeDMeshPainterViewportMixin01:
 
     def frame_mesh_camera(self):
         """Frame the loaded mesh, equivalent to Maya's A framing."""
-        vertices = getattr(self.mesh, "vertices", None) or []
-        if not vertices:
+        points = frameable_scene_points(self.mesh)
+        if not points:
             return
-        min_x = min(v.x for v in vertices)
-        max_x = max(v.x for v in vertices)
-        min_y = min(v.y for v in vertices)
-        max_y = max(v.y for v in vertices)
-        min_z = min(v.z for v in vertices)
-        max_z = max(v.z for v in vertices)
+        min_x = min(point[0] for point in points)
+        max_x = max(point[0] for point in points)
+        min_y = min(point[1] for point in points)
+        max_y = max(point[1] for point in points)
+        min_z = min(point[2] for point in points)
+        max_z = max(point[2] for point in points)
         display_points = [
             self.shared_local_to_display_local((min_x, min_y, min_z)),
             self.shared_local_to_display_local((max_x, min_y, min_z)),
@@ -707,6 +749,10 @@ class ThreeDMeshPainterViewportMixin01:
         max_point = tuple(max(point[i] for point in display_points) for i in range(3))
         self._camera_pivot_source_key = ""
         self.viewport_camera.frame_bounds(min_point, max_point)
+        # A scene load uploads the GPU mesh before framing this camera. Keep
+        # the GPU view on the same bounds instead of showing an empty grid at
+        # its previous position.
+        self.sync_gpu_camera()
         if hasattr(self, "canvas") and self.canvas:
             self.canvas.update()
         self.schedule_dcc_camera_drive("frame mesh")
@@ -1392,28 +1438,43 @@ class ThreeDMeshPainterViewportMixin01:
 
         # 1. Compact command surface. Advanced DCC controls expand into the first row.
         toolbar_frame = QFrame(self)
-        toolbar_frame.setFixedHeight(76)
+        toolbar_frame.setFixedHeight(46)
         toolbar_frame.setObjectName("meshPainterToolbar")
 
         toolbar_layout = QVBoxLayout(toolbar_frame)
         toolbar_layout.setContentsMargins(10, 4, 10, 4)
         toolbar_layout.setSpacing(4)
-        hdr = QHBoxLayout()
+        dcc_toolbar_widget = QWidget(toolbar_frame)
+        hdr = QHBoxLayout(dcc_toolbar_widget)
         hdr.setContentsMargins(0, 0, 0, 0)
         hdr.setSpacing(8)
+        hdr.setSizeConstraint(QLayout.SetMinimumSize)
+        dcc_toolbar_scroll = QScrollArea(toolbar_frame)
+        dcc_toolbar_scroll.setFrameShape(QFrame.NoFrame)
+        dcc_toolbar_scroll.setWidgetResizable(False)
+        dcc_toolbar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        dcc_toolbar_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        dcc_toolbar_scroll.setWidget(dcc_toolbar_widget)
+        dcc_toolbar_scroll.setFixedHeight(46)
+        dcc_toolbar_scroll.setStyleSheet("QScrollArea { background: transparent; border: 0; } QWidget { background: transparent; }")
+        dcc_toolbar_tabs = QTabWidget(toolbar_frame)
+        dcc_toolbar_tabs.setDocumentMode(True)
+        dcc_toolbar_tabs.setTabPosition(QTabWidget.North)
+        dcc_toolbar_tabs.addTab(dcc_toolbar_scroll, "Scene & sources")
         paint_toolbar_widget = QWidget(toolbar_frame)
         paint_hdr = QHBoxLayout(paint_toolbar_widget)
         paint_hdr.setContentsMargins(0, 0, 0, 0)
         paint_hdr.setSpacing(8)
+        paint_hdr.setSizeConstraint(QLayout.SetMinimumSize)
         paint_toolbar_scroll = QScrollArea(toolbar_frame)
         paint_toolbar_scroll.setFrameShape(QFrame.NoFrame)
-        paint_toolbar_scroll.setWidgetResizable(True)
+        paint_toolbar_scroll.setWidgetResizable(False)
         paint_toolbar_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         paint_toolbar_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         paint_toolbar_scroll.setWidget(paint_toolbar_widget)
-        paint_toolbar_scroll.setFixedHeight(34)
+        paint_toolbar_scroll.setFixedHeight(46)
         paint_toolbar_scroll.setStyleSheet("QScrollArea { background: transparent; border: 0; } QWidget { background: transparent; }")
-        toolbar_layout.addLayout(hdr)
+        toolbar_layout.addWidget(dcc_toolbar_tabs)
         toolbar_layout.addWidget(paint_toolbar_scroll)
 
         lbl = QLabel(f"<b>{WHOLE_PICTURE_VIEWER_NAME}</b>")
@@ -1421,8 +1482,8 @@ class ThreeDMeshPainterViewportMixin01:
         lbl.setToolTip("Adaptive local and bridged DCC scene viewport.")
         hdr.addWidget(lbl)
 
-        reset_btn = QPushButton("Reset")
-        configure_button(reset_btn, "refresh", text="Reset", tooltip="Reset the demo sphere and camera.", role="danger")
+        reset_btn = QPushButton("Reset scene")
+        configure_button(reset_btn, "refresh", text="Reset scene", tooltip="Clear imported scene sources and restore the demo sphere and camera.", role="danger")
         reset_btn.clicked.connect(self.reset_demo_sphere)
         hdr.addWidget(reset_btn)
 
@@ -1458,6 +1519,8 @@ class ThreeDMeshPainterViewportMixin01:
         scene_menu.addSeparator()
         scene_menu.addAction("Convert Loaded DCC Scene To TC", self.convert_loaded_dcc_scene_to_tc)
         scene_menu.addAction("Convert Selected DCC Object To TC", lambda: self.convert_loaded_dcc_scene_to_tc(selection=True))
+        scene_menu.addSeparator()
+        scene_menu.addAction("Reset Selected DCC Channels", self.reset_selected_dcc_channels_to_defaults)
         scene_menu_btn.setMenu(scene_menu)
         self.scene_menu_btn = scene_menu_btn
 
@@ -1482,6 +1545,7 @@ class ThreeDMeshPainterViewportMixin01:
         configure_button(load_dcc_btn, "refresh", text="Refresh", tooltip="Add or refresh the selected DCC. If multiple sessions are live, choose or reuse the preferred session.")
         load_dcc_btn.clicked.connect(self.load_selected_dcc_scene_snapshot)
         hdr.addWidget(load_dcc_btn)
+        self.load_dcc_btn = load_dcc_btn
         import_scene_btn = QPushButton("Import Scene")
         configure_button(import_scene_btn, "external_link", text="Import scene", tooltip="Browse all live DCC sessions from every supported app and import selected scenes.")
         import_scene_btn.clicked.connect(self.show_import_scene_dialog)
@@ -1504,7 +1568,7 @@ class ThreeDMeshPainterViewportMixin01:
         hdr.addWidget(self.cache_timeline_btn)
 
         self.camera_authority_combo = QComboBox()
-        self.camera_authority_combo.setToolTip("Choose a camera. Use Cam makes this viewer follow it; Drive Selected pushes this viewer camera to it.")
+        self.camera_authority_combo.setToolTip("Choose a source camera. Use Cam copies it into this viewer; Lock DCC Views keeps connected DCC viewports aligned with this viewer.")
         self.camera_authority_combo.addItem("TC Camera", {"mode": "tech_connector"})
         hdr.addWidget(self.camera_authority_combo)
 
@@ -1523,9 +1587,9 @@ class ThreeDMeshPainterViewportMixin01:
         flip_constraint_btn.clicked.connect(self.flip_latest_cross_dcc_constraint_direction)
         hdr.addWidget(flip_constraint_btn)
 
-        self.drive_camera_btn = QPushButton("Drive Selected")
+        self.drive_camera_btn = QPushButton("Lock DCC Views")
         self.drive_camera_btn.setCheckable(True)
-        self.drive_camera_btn.setToolTip("Continuously push this viewer camera to the selected DCC camera after navigation settles.")
+        self.drive_camera_btn.setToolTip("Keep connected DCC viewports aligned with this camera, including after navigation stops. Turn off to release the lock.")
         self.drive_camera_btn.toggled.connect(self.set_drive_dcc_camera_enabled)
         hdr.addWidget(self.drive_camera_btn)
 
@@ -1536,11 +1600,11 @@ class ThreeDMeshPainterViewportMixin01:
         self.drive_time_btn.toggled.connect(self.set_drive_dcc_time_enabled)
         hdr.addWidget(self.drive_time_btn)
 
-        self.dcc_toolbar_toggle_btn = QPushButton("DCC")
+        self.dcc_toolbar_toggle_btn = QPushButton("DCC tools")
         self.dcc_toolbar_toggle_btn.setCheckable(True)
-        self.dcc_toolbar_toggle_btn.setToolTip("Show advanced DCC camera, refresh, and constraint controls.")
+        self.dcc_toolbar_toggle_btn.setToolTip("Show scene sources, camera, playback, and constraint tools.")
         self.dcc_toolbar_toggle_btn.toggled.connect(self.set_dcc_toolbar_expanded)
-        configure_button(self.dcc_toolbar_toggle_btn, "external_link", text="DCC", tooltip="Show advanced DCC camera, refresh, and constraint controls.")
+        configure_button(self.dcc_toolbar_toggle_btn, "external_link", text="DCC tools", tooltip="Show scene sources, camera, playback, and constraint tools.")
         paint_hdr.addWidget(self.dcc_toolbar_toggle_btn)
         paint_hdr.addWidget(self.scene_menu_btn)
 
@@ -1598,7 +1662,7 @@ class ThreeDMeshPainterViewportMixin01:
         motion_menu.addSeparator()
         motion_menu.addAction("Create Animation Take...", self.prompt_create_animation_take)
         motion_menu.addAction("Add Animation Layer...", self.prompt_add_animation_layer)
-        motion_menu.addAction("Key Selected Controls", self.key_selected_rig_controls)
+        motion_menu.addAction("Key Selected (K)", self.key_selected_scene_element)
         self.auto_key_action = motion_menu.addAction("Auto Key On Change")
         self.auto_key_action.setCheckable(True)
         self.auto_key_action.setChecked(self.auto_key_enabled)
@@ -2017,7 +2081,7 @@ class ThreeDMeshPainterViewportMixin01:
 
         # Transform Gizmo Mode Selector
         self.gizmo_mode_combo = QComboBox()
-        self.gizmo_mode_combo.addItems(["Select (Q)", "Paint (P)", "Translate (W)", "Rotate (E)", "Scale (R/S)", "Vertex (F8)", "Edge (F9)", "Face (F10)"])
+        self.gizmo_mode_combo.addItems(["Select (Q)", "Paint (P)", "Translate (W)", "Rotate (E)", "Scale (S)", "Vertex (F8)", "Edge (F9)", "Face (F10)"])
         self.gizmo_mode_combo.setCurrentText("Select (Q)")
         self.gizmo_mode_combo.currentTextChanged.connect(self.change_viewport_mode_from_combo)
         paint_hdr.addWidget(self.gizmo_mode_combo)
@@ -2034,8 +2098,8 @@ class ThreeDMeshPainterViewportMixin01:
         self.transform_pivot_combo.currentTextChanged.connect(self.configure_transform_pivot)
         paint_hdr.addWidget(self.transform_pivot_combo)
         self.transform_snap_target_combo = QComboBox()
-        self.transform_snap_target_combo.setToolTip("Snap target. Maya: hold X for Grid or V for Point. Blender: hold Ctrl for incremental snapping.")
-        self.transform_snap_target_combo.addItems(["Snap: Off", "Snap: Increment", "Snap: Grid", "Snap: Point / Pivot"])
+        self.transform_snap_target_combo.setToolTip("Snap target. Maya Move: hold X for Grid, V for Mesh Vertex, or C for Curve. Blender: hold Ctrl for incremental snapping.")
+        self.transform_snap_target_combo.addItems(["Snap: Off", "Snap: Increment", "Snap: Grid", "Snap: Mesh Vertex", "Snap: Curve"])
         self.transform_snap_target_combo.currentTextChanged.connect(self.change_transform_snap_target)
         paint_hdr.addWidget(self.transform_snap_target_combo)
 
@@ -2116,8 +2180,39 @@ class ThreeDMeshPainterViewportMixin01:
 
         hdr.addStretch(1)
         paint_hdr.addStretch(1)
+        def add_dcc_tab(title: str, controls: tuple[QWidget, ...]) -> None:
+            content = QWidget(dcc_toolbar_tabs)
+            row = QHBoxLayout(content)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(8)
+            row.setSizeConstraint(QLayout.SetMinimumSize)
+            for control in controls:
+                hdr.removeWidget(control)
+                row.addWidget(control)
+            row.addStretch(1)
+            content.setMinimumWidth(row.sizeHint().width())
+            scroll = QScrollArea(dcc_toolbar_tabs)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setWidgetResizable(False)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+            scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            scroll.setStyleSheet("QScrollArea { background: transparent; border: 0; } QWidget { background: transparent; }")
+            scroll.setWidget(content)
+            dcc_toolbar_tabs.addTab(scroll, title)
+
+        add_dcc_tab("Camera", (self.camera_authority_combo, self.use_selected_camera_btn, self.drive_camera_btn))
+        add_dcc_tab("Playback", (self.cache_timeline_btn, self.drive_time_btn))
+        add_dcc_tab("Constraints", (constraint_btn, flip_constraint_btn))
+        # A resizable scroll area only scrolls when its child advertises the
+        # real width of the command row. Without this minimum the layout
+        # compresses controls into each other before a scrollbar appears.
+        dcc_toolbar_widget.setMinimumWidth(hdr.sizeHint().width())
+        dcc_toolbar_widget.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
+        paint_toolbar_widget.setMinimumWidth(paint_hdr.sizeHint().width())
+        paint_toolbar_widget.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Preferred)
         root.addWidget(toolbar_frame)
         self._mesh_toolbar_frame = toolbar_frame
+        self._dcc_toolbar_scroll = dcc_toolbar_tabs
         self._dcc_toolbar_layout = hdr
         self.set_dcc_toolbar_expanded(False)
 
@@ -2141,13 +2236,26 @@ class ThreeDMeshPainterViewportMixin01:
         )
         self.scene_outliner.itemSelectionChanged.connect(self.on_scene_outliner_selection_changed)
         self.scene_outliner.itemChanged.connect(self.on_scene_outliner_item_changed)
+        self.scene_outliner.itemExpanded.connect(self.on_scene_outliner_item_expanded)
         self.scene_outliner.setContextMenuPolicy(Qt.CustomContextMenu)
         self.scene_outliner.customContextMenuRequested.connect(self.show_scene_outliner_context_menu)
+        self.scene_outliner.installEventFilter(self)
+        self.scene_outliner.viewport().installEventFilter(self)
         left_panel = QWidget(self)
         self.scene_left_panel = left_panel
         left_panel_layout = QVBoxLayout(left_panel)
         left_panel_layout.setContentsMargins(0, 0, 0, 0)
         left_panel_layout.setSpacing(0)
+        self.scene_outliner_filter = QLineEdit(left_panel)
+        self.scene_outliner_filter.setPlaceholderText("Find scene elements…")
+        self.scene_outliner_filter.setClearButtonEnabled(True)
+        self.scene_outliner_filter.setToolTip("Filter by name, type, state, or source path. Matching parents stay visible.")
+        self.outliner_filter_timer = QTimer(self)
+        self.outliner_filter_timer.setSingleShot(True)
+        self.outliner_filter_timer.setInterval(120)
+        self.outliner_filter_timer.timeout.connect(self.filter_scene_outliner)
+        self.scene_outliner_filter.textChanged.connect(lambda _text: self.outliner_filter_timer.start())
+        left_panel_layout.addWidget(self.scene_outliner_filter)
         left_panel_layout.addWidget(self.scene_outliner, 1)
 
         self.instance_details_panel = QFrame(self)
@@ -2158,9 +2266,20 @@ class ThreeDMeshPainterViewportMixin01:
             "QLabel { color:#d7f7ff; font-size:11px; } "
             "QPushButton { background:#162432; color:#16f26a; border:1px solid #0c7a47; border-radius:4px; padding:3px 6px; font-weight:bold; }"
         )
-        details_layout = QVBoxLayout(self.instance_details_panel)
+        panel_layout = QVBoxLayout(self.instance_details_panel)
+        panel_layout.setContentsMargins(0, 0, 0, 0)
+        panel_layout.setSpacing(0)
+        self.instance_details_scroll = QScrollArea(self.instance_details_panel)
+        self.instance_details_scroll.setWidgetResizable(True)
+        self.instance_details_scroll.setFrameShape(QFrame.NoFrame)
+        self.instance_details_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.instance_details_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        details_content = QWidget(self.instance_details_scroll)
+        details_layout = QVBoxLayout(details_content)
         details_layout.setContentsMargins(8, 7, 8, 7)
         details_layout.setSpacing(5)
+        self.instance_details_scroll.setWidget(details_content)
+        panel_layout.addWidget(self.instance_details_scroll)
         self.instance_title_label = QLabel("Instance Details")
         self.instance_title_label.setStyleSheet("color:#16f26a; font-weight:bold;")
         details_layout.addWidget(self.instance_title_label)
@@ -2172,12 +2291,45 @@ class ThreeDMeshPainterViewportMixin01:
         for label in (self.instance_source_label, self.instance_mesh_label, self.instance_material_label, self.instance_texture_label, self.instance_context_label):
             label.setWordWrap(True)
             details_layout.addWidget(label)
+        transform_label = QLabel("Transform Channels")
+        transform_label.setStyleSheet("color:#a0d8ff; font-weight:bold;")
+        details_layout.addWidget(transform_label)
+        transform_grid = QGridLayout()
+        transform_grid.setContentsMargins(0, 0, 0, 0)
+        transform_grid.setSpacing(4)
+        for column, axis in enumerate(("X", "Y", "Z"), 1):
+            heading = QLabel(axis)
+            heading.setAlignment(Qt.AlignCenter)
+            transform_grid.addWidget(heading, 0, column)
+        self.instance_transform_channels = {}
+        for row, (group, label, default, minimum, maximum) in enumerate((
+            ("translation", "Move", 0.0, -100000000.0, 100000000.0),
+            ("rotation", "Rotate", 0.0, -1000000.0, 1000000.0),
+            ("scale", "Scale", 1.0, 0.001, 1000000.0),
+        ), 1):
+            transform_grid.addWidget(QLabel(label), row, 0)
+            controls = []
+            for column in range(1, 4):
+                control = QDoubleSpinBox(details_content)
+                control.setDecimals(4)
+                control.setRange(minimum, maximum)
+                control.setValue(default)
+                control.setKeyboardTracking(False)
+                control.setSingleStep(0.1 if group != "rotation" else 1.0)
+                control.setEnabled(False)
+                control.editingFinished.connect(
+                    lambda channel=group: self.commit_instance_transform_channels(channel)
+                )
+                transform_grid.addWidget(control, row, column)
+                controls.append(control)
+            self.instance_transform_channels[group] = controls
+        details_layout.addLayout(transform_grid)
         self.instance_visibility_section_btn = QPushButton("Visibility >")
         self.instance_visibility_section_btn.setCheckable(True)
         self.instance_visibility_section_btn.setToolTip("Show visibility controls for the selected scene proxy.")
         self.instance_visibility_section_btn.toggled.connect(self.set_instance_visibility_section_open)
         details_layout.addWidget(self.instance_visibility_section_btn)
-        self.instance_visibility_section = QWidget(self.instance_details_panel)
+        self.instance_visibility_section = QWidget(details_content)
         visibility_layout = QVBoxLayout(self.instance_visibility_section)
         visibility_layout.setContentsMargins(0, 0, 0, 0)
         visibility_layout.setSpacing(4)
@@ -2185,47 +2337,49 @@ class ThreeDMeshPainterViewportMixin01:
         self.instance_visible_checkbox.setStyleSheet("color:#a0d8ff;")
         self.instance_visible_checkbox.toggled.connect(self.set_selected_proxy_visibility)
         visibility_layout.addWidget(self.instance_visible_checkbox)
-        action_buttons = QHBoxLayout()
+        action_buttons = QGridLayout()
+        action_buttons.setSpacing(4)
         self.instance_visibility_btn = QPushButton("Hide")
         self.instance_visibility_btn.setToolTip("Show or hide the selected scene proxy in the Tech Connector viewport.")
         self.instance_visibility_btn.clicked.connect(self.toggle_selected_proxy_visibility)
-        action_buttons.addWidget(self.instance_visibility_btn)
+        action_buttons.addWidget(self.instance_visibility_btn, 0, 0)
         self.instance_show_only_btn = QPushButton("Show Only")
         self.instance_show_only_btn.setToolTip("Hide all other scene elements and keep the selected proxy visible.")
         self.instance_show_only_btn.clicked.connect(self.show_only_selected_proxy)
-        action_buttons.addWidget(self.instance_show_only_btn)
+        action_buttons.addWidget(self.instance_show_only_btn, 0, 1)
         self.instance_show_all_btn = QPushButton("Show All")
         self.instance_show_all_btn.setToolTip("Restore visibility for every retained scene element.")
         self.instance_show_all_btn.clicked.connect(self.show_all_scene_proxies)
-        action_buttons.addWidget(self.instance_show_all_btn)
+        action_buttons.addWidget(self.instance_show_all_btn, 1, 0)
         self.instance_context_btn = QPushButton("Actions")
         self.instance_context_btn.setToolTip("Show DCC-specific actions for the selected proxy.")
         self.instance_context_btn.clicked.connect(self.show_selected_proxy_actions_menu)
-        action_buttons.addWidget(self.instance_context_btn)
+        action_buttons.addWidget(self.instance_context_btn, 1, 1)
         visibility_layout.addLayout(action_buttons)
         self.instance_visibility_section.setVisible(False)
         details_layout.addWidget(self.instance_visibility_section)
-        texture_buttons = QHBoxLayout()
+        texture_buttons = QGridLayout()
+        texture_buttons.setSpacing(4)
         bind_base_btn = QPushButton("Bind Base / Media")
         bind_base_btn.setToolTip("Apply a still image, animated GIF/APNG, or video as the selected proxy's base-color texture.")
         bind_base_btn.clicked.connect(lambda: self.bind_texture_to_selected_proxy("base_color"))
-        texture_buttons.addWidget(bind_base_btn)
+        texture_buttons.addWidget(bind_base_btn, 0, 0, 1, 2)
         bind_normal_btn = QPushButton("Bind Normal")
         bind_normal_btn.setToolTip("Apply a still or animated source as the selected proxy's normal texture.")
         bind_normal_btn.clicked.connect(lambda: self.bind_texture_to_selected_proxy("normal"))
-        texture_buttons.addWidget(bind_normal_btn)
+        texture_buttons.addWidget(bind_normal_btn, 1, 0)
         bind_roughness_btn = QPushButton("Bind Rough")
         bind_roughness_btn.setToolTip("Apply a still or animated source as the selected proxy's roughness texture.")
         bind_roughness_btn.clicked.connect(lambda: self.bind_texture_to_selected_proxy("roughness"))
-        texture_buttons.addWidget(bind_roughness_btn)
+        texture_buttons.addWidget(bind_roughness_btn, 1, 1)
         media_settings_btn = QPushButton("Playback")
         media_settings_btn.setToolTip("Edit looping, autoplay, speed, trim, and timeline synchronization for animated texture sources.")
         media_settings_btn.clicked.connect(self.edit_selected_proxy_media_playback)
-        texture_buttons.addWidget(media_settings_btn)
+        texture_buttons.addWidget(media_settings_btn, 2, 0)
         shader_preset_btn = QPushButton("Procedural")
         shader_preset_btn.setToolTip("Apply an editable procedural shader preset such as a ramp, fractal marble, lava, Voronoi cells, or water ripples.")
         shader_preset_btn.clicked.connect(self.apply_selected_proxy_procedural_shader_preset)
-        texture_buttons.addWidget(shader_preset_btn)
+        texture_buttons.addWidget(shader_preset_btn, 2, 1)
         details_layout.addLayout(texture_buttons)
         left_panel_layout.addWidget(self.instance_details_panel)
         self.scene_splitter.addWidget(left_panel)
@@ -2243,6 +2397,10 @@ class ThreeDMeshPainterViewportMixin01:
 
                 self.gpu_viewport = ThreeDGpuViewport(self.viewport_stack)
                 self.gpu_viewport.backend_failed.connect(self.on_gpu_viewport_failed)
+                self.gpu_viewport.editor_selection_requested.connect(self.select_gpu_editor_actor)
+                self.gpu_viewport.editor_multi_selection_requested.connect(self.select_gpu_editor_actors)
+                self.gpu_viewport.editor_transform_requested.connect(self.apply_gpu_editor_transform)
+                self.gpu_viewport.editor_action_requested.connect(self.handle_gpu_editor_action)
                 viewport_stack_layout.addWidget(self.gpu_viewport)
             except Exception as exc:
                 self.gpu_viewport_enabled = False
@@ -2268,6 +2426,10 @@ class ThreeDMeshPainterViewportMixin01:
         self.canvas.setAttribute(Qt.WA_NoSystemBackground, True)
         self.canvas.setAutoFillBackground(False)
         viewport_stack_layout.addWidget(self.canvas)
+        # StackAll still uses the current widget for z order. Keep the
+        # transparent interaction canvas above the Qt Quick scene so its
+        # selection and transform handles remain visible and clickable.
+        viewport_stack_layout.setCurrentWidget(self.canvas)
         self.canvas.raise_()
         self.scene_splitter.addWidget(self.viewport_stack)
         self.scene_splitter.setSizes([260, 1200])
@@ -2294,8 +2456,19 @@ class ThreeDMeshPainterViewportMixin01:
         self.syncsketch_markup_shortcut.activated.connect(self.toggle_syncsketch_markup_mode)
         self.clear_syncsketch_markup_shortcut = QShortcut(QKeySequence("Ctrl+Shift+M"), self)
         self.clear_syncsketch_markup_shortcut.activated.connect(self.clear_all_syncsketch_markups)
-        self.key_selected_shortcut = QShortcut(QKeySequence("K"), self)
-        self.key_selected_shortcut.activated.connect(self.key_selected_rig_controls)
+        # Outliner selection keeps keyboard focus; the canvas handles its own keys.
+        self._outliner_tool_shortcuts = []
+        for sequence, callback in (
+            ("Q", lambda: self.set_viewport_interaction_mode("Selection")),
+            ("W", lambda: self.set_viewport_interaction_mode("Translate")),
+            ("E", lambda: self.set_viewport_interaction_mode("Rotate")),
+            ("S", lambda: self.set_viewport_interaction_mode("Scale")),
+            ("K", self.key_selected_scene_element),
+        ):
+            shortcut = QShortcut(QKeySequence(sequence), self.scene_outliner)
+            shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+            shortcut.activated.connect(callback)
+            self._outliner_tool_shortcuts.append(shortcut)
         self._standard_viewport_shortcuts = []
 
         def bind_viewport_shortcut(sequence, callback) -> None:
@@ -2319,11 +2492,15 @@ class ThreeDMeshPainterViewportMixin01:
                 self.rename_selected_level_actor(value)
 
         bind_viewport_shortcut(QKeySequence.Save, save_scene)
+        bind_viewport_shortcut("4", lambda: self.set_viewport_display_preset("wireframe"))
+        bind_viewport_shortcut("5", lambda: self.set_viewport_display_preset("shaded"))
+        bind_viewport_shortcut("6", lambda: self.set_viewport_display_preset("textured"))
         bind_viewport_shortcut("Ctrl+D", self.duplicate_selected_level_actors)
         bind_viewport_shortcut(QKeySequence.Delete, self.delete_selected_level_actors)
         bind_viewport_shortcut("F2", rename_actor)
         self.refresh_palette_swatches()
-        QTimer.singleShot(0, lambda: self.sync_gpu_viewport(full=True))
+        # Let the containing Garden tab paint before preparing restored scene buffers.
+        QTimer.singleShot(75, lambda: self.sync_gpu_viewport(full=True))
 
     def _apply_accessibility_metadata(self) -> None:
         """Give keyboard and assistive-technology users stable control names."""
@@ -2338,6 +2515,7 @@ class ThreeDMeshPainterViewportMixin01:
             "medium_combo": "Paint medium",
             "paint_target_combo": "Paint target",
             "scene_outliner": "Scene hierarchy",
+            "scene_outliner_filter": "Filter scene hierarchy",
             "instance_details_panel": "Selected object properties",
             "viewport_status_label": "Viewport status",
             "anim_timeline": "Animation timeline",
@@ -2356,7 +2534,7 @@ class ThreeDMeshPainterViewportMixin01:
                 control.setAccessibleDescription(control.toolTip())
         self.gizmo_mode_combo.setAccessibleDescription(
             "Choose object, paint, transform, vertex, edge, or face interaction. Shortcuts: Q Select, P Paint, "
-            "W Move, E Rotate, R Scale, F Frame, H Hide, Shift+H Isolate, Ctrl+H Show All, "
+            "W Move, E Rotate, S Scale, K Key selected, F Frame, H Hide, Shift+H Isolate, Ctrl+H Show All, "
             "F8 Vertex, F9 Edge, F10 Face, Ctrl+D Duplicate, F2 Rename, Delete Remove."
         )
         tab_controls = [
@@ -2433,7 +2611,7 @@ class ThreeDMeshPainterViewportMixin01:
                     items = [item for item in items if item is not current] + [current]
                 selected_ids = []
                 for item in items:
-                    data = item.data(0, Qt.UserRole) or {}
+                    data = self._scene_outliner_item_data(item)
                     kind = str(data.get("kind") or "")
                     if kind == "rig_joint":
                         value = data.get("joint_id")
@@ -3051,7 +3229,8 @@ class ThreeDMeshPainterViewportMixin01:
         if not native_id:
             raise ValueError("The selected bridge target has no native ID.")
         if provider_base == "maya":
-            attributes = [channel_group + axis for axis in "XYZ"]
+            groups = ("translate", "rotate", "scale") if channel_group == "all" else (channel_group,)
+            attributes = [group + axis for group in groups for axis in "XYZ"]
             code = (
                 "import maya.cmds as cmds\n"
                 f"target = {native_id!r}\n"
@@ -3060,34 +3239,41 @@ class ThreeDMeshPainterViewportMixin01:
                 f"cmds.setKeyframe(target, attribute={attributes!r}, time={int(frame)})\n"
             )
         elif provider_base == "blender":
-            data_path = {"translate": "location", "rotate": "rotation_euler", "scale": "scale"}[channel_group]
+            data_paths = ("location", "rotation_euler", "scale") if channel_group == "all" else (
+                {"translate": "location", "rotate": "rotation_euler", "scale": "scale"}[channel_group],
+            )
             code = (
                 "import bpy\n"
                 f"target = bpy.data.objects.get({native_id!r})\n"
                 "if target is None:\n"
                 f"    raise RuntimeError('Object does not exist: ' + {native_id!r})\n"
-                f"target.keyframe_insert(data_path={data_path!r}, frame={int(frame)}, group='TC Auto Key')\n"
+                f"for data_path in {data_paths!r}:\n"
+                f"    target.keyframe_insert(data_path=data_path, frame={int(frame)}, group='Tech Connector')\n"
             )
         elif provider_base == "motionbuilder":
-            property_name = {"translate": "Translation", "rotate": "Rotation", "scale": "Scaling"}[channel_group]
+            properties = ("Translation", "Rotation", "Scaling") if channel_group == "all" else (
+                {"translate": "Translation", "rotate": "Rotation", "scale": "Scaling"}[channel_group],
+            )
             code = (
                 "from pyfbsdk import FBFindModelByLabelName, FBTime\n"
                 f"target = FBFindModelByLabelName({native_id!r})\n"
                 "if target is None:\n"
                 f"    raise RuntimeError('Model does not exist: ' + {native_id!r})\n"
-                f"prop = target.{property_name}\n"
-                "prop.SetAnimated(True)\n"
-                "node = prop.GetAnimationNode()\n"
                 f"time = FBTime(0, 0, 0, {int(frame)})\n"
-                "for child in node.Nodes:\n"
-                "    child.FCurve.KeyAdd(time, child.ReadData()[0])\n"
+                f"for property_name in {properties!r}:\n"
+                "    prop = getattr(target, property_name)\n"
+                "    prop.SetAnimated(True)\n"
+                "    node = prop.GetAnimationNode()\n"
+                "    for child in node.Nodes:\n"
+                "        child.FCurve.KeyAdd(time, child.ReadData()[0])\n"
             )
         else:
             raise ValueError(f"Auto Key is not implemented for {provider_base.title()} bridge targets yet.")
         ok, response = self._scene_snapshot_bridge(provider).execute(code, timeout=5.0)
         if not ok:
             raise RuntimeError(str(response))
-        message = f"Auto Key: {provider_base}:{native_id}.{channel_group} on frame {frame}."
+        label = "Key" if channel_group == "all" else "Auto Key"
+        message = f"{label}: {provider_base}:{native_id}.{channel_group} on frame {frame}."
         self._resolved_shaded_status = message
         self.update_viewport_status()
         return True, message
@@ -3105,6 +3291,37 @@ class ThreeDMeshPainterViewportMixin01:
             self.update_viewport_status()
         except Exception as exc:
             QMessageBox.warning(self, "Add Animation Layer Failed", str(exc))
+
+    def key_selected_scene_element(self) -> None:
+        """Key the selected rig control or DCC object's transform on the current frame."""
+        if self.selected_local_rig_node_ids():
+            self.key_selected_rig_controls()
+            return
+        proxy = getattr(self, "_selected_scene_proxy", None)
+        if not isinstance(proxy, (dict, SceneProxyInstance)):
+            self._resolved_shaded_status = "Select a scene object or rig control before setting a key."
+            self.update_viewport_status()
+            return
+        provider = str(proxy.get("provider_id") or "")
+        native_id = str(proxy.get("native_id") or "")
+        frame = int(getattr(self, "_current_dcc_frame", 1))
+        try:
+            if dcc_provider_base_key(provider) in {"native_fbx", "tech_connector", "tc", "local"}:
+                node_id = native_id if native_id in self.editable_rig_graph.nodes else str(
+                    getattr(self, "_selected_rig_node_id", "") or ""
+                )
+                if node_id not in self.editable_rig_graph.nodes:
+                    raise ValueError("This local object has no keyable rig control.")
+                for group in ("translate", "rotate", "scale"):
+                    ok, message = self._auto_key_local_node(proxy, node_id, group, frame)
+                    if not ok:
+                        raise RuntimeError(message)
+                self._resolved_shaded_status = f"Key: {node_id} transform on frame {frame}."
+            else:
+                self._auto_key_bridge_target(provider, native_id, "all", frame)
+        except Exception as exc:
+            self._resolved_shaded_status = f"Keying failed: {exc}"
+        self.update_viewport_status()
 
     def key_selected_rig_controls(self) -> None:
         try:

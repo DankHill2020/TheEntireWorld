@@ -92,7 +92,8 @@ def convert_to_tc(
     if output_path:
         _raise_if_cancelled(cancel_event)
         _emit_progress(progress_callback, 98, "Writing compressed TC scene package")
-        result.save(output_path)
+        saved_path = result.save(output_path)
+        result.report["output_path"] = str(saved_path.resolve())
     _emit_progress(progress_callback, 100, "TC scene conversion complete")
     return result
 
