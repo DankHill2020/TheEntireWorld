@@ -27,7 +27,6 @@ OFFICIAL_INDEX = DOCS / "official_api_name_index.json"
 PAGES = (
     ("ui/README.md", "index.html", "Overview"),
     ("ui/GARDEN.md", "garden.html", "Garden UI and workflows"),
-    ("ui/KINGDOM.md", "kingdom.html", "Kingdom UI and workflows"),
     ("ui/OPHANIM.md", "ophanim.html", "Ophanim UI and workflows"),
     ("UI_USER_GUIDE.md", "desktop.html", "Desktop guide"),
     ("ui/WORKSPACES.md", "workspaces.html", "Desktop workspaces"),
@@ -67,7 +66,7 @@ PAGES = (
 )
 
 NAV_GROUPS = (
-    ("Start here", ("index.html", "garden.html", "kingdom.html", "ophanim.html", "desktop.html", "workspaces.html", "hotkeys.html", "tooling.html", "assets.html", "ophanim-tools.html")),
+    ("Start here", ("index.html", "garden.html", "ophanim.html", "desktop.html", "workspaces.html", "hotkeys.html", "tooling.html", "assets.html", "ophanim-tools.html")),
     ("Configure and extend", ("modules-and-languages.html", "add-a-host.html", "customization.html", "project-edit-convergence.html")),
     ("API and catalogs", ("api.html", "native-dcc-api.html", "integrations.html", "headless-api.html", "reasoning-api.html", "dcc-function-catalog.html", "llm-queue.html", "licensing-api.html", "licensing-architecture.html", "source-access.html", "api-examples.html")),
     ("Engine", ("engine-editors.html", "engine-animation.html", "conversion.html", "engine-parity.html", "engine-assets.html")),
@@ -152,10 +151,10 @@ SEARCH_JS = '''(() => {
     'unreal': ['unreal', 'Unreal'], 'unity': ['unity', 'Unity'],
     'gimp': ['gimp', 'GIMP'], 'photoshop': ['photoshop', 'Photoshop'],
     'photoshop bridge': ['photoshop', 'Photoshop'],
-    'engine': ['engine', 'Kingdom'],
-    'engine editor': ['engine', 'Kingdom'],
-    'engine runtime': ['engine', 'Kingdom'],
-    'kingdom': ['engine', 'Kingdom'],
+    'engine': ['engine', 'Garden'],
+    'engine editor': ['engine', 'Garden'],
+    'engine runtime': ['engine', 'Garden'],
+    'kingdom': ['engine', 'Garden'],
     'garden': ['garden', 'Garden'], 'garden commands': ['garden', 'Garden'],
     'ophanim': ['ophanim', 'Ophanim'], 'ophanim ui': ['ophanim', 'Ophanim'],
     'ophanim actions': ['ophanim', 'Ophanim']

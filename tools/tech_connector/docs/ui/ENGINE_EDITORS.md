@@ -4,7 +4,7 @@
 
 ## Find and open an editor
 
-Open **Tools > Kingdom (Game Engine)** to select the engine context in the shared World Editor, then locate assets through Content Browser. **Ctrl+Space** toggles Content Browser while retaining a viewport-first layout. Use search, folder, type, collection and favorite filters. Open an asset to get its dedicated editor. **Locate in Assets** or **Ctrl+B** from the dedicated editor reveals that asset and clears filters that would hide it. Missing/stale inventory refreshes in the background.
+Open **Tools > The Garden (World Editor)**, choose **Engine Tools** or **All Tools**, then locate assets through Content Browser. **Ctrl+Space** toggles Content Browser while retaining a viewport-first layout. Use search, folder, type, collection and favorite filters. Open an asset to get its dedicated editor. **Locate in Assets** or **Ctrl+B** from the dedicated editor reveals that asset and clears filters that would hide it. Missing/stale inventory refreshes in the background.
 
 ![Actual populated asset browser with sample assets and project actions](../assets/ui/15-populated-assets.png)
 
@@ -12,7 +12,7 @@ The dedicated editor has **Properties**, **Save**, **Undo**, **Redo**, **Compile
 
 ## Scene and player work
 
-The World Editor combines the authoritative Garden viewport, Outliner, Details, Content Browser and specialized engine docks. Selecting Garden or Kingdom changes tool context without changing the level, camera, selection, or history. Select an actor/component before editing its transform or properties. Use focus/visibility controls to reclaim viewport space; explicit Content Browser requests remain available on medium-height windows and collapse on very short windows. Viewport focus restores prior dock visibility. See [workspaces](WORKSPACES.md) for DCC tools, DCC Driver and Terminal Tools; [shortcuts](HOTKEYS.md) covers play/simulate/step, transform tools and bookmarks.
+The Garden combines the authoritative viewport, Outliner, Details, Content Browser and specialized engine docks. Changing **All Tools / Engine Tools / DCC Tools** never changes the level, camera, selection, or history. Select an actor/component before editing its transform or properties. Use focus/visibility controls to reclaim viewport space; explicit Content Browser requests remain available on medium-height windows and collapse on very short windows. Viewport focus restores prior dock visibility. See [workspaces](WORKSPACES.md) for DCC Driver and Terminal Tools; [shortcuts](HOTKEYS.md) covers play/simulate/step, transform tools and bookmarks.
 
 Live DCC references can be edited in this viewport, but they are not real project assets and are excluded from Play/build. Use **Create Runtime-Ready TC Asset…** in Details to capture a selected reference into `Assets/Converted`. Registered TC assets participate in Play immediately; editor-only controls and source-link helpers are filtered from the runtime copy.
 

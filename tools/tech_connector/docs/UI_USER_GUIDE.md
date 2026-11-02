@@ -15,8 +15,8 @@ This page is a worked desktop path: set a project, find code, build a graph,
 test it, and check a live result. The desktop contains more than that path:
 
 - [Desktop windows and workspaces](ui/WORKSPACES.md) maps Chat, Editor,
-  Search / Symbols, Pipelines, Assets, System Status, Kingdom, Ophanim,
-  The Garden, DCC Driver, Terminal Tools, and the Window menu.
+  Search / Symbols, Pipelines, Assets, System Status, The Garden, Ophanim,
+  DCC Driver, Terminal Tools, and the Window menu.
 - [Menus and tooling](ui/TOOLING_REFERENCE.md) lists the entry points for
   each suite and connected application.
 - [Modules and languages](ui/MODULES_AND_LANGUAGES.md) explains what can be

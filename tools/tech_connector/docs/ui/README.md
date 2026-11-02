@@ -8,8 +8,7 @@ Open this library inside the app with **Help > UI Guide & Hotkeys...**. The page
 
 ## Choose a product
 
-- [Garden DCC Integration Suite](GARDEN.md): connect DCC scenes, inspect the shared Outliner and viewport, edit transforms and animation, and troubleshoot live updates.
-- [Kingdom Game Engine Runtime Suite](KINGDOM.md): author shared levels, edit assets, test in an isolated runtime, and package projects.
+- [The Garden World Editor](GARDEN.md): connect DCC scenes, edit levels and assets, author animation, test with Play, and package projects in one viewport.
 - [Ophanim Image and Texture Editor](OPHANIM.md): create canvases, work with layers, prepare textures, capture DCC views, and save or export deliverables.
 
 ## Work in the desktop

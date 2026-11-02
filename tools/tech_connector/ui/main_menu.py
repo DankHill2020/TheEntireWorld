@@ -525,10 +525,12 @@ def build_main_menu_bar(window) -> QMenuBar:
     tools_menu.addAction("Pipelines", lambda: _call_if_present(window, "open_pipelines_workspace_tab"))
     tools_menu.addSeparator()
 
-    world_action = QAction("The Kingdom (Game Engine Runtime Suite)...", window)
-    world_action.setToolTip("Open the Game Engine runtime flow for a scene (.tcscene).")
-    world_action.triggered.connect(_call_if_present(window, "open_the_kingdom_workspace_tab"))
-    tools_menu.addAction(world_action)
+    garden_action = QAction(f"{THE_GARDEN_DCC_VIEWER_NAME} (World Editor)...", window)
+    garden_action.setToolTip(
+        f"Open {THE_GARDEN_DCC_VIEWER_NAME} for DCC authoring, level editing, assets, Play, and packaging in one viewport."
+    )
+    garden_action.triggered.connect(_call_if_present(window, "open_the_garden_workspace_tab"))
+    tools_menu.addAction(garden_action)
 
     img_editor_action = QAction("Ophanim (Image & Texture Review Suite)...", window)
     img_editor_action.setShortcut("Ctrl+Shift+I")
@@ -537,13 +539,6 @@ def build_main_menu_bar(window) -> QMenuBar:
     )
     img_editor_action.triggered.connect(_call_if_present(window, "open_ophanim_workspace_tab"))
     tools_menu.addAction(img_editor_action)
-
-    mesh_painter_action = QAction(f"{THE_GARDEN_DCC_VIEWER_NAME} (DCC Integration Suite)...", window)
-    mesh_painter_action.setToolTip(
-        f"Open {THE_GARDEN_DCC_VIEWER_NAME} for adaptive DCC viewport playback, rigging, animation, and engine transfer."
-    )
-    mesh_painter_action.triggered.connect(_call_if_present(window, "open_garden_workspace_tab"))
-    tools_menu.addAction(mesh_painter_action)
 
     dcc_driver_action = QAction("DCC Driver Suite / Second Screen...", window)
     dcc_driver_action.setToolTip("Open a bridge-powered control surface for Maya, Blender, Substance Painter, Unreal, Unity, Houdini, and MotionBuilder.")

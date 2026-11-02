@@ -45,6 +45,19 @@ ASSET_REFERENCE_TYPES = {
     "material_asset_id": ("tc.material", "tc.material_instance"),
 }
 
+GARDEN_FEATURE_CAPABILITIES = {
+    "scene_sources": ("show_import_scene_dialog", "discover_importable_dcc_scene_sources"),
+    "outliner_and_selection": ("refresh_scene_outliner", "focus_selected_scene_element"),
+    "transform_authoring": ("configure_transform_snapping", "commit_selected_proxy_transform", "commit_instance_transform_channels"),
+    "viewport_display": ("set_viewport_display_preset", "toggle_texture_display"),
+    "animation": ("on_timeline_frame_changed", "start_timeline_cache", "prompt_create_animation_take"),
+    "camera_and_shots": ("save_camera_bookmark", "capture_current_shot_take_profile", "set_drive_dcc_camera_enabled"),
+    "markup": ("toggle_syncsketch_markup_mode",),
+    "materials_and_textures": ("bind_texture_to_selected_proxy", "bake_and_sync_textures"),
+    "dcc_conversion": ("promote_selected_dcc_object_to_tc_asset", "convert_loaded_dcc_scene_to_tc"),
+    "level_and_runtime": ("place_asset_from_browser", "create_level_actor", "save_federated_scene_dialog"),
+}
+
 
 class _AssetReferencePropertyTree(QTreeWidget):
     """Accept compatible Content Browser assets directly on reference rows."""
@@ -549,7 +562,7 @@ class ActorDetailsPanel(QWidget):
 
 
 class EngineWorkspaceWindow(QMainWindow):
-    """Unreal/Unity-style project workspace with one authoritative level viewport."""
+    """The Garden: one authoritative DCC, level, asset, Play, and build workspace."""
 
     modeChanged = Signal(str)
     levelChanged = Signal(str)
@@ -590,9 +603,26 @@ class EngineWorkspaceWindow(QMainWindow):
         if os.environ.get("QT_QPA_PLATFORM", "").casefold() != "offscreen":
             QTimer.singleShot(0, self._show_startup_recovery_if_needed)
 
+    def garden_feature_migration_report(self) -> dict[str, Any]:
+        """Prove that every former DCC-only Garden feature group is on the surviving viewport."""
+        groups: dict[str, dict[str, Any]] = {}
+        for group, capabilities in GARDEN_FEATURE_CAPABILITIES.items():
+            missing = [name for name in capabilities if not callable(getattr(self.viewport, name, None))]
+            groups[group] = {
+                "capabilities": list(capabilities),
+                "missing": missing,
+                "complete": not missing,
+            }
+        return {
+            "workspace": "The Garden",
+            "single_viewport": True,
+            "groups": groups,
+            "complete": all(group["complete"] for group in groups.values()),
+        }
+
     def _build(self, viewport_factory: Callable[..., QWidget] | None) -> None:
         self.setObjectName("TechConnectorEngineWorkspace")
-        self.setWindowTitle(f"Kingdom — {self.project_root.name}")
+        self.setWindowTitle(f"The Garden — {self.project_root.name}")
         self.setDockNestingEnabled(True); self.setAnimated(True)
         if viewport_factory is None:
             from tech_connector.ui.dcc_viewer.mesh_painter.widget import ThreeDMeshPainterViewport
@@ -622,7 +652,7 @@ class EngineWorkspaceWindow(QMainWindow):
         self.authoring_context.setToolTip(
             "Use one viewport for DCC source authoring and engine-level editing. This changes tools, never scene identity."
         )
-        self.authoring_context.addItem("DCC + Engine", "all")
+        self.authoring_context.addItem("All Tools", "all")
         self.authoring_context.addItem("Engine Tools", "engine")
         self.authoring_context.addItem("DCC Tools", "dcc")
         self.authoring_context.currentIndexChanged.connect(
@@ -716,12 +746,12 @@ class EngineWorkspaceWindow(QMainWindow):
             self.details_dock.show()
         if hasattr(self, "world_outliner_dock"):
             self.world_outliner_dock.show()
-        label = {"all": "DCC + ENGINE", "engine": "ENGINE", "dcc": "DCC"}[value]
+        label = {"all": "ALL TOOLS", "engine": "ENGINE TOOLS", "dcc": "DCC TOOLS"}[value]
         if hasattr(self, "status_label"):
             self.status_label.setText(
                 f"{label} authoring • One level, viewport, selection, undo history, and GPU scene cache"
             )
-        self.setWindowTitle(f"World Editor — {self.project_root.name} — {label}")
+        self.setWindowTitle(f"The Garden — {self.project_root.name} — {label}")
         self.authoringContextChanged.emit(value)
         return value
 
@@ -1461,7 +1491,7 @@ class EngineWorkspaceWindow(QMainWindow):
         dirty = tuple(name for name, changed in (("Level", level_dirty), ("Asset", asset_dirty), ("Sequence", self._sequence_dirty)) if changed)
         self.document_state_label.setText("Unsaved: " + ", ".join(dirty) if dirty else "Saved")
         self.document_state_label.setStyleSheet("color:#ffd37a; font-weight:700; padding:0 6px;" if dirty else "color:#8fa2ae; padding:0 6px;")
-        self.setWindowTitle(f"Kingdom — {self.project_root.name}{' *' if dirty else ''}")
+        self.setWindowTitle(f"The Garden — {self.project_root.name}{' *' if dirty else ''}")
         self.asset_editor_dock.setWindowTitle(self._asset_editor_base_title + (" *" if asset_dirty else ""))
         self.sequence_dock.setWindowTitle("Sequence Editor *" if self._sequence_dirty else "Sequence Editor")
         return dirty

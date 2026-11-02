@@ -10,7 +10,7 @@ states. Use the status and catalog controls to see which state you have.
 ## What is modular
 
 - **Workspace suites:** Chat, Editor, Search / Symbols, Pipelines, Assets,
-  Kingdom, Ophanim, Garden, and DCC Driver are separate work areas.
+  The Garden, Ophanim, and DCC Driver are separate work areas. Garden contains both DCC and engine authoring tools.
 - **Host integrations:** each DCC or engine has its own bridge and operation
   catalog. A project can use one host without connecting the others.
 - **Model providers:** local and configured connected providers are selectable

@@ -1,16 +1,16 @@
-# Garden DCC Integration Suite
+# The Garden World Editor
 
-Garden is the DCC tool context inside Tech Connector's shared World Editor. It inspects and edits content from Maya, Blender, Houdini, 3ds Max, MotionBuilder, Unreal, and Unity without creating a second viewport or level document. Garden and Kingdom share one Outliner, one viewport, one selection, one undo history, and one saved level.
+The Garden is Tech Connector's single workspace for DCC integration, level authoring, assets, animation, simulation, Play, and packaging. It inspects and edits content from Maya, Blender, Houdini, 3ds Max, MotionBuilder, Unreal, and Unity while keeping one Outliner, one viewport, one selection, one undo history, and one saved level.
 
 ## Start here
 
-1. Open **Tools > The Garden (DCC Integration Suite)**.
+1. Open **Tools > The Garden (World Editor)**.
 2. Choose **Browse sources** or a host in **DCC tools**, then connect to the running application.
 3. Import or refresh the scene. Confirm the provider name and coordinate system in the viewport status line.
 4. Select an object in the World Outliner and press **F** to frame it.
 5. Use **W**, **E**, and **R** for Move, Rotate, and Scale. Edit exact channel values in Details when precision matters.
 
-Use the **DCC + Engine / Engine Tools / DCC Tools** selector to change the surrounding tools without replacing the scene or camera. Opening Garden or Kingdom returns to this same World Editor.
+Use the **All Tools / Engine Tools / DCC Tools** selector to change the surrounding tools without replacing the scene or camera.
 
 A connected badge proves that the bridge answered. It does not prove that every mesh, material, rig, or animation feature transferred correctly. Check the visible result and the source application before saving.
 
@@ -33,7 +33,16 @@ A connected badge proves that the bridge answered. It does not prove that every 
 - **Focus Selected** frames the current Outliner or viewport selection.
 - **Select / Move / Rotate / Scale** set the active interaction tool. The same tool is available from **Q / W / E / R**.
 - **World / Local** changes manipulator orientation without changing the stored transform.
-- **Play / Stop / Edit** control the shared Garden/Kingdom level workflow and isolated runtime state where available.
+- **Play / Stop / Edit** control Garden's isolated runtime without replacing or mutating the authoring level.
+
+### Engine, Play, and build tools
+
+- **Content Browser** creates, imports, searches, validates, and opens TC assets; **Ctrl+Space** toggles it.
+- **Add** places native actors and runtime-ready TC assets into the same level shown beside live DCC references.
+- **Play** saves and launches an isolated runtime snapshot. Live DCC references and authoring-only controls are excluded.
+- **Simulate** runs supported physics and effects inside the editor; **Stop** returns to the unchanged authoring state.
+- Dedicated asset editors, Console, validation, build profiles, and packaging are available without leaving Garden.
+- The runtime-participation banner and **Create Runtime-Ready TC Asset…** action make the DCC-to-player boundary explicit.
 
 ### World Outliner
 

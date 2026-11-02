@@ -468,7 +468,7 @@ class ThreeDMeshPainterViewportMixin05:
         self.sync_gpu_viewport(full=True)
         if getattr(self, "canvas", None) is not None:
             self.canvas.update()
-        self._resolved_shaded_status = f"Placed {instance_name} from Assets. Save & Sync to update Kingdom."
+        self._resolved_shaded_status = f"Placed {instance_name} from Assets. Save to include it in Play."
         self.update_viewport_status()
         return entity
 

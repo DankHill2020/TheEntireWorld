@@ -266,7 +266,7 @@ class ThreeDMeshPainterViewportMixin01:
         self.is_b_key_held = False
         self._suppress_next_context_menu = False
         # Start in the same readable, material-lit presentation used by the
-        # Kingdom viewport.  Textures remain an explicit "6" mode and the
+        # engine-focused Garden viewport. Textures remain an explicit "6" mode and the
         # wire overlay remains an explicit "4" mode.
         self.show_texture = False
         self.show_wireframe = False

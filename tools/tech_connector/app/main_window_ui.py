@@ -2487,7 +2487,7 @@ class MainWindowUiMixin:
         existing = self._find_workspace_tab(tab_name)
         if existing is not None:
             # A restored/reattached tab can outlive its Python cache attribute.
-            # Rebind it so cross-workspace features (Garden -> Kingdom) do not
+            # Rebind it so cross-workspace features do not
             # incorrectly treat the visible editor as disconnected.
             if getattr(self, cache_name, None) is None:
                 setattr(self, cache_name, existing)
@@ -2515,7 +2515,7 @@ class MainWindowUiMixin:
         layout.setSpacing(7)
 
         header_row = QHBoxLayout()
-        header = QLabel("Play & Build  ·  Kingdom")
+        header = QLabel("Play & Build  ·  The Garden")
         header.setStyleSheet("font-weight: 700; color: #e9f5ff; font-size: 15px;")
         header_row.addWidget(header)
         self.kingdom_mode_badge = QLabel("EDIT READY")
@@ -2527,7 +2527,7 @@ class MainWindowUiMixin:
         header_row.addStretch(1)
         layout.addLayout(header_row)
 
-        subtitle = QLabel("Garden and Kingdom edit one shared level document. Play launches its saved .tcscene as an isolated runtime copy.")
+        subtitle = QLabel("Garden edits one level document. Play launches its saved .tcscene as an isolated runtime copy.")
         subtitle.setStyleSheet("color:#91a8ba; font-size:11px;")
         layout.addWidget(subtitle)
 
@@ -2587,7 +2587,7 @@ class MainWindowUiMixin:
         self.kingdom_world_outliner.setSelectionMode(QAbstractItemView.ExtendedSelection)
         self.kingdom_world_outliner.setContextMenuPolicy(Qt.CustomContextMenu)
         self.kingdom_world_outliner.customContextMenuRequested.connect(self._show_kingdom_outliner_context_menu)
-        self.kingdom_world_outliner.setAccessibleName("Kingdom level world outliner")
+        self.kingdom_world_outliner.setAccessibleName("Garden level world outliner")
         self.kingdom_world_outliner.setAccessibleDescription(
             "Actors in the level document shared with Garden. Select an actor to inspect and edit it."
         )
@@ -2651,7 +2651,7 @@ class MainWindowUiMixin:
         viewport_toolbar.addWidget(self.kingdom_orientation_combo)
 
         self.kingdom_pivot_combo = QComboBox(viewport_panel)
-        self.kingdom_pivot_combo.setToolTip("Choose the pivot used by the Kingdom transform gizmo.")
+        self.kingdom_pivot_combo.setToolTip("Choose the pivot used by the Garden transform gizmo.")
         for label, value in (("Pivot: Object", "object"), ("Pivot: Selection", "selection"), ("Pivot: World", "world"), ("Pivot: Custom", "custom")):
             self.kingdom_pivot_combo.addItem(label, value)
         self.kingdom_pivot_combo.currentIndexChanged.connect(
@@ -2698,7 +2698,7 @@ class MainWindowUiMixin:
 
         viewport_toolbar.addWidget(QLabel("Lighting:"))
         self.kingdom_lighting_combo = QComboBox(viewport_panel)
-        self.kingdom_lighting_combo.setAccessibleName("Kingdom lighting profile")
+        self.kingdom_lighting_combo.setAccessibleName("Garden lighting profile")
         for category, profiles in lighting_profile_groups():
             for profile in profiles:
                 self.kingdom_lighting_combo.addItem(
@@ -2721,7 +2721,7 @@ class MainWindowUiMixin:
         viewport_toolbar.addWidget(self.kingdom_lighting_combo)
 
         self.kingdom_view_mode_combo = QComboBox(viewport_panel)
-        self.kingdom_view_mode_combo.setAccessibleName("Kingdom viewport shading mode")
+        self.kingdom_view_mode_combo.setAccessibleName("Garden viewport shading mode")
         for label, mode in (("Lit", "lit"), ("Unlit", "unlit"), ("Lighting Only", "lighting_only")):
             self.kingdom_view_mode_combo.addItem(label, mode)
         saved_view_mode = str(self.settings.get("kingdom_view_mode") or "lit")
@@ -2739,7 +2739,7 @@ class MainWindowUiMixin:
         viewport_toolbar.addWidget(self.kingdom_view_mode_combo)
 
         self.kingdom_exposure_combo = QComboBox(viewport_panel)
-        self.kingdom_exposure_combo.setAccessibleName("Kingdom viewport exposure")
+        self.kingdom_exposure_combo.setAccessibleName("Garden viewport exposure")
         for label, multiplier in (("½×", 0.5), ("1×", 1.0), ("1½×", 1.5), ("2×", 2.0)):
             self.kingdom_exposure_combo.addItem(f"Exposure {label}", multiplier)
         saved_exposure = float(self.settings.get("kingdom_viewport_exposure", 1.0) or 1.0)
@@ -2779,7 +2779,7 @@ class MainWindowUiMixin:
             from tech_connector.ui.three_d_gpu_viewport import ThreeDGpuViewport
 
             self.kingdom_runtime_viewport = ThreeDGpuViewport(viewport_panel)
-            self.kingdom_runtime_viewport.setAccessibleName("Kingdom editable level viewport")
+            self.kingdom_runtime_viewport.setAccessibleName("Garden editable level viewport")
             self.kingdom_runtime_viewport.setAccessibleDescription(
                 "Editable rendered view of the authoritative level shared with Garden. Alt-left or right drag orbits, middle drag pans, and the wheel zooms."
             )
@@ -2870,7 +2870,7 @@ class MainWindowUiMixin:
             self.kingdom_details_title.setText(item.text(0))
             self.kingdom_details_body.setText(
                 f"Type: {item.text(1) or 'Scene object'}\n\n"
-                "Authoring source: shared Garden/Kingdom level document\n"
+                "Authoring source: Garden level document\n"
                 "Play source: isolated saved runtime snapshot"
             )
             inspector = getattr(self, "kingdom_actor_details", None)
@@ -3661,7 +3661,7 @@ class MainWindowUiMixin:
             viewer = self._garden_viewer_widget()
         if viewer is None:
             return ""
-        # Keep Kingdom useful even when the user is not ready to name/save a
+        # Keep Play useful even when the user is not ready to name/save a
         # newly authored level yet. Playing still correctly requires a file.
         self._sync_kingdom_preview_from_garden()
         path = str(getattr(viewer, "_federated_scene_path", "") or "")
@@ -3682,7 +3682,7 @@ class MainWindowUiMixin:
         path = self._save_and_sync_garden_level()
         if not path:
             return False
-        self.open_the_kingdom_workspace_tab()
+        self.open_the_garden_workspace_tab()
         self._set_kingdom_session_state("launching", f"Launching {Path(path).name}…")
         return self.play_tc_scene_path(path)
 
@@ -3730,7 +3730,7 @@ class MainWindowUiMixin:
             return None
         return ImageEditorWidget(parent=self, session_scope="workspace")
 
-    def _build_garden_workspace_tab(self):
+    def _build_the_garden_workspace_tab(self):
         try:
             from tech_connector.services.project_directory_service import resolve_project_directories
             from tech_connector.ui.game_engine.engine_workspace import EngineWorkspaceWindow
@@ -3748,10 +3748,10 @@ class MainWindowUiMixin:
         workspace.viewport.invert_orbit_x = bool(self.settings.get("garden_invert_orbit_x", False))
         workspace.viewport.invert_orbit_y = bool(self.settings.get("garden_invert_orbit_y", False))
         workspace.levelChanged.connect(self._garden_level_changed)
-        workspace.playRequested.connect(lambda path: (self.open_the_kingdom_workspace_tab(), self.play_tc_scene_path(path)))
+        workspace.playRequested.connect(self.play_tc_scene_path)
         workspace.stopRequested.connect(self.stop_tc_play_in_editor)
         workspace.resetRequested.connect(self.restart_tc_play_in_editor)
-        workspace.ejectRequested.connect(self.open_garden_workspace_tab)
+        workspace.ejectRequested.connect(self.open_the_garden_workspace_tab)
         workspace.statusMessage.connect(self._show_asset_browser_status)
         self.garden_edit_mode_btn = workspace.edit_action
         self.garden_simulate_mode_btn = workspace.simulate_action
@@ -3761,6 +3761,10 @@ class MainWindowUiMixin:
         # Do not let a large saved level block the Garden tab's first visible frame.
         QTimer.singleShot(150, self._restore_last_garden_level)
         return workspace
+
+    def _build_garden_workspace_tab(self):
+        """Compatibility alias for extensions written before the unified Garden editor."""
+        return self._build_the_garden_workspace_tab()
 
     def _set_garden_workspace_mode(self, mode: str) -> bool:
         selected = str(mode or "edit").casefold()
@@ -3798,23 +3802,25 @@ class MainWindowUiMixin:
     def open_pipelines_workspace_tab(self):
         self._ensure_visible_workspace_tab("Pipelines")
 
-    def open_the_kingdom_workspace_tab(self):
-        # Garden and Kingdom are tool contexts around one authoritative editor
-        # viewport.  Do not construct a second renderer, camera, selection, or
-        # GPU scene cache when the user enters through the engine surface.
+    def open_the_garden_workspace_tab(self):
+        """Open the sole DCC, level-authoring, asset, Play, and build workspace."""
         self._show_workspace_tab(
-            "World Editor (Garden + Kingdom)",
+            "The Garden",
             "_garden_workspace_tab",
-            self._build_garden_workspace_tab,
+            self._build_the_garden_workspace_tab,
         )
         workspace = getattr(self, "_garden_workspace_tab", None)
-        self._the_kingdom_workspace_tab = workspace
         set_context = getattr(workspace, "set_authoring_context", None)
         if callable(set_context):
             set_context("all")
         last_level = str(self.settings.get("last_tc_player_scene") or "")
         if self._garden_viewer_widget() is None and last_level and Path(last_level).is_file():
             self._restore_last_garden_level()
+
+    def open_the_kingdom_workspace_tab(self):
+        """Compatibility alias; Kingdom was folded into The Garden."""
+        self.open_the_garden_workspace_tab()
+        self._the_kingdom_workspace_tab = getattr(self, "_garden_workspace_tab", None)
 
     def open_ophanim_workspace_tab(self):
         self._show_workspace_tab(
@@ -3824,15 +3830,8 @@ class MainWindowUiMixin:
         )
 
     def open_garden_workspace_tab(self):
-        self._show_workspace_tab(
-            "World Editor (Garden + Kingdom)",
-            "_garden_workspace_tab",
-            self._build_garden_workspace_tab,
-        )
-        workspace = getattr(self, "_garden_workspace_tab", None)
-        set_context = getattr(workspace, "set_authoring_context", None)
-        if callable(set_context):
-            set_context("all")
+        """Compatibility alias for the former DCC-only Garden entry point."""
+        self.open_the_garden_workspace_tab()
 
     def close_workspace_tab(self, _container: DetachableTabWidget, index: int) -> None:
         tabs = getattr(self, "workspace_tabs", None)

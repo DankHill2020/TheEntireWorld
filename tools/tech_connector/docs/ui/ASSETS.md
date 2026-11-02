@@ -2,13 +2,13 @@
 
 [UI library](README.md) · [Menus and tooling](TOOLING_REFERENCE.md) · [Keyboard shortcuts](HOTKEYS.md)
 
-The screenshot below shows the **Kingdom** asset browser in a sample empty project. It shows the real controls and empty state; no imported asset or completed transfer is implied.
+The screenshot below shows **The Garden** asset browser in a sample empty project. It shows the real controls and empty state; no imported asset or completed transfer is implied.
 
 ![Current Tech Connector asset browser showing the Create and Import toolbar, folder and collection navigation, asset list, inspector, import queue, and project actions](../assets/ui/09-assets-browser.png)
 
 ## Find and inspect
 
-1. Open **Tools > Kingdom (Game Engine)**, then open its Assets browser.
+1. Open **Tools > The Garden (World Editor)**, then open its Assets browser.
 2. Use the folder controls, **All Types**, collection filters, and search field to narrow the list. **Refresh** rescans the current project view.
 3. Select an asset to inspect its type, source, import state, and properties. **Open** opens the selected asset. **References** helps trace dependent assets.
 4. If the list is empty, clear the filters. An empty project offers **Create Asset** and **Import…** in the center of the browser.

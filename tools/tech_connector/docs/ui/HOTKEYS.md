@@ -59,7 +59,7 @@ Saving the graph requires **Save / Compile** or **Save Pipeline**. A keyboard un
 
 See the [Assets browser guide](ASSETS.md) for the current panel and its toolbar.
 
-## The Garden DCC viewer
+## The Garden transform tools
 
 Click the scene viewport before using these keys. The transform manipulator appears on the selected object; select an object in the viewport or Outliner first.
 
@@ -74,7 +74,7 @@ Click the scene viewport before using these keys. The transform manipulator appe
 
 K reports a status message when nothing keyable is selected or the connected DCC cannot set the key. It works independently of **Auto Key On Change**.
 
-## Kingdom engine workspace
+## The Garden engine and play tools
 
 | Shortcut | Action |
 | --- | --- |

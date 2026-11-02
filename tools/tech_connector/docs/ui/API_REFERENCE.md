@@ -71,7 +71,7 @@ five Python methods cover opening, capture, listing, and invoking 32 allowlisted
 desktop actions. Those actions require an already open editor and the UI thread;
 they are not headless image-processing functions.
 
-Kingdom exposes runtime creation, character decisions, graphs, and simulation
+The Garden exposes runtime creation, character decisions, graphs, and simulation
 through direct methods. The project editor has a larger declared contract:
 `api.kingdom.editor_capabilities()` groups its operations,
 `api.kingdom.editor_describe("create_material")` shows the signature, and
@@ -83,7 +83,7 @@ an entire release or platform.
 
 ### Unified editor runtime participation
 
-The shared Garden/Kingdom World Editor uses
+The Garden World Editor uses
 `tech_connector.game_engine.runtime.runtime_participation_service` to keep
 authoring visibility separate from runtime inclusion:
 

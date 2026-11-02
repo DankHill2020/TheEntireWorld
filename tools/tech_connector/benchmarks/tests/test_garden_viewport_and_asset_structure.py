@@ -18,13 +18,36 @@ from tech_connector.ui.game_engine.asset_editor_workspace import DedicatedAssetE
 from tech_connector.ui.game_engine.asset_structure_view import (
     AssetStructureViewerWidget, has_structure, structure_rows,
 )
-from tech_connector.ui.game_engine.engine_workspace import EngineWorkspaceWindow
+from tech_connector.ui.dcc_viewer.mesh_painter.widget import ThreeDMeshPainterViewport
+from tech_connector.ui.game_engine.engine_workspace import EngineWorkspaceWindow, GARDEN_FEATURE_CAPABILITIES
 
 
 class GardenViewportAndStructureTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])
+
+    def test_former_garden_features_are_present_in_the_single_world_editor(self) -> None:
+        missing = {
+            group: [name for name in capabilities if not callable(getattr(ThreeDMeshPainterViewport, name, None))]
+            for group, capabilities in GARDEN_FEATURE_CAPABILITIES.items()
+        }
+        self.assertTrue(GARDEN_FEATURE_CAPABILITIES)
+        self.assertFalse({group: names for group, names in missing.items() if names})
+
+    def test_feature_migration_report_is_machine_checkable(self) -> None:
+        with TemporaryDirectory() as directory:
+            window = EngineWorkspaceWindow(Path(directory), viewport_factory=lambda parent: QWidget(parent))
+            try:
+                for capabilities in GARDEN_FEATURE_CAPABILITIES.values():
+                    for name in capabilities:
+                        setattr(window.viewport, name, lambda: None)
+                report = window.garden_feature_migration_report()
+                self.assertTrue(report["complete"])
+                self.assertTrue(report["single_viewport"])
+                self.assertTrue(all(group["complete"] for group in report["groups"].values()))
+            finally:
+                window.close()
 
     def test_viewport_has_space_and_focus_restores_prior_docks(self) -> None:
         with TemporaryDirectory() as directory:

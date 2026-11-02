@@ -1509,7 +1509,7 @@ class ThreeDMeshPainterViewportMixin03:
         else:
             # Shaded is a lit material view, not the provider/debug highlight
             # pass.  The old mapping flattened light Maya materials toward
-            # white and made the same mesh much less readable than Kingdom.
+            # white and made the same mesh much less readable than the engine view.
             self.viewport_shading_mode = "Shaded"
             self.show_texture = False
             self.show_wireframe = False

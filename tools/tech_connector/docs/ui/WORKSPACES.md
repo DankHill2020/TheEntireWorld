@@ -52,31 +52,27 @@ animation playback. The [Assets browser guide](ASSETS.md) covers its controls.
 
 ## Specialist windows
 
-**Kingdom** is the engine tool context of the shared World Editor. It includes
-asset workspaces, runtime configuration, and an asset editor. Opening Kingdom
-reuses Garden's authoritative viewport, Outliner, selection, camera, level document,
-and undo history rather than constructing a second scene view. The asset editor
-shows type-specific properties; skeleton and mesh related assets can use
-viewport-oriented inspection. Preview or validation in the editor is not a
-shipping runtime or platform acceptance result. See [engine assets](../TC_ENGINE_ASSET_SYSTEM_PLAN.md)
-and [engine parity](../ENGINE_PARITY_PROGRAM.md).
-
 **Ophanim** is the image and texture review suite. Open, inspect, and adjust
 images with its desktop actions. Some actions need an open editor, layer, or
 selection and may display a dialog. The [Ophanim reference](OPHANIM_TOOLS.md)
 lists the current actions and their API boundary.
 
-**The Garden** is the DCC tool context of that same World Editor. Its
-command registry is larger than the small Python namespace used to route it.
+**The Garden** is the single DCC and engine World Editor. It includes the
+authoritative viewport, Outliner, Details, asset workspaces, runtime configuration,
+Play, build tools, and specialized asset editors. Its command registry is larger
+than the small Python namespace used to route it.
 Use the [Garden command catalog](../DCC_SMART_OPERATIONS.md) and the searchable
 website command page to find a route. Registration does not establish that a
 particular host is connected.
 
-Use **DCC + Engine / Engine Tools / DCC Tools** to change the visible tool context
+Use **All Tools / Engine Tools / DCC Tools** to change the visible tool context
 without replacing the viewport. Live DCC objects are authoring references and do
 not enter Play or packaged builds. The selected reference's Details panel can
 create a standalone runtime-ready TC asset; TC assets play immediately, while
 authoring-only controls and helpers are omitted from the runtime snapshot.
+Preview or validation in an asset editor is not a shipping runtime or platform
+acceptance result. See [engine assets](../TC_ENGINE_ASSET_SYSTEM_PLAN.md) and
+[engine parity](../ENGINE_PARITY_PROGRAM.md).
 
 In the DCC scene viewer, use **Find scene elements** above the Outliner to
 filter by object name, type, state, or source path. Matching groups keep their
