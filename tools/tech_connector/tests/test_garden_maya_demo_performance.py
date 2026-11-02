@@ -1,4 +1,9 @@
-from tech_connector.game_engine.scene.tc_scene_conversion_service import _maya_topology_cache_key, convert_to_tc
+from tech_connector.bridges.maya.maya_bridge import MayaBridge
+from tech_connector.game_engine.scene.tc_scene_conversion_service import (
+    _maya_topology_cache_key,
+    capture_maya_scene,
+    convert_to_tc,
+)
 from tech_connector.ui.dcc_viewer.mesh_painter.viewport_mixin_04 import adaptive_live_refresh_interval_ms
 
 
@@ -43,3 +48,43 @@ def test_tc_conversion_reports_demo_phase_timings():
     assert timings["tc_compile"] >= 0.0
     assert timings["package_write"] == 0.0
     assert timings["total"] >= timings["tc_compile"]
+    assert result.report["compiler_phases_ms"]["total"] >= 0.0
+
+
+def _install_capture_probe(monkeypatch, *, reject_batch: bool = False):
+    binding_calls = []
+
+    def snapshot(_self, **kwargs):
+        targets = list(kwargs.get("target_native_ids") or [])
+        if not kwargs.get("include_geometry"):
+            return True, {
+                "scene": "C:/demo.ma", "process_id": 10, "structure_revision": 2,
+                "objects": [{"native_id": "|a"}, {"native_id": "|b"}],
+            }
+        return True, {"objects": [{"native_id": target} for target in targets]}
+
+    def binding(_self, **kwargs):
+        targets = tuple(kwargs.get("target_native_ids") or ())
+        binding_calls.append(targets)
+        if reject_batch and len(targets) > 1:
+            return False, "batch rejected"
+        return True, {"provider_id": "maya", "skeletons": [], "meshes": []}
+
+    monkeypatch.setattr(MayaBridge, "get_scene_snapshot", snapshot)
+    monkeypatch.setattr(MayaBridge, "get_rig_topology", lambda _self, **_kwargs: (True, {"nodes": [], "connections": []}))
+    monkeypatch.setattr(MayaBridge, "get_deformation_binding", binding)
+    return binding_calls
+
+
+def test_skinning_capture_uses_one_bulk_maya_request(monkeypatch):
+    calls = _install_capture_probe(monkeypatch)
+    _snapshot, _topology, _binding, issues = capture_maya_scene(7001)
+    assert calls == [("|a", "|b")]
+    assert not issues
+
+
+def test_skinning_capture_falls_back_per_mesh_when_batch_fails(monkeypatch):
+    calls = _install_capture_probe(monkeypatch, reject_batch=True)
+    _snapshot, _topology, _binding, issues = capture_maya_scene(7001)
+    assert calls == [("|a", "|b"), ("|a",), ("|b",)]
+    assert not issues

@@ -18,7 +18,12 @@ from tech_connector.game_engine.scene.federated_scene_service import (
     save_federated_scene,
 )
 from tech_connector.game_engine.authoring.rig_topology_contract import normalize_rig_topology
-from tech_connector.game_engine.scene.coordinate_space_service import provider_bbox_to_shared, provider_native_to_shared
+from tech_connector.game_engine.scene.coordinate_space_service import (
+    provider_axis_basis,
+    provider_bbox_to_shared,
+    provider_native_to_shared,
+    unit_to_centimeters,
+)
 from tech_connector.game_engine.scene.source_conversion_adapter_service import conversion_readiness
 from tech_connector.game_engine.scene.tc_native_scene_compiler_service import (
     compile_graph_to_tc_native,
@@ -248,33 +253,56 @@ def capture_maya_scene(
 
         binding_chunks: list[dict[str, Any]] = []
         skin_timings: list[dict[str, Any]] = []
-        for index, mesh_native_id in enumerate(mesh_targets):
-            _raise_if_cancelled(cancel_event)
-            phase_started = time.perf_counter()
-            _emit_progress(
-                progress_callback,
-                64 + int(30 * index / max(1, len(mesh_targets))),
-                f"Capturing skinning {index + 1}/{len(mesh_targets)}: {mesh_native_id.split('|')[-1]}",
-            )
-            ok, payload = bridge.get_deformation_binding(
-                port=int(port),
-                target_native_ids=[mesh_native_id],
-                timeout=180.0,
-                cancel_event=cancel_event,
-            )
-            if ok and isinstance(payload, dict):
-                binding_chunks.append(payload)
-            else:
-                issues.append(_issue(
-                    "warning", "skinning", mesh_native_id,
-                    f"Skin capture failed: {payload}",
-                    "This asset remains static and its skin chunk can be retried independently.",
-                ))
-            skin_timings.append({
-                "asset_id": mesh_native_id,
-                "milliseconds": round((time.perf_counter() - phase_started) * 1000.0, 3),
-                "ok": bool(ok),
-            })
+        _raise_if_cancelled(cancel_event)
+        phase_started = time.perf_counter()
+        _emit_progress(progress_callback, 64, f"Capturing skinning for {len(mesh_targets)} render assets")
+        ok, payload = bridge.get_deformation_binding(
+            port=int(port),
+            target_native_ids=mesh_targets,
+            timeout=180.0,
+            cancel_event=cancel_event,
+        )
+        batch_ms = (time.perf_counter() - phase_started) * 1000.0
+        skin_timings.append({
+            "asset_id": f"<batch:{len(mesh_targets)}>",
+            "milliseconds": round(batch_ms, 3),
+            "ok": bool(ok),
+        })
+        if ok and isinstance(payload, dict):
+            binding_chunks.append(payload)
+        else:
+            # Keep the old per-asset path as a fault-isolating fallback. One
+            # bad or plug-in-owned mesh must not prevent the rest of the rig
+            # from becoming a valid TC asset.
+            skin_timings[-1]["fallback"] = "per_asset"
+            skin_timings[-1]["message"] = str(payload)[:240]
+            for index, mesh_native_id in enumerate(mesh_targets):
+                _raise_if_cancelled(cancel_event)
+                phase_started = time.perf_counter()
+                _emit_progress(
+                    progress_callback,
+                    65 + int(29 * index / max(1, len(mesh_targets))),
+                    f"Retrying skinning {index + 1}/{len(mesh_targets)}: {mesh_native_id.split('|')[-1]}",
+                )
+                item_ok, item_payload = bridge.get_deformation_binding(
+                    port=int(port),
+                    target_native_ids=[mesh_native_id],
+                    timeout=180.0,
+                    cancel_event=cancel_event,
+                )
+                if item_ok and isinstance(item_payload, dict):
+                    binding_chunks.append(item_payload)
+                else:
+                    issues.append(_issue(
+                        "warning", "skinning", mesh_native_id,
+                        f"Skin capture failed: {item_payload}",
+                        "This asset remains static and its skin chunk can be retried independently.",
+                    ))
+                skin_timings.append({
+                    "asset_id": mesh_native_id,
+                    "milliseconds": round((time.perf_counter() - phase_started) * 1000.0, 3),
+                    "ok": bool(item_ok),
+                })
         binding = _merge_deformation_binding_chunks(binding_chunks, provider_id=f"maya:{int(port)}")
         snapshot["capture_chunks"]["skinning_chunks"] = len(binding_chunks)
         snapshot["capture_chunks"]["timings_ms"]["skinning"] = skin_timings
@@ -364,10 +392,14 @@ def convert_scene_packets_to_tc(
     initial_issues: list[dict[str, Any]] | None = None,
 ) -> TCSceneConversionResult:
     """Create an editable, self-contained TC document from provider packets."""
+    conversion_started = time.perf_counter()
+    phase_timings: dict[str, float] = {}
     if not isinstance(scene_snapshot, dict):
         raise TypeError("scene_snapshot must be a dictionary.")
     provider = str(source_provider or scene_snapshot.get("provider_id") or "maya").strip().lower().split(":", 1)[0]
+    phase_started = time.perf_counter()
     snapshot = _standalone_snapshot(scene_snapshot, provider, include_materials=include_materials)
+    phase_timings["snapshot"] = (time.perf_counter() - phase_started) * 1000.0
     objects = [item for item in snapshot.get("objects") or [] if isinstance(item, dict)]
     if not objects:
         raise ValueError("The source scene did not contain any convertible objects.")
@@ -379,24 +411,38 @@ def convert_scene_packets_to_tc(
     issues = list(initial_issues or [])
     normalized_topology: dict[str, Any] | None = None
     if rig_topology:
+        phase_started = time.perf_counter()
         normalized_topology = normalize_rig_topology(rig_topology, provider_id=provider)
+        phase_timings["normalize_topology"] = (time.perf_counter() - phase_started) * 1000.0
         contract_errors = list(normalized_topology.get("contract_errors") or [])
         if contract_errors:
             raise ValueError("Invalid source rig topology: " + "; ".join(contract_errors[:8]))
-        graph.merge_rig_topology(normalized_topology, provider_id=provider)
+        phase_started = time.perf_counter()
+        graph.merge_rig_topology(normalized_topology, provider_id=provider, topology_is_normalized=True)
+        phase_timings["merge_topology"] = (time.perf_counter() - phase_started) * 1000.0
 
     normalized_binding: dict[str, Any] | None = None
     if deformation_binding:
+        phase_started = time.perf_counter()
         normalized_binding = normalize_deformation_binding(deformation_binding, provider_id=provider)
+        phase_timings["normalize_skinning"] = (time.perf_counter() - phase_started) * 1000.0
         contract_errors = list(normalized_binding.get("contract_errors") or [])
         if contract_errors:
             raise ValueError("Invalid source deformation binding: " + "; ".join(contract_errors[:8]))
+        phase_started = time.perf_counter()
         blobs.update(graph.merge_deformation_binding(normalized_binding, provider_id=provider))
+        phase_timings["merge_skinning"] = (time.perf_counter() - phase_started) * 1000.0
 
+    phase_started = time.perf_counter()
     _promote_graph_to_native(graph, provider, issues)
+    phase_timings["promote_graph"] = (time.perf_counter() - phase_started) * 1000.0
     if include_animation and normalized_topology:
+        phase_started = time.perf_counter()
         _convert_animation_curves(graph, normalized_topology, provider, scene_snapshot)
+        phase_timings["animation"] = (time.perf_counter() - phase_started) * 1000.0
+    phase_started = time.perf_counter()
     conversion_receipt = compile_graph_to_tc_native(graph, provider)
+    phase_timings["native_identity_compile"] = (time.perf_counter() - phase_started) * 1000.0
 
     scene_path = str(scene_snapshot.get("scene") or scene_snapshot.get("file") or "")
     scene_name = Path(scene_path).stem if scene_path else "Converted TC Scene"
@@ -420,6 +466,9 @@ def convert_scene_packets_to_tc(
             "runtime_authoring": runtime_authoring_contract(),
         },
         "build_chunks": _conversion_build_chunks(snapshot, graph),
+        "compiler_phases_ms": {
+            key: round(value, 3) for key, value in phase_timings.items()
+        },
     }
     graph.metadata.update({
         "conversion_schema": CONVERSION_SCHEMA,
@@ -449,14 +498,23 @@ def convert_scene_packets_to_tc(
             "conversion_report": report,
         },
     )
+    report["compiler_phases_ms"]["total"] = round(
+        (time.perf_counter() - conversion_started) * 1000.0, 3
+    )
     return TCSceneConversionResult(document=document, blobs=blobs, report=report, scene_snapshot=snapshot)
 
 
 def _standalone_snapshot(snapshot: dict[str, Any], provider: str, *, include_materials: bool) -> dict[str, Any]:
-    result = _json_safe(copy.deepcopy(snapshot))
+    # _json_safe already constructs independent dictionaries/lists. A prior
+    # deepcopy traversed every vertex, face and UV once before immediately
+    # traversing all of it again here; on the demo rig that alone cost several
+    # seconds and doubled peak conversion memory.
+    result = _json_safe(snapshot)
     source_provider_id = str(snapshot.get("provider_id") or provider)
     unit_linear = str(snapshot.get("unit_linear") or "") or None
     up_axis = str(snapshot.get("up_axis") or "") or None
+    axis_basis = provider_axis_basis(provider, up_axis)
+    centimeters_per_unit = unit_to_centimeters(unit_linear, provider)
     result["provider_id"] = "tech_connector"
     result["source_provider"] = source_provider_id
     result["source_scene"] = str(snapshot.get("scene") or snapshot.get("file") or "")
@@ -489,7 +547,7 @@ def _standalone_snapshot(snapshot: dict[str, Any], provider: str, *, include_mat
             geometry["vertices"] = [flat[index:index + 3] for index in range(0, len(flat) - 2, 3)]
         if isinstance(geometry.get("vertices"), list):
             geometry["vertices"] = [
-                list(provider_native_to_shared(provider, point, unit_linear, up_axis))
+                list(axis_basis.native_to_shared(point, centimeters_per_unit))
                 for point in geometry["vertices"] if isinstance(point, (list, tuple)) and len(point) >= 3
             ]
         geometry.pop("vertex_encoding", None)

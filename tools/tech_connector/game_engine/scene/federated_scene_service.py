@@ -343,10 +343,11 @@ class EditableRigGraph:
         topology: dict[str, Any],
         *,
         provider_id: str = "",
+        topology_is_normalized: bool = False,
     ) -> None:
         """Merge an ordered provider DAG and its lossless plug-level rig graph."""
         provider = str(provider_id or topology.get("provider_id") or "").strip().lower()
-        normalized = normalize_rig_topology(topology, provider_id=provider)
+        normalized = topology if topology_is_normalized else normalize_rig_topology(topology, provider_id=provider)
         if normalized.get("contract_errors"):
             raise ValueError("Invalid rig topology: " + "; ".join(normalized["contract_errors"][:8]))
 
