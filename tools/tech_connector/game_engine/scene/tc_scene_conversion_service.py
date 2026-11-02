@@ -397,8 +397,17 @@ def convert_scene_packets_to_tc(
     if not isinstance(scene_snapshot, dict):
         raise TypeError("scene_snapshot must be a dictionary.")
     provider = str(source_provider or scene_snapshot.get("provider_id") or "maya").strip().lower().split(":", 1)[0]
+    normalized_topology: dict[str, Any] | None = None
+    if rig_topology:
+        phase_started = time.perf_counter()
+        normalized_topology = normalize_rig_topology(rig_topology, provider_id=provider)
+        phase_timings["normalize_topology"] = (time.perf_counter() - phase_started) * 1000.0
+        contract_errors = list(normalized_topology.get("contract_errors") or [])
+        if contract_errors:
+            raise ValueError("Invalid source rig topology: " + "; ".join(contract_errors[:8]))
     phase_started = time.perf_counter()
-    snapshot = _standalone_snapshot(scene_snapshot, provider, include_materials=include_materials)
+    snapshot_source = _snapshot_with_rig_controls(scene_snapshot, normalized_topology)
+    snapshot = _standalone_snapshot(snapshot_source, provider, include_materials=include_materials)
     phase_timings["snapshot"] = (time.perf_counter() - phase_started) * 1000.0
     objects = [item for item in snapshot.get("objects") or [] if isinstance(item, dict)]
     if not objects:
@@ -409,14 +418,7 @@ def convert_scene_packets_to_tc(
         EMBEDDED_SCENE_SNAPSHOT_BLOB: json.dumps(snapshot, separators=(",", ":"), sort_keys=True).encode("utf-8")
     }
     issues = list(initial_issues or [])
-    normalized_topology: dict[str, Any] | None = None
-    if rig_topology:
-        phase_started = time.perf_counter()
-        normalized_topology = normalize_rig_topology(rig_topology, provider_id=provider)
-        phase_timings["normalize_topology"] = (time.perf_counter() - phase_started) * 1000.0
-        contract_errors = list(normalized_topology.get("contract_errors") or [])
-        if contract_errors:
-            raise ValueError("Invalid source rig topology: " + "; ".join(contract_errors[:8]))
+    if normalized_topology:
         phase_started = time.perf_counter()
         graph.merge_rig_topology(normalized_topology, provider_id=provider, topology_is_normalized=True)
         phase_timings["merge_topology"] = (time.perf_counter() - phase_started) * 1000.0
@@ -538,6 +540,17 @@ def _standalone_snapshot(snapshot: dict[str, Any], provider: str, *, include_mat
         obj["id"] = tc_id
         _canonicalize_point_field(obj, "translation", provider, unit_linear, up_axis)
         _canonicalize_point_field(obj, "position", provider, unit_linear, up_axis)
+        if isinstance(obj.get("curve_paths"), list):
+            obj["source_curve_paths"] = _json_safe(obj["curve_paths"])
+            obj["curve_paths"] = [
+                [
+                    list(axis_basis.native_to_shared(point, centimeters_per_unit))
+                    for point in path
+                    if isinstance(point, (list, tuple)) and len(point) >= 3
+                ]
+                for path in obj["curve_paths"]
+                if isinstance(path, list)
+            ]
         if isinstance(obj.get("bbox"), (list, tuple)) and len(obj["bbox"]) == 6:
             obj["source_bbox"] = list(obj["bbox"])
             obj["bbox"] = list(provider_bbox_to_shared(provider, obj["bbox"], unit_linear, up_axis))
@@ -570,6 +583,77 @@ def _standalone_snapshot(snapshot: dict[str, Any], provider: str, *, include_mat
         camera["id"] = camera["native_id"]
         for key in ("translation", "position", "eye", "target", "up_target"):
             _canonicalize_point_field(camera, key, provider, unit_linear, up_axis)
+    return result
+
+
+def _snapshot_with_rig_controls(
+    snapshot: dict[str, Any], normalized_topology: dict[str, Any] | None
+) -> dict[str, Any]:
+    """Materialize authored control curves as ordinary scene proxies.
+
+    Mesh snapshots intentionally omit Maya curve shapes for speed. The rig packet
+    already owns those shapes, so promote them here without asking Maya for a
+    second scene traversal.
+    """
+    if not normalized_topology:
+        return snapshot
+    result = _json_safe(snapshot)
+    objects = [item for item in result.get("objects") or [] if isinstance(item, dict)]
+    result["objects"] = objects
+    existing_ids = {
+        str(item.get("native_id") or item.get("id") or "") for item in objects
+    }
+    nodes = {
+        str(item.get("native_id") or ""): item
+        for item in normalized_topology.get("nodes") or []
+        if isinstance(item, dict) and str(item.get("native_id") or "")
+    }
+    shapes_by_parent: dict[str, list[dict[str, Any]]] = {}
+    for node in nodes.values():
+        if str(node.get("node_type") or "") != "control.curve":
+            continue
+        parent_id = str(node.get("dag_parent_native_id") or "")
+        paths = node.get("curve_paths")
+        if parent_id and isinstance(paths, list) and paths:
+            shapes_by_parent.setdefault(parent_id, []).append(node)
+    for parent_id, shapes in shapes_by_parent.items():
+        if parent_id in existing_ids:
+            continue
+        parent = nodes.get(parent_id, {})
+        curve_paths = [
+            path
+            for shape in shapes
+            for path in (shape.get("curve_paths") or [])
+            if isinstance(path, list) and path
+        ]
+        if not curve_paths:
+            continue
+        points = [point for path in curve_paths for point in path if isinstance(point, (list, tuple)) and len(point) >= 3]
+        bbox = []
+        if points:
+            bbox = [
+                min(float(point[axis]) for point in points) for axis in range(3)
+            ] + [
+                max(float(point[axis]) for point in points) for axis in range(3)
+            ]
+        attributes = dict(parent.get("attributes") or {})
+        color = next((shape.get("display_color") for shape in shapes if shape.get("display_color") is not None), None)
+        objects.append({
+            "native_id": parent_id,
+            "name": str(parent.get("name") or parent_id.split("|")[-1]),
+            "type": "control",
+            "shape_types": ["nurbsCurve"],
+            "parent_native_id": str(parent.get("dag_parent_native_id") or ""),
+            "translation": list(attributes.get("translate") or [0.0, 0.0, 0.0]),
+            "rotation": list(attributes.get("rotate") or [0.0, 0.0, 0.0]),
+            "scale": list(attributes.get("scale") or [1.0, 1.0, 1.0]),
+            "visible": bool(attributes.get("visibility", True)),
+            "curve_paths": curve_paths,
+            "display_color": color,
+            "bbox": bbox,
+            "rig_control": True,
+        })
+        existing_ids.add(parent_id)
     return result
 
 

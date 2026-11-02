@@ -864,16 +864,60 @@ class ThreeDMeshPainterViewportMixin04:
                     or bool(node.get("dag_parent_id"))
                     or str(node.get("source_type") or "") in dag_source_types
                 }
+                control_ids = {
+                    node_id for node_id, node in dag_nodes.items()
+                    if str(node.get("contract_node_type") or "") == "dag.control"
+                    or str(node.get("node_type") or "") == "tc.rig.control"
+                }
+                control_hierarchy_ids = set(control_ids)
+                for control_id in tuple(control_ids):
+                    parent_id = str(dag_nodes.get(control_id, {}).get("dag_parent_id") or "")
+                    while parent_id and parent_id in dag_nodes and parent_id not in control_hierarchy_ids:
+                        control_hierarchy_ids.add(parent_id)
+                        parent_id = str(dag_nodes.get(parent_id, {}).get("dag_parent_id") or "")
+
+                def hierarchy_sort_key(node_id: str) -> tuple[int, str]:
+                    node = dag_nodes.get(node_id) or {}
+                    return int(node.get("source_order", 0) or 0), str(node.get("name") or node_id).lower()
+
+                if control_ids:
+                    controls_parent = QTreeWidgetItem(["Controls", "DAG controls", str(len(control_ids))])
+                    controls_parent.setForeground(0, QColor(100, 225, 255))
+                    rig_item.addChild(controls_parent)
+                    control_children: dict[str, list[str]] = {}
+                    for node_id in control_hierarchy_ids:
+                        parent_id = str(dag_nodes.get(node_id, {}).get("dag_parent_id") or "")
+                        control_children.setdefault(
+                            parent_id if parent_id in control_hierarchy_ids else "", []
+                        ).append(node_id)
+
+                    def add_control_item(parent_item: QTreeWidgetItem, node_id: str, ancestry: set[str]) -> None:
+                        if node_id in ancestry:
+                            return
+                        node = dag_nodes.get(node_id) or {}
+                        is_control = node_id in control_ids
+                        item = QTreeWidgetItem([
+                            str(node.get("name") or node_id),
+                            "control" if is_control else "transform group",
+                            "editable" if str(node.get("edit_policy") or "full") == "full" else "linked",
+                        ])
+                        self._set_scene_outliner_item_data(item, {"kind": "rig_node", "node_id": node_id})
+                        item.setToolTip(0, str(node.get("native_id") or node_id))
+                        item.setForeground(0, QColor(100, 225, 255) if is_control else QColor(190, 190, 165))
+                        parent_item.addChild(item)
+                        for child_id in sorted(control_children.get(node_id, []), key=hierarchy_sort_key):
+                            add_control_item(item, child_id, ancestry | {node_id})
+
+                    for root_id in sorted(control_children.get("", []), key=hierarchy_sort_key):
+                        add_control_item(controls_parent, root_id, set())
+                    controls_parent.setExpanded(True)
+
                 hierarchy_parent = QTreeWidgetItem(["Hierarchy", "DAG", str(len(dag_nodes))])
                 rig_item.addChild(hierarchy_parent)
                 children_by_parent: dict[str, list[str]] = {}
                 for node_id, node in dag_nodes.items():
                     parent_id = str(node.get("dag_parent_id") or "")
                     children_by_parent.setdefault(parent_id if parent_id in dag_nodes else "", []).append(node_id)
-
-                def node_sort_key(node_id: str) -> tuple[int, str]:
-                    node = dag_nodes.get(node_id) or {}
-                    return int(node.get("source_order", 0) or 0), str(node.get("name") or node_id).lower()
 
                 def add_dag_item(parent_item: QTreeWidgetItem, node_id: str, ancestry: set[str]) -> None:
                     if node_id in ancestry:
@@ -889,10 +933,10 @@ class ThreeDMeshPainterViewportMixin04:
                     )
                     item.setForeground(0, QColor(125, 205, 255) if node.get("ownership") == "linked" else QColor(245, 215, 100))
                     parent_item.addChild(item)
-                    for child_id in sorted(children_by_parent.get(node_id, []), key=node_sort_key):
+                    for child_id in sorted(children_by_parent.get(node_id, []), key=hierarchy_sort_key):
                         add_dag_item(item, child_id, ancestry | {node_id})
 
-                for root_id in sorted(children_by_parent.get("", []), key=node_sort_key):
+                for root_id in sorted(children_by_parent.get("", []), key=hierarchy_sort_key):
                     add_dag_item(hierarchy_parent, root_id, set())
 
                 dependency_nodes = [(node_id, node) for node_id, node in rig_graph.nodes.items() if node_id not in dag_nodes]

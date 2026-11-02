@@ -71,7 +71,7 @@ PORTABLE_NODE_TYPES = {
 }
 
 LOCALLY_PORTABLE_SOURCE_TYPES = {
-    "transform", "joint", "parentConstraint", "pointConstraint", "orientConstraint",
+    "transform", "joint", "nurbsCurve", "parentConstraint", "pointConstraint", "orientConstraint",
     "scaleConstraint", "aimConstraint", "poleVectorConstraint", "multiplyDivide",
     "plusMinusAverage", "unitConversion", "reverse", "clamp", "condition",
     "blendWeighted", "pairBlend", "remapValue", "choice", "blendColors", "multMatrix",
@@ -422,6 +422,81 @@ def _attribute_value(cmds: Any, node: str, attribute: str) -> Any:
         return None
 
 
+def _nurbs_curve_shapes(cmds: Any, node: str) -> list[str]:
+    """Return authored, visible curve shapes below a transform."""
+    try:
+        shapes = cmds.listRelatives(node, shapes=True, fullPath=True, type="nurbsCurve") or []
+    except Exception:
+        return []
+    result: list[str] = []
+    for shape in shapes:
+        try:
+            if cmds.getAttr(str(shape) + ".intermediateObject"):
+                continue
+        except Exception:
+            pass
+        result.append(str(shape))
+    return result
+
+
+def _curve_paths_payload(cmds: Any, node: str) -> list[list[list[float]]]:
+    """Sample Maya control curves in world space for DCC-independent display."""
+    try:
+        import maya.api.OpenMaya as om  # type: ignore
+    except Exception:
+        return []
+    transform = node
+    try:
+        if str(cmds.nodeType(node)) == "nurbsCurve":
+            parents = cmds.listRelatives(node, parent=True, fullPath=True) or []
+            transform = str(parents[0]) if parents else node
+    except Exception:
+        pass
+    paths: list[list[list[float]]] = []
+    for shape in _nurbs_curve_shapes(cmds, transform):
+        try:
+            selection = om.MSelectionList()
+            selection.add(shape)
+            curve = om.MFnNurbsCurve(selection.getDagPath(0))
+            low, high = sorted(float(value) for value in curve.knotDomain)
+            segments = max(8, min(32, int(curve.numSpans) * 4))
+            path: list[list[float]] = []
+            for index in range(segments + 1):
+                parameter = low + (high - low) * index / segments
+                point = curve.getPointAtParam(parameter, om.MSpace.kWorld)
+                path.append([float(point.x), float(point.y), float(point.z)])
+            if path:
+                paths.append(path)
+        except Exception:
+            continue
+    return paths
+
+
+def _curve_display_color(cmds: Any, node: str) -> list[float] | None:
+    transform = node
+    try:
+        if str(cmds.nodeType(node)) == "nurbsCurve":
+            parents = cmds.listRelatives(node, parent=True, fullPath=True) or []
+            transform = str(parents[0]) if parents else node
+    except Exception:
+        pass
+    for shape in _nurbs_curve_shapes(cmds, transform):
+        try:
+            if cmds.getAttr(shape + ".overrideEnabled"):
+                if cmds.getAttr(shape + ".overrideRGBColors"):
+                    value = cmds.getAttr(shape + ".overrideColorRGB")
+                    if isinstance(value, list) and value:
+                        value = value[0]
+                    if isinstance(value, (list, tuple)) and len(value) >= 3:
+                        return [float(value[0]), float(value[1]), float(value[2])]
+                value = cmds.colorIndex(int(cmds.getAttr(shape + ".overrideColor") or 0), query=True)
+                if isinstance(value, (list, tuple)) and len(value) >= 3:
+                    return [float(value[0]), float(value[1]), float(value[2])]
+        except Exception:
+            continue
+    return None
+
+
 def _node_payload(
     cmds: Any,
     node: str,
@@ -438,6 +513,9 @@ def _node_payload(
         parent = ""
 
     neutral_type = PORTABLE_NODE_TYPES.get(source_type)
+    control_shapes = _nurbs_curve_shapes(cmds, node) if source_type == "transform" else []
+    if control_shapes:
+        neutral_type = "dag.control"
     if not neutral_type and source_type.startswith("animCurve"):
         neutral_type = "animation.curve"
     if not neutral_type:
@@ -476,7 +554,7 @@ def _node_payload(
             }
         except Exception:
             pass
-    return {
+    payload = {
         "native_id": node,
         "name": node.split("|")[-1],
         "node_type": neutral_type,
@@ -488,6 +566,14 @@ def _node_payload(
         "portable": bool(source_type in LOCALLY_PORTABLE_SOURCE_TYPES or source_type.startswith("animCurve")),
         "evaluation_mode": "source_proxy",
     }
+    if source_type == "nurbsCurve":
+        payload["curve_paths"] = _curve_paths_payload(cmds, node)
+        payload["display_color"] = _curve_display_color(cmds, node)
+        payload["evaluation_mode"] = "local"
+    elif control_shapes:
+        payload["control_shape_native_ids"] = list(control_shapes)
+        payload["evaluation_mode"] = "local"
+    return payload
 
 
 def _animation_curve_attributes(cmds: Any, node: str) -> dict[str, Any]:

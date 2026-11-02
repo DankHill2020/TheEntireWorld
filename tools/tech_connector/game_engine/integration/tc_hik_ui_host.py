@@ -305,6 +305,14 @@ class TCSetupHikFacade:
             result[slot]["joint"] = definition.slots.get(slot, "")
         return result
 
+    def create_rig_mapping(self, root_joint=None):
+        """Return the same body/face mapping contract used by Maya."""
+        roots = _ctx().adapter.scene_joints()
+        source_root = str(root_joint or (roots[0] if roots else ""))
+        if not source_root:
+            return None, None
+        return self.guess_joint_map_from_root(source_root), self.populate_default_face_map_from_scene()
+
     def set_t_pose(self, joint_map=None):
         definition = _definition_from_maps(joint_map or {}, {})
         _ctx().checkpoint("Set T-Pose")
@@ -350,6 +358,27 @@ _MODULE_KEYS = {
 
 
 class TCCreateRigFacade:
+    def create_rig_from_mapping(self, body_joint_map, face_joint_map):
+        """Build a native TC rig from the Maya-compatible mapping contract."""
+        definition = _definition_from_maps(body_joint_map or {}, face_joint_map or {})
+        _ctx().checkpoint("Build Full Rig From Mapping")
+        result = _ctx().adapter._op_rig_build_full({
+            "definition": definition.to_dict(),
+            "options": {"set_t_pose": False, "ground": False},
+        })
+        if not result.ok:
+            raise RuntimeError(result.message)
+        _ctx().current_definition = definition
+        hik = _ctx().graph.metadata.setdefault("hik_ui", {})
+        hik["character_definition"] = definition.to_dict()
+        hik["mapping_build"] = {
+            "body_mapping_count": len(body_joint_map or {}),
+            "face_mapping_count": len(face_joint_map or {}),
+            "modules": list(result.data.get("modules") or []),
+        }
+        _ctx().changed()
+        return result.to_dict()
+
     def hik_map_to_rig_args(self, body_map, face_map):
         definition = _definition_from_maps(body_map, face_map)
         _ctx().current_definition = definition

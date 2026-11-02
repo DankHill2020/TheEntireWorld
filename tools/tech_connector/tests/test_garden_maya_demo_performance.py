@@ -2,8 +2,11 @@ from tech_connector.bridges.maya.maya_bridge import MayaBridge
 from tech_connector.game_engine.scene.tc_scene_conversion_service import (
     _maya_topology_cache_key,
     capture_maya_scene,
+    convert_scene_packets_to_tc,
     convert_to_tc,
 )
+from tech_connector.game_engine.integration import tc_hik_ui_host
+from tech_connector.game_engine.scene.federated_scene_service import EditableRigGraph
 from tech_connector.ui.dcc_viewer.mesh_painter.viewport_mixin_04 import adaptive_live_refresh_interval_ms
 
 
@@ -49,6 +52,81 @@ def test_tc_conversion_reports_demo_phase_timings():
     assert timings["package_write"] == 0.0
     assert timings["total"] >= timings["tc_compile"]
     assert result.report["compiler_phases_ms"]["total"] >= 0.0
+
+
+def test_tc_conversion_preserves_maya_control_hierarchy_and_curves():
+    topology = {
+        "provider_id": "maya",
+        "nodes": [
+            {
+                "native_id": "|rig|origin_ctrl_pad", "name": "origin_ctrl_pad",
+                "node_type": "dag.transform", "source_type": "transform",
+                "dag_parent_native_id": "", "portable": True,
+            },
+            {
+                "native_id": "|rig|origin_ctrl_pad|origin_ctrl", "name": "origin_ctrl",
+                "node_type": "dag.control", "source_type": "transform",
+                "dag_parent_native_id": "|rig|origin_ctrl_pad", "portable": True,
+                "attributes": {"translate": [0.0, 0.0, 0.0], "visibility": True},
+            },
+            {
+                "native_id": "|rig|origin_ctrl_pad|origin_ctrl|origin_ctrlShape", "name": "origin_ctrlShape",
+                "node_type": "control.curve", "source_type": "nurbsCurve",
+                "dag_parent_native_id": "|rig|origin_ctrl_pad|origin_ctrl", "portable": True,
+                "curve_paths": [[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]]],
+                "display_color": [0.0, 1.0, 0.0],
+            },
+        ],
+        "connections": [],
+    }
+    result = convert_scene_packets_to_tc(
+        {"provider_id": "maya", "unit_linear": "cm", "up_axis": "y",
+         "objects": [{"native_id": "|mesh", "name": "mesh", "type": "mesh"}]},
+        rig_topology=topology,
+        source_provider="maya",
+        include_animation=False,
+        include_materials=False,
+    )
+    controls = [item for item in result.scene_snapshot["objects"] if item.get("rig_control")]
+    assert len(controls) == 1
+    assert controls[0]["name"] == "origin_ctrl"
+    assert controls[0]["display_color"] == [0.0, 1.0, 0.0]
+    assert controls[0]["curve_paths"] == [[[0.0, 0.0, 0.0], [10.0, 0.0, 0.0]]]
+    control_node = next(node for node in result.document.rig_graph.nodes.values()
+                        if node.get("name") == "origin_ctrl")
+    pad_node = next(node for node in result.document.rig_graph.nodes.values()
+                    if node.get("name") == "origin_ctrl_pad")
+    assert control_node["contract_node_type"] == "dag.control"
+    assert control_node["dag_parent_id"] == pad_node["id"]
+
+
+def test_tc_create_rig_from_mapping_uses_shared_mapping_contract(monkeypatch):
+    graph = EditableRigGraph()
+    context = tc_hik_ui_host.bind_tc_hik_host(graph)
+
+    class Result:
+        ok = True
+        message = "ok"
+        data = {"modules": ["root", "pelvis"]}
+
+        @staticmethod
+        def to_dict():
+            return {"ok": True, "modules": ["root", "pelvis"]}
+
+    captured = {}
+
+    def build(payload):
+        captured.update(payload)
+        return Result()
+
+    monkeypatch.setattr(context.adapter, "_op_rig_build_full", build)
+    result = tc_hik_ui_host.create_rig.create_rig_from_mapping(
+        {"Reference": {"joint": "origin"}, "Hips": {"joint": "pelvis"}}, {}
+    )
+    assert result["ok"] is True
+    assert captured["definition"]["slots"] == {"Reference": "origin", "Hips": "pelvis"}
+    assert captured["options"] == {"set_t_pose": False, "ground": False}
+    assert graph.metadata["hik_ui"]["mapping_build"]["body_mapping_count"] == 2
 
 
 def _install_capture_probe(monkeypatch, *, reject_batch: bool = False):
