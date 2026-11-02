@@ -60,7 +60,6 @@ from PySide6.QtWidgets import (
 )
 
 from tech_connector.ui.dcc_viewer.camera_adapter_code_service import camera_drive_needs_update
-
 from tech_connector.game_engine.scene.coordinate_space_service import (
     SceneNormalization,
     convert_camera_payload_between_providers,
@@ -125,6 +124,11 @@ from tech_connector.ui.dcc_viewer.component_picker import (
 
 
 LOGGER = logging.getLogger(__name__)
+
+
+def adaptive_live_refresh_interval_ms(sample_ms: float, base_ms: float = 200.0) -> int:
+    """Leave Maya and the UI idle time when bridge sampling exceeds its budget."""
+    return int(round(min(1500.0, max(float(base_ms), max(0.0, float(sample_ms)) * 3.0))))
 
 
 def maya_dag_parent_segments(native_id: str) -> list[tuple[str, str]]:
@@ -2693,15 +2697,21 @@ class ThreeDMeshPainterViewportMixin04:
         self._dcc_async_scene_refresh_pending_targets = {}
         self._dcc_async_scene_refresh_pending_frame = None
         live_enabled = bool(getattr(self, "live_dcc_refresh_btn", None) and self.live_dcc_refresh_btn.isChecked())
+        base_ms = float(getattr(self, "live_interactive_refresh_interval_ms", 200) or 200)
+        target_ms = float(adaptive_live_refresh_interval_ms(elapsed_ms, base_ms))
+        timer = getattr(self, "live_refresh_timer", None)
+        if live_enabled and timer is not None and timer.interval() != int(target_ms):
+            # A 450 ms sample on a fixed 200 ms timer creates an effectively
+            # endless Maya request queue. Backpressure keeps navigation and
+            # direct transform commits responsive; targeted post-edit samples
+            # are still issued immediately outside this timer.
+            timer.setInterval(int(target_ms))
         if pending and (live_enabled or pending_targets) and self.isVisible():
-            base_ms = float(getattr(self, "live_interactive_refresh_interval_ms", 200) or 200)
             # Keep live sync below roughly one third of the frame budget.
             # Over-budget samples previously used zero delay and formed an
             # endless refresh loop that starved navigation and other UI input.
-            target_ms = min(1000.0, max(base_ms, elapsed_ms * 3.0))
             delay_ms = max(0, int(round(target_ms - elapsed_ms)))
             providers = list(pending_targets.keys()) or list(getattr(self, "_loaded_scene_providers", []) or [])
-            timer = getattr(self, "live_refresh_timer", None)
             if providers and (pending_targets or not bool(timer is not None and timer.isActive())):
                 QTimer.singleShot(
                     delay_ms,
@@ -2799,17 +2809,13 @@ class ThreeDMeshPainterViewportMixin04:
                         )
                     else:
                         self._clear_dcc_timeline_snapshot_cache()
-                        binding_key = str(provider).lower()
-                        had_deformation_binding = binding_key in (
-                            getattr(self, "_dcc_deformation_bindings", {}) or {}
-                        )
-                        self._dcc_deformation_bindings.pop(str(provider).lower(), None)
-                        self._dcc_deformation_binding_fingerprints.pop(str(provider).lower(), None)
                         self._dcc_timeline_cache_status = (
-                            f"Source edit detected in {provider}; stale timeline cache cleared"
+                            f"Pose edit detected in {provider}; stale frame cache cleared"
                         )
-                        if had_deformation_binding or os.environ.get("TECH_CONNECTOR_AUTO_MAYA_RIG_CACHE", "").strip() == "1":
-                            QTimer.singleShot(0, lambda key=binding_key: self._start_maya_deformation_binding(key))
+                        # Transform and keyable-channel edits change pose, not
+                        # rig topology or skin weights. Preserve the expensive
+                        # deformation binding; structural/topology packets take
+                        # the full-refresh path above and rebuild it when needed.
                 snapshot = self._snapshot_for_viewer_scale_policy(provider, snapshot)
                 if isinstance(previous_snapshot, dict):
                     if not snapshot.get("cameras"):

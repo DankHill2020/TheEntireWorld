@@ -858,6 +858,14 @@ class ThreeDMeshPainterViewportMixin02:
             f"Converted to TC: {counts.get('meshes', 0)} mesh(es), {counts.get('joints', 0)} joints, "
             f"{counts.get('skins', 0)} skin(s), {counts.get('animation_takes', 0)} take(s)"
         )
+        timings = report.get("timings_ms") or {}
+        total_ms = float(timings.get("total", 0.0) or 0.0)
+        capture_ms = float(timings.get("capture_total", 0.0) or 0.0)
+        compile_ms = float(timings.get("tc_compile", 0.0) or 0.0)
+        if total_ms > 0.0:
+            message += f" in {total_ms / 1000.0:.1f}s"
+            if capture_ms > 0.0:
+                message += f" (Maya {capture_ms / 1000.0:.1f}s, TC {compile_ms / 1000.0:.1f}s)"
         if warning_count:
             message += f"; {warning_count} item(s) retained with conversion warnings"
         self._resolved_shaded_status = message

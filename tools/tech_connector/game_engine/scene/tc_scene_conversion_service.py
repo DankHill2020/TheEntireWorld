@@ -63,6 +63,7 @@ def convert_to_tc(
     cancel_event: Any = None,
 ) -> TCSceneConversionResult:
     """Convert supplied packets, or capture a live Maya session when ``port`` is set."""
+    total_started = time.perf_counter()
     provider = str(source_provider or "maya").strip().lower().split(":", 1)[0]
     capture_issues: list[dict[str, Any]] = []
     if scene_snapshot is None:
@@ -78,6 +79,7 @@ def convert_to_tc(
         )
     _raise_if_cancelled(cancel_event)
     _emit_progress(progress_callback, 96, "Compiling validated TC scene chunks")
+    compile_started = time.perf_counter()
     result = convert_scene_packets_to_tc(
         scene_snapshot,
         rig_topology=rig_topology,
@@ -89,11 +91,26 @@ def convert_to_tc(
         include_materials=include_materials,
         initial_issues=capture_issues,
     )
+    compile_ms = (time.perf_counter() - compile_started) * 1000.0
+    package_ms = 0.0
     if output_path:
         _raise_if_cancelled(cancel_event)
         _emit_progress(progress_callback, 98, "Writing compressed TC scene package")
+        package_started = time.perf_counter()
         saved_path = result.save(output_path)
+        package_ms = (time.perf_counter() - package_started) * 1000.0
         result.report["output_path"] = str(saved_path.resolve())
+    capture_timings = dict((scene_snapshot.get("capture_chunks") or {}).get("timings_ms") or {})
+    result.report["timings_ms"] = {
+        "capture_total": round(float(capture_timings.get("total", 0.0) or 0.0), 3),
+        "inventory": round(float(capture_timings.get("inventory", 0.0) or 0.0), 3),
+        "rig_topology": round(float(capture_timings.get("rig_build", 0.0) or 0.0), 3),
+        "geometry_chunks": list(capture_timings.get("geometry") or []),
+        "skinning_chunks": list(capture_timings.get("skinning") or []),
+        "tc_compile": round(compile_ms, 3),
+        "package_write": round(package_ms, 3),
+        "total": round((time.perf_counter() - total_started) * 1000.0, 3),
+    }
     _emit_progress(progress_callback, 100, "TC scene conversion complete")
     return result
 
@@ -278,19 +295,13 @@ def _maya_topology_cache_key(
     mesh_targets: list[str],
     include_animation: bool,
 ) -> tuple[Any, ...] | None:
-    if bool(inventory.get("scene_modified", True)):
-        return None
     scene_path = Path(str(inventory.get("scene") or ""))
-    if not scene_path.is_file():
-        return None
-    stat = scene_path.stat()
+    scene_identity = str(scene_path.resolve()).lower() if scene_path.is_file() else "<untitled>"
     return (
         int(port),
         int(inventory.get("process_id", 0) or 0),
-        str(scene_path.resolve()).lower(),
-        int(stat.st_size),
-        int(stat.st_mtime_ns),
-        int(inventory.get("scene_revision", 0) or 0),
+        scene_identity,
+        int(inventory.get("structure_revision", 0) or 0),
         tuple(mesh_targets),
         bool(include_animation),
     )
