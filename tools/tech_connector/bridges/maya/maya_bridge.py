@@ -1668,6 +1668,96 @@ print(json.dumps({{"ok": True, "bytes": int(__import__('os').path.getsize({str(p
             except Exception:
                 pass
 
+    def get_control_curve_geometry(
+        self,
+        *,
+        port: int,
+        control_native_ids: list[str] | tuple[str, ...],
+        timeout: float = 120.0,
+        cancel_event=None,
+    ) -> tuple[bool, dict | str]:
+        """Capture authored control strokes after Maya's rig graph has evaluated."""
+        controls_repr = repr([str(item) for item in control_native_ids if str(item)])
+        payload_handle, payload_path = tempfile.mkstemp(prefix="tech_connector_maya_controls_", suffix=".json")
+        os.close(payload_handle)
+        try:
+            code = f"""
+import json
+import maya.cmds as cmds
+
+def _tc_capture_control(_tc_control):
+    _tc_control_rows = []
+    if not _tc_control or not cmds.objExists(_tc_control):
+        return _tc_control_rows
+    for _tc_shape in cmds.listRelatives(_tc_control, shapes=True, fullPath=True, type="nurbsCurve") or []:
+        try:
+            if cmds.getAttr(_tc_shape + ".intermediateObject"):
+                continue
+        except Exception:
+            pass
+        _tc_path = []
+        try:
+            _tc_points = list(cmds.getAttr(_tc_shape + ".controlPoints[*]") or [])
+            _tc_matrix = list(cmds.xform(_tc_control, q=True, ws=True, matrix=True) or [])
+            if len(_tc_matrix) == 16:
+                for _tc_point in _tc_points:
+                    if not isinstance(_tc_point, (list, tuple)) or len(_tc_point) < 3:
+                        continue
+                    _tc_x, _tc_y, _tc_z = (float(_tc_point[0]), float(_tc_point[1]), float(_tc_point[2]))
+                    _tc_path.append([
+                        _tc_x * _tc_matrix[0] + _tc_y * _tc_matrix[4] + _tc_z * _tc_matrix[8] + _tc_matrix[12],
+                        _tc_x * _tc_matrix[1] + _tc_y * _tc_matrix[5] + _tc_z * _tc_matrix[9] + _tc_matrix[13],
+                        _tc_x * _tc_matrix[2] + _tc_y * _tc_matrix[6] + _tc_z * _tc_matrix[10] + _tc_matrix[14],
+                    ])
+                if int(cmds.getAttr(_tc_shape + ".form") or 0) in (1, 2) and _tc_path and _tc_path[0] != _tc_path[-1]:
+                    _tc_path.append(list(_tc_path[0]))
+        except Exception:
+            _tc_path = []
+        if not _tc_path:
+            continue
+        _tc_color = None
+        try:
+            if cmds.getAttr(_tc_shape + ".overrideEnabled"):
+                if cmds.getAttr(_tc_shape + ".overrideRGBColors"):
+                    _tc_color = cmds.getAttr(_tc_shape + ".overrideColorRGB")
+                    if isinstance(_tc_color, list) and _tc_color:
+                        _tc_color = _tc_color[0]
+                else:
+                    _tc_color = cmds.colorIndex(int(cmds.getAttr(_tc_shape + ".overrideColor") or 0), query=True)
+        except Exception:
+            _tc_color = None
+        _tc_control_rows.append({{
+            "native_id": str(_tc_shape),
+            "parent_native_id": str(_tc_control),
+            "curve_paths": [_tc_path],
+            "display_color": list(_tc_color[:3]) if isinstance(_tc_color, (list, tuple)) and len(_tc_color) >= 3 else None,
+        }})
+    return _tc_control_rows
+
+_tc_rows = []
+for _tc_control in {controls_repr}:
+    _tc_rows.extend(_tc_capture_control(_tc_control))
+
+with open({str(payload_path)!r}, "w", encoding="utf-8") as _tc_output:
+    json.dump({{"shapes": _tc_rows}}, _tc_output, separators=(",", ":"))
+print(json.dumps({{"ok": True, "shape_count": len(_tc_rows)}}))
+"""
+            ok, raw = self.execute_on_port(
+                code, port=int(port), timeout=timeout, cancel_event=cancel_event
+            )
+            if not ok:
+                return False, raw
+            try:
+                with open(payload_path, "r", encoding="utf-8") as source:
+                    return True, json.load(source)
+            except Exception as exc:
+                return False, f"Invalid Maya control-curve payload: {exc}"
+        finally:
+            try:
+                os.unlink(payload_path)
+            except Exception:
+                pass
+
     def prepare_fast_deformation_sampler(
         self,
         *,

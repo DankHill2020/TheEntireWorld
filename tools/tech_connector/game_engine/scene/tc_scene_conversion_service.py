@@ -251,6 +251,46 @@ def capture_maya_scene(
         else:
             issues.append(_issue("warning", "rig", "", f"Rig topology capture failed: {payload}", "Geometry remains convertible."))
 
+        if topology:
+            control_ids = [
+                str(node.get("native_id") or "")
+                for node in topology.get("nodes") or []
+                if isinstance(node, dict)
+                and str(node.get("node_type") or "") == "dag.control"
+                and str(node.get("native_id") or "")
+            ]
+            phase_started = time.perf_counter()
+            control_ok, control_payload = bridge.get_control_curve_geometry(
+                port=int(port),
+                control_native_ids=control_ids,
+                timeout=120.0,
+                cancel_event=cancel_event,
+            )
+            snapshot["capture_chunks"]["timings_ms"]["control_geometry"] = round(
+                (time.perf_counter() - phase_started) * 1000.0, 3
+            )
+            if control_ok and isinstance(control_payload, dict):
+                curve_nodes = {
+                    str(node.get("native_id") or ""): node
+                    for node in topology.get("nodes") or []
+                    if isinstance(node, dict) and str(node.get("node_type") or "") == "control.curve"
+                }
+                for shape in control_payload.get("shapes") or []:
+                    if not isinstance(shape, dict):
+                        continue
+                    node = curve_nodes.get(str(shape.get("native_id") or ""))
+                    if node is None:
+                        continue
+                    node["curve_paths"] = list(shape.get("curve_paths") or [])
+                    if shape.get("display_color") is not None:
+                        node["display_color"] = list(shape["display_color"])
+                snapshot["capture_chunks"]["control_shapes"] = len(control_payload.get("shapes") or [])
+            else:
+                issues.append(_issue(
+                    "warning", "rig_controls", "", f"Control curve capture failed: {control_payload}",
+                    "Control transforms remain editable and can be rehydrated independently.",
+                ))
+
         binding_chunks: list[dict[str, Any]] = []
         skin_timings: list[dict[str, Any]] = []
         _raise_if_cancelled(cancel_event)
@@ -613,21 +653,25 @@ def _snapshot_with_rig_controls(
         if str(node.get("node_type") or "") != "control.curve":
             continue
         parent_id = str(node.get("dag_parent_native_id") or "")
-        paths = node.get("curve_paths")
-        if parent_id and isinstance(paths, list) and paths:
+        if parent_id:
             shapes_by_parent.setdefault(parent_id, []).append(node)
-    for parent_id, shapes in shapes_by_parent.items():
+    control_nodes = {
+        node_id: node for node_id, node in nodes.items()
+        if str(node.get("node_type") or "") == "dag.control"
+    }
+    for parent_id, parent in control_nodes.items():
         if parent_id in existing_ids:
             continue
-        parent = nodes.get(parent_id, {})
+        shapes = shapes_by_parent.get(parent_id, [])
         curve_paths = [
             path
             for shape in shapes
             for path in (shape.get("curve_paths") or [])
             if isinstance(path, list) and path
         ]
+        used_fallback = not curve_paths
         if not curve_paths:
-            continue
+            curve_paths = _fallback_control_paths(parent)
         points = [point for path in curve_paths for point in path if isinstance(point, (list, tuple)) and len(point) >= 3]
         bbox = []
         if points:
@@ -637,7 +681,10 @@ def _snapshot_with_rig_controls(
                 max(float(point[axis]) for point in points) for axis in range(3)
             ]
         attributes = dict(parent.get("attributes") or {})
-        color = next((shape.get("display_color") for shape in shapes if shape.get("display_color") is not None), None)
+        color = next(
+            (shape.get("display_color") for shape in shapes if shape.get("display_color") is not None),
+            [0.25, 0.85, 1.0],
+        )
         objects.append({
             "native_id": parent_id,
             "name": str(parent.get("name") or parent_id.split("|")[-1]),
@@ -652,9 +699,33 @@ def _snapshot_with_rig_controls(
             "display_color": color,
             "bbox": bbox,
             "rig_control": True,
+            "control_shape_fallback": used_fallback,
         })
         existing_ids.add(parent_id)
     return result
+
+
+def _fallback_control_paths(control: dict[str, Any]) -> list[list[list[float]]]:
+    """Create a visible/selectable marker when a DCC curve cannot be sampled."""
+    attributes = dict(control.get("attributes") or {})
+    matrix = list(attributes.get("worldMatrix[0]") or attributes.get("matrix") or [])
+    if len(matrix) == 16:
+        center = [float(matrix[12]), float(matrix[13]), float(matrix[14])]
+    else:
+        center = [float(value) for value in list(attributes.get("translate") or [0.0, 0.0, 0.0])[:3]]
+    while len(center) < 3:
+        center.append(0.0)
+    name = str(control.get("name") or "").lower()
+    size = 0.75 if any(token in name for token in ("face", "lip", "eye", "brow", "nose", "cheek", "chin")) else 2.0
+    if any(token in name for token in ("origin", "root")):
+        size = 8.0
+    elif any(token in name for token in ("pelvis", "spine", "ankle", "wrist", "hand", "foot")):
+        size = 4.0
+    x, y, z = center
+    return [
+        [[x - size, y, z], [x, y + size, z], [x + size, y, z], [x, y - size, z], [x - size, y, z]],
+        [[x - size, y, z], [x, y, z + size], [x + size, y, z], [x, y, z - size], [x - size, y, z]],
+    ]
 
 
 def _canonicalize_point_field(

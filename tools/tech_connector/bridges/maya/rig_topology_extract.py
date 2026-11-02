@@ -87,6 +87,14 @@ EXCLUDED_SOURCE_TYPES = {
 }
 
 
+def _dag_root_path(native_id: str) -> str:
+    text = str(native_id or "")
+    if not text.startswith("|"):
+        return ""
+    parts = [part for part in text.split("|") if part]
+    return "|" + parts[0] if parts else ""
+
+
 def extract_rig_topology(
     target_native_ids: list[str] | tuple[str, ...],
     *,
@@ -256,10 +264,14 @@ def extract_rig_topology(
                     pass
             return result
 
+    target_dag_roots: set[str] = set()
     for target in target_native_ids:
         if not target or not cmds.objExists(target):
             continue
         target = canonical(target)
+        target_root = _dag_root_path(target)
+        if target_root:
+            target_dag_roots.add(target_root)
         add_node(target)
         add_ancestors(target)
         for shape in cmds.listRelatives(target, shapes=True, fullPath=True) or []:
@@ -293,7 +305,10 @@ def extract_rig_topology(
                     frontier.extend(add_ancestors(source_node))
     mark_phase("upstream_walk")
 
-    # Control shapes carry selectable rig presentation but do not expand the DG walk.
+    # Control shapes carry selectable rig presentation but do not expand the DG
+    # walk. Include every control beneath the converted rig root—not only the
+    # controls that happen to be upstream of a render mesh. Reverse-foot, PV,
+    # facial, tongue and finger-IK controls commonly sit outside that history.
     try:
         curve_shapes = cmds.ls(type="nurbsCurve", long=True, noIntermediate=True) or []
     except Exception:
@@ -301,7 +316,9 @@ def extract_rig_topology(
     for shape in curve_shapes:
         full_shape = canonical(shape)
         parent = full_shape.rsplit("|", 1)[0] if full_shape.startswith("|") else ""
-        if parent in nodes:
+        if parent in nodes or _dag_root_path(full_shape) in target_dag_roots:
+            add_node(parent)
+            add_ancestors(parent)
             add_node(full_shape)
     mark_phase("control_shapes")
 
@@ -378,6 +395,29 @@ def extract_rig_topology(
         )
         for node in node_list
     ]
+    # Complex controller rigs can lazily evaluate curve construction inputs.
+    # A bounded second pass fills shapes that returned no geometry during the
+    # first DAG traversal, after Maya has evaluated their upstream curve data.
+    hydration_passes = 0
+    for _retry in range(2):
+        pending = [
+            payload for payload in node_payloads
+            if payload.get("node_type") == "control.curve" and not payload.get("curve_paths")
+        ]
+        if not pending:
+            break
+        hydrated = 0
+        for payload in pending:
+            native_id = str(payload.get("native_id") or "")
+            payload["curve_paths"] = _curve_paths_payload(cmds, native_id)
+            if payload.get("curve_paths"):
+                hydrated += 1
+            if payload.get("display_color") is None:
+                payload["display_color"] = _curve_display_color(cmds, native_id)
+        hydration_passes += 1
+        if not hydrated:
+            break
+    timings_ms["control_curve_hydration_passes"] = hydration_passes
     mark_phase("node_payloads")
     constraints = _constraint_payloads(
         cmds,
@@ -454,10 +494,25 @@ def _curve_paths_payload(cmds: Any, node: str) -> list[list[list[float]]]:
         pass
     paths: list[list[list[float]]] = []
     for shape in _nurbs_curve_shapes(cmds, transform):
+        cv_path: list[list[float]] = []
+        try:
+            # Force lazy curve-construction networks to evaluate before the API
+            # requests sampled points. This matters for grouped/rebuilt rig
+            # controller shapes that otherwise return no data on first access.
+            values = list(cmds.xform(shape + ".cv[*]", q=True, ws=True, t=True) or [])
+            cv_path = [
+                [float(values[index]), float(values[index + 1]), float(values[index + 2])]
+                for index in range(0, len(values) - 2, 3)
+            ]
+        except Exception:
+            cv_path = []
         try:
             selection = om.MSelectionList()
             selection.add(shape)
             curve = om.MFnNurbsCurve(selection.getDagPath(0))
+        except Exception:
+            continue
+        try:
             low, high = sorted(float(value) for value in curve.knotDomain)
             segments = max(8, min(32, int(curve.numSpans) * 4))
             path: list[list[float]] = []
@@ -468,7 +523,23 @@ def _curve_paths_payload(cmds: Any, node: str) -> list[list[list[float]]]:
             if path:
                 paths.append(path)
         except Exception:
-            continue
+            # Some authored controller strokes are degenerate/degree-one
+            # curves for which Maya exposes CVs but rejects parametric point
+            # sampling. Preserve the visible authored stroke from world CVs.
+            try:
+                cvs = curve.cvPositions(om.MSpace.kWorld)
+                path = [[float(point.x), float(point.y), float(point.z)] for point in cvs] or cv_path
+                if len(path) >= 2:
+                    try:
+                        if int(curve.form) in (1, 2) and path[0] != path[-1]:
+                            path.append(list(path[0]))
+                    except Exception:
+                        pass
+                    paths.append(path)
+            except Exception:
+                if len(cv_path) >= 2:
+                    paths.append(cv_path)
+                continue
     return paths
 
 
