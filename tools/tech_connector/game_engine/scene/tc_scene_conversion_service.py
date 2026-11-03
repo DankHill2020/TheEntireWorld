@@ -16,6 +16,7 @@ from tech_connector.game_engine.deformation.deformation_contract import normaliz
 from tech_connector.game_engine.scene.federated_scene_service import (
     EditableRigGraph,
     FederatedSceneDocument,
+    IDENTITY_MATRIX,
     save_federated_scene,
 )
 from tech_connector.game_engine.authoring.rig_topology_contract import normalize_rig_topology
@@ -855,6 +856,22 @@ def convert_scene_packets_to_tc(
         phase_timings["merge_skinning"] = (time.perf_counter() - phase_started) * 1000.0
 
     phase_started = time.perf_counter()
+    mapping_rebuilt, mapping_issues = _rebuild_recognized_mapping_rig(
+        graph,
+        source_provider=provider,
+    )
+    issues.extend(mapping_issues)
+    if mapping_rebuilt:
+        # Source control curves belong to the discarded DCC evaluation graph.
+        # The authoritative controls are materialized from the rebuilt native
+        # graph after stable TC identities have been assigned below.
+        snapshot["objects"] = [
+            item for item in snapshot.get("objects") or []
+            if not (isinstance(item, dict) and bool(item.get("rig_control")))
+        ]
+    phase_timings["mapping_rig_rebuild"] = (time.perf_counter() - phase_started) * 1000.0
+
+    phase_started = time.perf_counter()
     _promote_graph_to_native(graph, provider, issues)
     phase_timings["promote_graph"] = (time.perf_counter() - phase_started) * 1000.0
     if include_animation and normalized_topology:
@@ -864,6 +881,11 @@ def convert_scene_packets_to_tc(
     phase_started = time.perf_counter()
     conversion_receipt = compile_graph_to_tc_native(graph, provider)
     phase_timings["native_identity_compile"] = (time.perf_counter() - phase_started) * 1000.0
+    if mapping_rebuilt:
+        snapshot = _snapshot_with_native_rig_controls(snapshot, graph)
+        blobs[EMBEDDED_SCENE_SNAPSHOT_BLOB] = json.dumps(
+            snapshot, separators=(",", ":"), sort_keys=True
+        ).encode("utf-8")
 
     scene_path = str(scene_snapshot.get("scene") or scene_snapshot.get("file") or "")
     scene_name = Path(scene_path).stem if scene_path else "Converted TC Scene"
@@ -1095,6 +1117,193 @@ def _generate_native_character_controls(
         "mapping_validation": validation.to_dict(),
     }
     return []
+
+
+_TC_MAPPING_RIG_SIGNATURE = frozenset({
+    "origin_ctrl", "pelvis_ctrl", "hipswing_ctrl",
+    "spine1_ctrl", "spine3_ctrl", "spine5_ctrl",
+    "l_hand_ik_ctrl", "r_hand_ik_ctrl",
+    "l_ankle_ik_ctrl", "r_ankle_ik_ctrl",
+})
+
+_TC_MAPPING_SLOT_NAME_OVERRIDES = {
+    "Reference": "reference",
+    "Hips": "pelvis",
+    "Spine": "spine1",
+    "Spine1": "spine3",
+    "Spine2": "spine5",
+    "Spine3": "spine5_tip",
+    "Neck": "neck1",
+    "Neck1": "neck2",
+    "Head": "head1",
+    "LeftLeg": "l_knee",
+    "RightLeg": "r_knee",
+}
+
+
+def _rebuild_recognized_mapping_rig(
+    graph: EditableRigGraph,
+    *,
+    source_provider: str,
+) -> tuple[bool, list[dict[str, Any]]]:
+    """Replace a recognized TC-authored DCC graph with its native recipe.
+
+    Early Maya rigs predate the portable mapping marker, but have a stable,
+    unambiguous control signature.  Preserving their Maya dependency graph
+    leaves follicles, DAG poses and skinCluster bookkeeping in the runtime.
+    Re-running the same Create Rig From Mapping recipe produces the intended
+    portable graph and keeps the captured skeleton and exact skin weights.
+    """
+    if not graph.joints or not graph.skins:
+        return False, []
+    marker = _extract_rig_mapping_identity(graph)
+    control_names = {
+        str(node.get("name") or "").strip().casefold()
+        for node in graph.nodes.values()
+        if str(node.get("contract_node_type") or node.get("node_type") or "") == "dag.control"
+    }
+    signature_match = _TC_MAPPING_RIG_SIGNATURE.issubset(control_names)
+    if not marker and not signature_match:
+        return False, []
+
+    from tech_connector.game_engine.authoring.rigging_workspace_service import (
+        CharacterDefinition,
+        auto_map_character,
+        validate_character_definition,
+    )
+    from tech_connector.game_engine.integration.tc_rigging_host_adapter import TCRiggingHostAdapter
+
+    candidate = EditableRigGraph()
+    candidate.metadata = copy.deepcopy(graph.metadata)
+    candidate.joints = copy.deepcopy(graph.joints)
+    candidate.skins = copy.deepcopy(graph.skins)
+    candidate.animation = copy.deepcopy(graph.animation)
+
+    # The skeleton and skin bindings are the source of truth.  Maya mesh DG,
+    # bind-pose, groupParts and skinCluster nodes duplicate data already stored
+    # in the TC scene and must not become runtime dependencies.
+    retained_node_ids = set(candidate.joints)
+    retained_node_ids.update(
+        str(skin.get("mesh_id") or "") for skin in candidate.skins.values()
+    )
+    for node_id in sorted(retained_node_ids):
+        if not node_id:
+            continue
+        source_node = copy.deepcopy(graph.nodes.get(node_id) or {})
+        joint = candidate.joints.get(node_id)
+        if joint is not None:
+            source_node.update({
+                "id": node_id,
+                "native_id": node_id,
+                "name": str(joint.get("name") or source_node.get("name") or node_id),
+                "node_type": "dag.joint",
+                "contract_node_type": "dag.joint",
+                "source_type": "joint",
+                "dag_parent_id": str(joint.get("parent_id") or ""),
+                "attributes": {
+                    **dict(source_node.get("attributes") or {}),
+                    "matrix": list(joint.get("local_matrix") or IDENTITY_MATRIX),
+                },
+            })
+        else:
+            source_node.update({
+                "id": node_id,
+                "native_id": node_id,
+                "name": str(source_node.get("name") or node_id),
+                "node_type": "geometry.mesh",
+                "contract_node_type": "geometry.mesh",
+                "source_type": "mesh",
+                "dag_parent_id": "",
+                "attributes": {},
+            })
+        source_node.update({
+            "portable": True,
+            "evaluation_mode": "local",
+            "ownership": "native",
+            "edit_policy": "full",
+        })
+        candidate.nodes[node_id] = source_node
+    for skin in candidate.skins.values():
+        skin.update({"ownership": "native", "edit_policy": "full", "evaluation_mode": "gpu_local"})
+
+    reference_id = "tc.mapping.reference"
+    if reference_id in candidate.nodes or reference_id in candidate.joints:
+        reference_id += ".root"
+    candidate.add_joint("Reference", joint_id=reference_id, local_matrix=IDENTITY_MATRIX)
+
+    adapter = TCRiggingHostAdapter(candidate)
+    joints = adapter.scene_joints()
+    definition = _definition_from_mapping_marker(marker, joints, CharacterDefinition) if marker else None
+    mapping_resolution = "portable_marker" if definition is not None else "structural_signature"
+    if definition is None:
+        definition = auto_map_character(
+            joints,
+            name="Converted Character",
+            source_provider=source_provider,
+        )
+
+    joint_id_by_name = {
+        str(item.get("name") or "").strip().casefold():
+            str(item.get("id") or item.get("native_id") or "")
+        for item in joints
+    }
+    for slot, preferred_name in _TC_MAPPING_SLOT_NAME_OVERRIDES.items():
+        joint_id = joint_id_by_name.get(preferred_name.casefold())
+        if joint_id:
+            definition.slots[slot] = joint_id
+
+    hips_id = str(definition.slots.get("Hips") or "")
+    if hips_id in candidate.joints:
+        candidate.joints[hips_id]["parent_id"] = reference_id
+        if hips_id in candidate.nodes:
+            candidate.nodes[hips_id]["dag_parent_id"] = reference_id
+        for item in joints:
+            if str(item.get("id") or item.get("native_id") or "") == hips_id:
+                item["parent_id"] = reference_id
+                break
+
+    validation = validate_character_definition(definition, joints)
+    if not validation.ok:
+        return False, [_issue(
+            "warning", "control_rig", "",
+            "A TC mapping-system signature was found, but its semantic mapping did not validate.",
+            "Repair the character mapping before converting this rig to a standalone asset.",
+        )]
+    result = adapter.execute("rig.build_full", {
+        "definition": definition.to_dict(),
+        "options": {"set_t_pose": False, "ground": False},
+    })
+    if not result.ok:
+        return False, [_issue(
+            "warning", "control_rig", "", result.message,
+            "Repair the native Create Rig From Mapping build before packaging this character.",
+        )]
+
+    candidate.metadata["character_definition"] = definition.to_dict()
+    candidate.metadata["generated_control_rig"] = {
+        "source": "recognized_mapping_system_rig",
+        "module_count": len(result.data.get("modules") or []),
+        "created_count": len(result.created_ids),
+    }
+    candidate.metadata["character_conversion_strategy"] = {
+        "mode": "create_rig_from_mapping",
+        "reason": "portable_mapping_marker" if marker else "validated_mapping_system_signature",
+        "source_provider": str(source_provider or ""),
+        "mapping_resolution": mapping_resolution,
+        "mapping_validation": validation.to_dict(),
+        "control_count": len(_authored_control_ids(candidate)),
+        "source_control_count": len(control_names),
+        "source_dependency_graph_replaced": True,
+    }
+    graph.nodes = candidate.nodes
+    graph.connections = candidate.connections
+    graph.joints = candidate.joints
+    graph.skins = candidate.skins
+    graph.constraints = candidate.constraints
+    graph.deformers = candidate.deformers
+    graph.animation = candidate.animation
+    graph.metadata = candidate.metadata
+    return True, []
 
 
 def _definition_from_mapping_marker(
@@ -1501,6 +1710,63 @@ def _snapshot_with_rig_controls(
             "control_shape_fallback": used_fallback,
         })
         existing_ids.add(parent_id)
+    return result
+
+
+def _snapshot_with_native_rig_controls(
+    snapshot: dict[str, Any], graph: EditableRigGraph
+) -> dict[str, Any]:
+    """Expose rebuilt TC controls to the viewport without source-DCC curves."""
+    result = _json_safe(snapshot)
+    objects = [item for item in result.get("objects") or [] if isinstance(item, dict)]
+    result["objects"] = objects
+    existing_ids = {
+        str(item.get("native_id") or item.get("id") or "") for item in objects
+    }
+    for node_id, node in graph.nodes.items():
+        if str(node.get("contract_node_type") or node.get("node_type") or "") != "dag.control":
+            continue
+        if node_id in existing_ids:
+            continue
+        attributes = dict(node.get("attributes") or {})
+        curve_paths = attributes.get("control_cv_positions")
+        if not (
+            isinstance(curve_paths, list)
+            and curve_paths
+            and isinstance(curve_paths[0], list)
+        ):
+            curve_paths = _fallback_control_paths(node)
+        points = [
+            point for path in curve_paths for point in path
+            if isinstance(point, (list, tuple)) and len(point) >= 3
+        ]
+        bbox = []
+        if points:
+            bbox = [
+                min(float(point[axis]) for point in points) for axis in range(3)
+            ] + [
+                max(float(point[axis]) for point in points) for axis in range(3)
+            ]
+        matrix = list(attributes.get("matrix") or IDENTITY_MATRIX)
+        translation = matrix[12:15] if len(matrix) == 16 else [0.0, 0.0, 0.0]
+        objects.append({
+            "native_id": node_id,
+            "id": node_id,
+            "name": str(node.get("name") or node_id),
+            "type": "control",
+            "shape_types": [str(attributes.get("control_shape") or "curve")],
+            "parent_native_id": str(node.get("dag_parent_id") or ""),
+            "translation": list(translation),
+            "rotation": [0.0, 0.0, 0.0],
+            "scale": [1.0, 1.0, 1.0],
+            "visible": bool(attributes.get("visibility", True)),
+            "curve_paths": curve_paths,
+            "display_color": [0.25, 0.85, 1.0],
+            "bbox": bbox,
+            "rig_control": True,
+            "control_shape_fallback": "control_cv_positions" not in attributes,
+        })
+        existing_ids.add(node_id)
     return result
 
 

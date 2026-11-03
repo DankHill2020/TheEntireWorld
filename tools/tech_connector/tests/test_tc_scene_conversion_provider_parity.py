@@ -20,6 +20,7 @@ from tech_connector.game_engine.authoring.rigging_workspace_service import (
     CharacterDefinition,
     create_rig_mapping_marker,
 )
+from tech_connector.game_engine.authoring.rig_evaluation_service import rig_runtime_capabilities
 
 
 STATIC_PROVIDERS = ("maya", "blender", "houdini", "3dsmax", "motionbuilder", "unreal", "unity")
@@ -222,6 +223,46 @@ def test_existing_custom_controls_are_preserved_instead_of_remapped():
     assert strategy["connection_count"] == 1
     assert strategy["generated_fallback_controls"] is False
     assert conversion._authored_control_ids(graph) == ["artist-control"]
+
+
+def test_recognized_legacy_mapping_rig_is_rebuilt_without_dcc_proxies():
+    graph = EditableRigGraph()
+    pelvis = graph.add_joint("pelvis", joint_id="pelvis")
+    spine = graph.add_joint("spine1", parent_id=pelvis, joint_id="spine1")
+    neck = graph.add_joint("neck1", parent_id=spine, joint_id="neck1")
+    graph.add_joint("head1", parent_id=neck, joint_id="head1")
+    for side in ("l", "r"):
+        arm = graph.add_joint(f"{side}_upperarm", parent_id=spine, joint_id=f"{side}_upperarm")
+        forearm = graph.add_joint(f"{side}_lowerarm", parent_id=arm, joint_id=f"{side}_lowerarm")
+        graph.add_joint(f"{side}_hand", parent_id=forearm, joint_id=f"{side}_hand")
+        thigh = graph.add_joint(f"{side}_thigh", parent_id=pelvis, joint_id=f"{side}_thigh")
+        knee = graph.add_joint(f"{side}_knee", parent_id=thigh, joint_id=f"{side}_knee")
+        graph.add_joint(f"{side}_ankle", parent_id=knee, joint_id=f"{side}_ankle")
+    graph.add_node("body_geo", "geometry.mesh", node_id="body_geo")
+    graph.skins["body_skin"] = {
+        "id": "body_skin", "mesh_id": "body_geo", "joint_ids": list(graph.joints),
+        "deformation_mode": "linear_blend_skinning",
+    }
+    for name in conversion._TC_MAPPING_RIG_SIGNATURE:
+        graph.add_node(name, "dag.control", node_id=f"source::{name}")
+    graph.add_node(
+        "maya_follicle", "source.opaque", node_id="source::follicle",
+        source_type="follicle", portable=False,
+        source_ref={"provider_id": "maya", "native_id": "maya_follicle"},
+    )
+
+    rebuilt, issues = conversion._rebuild_recognized_mapping_rig(
+        graph, source_provider="maya"
+    )
+
+    assert rebuilt is True
+    assert issues == []
+    assert graph.metadata["character_conversion_strategy"]["mode"] == "create_rig_from_mapping"
+    assert graph.metadata["character_conversion_strategy"]["source_dependency_graph_replaced"] is True
+    assert "source::follicle" not in graph.nodes
+    assert conversion._authored_control_ids(graph)
+    assert all(node.get("evaluation_mode") == "local" for node in graph.nodes.values())
+    assert rig_runtime_capabilities(graph)["requires_source_or_baked_evaluation"] is False
 
 
 def test_native_scene_reconstructs_controls_constraints_and_driver_connections():

@@ -528,6 +528,15 @@ def _slot_name_score(slot: str, name: str, depth: int) -> int:
         "Eye": ("eye",), "Brow": ("brow",), "Jaw": ("jaw",),
     }
     compact = name.replace(" ", "")
+    # A side and matching digit are not enough to identify fingers.  Without
+    # this guard, dense facial rigs can map ``l_undereye_1`` as Thumb1 and
+    # ``l_inner_eyelid`` as an in-hand metacarpal.
+    finger_tokens = ("thumb", "index", "middle", "ring", "pinky")
+    requested_finger = next((token for token in finger_tokens if token in body.lower()), "")
+    if requested_finger and requested_finger not in compact:
+        return 0
+    if "InHand" in slot and not any(token in compact for token in ("inhand", "metacarp", "palm")):
+        return 0
     if body.startswith("Arm") and any(token in compact for token in ("forearm", "lowerarm", "elbow")):
         return 0
     if body.startswith("ForeArm") and any(token in compact for token in ("upperarm", "shoulder")):

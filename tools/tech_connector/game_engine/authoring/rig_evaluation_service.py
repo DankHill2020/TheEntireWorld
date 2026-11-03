@@ -23,6 +23,9 @@ LOCAL_NODE_TYPES = {
     "dag.transform",
     "dag.joint",
     "dag.control",
+    # Geometry payloads and skin evaluation live in the scene/deformation
+    # runtime.  Their graph nodes are native data endpoints, not DCC proxies.
+    "geometry.mesh",
     "math.multiply_divide_power",
     "math.one_minus",
     "math.unit_conversion",
@@ -238,7 +241,7 @@ def calculate_constraint_offset_matrix(
 def _evaluate_node(node_type: str, attributes: dict[str, Any]) -> None:
     if node_type in {
         "dag.transform", "dag.joint", "dag.control", "solver.ik_rotate_plane", "solver.ik_rotate_plane_chain",
-        "solver.motion_path", "solver.ribbon_attachment", "utility.pose_reader",
+        "solver.motion_path", "solver.ribbon_attachment", "utility.pose_reader", "geometry.mesh",
     }:
         return
     if node_type.startswith("constraint."):

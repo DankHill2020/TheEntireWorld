@@ -145,6 +145,7 @@ class TCRiggingHostAdapter:
         self.graph = graph or EditableRigGraph()
         self.definitions: dict[str, CharacterDefinition] = {}
         self.selected_ids = [str(value) for value in (selected_ids or [])]
+        self._build_world_matrix_cache: dict[str, list[float]] | None = None
 
     @property
     def host_id(self) -> str:
@@ -155,12 +156,23 @@ class TCRiggingHostAdapter:
 
     def scene_joints(self) -> list[dict[str, Any]]:
         depths = {joint_id: self._joint_depth(joint_id) for joint_id in self.graph.joints}
+        # Mapping and validation need one rest-pose snapshot, not one complete
+        # graph evaluation per joint.  The old implementation made a 260-joint
+        # character evaluate the whole rig 260 times during conversion.
+        try:
+            world_matrices = dict(self.graph.evaluate_local().world_matrices)
+        except Exception:
+            world_matrices = {}
         return [
             {
                 **copy.deepcopy(joint),
                 "native_id": joint_id,
                 "depth": depths[joint_id],
-                "world_matrix": self._joint_world_matrix(joint_id),
+                "world_matrix": list(
+                    world_matrices.get(joint_id)
+                    or joint.get("local_matrix")
+                    or IDENTITY_MATRIX
+                ),
             }
             for joint_id, joint in self.graph.joints.items()
         ]
@@ -1115,11 +1127,21 @@ class TCRiggingHostAdapter:
             "root", "pelvis", "spine", "neck", "head", "left_arm", "right_arm", "left_leg", "right_leg", "fingers", "face"
         ))
         created = []
-        for module in modules:
-            result = self._build_module(str(module), definition, options)
-            if not result.ok:
-                raise RuntimeError(result.message)
-            created.extend(result.created_ids)
+        # All generated controls are aligned to the same captured rest pose.
+        # Cache that pose while modules are authored so every control does not
+        # recursively reevaluate the growing graph.
+        try:
+            self._build_world_matrix_cache = dict(self.graph.evaluate_local().world_matrices)
+        except Exception:
+            self._build_world_matrix_cache = {}
+        try:
+            for module in modules:
+                result = self._build_module(str(module), definition, options)
+                if not result.ok:
+                    raise RuntimeError(result.message)
+                created.extend(result.created_ids)
+        finally:
+            self._build_world_matrix_cache = None
         self.graph.metadata["rig_mapping_identity"] = create_rig_mapping_marker(
             definition,
             builder_host=self.host_id,
@@ -1453,13 +1475,18 @@ class TCRiggingHostAdapter:
         }.get(module_key)
         if slots is None:
             raise ValueError(f"Unknown rig module: {module}")
-        created = self._build_thumb_rigs(definition, float(options.get("blend", 1.0))) if module_key == "fingers" else []
+        thumb_contracts = thumb_rig_contract(definition) if module_key == "fingers" else []
+        specialized_thumb_slots = {
+            f"{'Left' if contract['side'] == 'left' else 'Right'}HandThumb{index}"
+            for contract in thumb_contracts for index in range(1, 5)
+        }
+        created = self._build_thumb_rigs(definition, float(options.get("blend", 1.0))) if thumb_contracts else []
         module_joints = []
         module_controls = []
         parent = ""
         resolved_slots = [slot for slot in slots if definition.slots.get(slot)]
         for slot in resolved_slots:
-            if module_key == "fingers" and "HandThumb" in slot:
+            if module_key == "fingers" and slot in specialized_thumb_slots:
                 continue
             joint = definition.slots.get(slot)
             if not joint:
@@ -1721,6 +1748,10 @@ class TCRiggingHostAdapter:
         return depth
 
     def _joint_world_matrix(self, joint_id: str) -> list[float]:
+        if self._build_world_matrix_cache is not None:
+            matrix = self._build_world_matrix_cache.get(str(joint_id))
+            if matrix:
+                return list(matrix)
         try:
             result = self.graph.evaluate_local()
             matrix = result.world_matrices.get(joint_id)
@@ -1731,6 +1762,10 @@ class TCRiggingHostAdapter:
         return list(self.graph.joints.get(joint_id, {}).get("local_matrix") or IDENTITY_MATRIX)
 
     def _node_world_matrix(self, node_id: str) -> list[float]:
+        if self._build_world_matrix_cache is not None:
+            matrix = self._build_world_matrix_cache.get(str(node_id))
+            if matrix:
+                return list(matrix)
         try:
             result = self.graph.evaluate_local()
             matrix = result.world_matrices.get(node_id)
