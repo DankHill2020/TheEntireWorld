@@ -12,6 +12,7 @@ from tech_connector.services.dcc.rigging_workspace_service import (
     FINGER_SLOTS,
     RiggingOperationResult,
     auto_map_character,
+    create_rig_mapping_marker,
     mirror_character_slots,
     thumb_rig_contract,
     twist_driver_contract,
@@ -26,14 +27,14 @@ RIG_BEHAVIOR_REVISION = 7
 def reload_dependencies() -> int:
     """Refresh the shared portable contract used by this live Max host."""
     global CharacterDefinition, FINGER_SLOTS, RiggingOperationResult
-    global auto_map_character, mirror_character_slots, thumb_rig_contract, twist_driver_contract
+    global auto_map_character, create_rig_mapping_marker, mirror_character_slots, thumb_rig_contract, twist_driver_contract
     global validate_character_definition
     contract = importlib.reload(importlib.import_module(
         "tech_connector.services.dcc.rigging_workspace_service"
     ))
     for name in (
         "CharacterDefinition", "FINGER_SLOTS", "RiggingOperationResult",
-        "auto_map_character", "mirror_character_slots", "thumb_rig_contract", "twist_driver_contract",
+        "auto_map_character", "create_rig_mapping_marker", "mirror_character_slots", "thumb_rig_contract", "twist_driver_contract",
         "validate_character_definition",
     ):
         globals()[name] = getattr(contract, name)
@@ -1177,11 +1178,22 @@ def _op_rig_build_full(payload: dict[str, Any]) -> dict[str, Any]:
             created.extend(result["created_ids"])
         else:
             warnings.append(f"{module}: {result['message']}")
+    marker = {}
+    if not warnings:
+        marker = create_rig_mapping_marker(
+            definition, builder_host=HOST, behavior_revision=RIG_BEHAVIOR_REVISION
+        )
+        owner = _node(definition.slots.get("Reference") or definition.slots.get("Hips") or "")
+        if owner is not None:
+            _set_tag(owner, "tc_rig_mapping_marker", json.dumps(marker, sort_keys=True, separators=(",", ":")))
+            _set_tag(owner, "tc_rig_mapping_fingerprint", marker["mapping_fingerprint"])
+            _set_tag(owner, "tc_rig_builder", marker["builder"])
     return _result(not warnings, "rig.build_full", f"Built {len(modules) - len(warnings)} 3ds Max rig modules.",
                    created_ids=created, warnings=warnings, data={
                        "modules": modules,
                        "t_pose": t_pose_result,
                        "behavior_revision": RIG_BEHAVIOR_REVISION,
+                       "rig_mapping_identity": marker,
                    })
 
 

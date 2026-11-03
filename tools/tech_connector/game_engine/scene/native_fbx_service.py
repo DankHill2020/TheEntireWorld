@@ -131,6 +131,13 @@ class NativeFbxAsset:
         )
         for armature in self.manifest.get("armatures") or []:
             armature_id = str(armature.get("native_id") or "Armature")
+            marker = armature.get("rig_mapping_identity")
+            if (
+                isinstance(marker, dict)
+                and str(marker.get("schema") or "") == "tech_connector.rig_mapping_identity.v1"
+                and str(marker.get("builder") or "") == "tech_connector.create_rig_from_mapping"
+            ):
+                graph.metadata["rig_mapping_identity"] = dict(marker)
             bones = list(armature.get("bones") or [])
             ids = {str(bone.get("name") or ""): f"native_fbx::{armature_id}::{bone.get('name') or ''}" for bone in bones}
             bind_world = _armature_bind_world_matrices(
@@ -157,6 +164,20 @@ class NativeFbxAsset:
                 parent_id = ids.get(str(bone.get("parent") or ""), "")
                 if joint_id in graph.joints:
                     graph.joints[joint_id]["parent_id"] = parent_id
+            # add_joint creates the matching evaluatable DAG node. Synchronize
+            # parentage after the full bone table is known (FBX bone order is
+            # not guaranteed to be parent-first).
+            for joint_id in ids.values():
+                joint = graph.joints[joint_id]
+                node = graph.nodes[joint_id]
+                parent_id = str(joint.get("parent_id") or "")
+                node["dag_parent_id"] = parent_id if parent_id in graph.nodes else ""
+                node.setdefault("attributes", {}).update({
+                    "matrix": list(joint.get("local_matrix") or IDENTITY_MATRIX),
+                    "source_joint_id": joint_id,
+                })
+                if parent_id and parent_id not in graph.nodes:
+                    node["attributes"]["detached_from_invalid_parent"] = parent_id
             for constraint in armature.get("constraints") or []:
                 kind = _constraint_kind(str(constraint.get("type") or ""))
                 if not kind:

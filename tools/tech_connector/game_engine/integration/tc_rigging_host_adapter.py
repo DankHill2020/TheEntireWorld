@@ -18,6 +18,7 @@ from tech_connector.game_engine.authoring.rigging_workspace_service import (
     RIGGING_CAPABILITIES,
     RiggingOperationResult,
     auto_map_character,
+    create_rig_mapping_marker,
     mirror_character_slots,
     thumb_rig_contract,
     twist_driver_contract,
@@ -1119,6 +1120,11 @@ class TCRiggingHostAdapter:
             if not result.ok:
                 raise RuntimeError(result.message)
             created.extend(result.created_ids)
+        self.graph.metadata["rig_mapping_identity"] = create_rig_mapping_marker(
+            definition,
+            builder_host=self.host_id,
+            behavior_revision=RIG_BEHAVIOR_REVISION,
+        )
         return self._ok("rig.build_full", f"Built {len(modules)} rig modules.", created_ids=created,
                         data={"modules": modules, "definition": definition.name,
                               "t_pose": t_pose_result.to_dict() if t_pose_result else None,

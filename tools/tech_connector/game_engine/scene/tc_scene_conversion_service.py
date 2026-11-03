@@ -16,6 +16,7 @@ from tech_connector.game_engine.deformation.deformation_contract import normaliz
 from tech_connector.game_engine.scene.federated_scene_service import (
     EditableRigGraph,
     FederatedSceneDocument,
+    IDENTITY_MATRIX,
     save_federated_scene,
 )
 from tech_connector.game_engine.authoring.rig_topology_contract import normalize_rig_topology
@@ -813,6 +814,23 @@ def convert_scene_packets_to_tc(
     if normalized_topology:
         phase_started = time.perf_counter()
         graph.merge_rig_topology(normalized_topology, provider_id=provider, topology_is_normalized=True)
+        marker = _extract_rig_mapping_identity(graph)
+        if marker:
+            graph.metadata["rig_mapping_identity"] = marker
+        authored_controls = _authored_control_ids(graph)
+        if authored_controls:
+            graph.metadata["character_conversion_strategy"] = {
+                "mode": (
+                    "preserved_mapping_system_rig"
+                    if marker else "preserved_source_rig"
+                ),
+                "reason": (
+                    "portable_mapping_marker"
+                    if marker else "authored_controls_available"
+                ),
+                "control_count": len(authored_controls),
+                "source_provider": provider,
+            }
         phase_timings["merge_topology"] = (time.perf_counter() - phase_started) * 1000.0
 
     normalized_binding: dict[str, Any] | None = None
@@ -862,6 +880,9 @@ def convert_scene_packets_to_tc(
         "runtime_guarantee": guarantee,
         "adapter_readiness": conversion_readiness(provider),
         "native_conversion_receipt": conversion_receipt,
+        "character_conversion_strategy": copy.deepcopy(
+            graph.metadata.get("character_conversion_strategy") or {}
+        ),
         "engine_transfer": {
             "geometry": "embedded_polygon_mesh",
             "rig": "tc_native_runtime_graph",
@@ -948,10 +969,27 @@ def _generate_native_character_controls(
     *,
     source_provider: str,
 ) -> list[dict[str, Any]]:
-    """Auto-map a native skeleton and build the same TC controls exposed by Create Rig From Mapping."""
+    """Choose the safest native control-rig conversion for an imported character.
+
+    A valid semantic character mapping is the authority for using TC's full
+    ``Create Rig From Mapping`` recipe.  Imported rigs that do not satisfy that
+    contract must not be squeezed into a humanoid template: they receive a
+    deterministic source-hierarchy FK rig instead.  If the source packet
+    already supplied authored controls, those controls remain authoritative.
+    """
     if not graph.joints or not graph.skins:
         return []
+    authored_controls = _authored_control_ids(graph)
+    if authored_controls:
+        graph.metadata["character_conversion_strategy"] = {
+            "mode": "preserved_source_rig",
+            "reason": "authored_controls_available",
+            "control_count": len(authored_controls),
+            "source_provider": str(source_provider or ""),
+        }
+        return []
     from tech_connector.game_engine.authoring.rigging_workspace_service import (
+        CharacterDefinition,
         auto_map_character,
         validate_character_definition,
     )
@@ -959,35 +997,236 @@ def _generate_native_character_controls(
 
     adapter = TCRiggingHostAdapter(graph)
     joints = adapter.scene_joints()
-    definition = auto_map_character(
-        joints,
-        name="Converted Character",
-        source_provider=source_provider,
-    )
+    marker = graph.metadata.get("rig_mapping_identity")
+    definition = _definition_from_mapping_marker(marker, joints, CharacterDefinition)
+    mapping_resolution = "portable_marker" if definition is not None else "auto_detect"
+    if definition is None:
+        definition = auto_map_character(
+            joints,
+            name="Converted Character",
+            source_provider=source_provider,
+        )
     validation = validate_character_definition(definition, joints)
+    if not validation.ok and mapping_resolution == "portable_marker":
+        definition = auto_map_character(
+            joints,
+            name="Converted Character",
+            source_provider=source_provider,
+        )
+        validation = validate_character_definition(definition, joints)
+        mapping_resolution = "auto_detect_after_stale_marker"
     if not validation.ok:
-        return [_issue(
-            "warning", "control_rig", "",
-            "The skeleton and skin converted, but automatic control mapping is incomplete: "
-            + ", ".join(validation.missing_required + validation.hierarchy_errors[:4]),
-            "Open Character Mapping, assign the missing semantic joints, then choose Build Full Control Rig.",
-        )]
+        created = _build_source_hierarchy_control_rig(graph)
+        graph.metadata["character_conversion_strategy"] = {
+            "mode": "source_hierarchy_fallback",
+            "reason": "character_mapping_incomplete",
+            "control_count": len(created),
+            "source_provider": str(source_provider or ""),
+            "mapping_resolution": mapping_resolution,
+            "mapping_validation": validation.to_dict(),
+        }
+        return []
     result = adapter.execute("rig.build_full", {
         "definition": definition.to_dict(),
         "options": {"set_t_pose": False, "ground": False},
     })
     if not result.ok:
-        return [_issue(
-            "warning", "control_rig", "", result.message,
-            "The skeleton remains playable; rebuild controls from the saved character mapping.",
-        )]
+        created = _build_source_hierarchy_control_rig(graph)
+        graph.metadata["character_conversion_strategy"] = {
+            "mode": "source_hierarchy_fallback",
+            "reason": "mapped_rig_build_failed",
+            "control_count": len(created),
+            "source_provider": str(source_provider or ""),
+            "mapping_resolution": mapping_resolution,
+            "mapping_validation": validation.to_dict(),
+            "mapped_build_error": str(result.message or ""),
+        }
+        return []
     graph.metadata.setdefault("character_definition", definition.to_dict())
     graph.metadata["generated_control_rig"] = {
         "source": "automatic_character_mapping",
         "module_count": len(result.data.get("modules") or []),
         "created_count": len(result.created_ids),
     }
+    graph.metadata["character_conversion_strategy"] = {
+        "mode": "create_rig_from_mapping",
+        "reason": {
+            "portable_marker": "portable_mapping_marker",
+            "auto_detect_after_stale_marker": "validated_auto_detect_after_stale_marker",
+        }.get(mapping_resolution, "validated_character_mapping"),
+        "control_count": len(_authored_control_ids(graph)),
+        "source_provider": str(source_provider or ""),
+        "mapping_resolution": mapping_resolution,
+        "mapping_validation": validation.to_dict(),
+    }
     return []
+
+
+def _definition_from_mapping_marker(
+    marker: Any,
+    joints: list[dict[str, Any]],
+    definition_type: Any,
+) -> Any:
+    """Resolve a saved mapping definition after DCC namespaces/paths changed."""
+    if not isinstance(marker, dict) or not isinstance(marker.get("definition"), dict):
+        return None
+    try:
+        definition = definition_type.from_dict(dict(marker["definition"]))
+    except (TypeError, ValueError, KeyError):
+        return None
+    by_id: dict[str, str] = {}
+    by_leaf: dict[str, list[str]] = {}
+    for joint in joints:
+        joint_id = str(joint.get("id") or joint.get("native_id") or joint.get("name") or "")
+        if not joint_id:
+            continue
+        by_id[joint_id] = joint_id
+        for value in (joint_id, str(joint.get("name") or ""), str(joint.get("native_id") or "")):
+            leaf = value.replace("\\", "|").rsplit("|", 1)[-1].rsplit(":", 1)[-1].casefold()
+            if leaf:
+                by_leaf.setdefault(leaf, []).append(joint_id)
+    resolved: dict[str, str] = {}
+    for slot, source_id in definition.slots.items():
+        source_id = str(source_id or "")
+        joint_id = by_id.get(source_id, "")
+        if not joint_id:
+            leaf = source_id.replace("\\", "|").rsplit("|", 1)[-1].rsplit(":", 1)[-1].casefold()
+            matches = list(dict.fromkeys(by_leaf.get(leaf) or []))
+            if len(matches) == 1:
+                joint_id = matches[0]
+        if joint_id:
+            resolved[str(slot)] = joint_id
+    definition.slots = resolved
+    definition.source_provider = str(marker.get("builder_host") or definition.source_provider)
+    definition.metadata.update({
+        "mapping_method": "portable_rig_marker",
+        "mapping_fingerprint": str(marker.get("mapping_fingerprint") or ""),
+    })
+    return definition
+
+
+def _extract_rig_mapping_identity(graph: EditableRigGraph) -> dict[str, Any]:
+    """Read the portable mapping marker captured from a source DCC node."""
+    marker_names = {"tcRigMappingMarker", "tc_rig_mapping_marker"}
+    for node in graph.nodes.values():
+        candidates: list[Any] = []
+        attributes = node.get("attributes") if isinstance(node.get("attributes"), dict) else {}
+        specs = node.get("attribute_specs") if isinstance(node.get("attribute_specs"), dict) else {}
+        for name in marker_names:
+            if name in attributes:
+                candidates.append(attributes[name])
+            spec = specs.get(name)
+            if isinstance(spec, dict) and "value" in spec:
+                candidates.append(spec["value"])
+        for candidate in candidates:
+            if isinstance(candidate, dict):
+                marker = dict(candidate)
+            else:
+                try:
+                    marker = json.loads(str(candidate or ""))
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    continue
+            if (
+                isinstance(marker, dict)
+                and str(marker.get("schema") or "") == "tech_connector.rig_mapping_identity.v1"
+                and str(marker.get("builder") or "") == "tech_connector.create_rig_from_mapping"
+            ):
+                return marker
+    return {}
+
+
+def _authored_control_ids(graph: EditableRigGraph) -> list[str]:
+    """Return real rig controls without mistaking joints or shape nodes for them."""
+    return sorted(
+        node_id
+        for node_id, node in graph.nodes.items()
+        if str(node.get("node_type") or node.get("contract_node_type") or "") == "dag.control"
+        or str(node.get("contract_node_type") or "") == "dag.control"
+    )
+
+
+def _build_source_hierarchy_control_rig(graph: EditableRigGraph) -> list[str]:
+    """Build a lossless-hierarchy FK fallback for an unmapped custom skeleton.
+
+    Every source joint gets one editable control at the same local transform and
+    in the same parent order.  The resulting rig is intentionally conservative:
+    it does not invent humanoid IK, facial modules, or retarget semantics that
+    the source data did not prove.  Existing portable constraints are retained;
+    joints without an authored driver receive a native parent constraint from
+    their generated control.
+    """
+    existing = _authored_control_ids(graph)
+    if existing:
+        return existing
+
+    control_by_joint = {
+        joint_id: f"source_control::{joint_id}"
+        for joint_id in graph.joints
+    }
+    depth_cache: dict[str, int] = {}
+
+    def depth(joint_id: str, trail: set[str] | None = None) -> int:
+        if joint_id in depth_cache:
+            return depth_cache[joint_id]
+        seen = set(trail or ())
+        if joint_id in seen:
+            return 0
+        seen.add(joint_id)
+        parent_id = str(graph.joints.get(joint_id, {}).get("parent_id") or "")
+        value = 0 if parent_id not in graph.joints else 1 + depth(parent_id, seen)
+        depth_cache[joint_id] = value
+        return value
+
+    children: dict[str, list[str]] = {}
+    for joint_id, joint in graph.joints.items():
+        children.setdefault(str(joint.get("parent_id") or ""), []).append(joint_id)
+
+    created: list[str] = []
+    for joint_id in sorted(graph.joints, key=lambda value: (depth(value), value)):
+        joint = graph.joints[joint_id]
+        control_id = control_by_joint[joint_id]
+        parent_joint = str(joint.get("parent_id") or "")
+        parent_control = control_by_joint.get(parent_joint, "")
+        source_name = str(joint.get("name") or joint_id)
+        graph.add_node(
+            source_name + "_ctrl",
+            "dag.control",
+            parent_id=parent_control if parent_control in graph.nodes else "",
+            node_id=control_id,
+            attributes={
+                "matrix": list(joint.get("local_matrix") or IDENTITY_MATRIX),
+                "control_shape": "circle" if children.get(joint_id) else "diamond",
+                "rig_module": "source_hierarchy",
+                "source_joint_id": joint_id,
+                "conversion_role": "custom_rig_fk_control",
+                "channels_locked": False,
+            },
+        )
+        created.append(control_id)
+
+    already_driven = {
+        str(constraint.get("target_id") or "")
+        for constraint in graph.constraints.values()
+        if bool(constraint.get("enabled", True))
+    }
+    for joint_id, control_id in control_by_joint.items():
+        if joint_id in already_driven:
+            graph.nodes[control_id].setdefault("attributes", {})["preserves_source_driver"] = True
+            continue
+        constraint_id = f"source_control_constraint::{joint_id}"
+        graph.add_constraint(
+            "parent",
+            [control_id],
+            joint_id,
+            constraint_id=constraint_id,
+            settings={
+                "rig_module": "source_hierarchy",
+                "conversion_role": "custom_rig_fk_driver",
+                "maintain_offset": False,
+            },
+        )
+        created.append(constraint_id)
+    return created
 
 
 def _runtime_conversion_guarantee(

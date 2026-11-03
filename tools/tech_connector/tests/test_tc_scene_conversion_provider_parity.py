@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from tech_connector.game_engine.scene.source_conversion_adapter_service import conversion_readiness
@@ -11,6 +13,10 @@ from tech_connector.game_engine.scene.tc_native_scene_compiler_service import co
 from tech_connector.game_engine.integration.scene_snapshot_provider import (
     motionbuilder_scene_snapshot_code,
     unreal_scene_snapshot_code,
+)
+from tech_connector.game_engine.authoring.rigging_workspace_service import (
+    CharacterDefinition,
+    create_rig_mapping_marker,
 )
 
 
@@ -174,3 +180,97 @@ def test_native_compiler_keeps_one_skin_per_mesh_on_shared_skeleton():
     receipt = compile_graph_to_tc_native(graph, "blender")
     assert len(graph.skins) == 2
     assert receipt["skin_ids"]["skin-a"] != receipt["skin_ids"]["skin-b"]
+
+
+def test_unmapped_custom_skeleton_gets_source_hierarchy_controls():
+    graph = EditableRigGraph()
+    root = graph.add_joint("custom_A", joint_id="joint-a")
+    middle = graph.add_joint("custom_B", parent_id=root, joint_id="joint-b")
+    tip = graph.add_joint("custom_C", parent_id=middle, joint_id="joint-c")
+    graph.skins["custom-skin"] = {
+        "id": "custom-skin", "mesh_id": "mesh", "joint_ids": [root, middle, tip],
+    }
+
+    issues = conversion._generate_native_character_controls(graph, source_provider="maya")
+
+    strategy = graph.metadata["character_conversion_strategy"]
+    assert issues == []
+    assert strategy["mode"] == "source_hierarchy_fallback"
+    assert strategy["reason"] == "character_mapping_incomplete"
+    assert strategy["mapping_resolution"] == "auto_detect"
+    assert len(conversion._authored_control_ids(graph)) == 3
+    assert graph.nodes[f"source_control::{middle}"]["dag_parent_id"] == f"source_control::{root}"
+    assert {
+        item["target_id"] for item in graph.constraints.values()
+        if (item.get("settings") or {}).get("conversion_role") == "custom_rig_fk_driver"
+    } == {root, middle, tip}
+    root_control = graph.nodes[f"source_control::{root}"]
+    moved = list(root_control["attributes"]["matrix"])
+    moved[12] = 5.0
+    root_control["attributes"]["matrix"] = moved
+    evaluated = graph.evaluate_local()
+    assert evaluated.ok is True
+    assert evaluated.world_matrices[root][12] == pytest.approx(5.0)
+
+
+def test_existing_custom_controls_are_preserved_instead_of_remapped():
+    graph = EditableRigGraph()
+    root = graph.add_joint("root_joint", joint_id="root-joint")
+    graph.add_node("artist_root_ctrl", "dag.control", node_id="artist-control")
+    graph.skins["skin"] = {"id": "skin", "mesh_id": "mesh", "joint_ids": [root]}
+
+    issues = conversion._generate_native_character_controls(graph, source_provider="maya")
+
+    assert issues == []
+    assert graph.metadata["character_conversion_strategy"] == {
+        "mode": "preserved_source_rig",
+        "reason": "authored_controls_available",
+        "control_count": 1,
+        "source_provider": "maya",
+    }
+    assert conversion._authored_control_ids(graph) == ["artist-control"]
+
+
+def test_mapping_identity_is_portable_and_detectable_from_dcc_attributes():
+    definition = CharacterDefinition(
+        "Hero",
+        slots={"Reference": "root", "Hips": "pelvis", "Head": "head"},
+        source_provider="maya",
+    )
+    marker = create_rig_mapping_marker(definition, builder_host="maya", behavior_revision=8)
+    graph = EditableRigGraph()
+    graph.add_node("root", "dag.joint", node_id="root")
+    graph.nodes["root"]["attribute_specs"]["tcRigMappingMarker"] = {
+        "data_type": "string",
+        "value": json.dumps(marker),
+    }
+
+    detected = conversion._extract_rig_mapping_identity(graph)
+
+    assert detected["schema"] == "tech_connector.rig_mapping_identity.v1"
+    assert detected["builder"] == "tech_connector.create_rig_from_mapping"
+    assert detected["builder_host"] == "maya"
+    assert len(detected["mapping_fingerprint"]) == 64
+
+
+def test_mapping_marker_resolves_after_namespace_changes_before_auto_detect():
+    definition = CharacterDefinition(
+        "Hero",
+        slots={"Reference": "old:root", "Hips": "old:pelvis", "Head": "old:head"},
+        source_provider="maya",
+    )
+    marker = create_rig_mapping_marker(definition, builder_host="maya")
+    joints = [
+        {"id": "native::new:root", "name": "new:root"},
+        {"id": "native::new:pelvis", "name": "new:pelvis"},
+        {"id": "native::new:head", "name": "new:head"},
+    ]
+
+    resolved = conversion._definition_from_mapping_marker(marker, joints, CharacterDefinition)
+
+    assert resolved.slots == {
+        "Reference": "native::new:root",
+        "Hips": "native::new:pelvis",
+        "Head": "native::new:head",
+    }
+    assert resolved.metadata["mapping_method"] == "portable_rig_marker"

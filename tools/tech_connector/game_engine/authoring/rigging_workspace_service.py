@@ -8,12 +8,48 @@ or pyfbsdk calls without leaking host APIs into the shared UI.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
+import hashlib
+import json
 import re
 from typing import Any, Iterable, Protocol
 
 
 RIGGING_WORKSPACE_SCHEMA = "tech_connector.rigging_workspace.v1"
 CHARACTER_DEFINITION_SCHEMA = "tech_connector.character_definition.v1"
+RIG_MAPPING_MARKER_SCHEMA = "tech_connector.rig_mapping_identity.v1"
+
+
+def create_rig_mapping_marker(
+    definition: "CharacterDefinition | dict[str, Any]",
+    *,
+    builder_host: str,
+    behavior_revision: int = 0,
+) -> dict[str, Any]:
+    """Create the portable identity stored on rigs built from TC mapping.
+
+    The fingerprint is based on semantic slots rather than transient scene
+    paths, allowing conversion to distinguish a known mapping-system rig from
+    an arbitrary custom rig without guessing from control names.
+    """
+    item = definition if isinstance(definition, CharacterDefinition) else CharacterDefinition.from_dict(definition)
+    canonical_slots = {
+        key: re.sub(
+            r"[^a-z0-9]+", "_",
+            str(item.slots[key]).replace("\\", "|").rsplit("|", 1)[-1].rsplit(":", 1)[-1].lower(),
+        ).strip("_")
+        for key in sorted(item.slots)
+        if item.slots[key]
+    }
+    canonical = json.dumps(canonical_slots, sort_keys=True, separators=(",", ":"))
+    return {
+        "schema": RIG_MAPPING_MARKER_SCHEMA,
+        "builder": "tech_connector.create_rig_from_mapping",
+        "builder_host": str(builder_host or "tech_connector"),
+        "behavior_revision": int(behavior_revision or 0),
+        "mapping_fingerprint": hashlib.sha256(canonical.encode("utf-8")).hexdigest(),
+        "definition_name": str(item.name or "Character"),
+        "definition": item.to_dict(),
+    }
 
 
 @dataclass(frozen=True)
@@ -544,6 +580,7 @@ __all__ = [
     "ALL_CHARACTER_SLOTS", "CHARACTER_DEFINITION_SCHEMA", "CharacterDefinition",
     "CharacterDefinitionValidation", "FACE_SLOTS", "FINGER_SLOTS", "OPTIONAL_BODY_SLOTS",
     "REQUIRED_BODY_SLOTS", "RIGGING_CAPABILITIES", "RIGGING_WORKSPACE_SCHEMA",
+    "RIG_MAPPING_MARKER_SCHEMA", "create_rig_mapping_marker",
     "THUMB_RIG_CONTRACT_REVISION", "TWIST_DRIVER_CONTRACT_REVISION",
     "thumb_rig_contract", "twist_driver_contract",
     "RiggingCapability", "RiggingHostAdapter", "RiggingOperationResult",

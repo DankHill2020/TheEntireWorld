@@ -14,6 +14,17 @@ from pathlib import Path
 import sys
 
 
+def _json_object_property(obj, name):
+    try:
+        value = obj.get(name)
+        if isinstance(value, dict):
+            return dict(value)
+        parsed = json.loads(str(value or "{}"))
+        return dict(parsed) if isinstance(parsed, dict) else {}
+    except (TypeError, ValueError, json.JSONDecodeError):
+        return {}
+
+
 def _matrix_values(matrix):
     return [float(value) for row in matrix for value in row]
 
@@ -323,6 +334,7 @@ def extract(input_path: str, manifest_path: str, float_path: str, uint_path: str
             "world_matrix": _matrix_values(obj.matrix_world),
             "bones": bones,
             "constraints": pose_constraints,
+            "rig_mapping_identity": _json_object_property(obj, "tc_rig_mapping_marker"),
         })
         armature_objects.append(obj)
 

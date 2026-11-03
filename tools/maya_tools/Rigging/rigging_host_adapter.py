@@ -18,6 +18,7 @@ from tech_connector.services.dcc.rigging_workspace_service import (
     CharacterDefinition,
     RiggingOperationResult,
     auto_map_character,
+    create_rig_mapping_marker,
     mirror_character_slots,
     twist_driver_contract,
     validate_character_definition,
@@ -29,12 +30,13 @@ HOST = "maya"
 
 def reload_dependencies() -> str:
     """Refresh the complete Maya rig stack for bridge-driven operations."""
-    global create_rig, joint_placer, setup_hik, twist_driver_contract
+    global create_rig, joint_placer, setup_hik, twist_driver_contract, create_rig_mapping_marker
 
     contract = importlib.reload(importlib.import_module(
         "tech_connector.services.dcc.rigging_workspace_service"
     ))
     twist_driver_contract = contract.twist_driver_contract
+    create_rig_mapping_marker = contract.create_rig_mapping_marker
 
     from maya_tools.Rigging import create_rig_core
     from maya_tools.Rigging import create_rig_modules
@@ -251,6 +253,30 @@ def _op_rig_set_t_pose(payload: dict[str, Any]) -> dict[str, Any]:
         changed_ids=changed, data={"report": report},
     )
 
+
+def _mark_mapping_system_rig(definition: CharacterDefinition) -> dict[str, Any]:
+    """Persist a DCC-visible identity that survives scene save and FBX user properties."""
+    marker = create_rig_mapping_marker(definition, builder_host=HOST, behavior_revision=1)
+    payload = json.dumps(marker, sort_keys=True, separators=(",", ":"))
+    candidates = [
+        str(definition.slots.get("Reference") or ""),
+        str(definition.slots.get("Hips") or ""),
+        "origin_ctrl",
+        "root_ctrl",
+    ]
+    owner = next((node for node in candidates if node and cmds.objExists(node)), "")
+    if owner:
+        for name, value in (
+            ("tcRigMappingMarker", payload),
+            ("tcRigMappingFingerprint", marker["mapping_fingerprint"]),
+            ("tcRigBuilder", marker["builder"]),
+        ):
+            plug = f"{owner}.{name}"
+            if not cmds.attributeQuery(name, node=owner, exists=True):
+                cmds.addAttr(owner, longName=name, dataType="string")
+            cmds.setAttr(plug, str(value), type="string")
+    return marker
+
 def _op_rig_build_full(payload: dict[str, Any]) -> dict[str, Any]:
     definition = _definition(payload["definition"])
     requested_modules = list(payload.get("modules") or [])
@@ -263,14 +289,16 @@ def _op_rig_build_full(payload: dict[str, Any]) -> dict[str, Any]:
                 created.extend(result.get("created_ids") or [])
             except Exception as exc:
                 warnings.append(f"{module}: {exc}")
+        marker = _mark_mapping_system_rig(definition) if not warnings else {}
         return _result(not warnings, "rig.build_full", f"Built {len(requested_modules) - len(warnings)} Maya rig modules.",
-                       created_ids=created, warnings=warnings, data={"modules": requested_modules})
+                       created_ids=created, warnings=warnings, data={"modules": requested_modules, "rig_mapping_identity": marker})
     body, face = _maya_maps(definition)
     before = set(cmds.ls(long=True) or [])
     result = create_rig.create_rig_from_mapping(body, face)
     created = sorted(set(cmds.ls(long=True) or []) - before)
+    marker = _mark_mapping_system_rig(definition)
     return _result(True, "rig.build_full", "Built Maya control rig from the portable definition.",
-                   created_ids=created, data={"maya_result": result})
+                   created_ids=created, data={"maya_result": result, "rig_mapping_identity": marker})
 
 
 def _op_rig_build_module(payload: dict[str, Any]) -> dict[str, Any]:
