@@ -109,6 +109,20 @@ def convert_to_tc(
                     int(port), cancel_event=cancel_event
                 )
                 capture_issues = []
+            elif (
+                provider == "motionbuilder"
+                and str(scope or "scene").lower() == "scene"
+                and any(
+                    any(token in str(item.get("type") or "").lower() for token in ("skeleton", "character"))
+                    for item in scene_snapshot.get("objects") or []
+                    if isinstance(item, dict)
+                )
+            ):
+                _emit_progress(progress_callback, 35, "Baking MotionBuilder character data through native FBX")
+                native_scene_asset = capture_motionbuilder_native_scene_asset(
+                    int(port), cancel_event=cancel_event
+                )
+                capture_issues = []
     _raise_if_cancelled(cancel_event)
     _emit_progress(progress_callback, 96, "Compiling validated TC scene chunks")
     compile_started = time.perf_counter()
@@ -224,6 +238,34 @@ def capture_blender_native_scene_asset(port: int, *, cancel_event: Any = None) -
             floats,
             integers,
         )
+
+
+def capture_motionbuilder_native_scene_asset(port: int, *, cancel_event: Any = None) -> Any:
+    """Bake the loaded MotionBuilder character to FBX and ingest its complete native contract."""
+    from tech_connector.bridges.motionbuilder.motionbuilder_bridge import MotionBuilderBridge
+    from tech_connector.game_engine.scene.native_fbx_service import import_native_fbx
+
+    _raise_if_cancelled(cancel_event)
+    with tempfile.TemporaryDirectory(prefix="tc_motionbuilder_character_") as directory:
+        fbx_path = Path(directory) / "motionbuilder_character.fbx"
+        code = "\n".join((
+            "import json",
+            "from pyfbsdk import FBApplication, FBFbxOptions",
+            "options = FBFbxOptions(False)",
+            "setattr(options, 'SaveSelectedModelsOnly', False) if hasattr(options, 'SaveSelectedModelsOnly') else None",
+            "application = FBApplication()",
+            f"ok = bool(application.FileExport({str(fbx_path)!r}) if hasattr(application, 'FileExport') else application.FileSave({str(fbx_path)!r}, options))",
+            "print(json.dumps({'ok': ok}))",
+        ))
+        ok, payload = MotionBuilderBridge().execute_on_port(
+            code,
+            port=int(port),
+            timeout=300.0,
+        )
+        _raise_if_cancelled(cancel_event)
+        if not ok or not fbx_path.is_file() or fbx_path.stat().st_size <= 0:
+            raise RuntimeError(f"MotionBuilder character bake failed: {payload}")
+        return import_native_fbx(fbx_path)
 
 
 def capture_live_scene(
