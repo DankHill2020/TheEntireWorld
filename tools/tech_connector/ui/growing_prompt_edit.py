@@ -19,6 +19,10 @@ class GrowingPromptEdit(QTextEdit):
         self._resize_timer = QTimer(self)
         self._resize_timer.setSingleShot(True)
         self._resize_timer.timeout.connect(self._apply_pending_resize)
+        self._text_signal_timer = QTimer(self)
+        self._text_signal_timer.setSingleShot(True)
+        self._text_signal_timer.timeout.connect(self._emit_pending_text)
+        self._pending_signal_text = ""
         self.setAcceptRichText(False)
         self.setTabChangesFocus(True)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
@@ -60,7 +64,11 @@ class GrowingPromptEdit(QTextEdit):
     def _on_text_changed(self) -> None:
         text = self.toPlainText()
         self._schedule_resize(text)
-        self.textChangedString.emit(text)
+        self._pending_signal_text = text
+        self._text_signal_timer.start(35)
+
+    def _emit_pending_text(self) -> None:
+        self.textChangedString.emit(self._pending_signal_text)
 
     def _schedule_resize(self, text: str, delay_ms: int = 45) -> None:
         self._resize_pending_text = text or ""
@@ -79,4 +87,6 @@ class GrowingPromptEdit(QTextEdit):
     def _resize_to_document(self, text=None) -> None:
         doc_height = int(self.document().size().height()) + 12
         wanted = max(self._min_height, doc_height)
-        self.setFixedHeight(min(wanted, self._max_prompt_height()))
+        target = min(wanted, self._max_prompt_height())
+        if self.height() != target:
+            self.setFixedHeight(target)

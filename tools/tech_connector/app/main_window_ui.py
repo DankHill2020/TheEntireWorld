@@ -2875,7 +2875,7 @@ class MainWindowUiMixin:
             )
             inspector = getattr(self, "kingdom_actor_details", None)
             if inspector is not None:
-                inspector.refresh()
+                inspector.request_refresh()
             self._update_kingdom_editor_spatial_context()
 
         self.kingdom_world_outliner.itemSelectionChanged.connect(_inspect_runtime_actor)
@@ -3383,7 +3383,7 @@ class MainWindowUiMixin:
             outliner.blockSignals(False)
         inspector = getattr(self, "kingdom_actor_details", None)
         if inspector is not None:
-            inspector.refresh()
+            inspector.request_refresh()
         self._update_kingdom_editor_spatial_context()
         return True
 
@@ -3425,7 +3425,7 @@ class MainWindowUiMixin:
             self._sync_kingdom_preview_from_garden()
             inspector = getattr(self, "kingdom_actor_details", None)
             if inspector is not None:
-                inspector.refresh()
+                inspector.request_refresh()
         return changed > 0
 
     def _run_kingdom_editor_action(self, action: str) -> bool:
@@ -3461,7 +3461,7 @@ class MainWindowUiMixin:
         self._sync_kingdom_preview_from_garden()
         inspector = getattr(self, "kingdom_actor_details", None)
         if inspector is not None:
-            inspector.refresh()
+            inspector.request_refresh()
         return result is None or bool(result)
 
     def _sync_kingdom_editor_if_changed(self) -> None:
@@ -3474,7 +3474,7 @@ class MainWindowUiMixin:
         self._sync_kingdom_preview_from_garden()
         inspector = getattr(self, "kingdom_actor_details", None)
         if inspector is not None:
-            inspector.refresh()
+            inspector.request_refresh()
 
     def _garden_level_changed(self, path: str) -> None:
         self._remember_garden_level(path)

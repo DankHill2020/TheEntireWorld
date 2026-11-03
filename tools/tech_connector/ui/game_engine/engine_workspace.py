@@ -249,6 +249,7 @@ class ActorDetailsPanel(QWidget):
 
     def __init__(self, viewport: QWidget, parent=None) -> None:
         super().__init__(parent); self.viewport = viewport; self._loading = False; self._mixed_fields: set[str] = set(); self._inspector_rows: dict[str, tuple[QWidget, QWidget, bool, QToolButton]] = {}; self._favorite_fields = set(getattr(viewport, "_tc_inspector_favorites", set()))
+        self._refresh_timer = QTimer(self); self._refresh_timer.setSingleShot(True); self._refresh_timer.timeout.connect(self.refresh)
         root = QVBoxLayout(self); root.setSizeConstraint(QLayout.SetMinimumSize); self.title = QLabel("No actor selected", self); self.title.setStyleSheet("font-weight:600; font-size:14px"); root.addWidget(self.title)
         self.participation = QLabel("", self)
         self.participation.setWordWrap(True)
@@ -289,6 +290,10 @@ class ActorDetailsPanel(QWidget):
         self.prefab_overrides = QTreeWidget(self); self.prefab_overrides.setHeaderLabels(["Property", "Inherited", "Instance", "State"]); self.prefab_overrides.setRootIsDecorated(False); self.prefab_overrides.setAlternatingRowColors(True); self.prefab_overrides.setMinimumHeight(110); root.addWidget(self.prefab_overrides)
         override_row = QHBoxLayout(); add_override = QPushButton("+ Override", self); add_override.clicked.connect(self.add_prefab_override); remove_override = QPushButton("Revert Selected", self); remove_override.clicked.connect(self.remove_prefab_override); override_row.addWidget(add_override); override_row.addWidget(remove_override); root.addLayout(override_row); self.add_override_button = add_override; self.remove_override_button = remove_override
         self.refresh()
+
+    def request_refresh(self, delay_ms: int = 24) -> None:
+        """Coalesce rapid selection/revision events into one inspector rebuild."""
+        self._refresh_timer.start(max(0, int(delay_ms)))
 
     def _add_actor_field(self, form: QFormLayout, key: str, label: str, field: QWidget, *, advanced: bool = False) -> None:
         label_host = QWidget(self); layout = QHBoxLayout(label_host); layout.setContentsMargins(0, 0, 0, 0); favorite = QToolButton(label_host); favorite.setCheckable(True); favorite.setChecked(key in self._favorite_fields); favorite.setText("★" if favorite.isChecked() else "☆"); favorite.setToolTip(f"Favorite {label}"); favorite.toggled.connect(lambda checked, value=key, button=favorite: self._toggle_field_favorite(value, button, checked)); layout.addWidget(favorite); layout.addWidget(QLabel(label, label_host)); form.addRow(label_host, field); self._inspector_rows[key] = (label_host, field, bool(advanced), favorite)
@@ -388,22 +393,43 @@ class ActorDetailsPanel(QWidget):
         else: self.visible.setChecked(next(iter(visibility_values), False))
         if len(tag_values) > 1: self.tags.clear(); self.tags.setPlaceholderText("Multiple Values"); self._mixed_fields.add("tags")
         else: self.tags.setText(", ".join(next(iter(tag_values), ()))); self.tags.setPlaceholderText("gameplay, interactable, enemy")
-        self.components.clear()
-        for component in (entity.get("components") or []) if entity else ():
-            item = QTreeWidgetItem([str(component.get("type") or "component").replace("_", " ").title(), "Enabled" if component.get("enabled", True) else "Disabled"]); item.setData(0, Qt.UserRole, str(component.get("component_id") or "")); self.components.addTopLevelItem(item)
-        self.prefab_overrides.clear(); instance_data = dict(entity.get("prefab_instance") or {}) if entity else {}; overrides = dict(instance_data.get("overrides") or {})
-        diff_rows: list[dict[str, Any]] = []
+        component_data = tuple((entity.get("components") or []) if entity else ())
+        component_signature = json.dumps(component_data, separators=(",", ":"), sort_keys=True, default=str)
+        component_rows = tuple(
+            (
+                str(component.get("component_id") or ""),
+                str(component.get("type") or "component").replace("_", " ").title(),
+                "Enabled" if component.get("enabled", True) else "Disabled",
+            )
+            for component in component_data
+        )
+        if component_signature != getattr(self, "_component_data_signature", None):
+            self._component_data_signature = component_signature
+            self.components.blockSignals(True)
+            self.components.clear()
+            for component_id, component_type, state in component_rows:
+                item = QTreeWidgetItem([component_type, state]); item.setData(0, Qt.UserRole, component_id); self.components.addTopLevelItem(item)
+            self.components.blockSignals(False)
+            self.component_properties.clear()
+        instance_data = dict(entity.get("prefab_instance") or {}) if entity else {}; overrides = dict(instance_data.get("overrides") or {})
         source_id = str(instance_data.get("source_asset_id") or "")
-        workspace = self.window(); service = getattr(workspace, "prefab_service", None)
-        if source_id and service is not None:
-            try: diff_rows = list(service.override_diff(service.instantiate(source_id, overrides=overrides)))
-            except (KeyError, IndexError, TypeError, ValueError, OSError): diff_rows = []
-        if not diff_rows:
-            diff_rows = [{"path": path, "inherited": None, "value": value, "state": "conflicted" if source_id else "modified"} for path, value in sorted(overrides.items())]
-        for entry in diff_rows:
-            path = str(entry.get("path") or ""); inherited = self._render_prefab_value(entry.get("inherited")); value = self._render_prefab_value(entry.get("value")); state = str(entry.get("state") or "modified").title()
-            row = QTreeWidgetItem([path, inherited, value, state]); row.setData(0, Qt.UserRole, path); row.setToolTip(0, path); self.prefab_overrides.addTopLevelItem(row)
-        for column in range(4): self.prefab_overrides.resizeColumnToContents(column)
+        prefab_signature = (source_id, json.dumps(overrides, separators=(",", ":"), sort_keys=True, default=str))
+        if prefab_signature != getattr(self, "_prefab_input_signature", None):
+            self._prefab_input_signature = prefab_signature
+            diff_rows: list[dict[str, Any]] = []
+            workspace = self.window(); service = getattr(workspace, "prefab_service", None)
+            if source_id and service is not None:
+                try: diff_rows = list(service.override_diff(service.instantiate(source_id, overrides=overrides)))
+                except (KeyError, IndexError, TypeError, ValueError, OSError): diff_rows = []
+            if not diff_rows:
+                diff_rows = [{"path": path, "inherited": None, "value": value, "state": "conflicted" if source_id else "modified"} for path, value in sorted(overrides.items())]
+            self.prefab_overrides.setUpdatesEnabled(False)
+            self.prefab_overrides.clear()
+            for entry in diff_rows:
+                path = str(entry.get("path") or ""); inherited = self._render_prefab_value(entry.get("inherited")); value = self._render_prefab_value(entry.get("value")); state = str(entry.get("state") or "modified").title()
+                row = QTreeWidgetItem([path, inherited, value, state]); row.setData(0, Qt.UserRole, path); row.setToolTip(0, path); self.prefab_overrides.addTopLevelItem(row)
+            for column in range(4): self.prefab_overrides.resizeColumnToContents(column)
+            self.prefab_overrides.setUpdatesEnabled(True)
         for widget in (self.name, *self.position[1], *self.rotation[1], *self.scale[1], self.add_component): widget.setEnabled(single_editable)
         for widget in (self.mobility, self.visible, self.tags, self.apply_button): widget.setEnabled(single_editable or bulk_editable)
         self.apply_button.setText(f"Apply Shared Values to {selection_count} Actors" if bulk_editable else "Apply Actor Changes")
@@ -820,7 +846,7 @@ class EngineWorkspaceWindow(QMainWindow):
             # The viewport resolves rig-node selections into their live source proxy first.
             # Refresh Details on the next event turn so it reads that authoritative proxy,
             # not the selection that was active before the Outliner signal was handled.
-            outliner.itemSelectionChanged.connect(lambda: QTimer.singleShot(0, self.actor_details.refresh))
+            outliner.itemSelectionChanged.connect(self.actor_details.request_refresh)
         internal_left = getattr(self.viewport, "scene_left_panel", None)
         if internal_left is not None: internal_left.hide()
 
@@ -1530,6 +1556,9 @@ class EngineWorkspaceWindow(QMainWindow):
         session = getattr(self.asset_editor, "session", None)
         asset_dirty = bool((session is not None and getattr(session, "dirty", False)) or getattr(self.asset_editor, "_specialized_dirty", False))
         dirty = tuple(name for name, changed in (("Level", level_dirty), ("Asset", asset_dirty), ("Sequence", self._sequence_dirty)) if changed)
+        if dirty == getattr(self, "_last_document_state", None):
+            return dirty
+        self._last_document_state = dirty
         self.document_state_label.setText("Unsaved: " + ", ".join(dirty) if dirty else "Saved")
         self.document_state_label.setStyleSheet("color:#ffd37a; font-weight:700; padding:0 6px;" if dirty else "color:#8fa2ae; padding:0 6px;")
         self.setWindowTitle(f"The Garden — {self.project_root.name}{' *' if dirty else ''}")
