@@ -965,6 +965,51 @@ def _actor_bbox(actor):
         loc = actor.get_actor_location()
         return [float(loc.x)-1, float(loc.y)-1, float(loc.z)-1, float(loc.x)+1, float(loc.y)+1, float(loc.z)+1]
 
+def _actor_static_mesh_geometry(actor):
+    # Read editor MeshDescriptions and bake component offsets into actor-local space.
+    try:
+        components = list(actor.get_components_by_class(unreal.StaticMeshComponent) or [])
+    except Exception:
+        components = []
+    vertices = []
+    faces = []
+    actor_transform = actor.get_actor_transform()
+    for component in components:
+        try:
+            static_mesh = component.get_editor_property("static_mesh")
+            if static_mesh is None or not hasattr(static_mesh, "get_mesh_description"):
+                continue
+            description = static_mesh.get_mesh_description(0)
+            if description is None:
+                continue
+            vertex_ids = list(description.get_vertices() or [])
+            triangle_ids = list(description.get_triangles() or [])
+            if not vertex_ids or not triangle_ids:
+                continue
+            component_transform = component.get_component_transform()
+            vertex_map = {{}}
+            for vertex_id in vertex_ids:
+                point = description.get_vertex_position(vertex_id)
+                world_point = component_transform.transform_location(point)
+                local_point = actor_transform.inverse_transform_location(world_point)
+                vertex_map[str(vertex_id)] = len(vertices)
+                vertices.append(_vec(local_point))
+            for triangle_id in triangle_ids:
+                triangle_vertices = list(description.get_triangle_vertices(triangle_id) or [])
+                face = [vertex_map.get(str(vertex_id), -1) for vertex_id in triangle_vertices]
+                if len(face) == 3 and min(face) >= 0:
+                    faces.append(face)
+        except Exception:
+            continue
+    if not vertices or not faces:
+        return None
+    return {{
+        "representation": "mesh",
+        "coordinate_space": "object",
+        "vertices": vertices,
+        "faces": faces,
+    }}
+
 def _parameter_value(material, getter_name, parameter_name):
     getter = getattr(material, getter_name, None)
     if not callable(getter):
@@ -1114,6 +1159,9 @@ for actor in source[:limit]:
             "scale": _vec(scale),
             "visible": not bool(actor.is_hidden_ed()) if hasattr(actor, "is_hidden_ed") else True,
         }}
+        geometry = _actor_static_mesh_geometry(actor)
+        if geometry is not None:
+            item["geometry"] = geometry
         materials, material_assignments = _material_state(actor)
         if materials:
             item["material"] = materials[0]
@@ -1226,7 +1274,7 @@ payload = {{
     "active_camera": "",
     "isolation": {{
         "selected_only": selected_only,
-        "include_geometry": False,
+        "include_geometry": True,
         "include_materials": include_materials,
         "transparent_background": True,
         "excluded_categories": ["background", "grid", "hud", "manipulators"],

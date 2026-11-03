@@ -65,7 +65,7 @@ _ADAPTERS = {
         ("SOP geometry and materials convert live; KineFX rigs, simulations, and procedural networks must be baked or interchanged.",),
     ),
     "unreal": SourceConversionAdapter(
-        "unreal", "federated_partial", True, True, False, True, True, False, False, True, True,
+        "unreal", "static_scene_ready", True, True, True, True, True, False, False, True, True,
         ("usd", "fbx", "gltf", "alembic"),
         ("Blueprints, Niagara graphs, custom materials, and gameplay code require translation or baking.",),
     ),

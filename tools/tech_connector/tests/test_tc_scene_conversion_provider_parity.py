@@ -6,9 +6,13 @@ import pytest
 
 from tech_connector.game_engine.scene.source_conversion_adapter_service import conversion_readiness
 from tech_connector.game_engine.scene import tc_scene_conversion_service as conversion
+from tech_connector.game_engine.integration.scene_snapshot_provider import (
+    motionbuilder_scene_snapshot_code,
+    unreal_scene_snapshot_code,
+)
 
 
-STATIC_PROVIDERS = ("maya", "blender", "houdini", "3dsmax", "motionbuilder", "unity")
+STATIC_PROVIDERS = ("maya", "blender", "houdini", "3dsmax", "motionbuilder", "unreal", "unity")
 
 
 def _snapshot(provider: str, *, complete: bool = True) -> dict:
@@ -92,13 +96,6 @@ def test_registered_static_provider_claims_match_live_conversion(provider):
     assert "static_scene" in readiness["fully_functional_modes"]
 
 
-@pytest.mark.parametrize("provider", ("unreal",))
-def test_bounds_or_metadata_only_bridges_do_not_claim_static_runtime_parity(provider):
-    readiness = conversion_readiness(provider)
-    assert readiness["static_scene_conversion_ready"] is False
-    assert "static_scene" not in readiness["fully_functional_modes"]
-
-
 def test_generic_live_capture_uses_provider_bridge_and_applies_selection(monkeypatch):
     calls = []
 
@@ -140,3 +137,19 @@ def test_flat_unity_mesh_buffers_are_normalized_for_the_tc_viewport():
     assert len(geometry["normals"]) == 3
     assert geometry["uvs"] == [[0, 0], [1, 0], [0, 1]]
     assert result.report["runtime_guarantee"]["standalone_runtime_ready"] is True
+
+
+def test_motionbuilder_live_snapshot_requests_polygon_geometry_and_materials():
+    source = motionbuilder_scene_snapshot_code(include_geometry=True, include_materials=True)
+    compile(source, "<motionbuilder_scene_snapshot>", "exec")
+    assert "geometry.VertexGet" in source
+    assert "geometry.PolygonVertexIndex" in source
+    assert '"include_geometry": include_geometry' in source
+
+
+def test_unreal_live_snapshot_reads_actor_local_mesh_descriptions():
+    source = unreal_scene_snapshot_code()
+    compile(source, "<unreal_scene_snapshot>", "exec")
+    assert "static_mesh.get_mesh_description(0)" in source
+    assert "description.get_triangle_vertices" in source
+    assert "actor_transform.inverse_transform_location" in source
