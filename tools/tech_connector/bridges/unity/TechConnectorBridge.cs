@@ -99,6 +99,8 @@ namespace TechConnector
             public float[] scale;
             public bool active;
             public bool visible;
+            public string source_asset_path;
+            public string source_asset_absolute_path;
             public GeometryInfo geometry;
             public List<MaterialInfo> materials = new List<MaterialInfo>();
             public List<MaterialAssignmentInfo> material_assignments = new List<MaterialAssignmentInfo>();
@@ -678,6 +680,15 @@ namespace TechConnector
                     visible = value.activeInHierarchy && (renderer == null || renderer.enabled),
                 };
                 Mesh mesh = ResolveSceneMesh(value, renderer);
+                if (mesh != null)
+                {
+                    string meshAssetPath = AssetDatabase.GetAssetPath(mesh);
+                    if (!string.IsNullOrWhiteSpace(meshAssetPath))
+                    {
+                        info.source_asset_path = meshAssetPath;
+                        info.source_asset_absolute_path = AbsoluteAssetPath(meshAssetPath);
+                    }
+                }
                 if (request.include_geometry && mesh != null)
                     info.geometry = CaptureMeshGeometry(mesh);
                 if (request.include_materials && renderer != null)
