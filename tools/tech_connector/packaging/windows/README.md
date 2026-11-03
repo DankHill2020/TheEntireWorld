@@ -47,6 +47,21 @@ unless Inno Setup 6, production HTTPS licensing endpoints, entitlement public
 keys, and a current-user Authenticode code-signing certificate are configured.
 Local `stage` and `freeze` modes remain available for unsigned iteration.
 
+For a clearly labeled, unsigned portable beta candidate, `-BetaCandidate`
+allows a freeze while the five C++ graph-runtime test source files referenced
+by CMake are absent. It disables only those native tests and cannot be used
+with installer mode. This does not satisfy the production release gate. Use
+`-BuildVenvPath <path> -SkipDependencyInstall` only when a populated 64-bit
+Python 3.14 build environment is already available; the external environment
+is not modified by the script.
+
+When the signed Android companion is not yet available, build the explicitly
+desktop-only beta through the convenience wrapper:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tech_connector\packaging\windows\Build_TechConnector_Windows_Package.ps1 -Tier core -Mode freeze -BetaCandidate -DesktopOnlyBeta
+```
+
 The protected signing workflow uses the separate signing-candidate readiness
 state because the final production gate cannot truthfully pass until a signed
 installer already exists. A candidate remains a private workflow artifact, not
@@ -72,9 +87,14 @@ The freeze builds and tests the C++ graph runtime, packages its DLL, and writes
 ## Smoke Tests
 
 ```powershell
-python tech_connector\packaging\smoke_test_package.py dist\windows\staged\core
-python tech_connector\packaging\smoke_test_package.py dist\windows\frozen\core\TechConnector\TechConnector.exe
+python -m unittest tech_connector.benchmarks.tests.test_license_file_import tech_connector.benchmarks.tests.test_license_notice_gate
+Get-FileHash dist\windows\portable\TechConnectorCore-<version>-win64-portable.zip -Algorithm SHA256
+tar.exe -tf dist\windows\portable\TechConnectorCore-<version>-win64-portable.zip
 ```
+
+The frozen package check in the build script requires the licensing JSON and
+native graph DLL/player to be present. Headless content checks do not validate
+graphical startup or gameplay; those require separately scheduled acceptance.
 
 ## Iteration Notes
 

@@ -7,6 +7,13 @@ param(
 
     [string]$Version = "",
     [string]$Python = "auto",
+    [string]$DistRoot = "dist\windows",
+    [string]$BuildVenvPath = "",
+    [string]$SigningCertificateThumbprint = "",
+    [string]$TimestampUrl = "http://timestamp.digicert.com",
+    [switch]$RequireCodeSigning,
+    [switch]$BetaCandidate,
+    [switch]$DesktopOnlyBeta,
     [switch]$NoClean,
     [switch]$SkipDependencyInstall
 )
@@ -17,10 +24,27 @@ $argsList = @(
     "-File", $script,
     "-Tier", $Tier,
     "-Mode", $Mode,
-    "-Python", $Python
+    "-Python", $Python,
+    "-DistRoot", $DistRoot,
+    "-TimestampUrl", $TimestampUrl
 )
 if ($Version) {
     $argsList += @("-Version", $Version)
+}
+if ($BuildVenvPath) {
+    $argsList += @("-BuildVenvPath", $BuildVenvPath)
+}
+if ($SigningCertificateThumbprint) {
+    $argsList += @("-SigningCertificateThumbprint", $SigningCertificateThumbprint)
+}
+if ($RequireCodeSigning) {
+    $argsList += "-RequireCodeSigning"
+}
+if ($BetaCandidate) {
+    $argsList += "-BetaCandidate"
+}
+if ($DesktopOnlyBeta) {
+    $argsList += "-DesktopOnlyBeta"
 }
 if ($NoClean) {
     $argsList += "-NoClean"
