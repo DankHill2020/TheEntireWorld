@@ -250,9 +250,9 @@ class ActorDetailsPanel(QWidget):
         self.participation.setWordWrap(True)
         self.participation.setStyleSheet("color:#8fb5c8; background:#0b151d; border:1px solid #1b3443; padding:5px;")
         root.addWidget(self.participation)
-        self.promote_source = QPushButton("Create Runtime-Ready TC Asset…", self)
+        self.promote_source = QPushButton("Convert & Validate TC Asset…", self)
         self.promote_source.setToolTip(
-            "Capture the selected live DCC object as a standalone TC asset so it is included in Play and packaged builds."
+            "Capture the selected live DCC object, validate its runtime data, and report whether baking or interchange is still required."
         )
         self.promote_source.clicked.connect(self.promote_selected_source)
         self.promote_source.hide()
