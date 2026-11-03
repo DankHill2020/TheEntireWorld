@@ -156,3 +156,30 @@ def test_shared_details_shows_linked_dcc_name_and_authoritative_channels():
     assert panel.position[1][0].value() == 14.743
     assert panel.promote_source.isVisibleTo(panel)
     panel.deleteLater()
+
+
+def test_shared_details_treats_converted_proxy_as_embedded_tc_content():
+    QApplication.instance() or QApplication([])
+
+    class Viewport:
+        def __init__(self):
+            self._selected_scene_proxy = SceneProxyInstance(
+                index=0,
+                provider_id="tech_connector",
+                native_id="tc:node:pelvis_ctrl",
+                name="pelvis_ctrl",
+                source_transform={"translation": [0.0, 0.0, 0.0]},
+                local_transform={"translation": [0.0, 0.0, 0.0]},
+            )
+
+        def _runtime_entity_for_proxy(self, _proxy):
+            return None
+
+        def selected_level_actor_proxies(self):
+            return []
+
+    panel = ActorDetailsPanel(Viewport())
+    assert panel.title.text() == "TC-native object — embedded"
+    assert "without a DCC bridge" in panel.participation.text()
+    assert not panel.promote_source.isVisibleTo(panel)
+    panel.deleteLater()

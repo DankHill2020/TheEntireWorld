@@ -331,7 +331,14 @@ class ActorDetailsPanel(QWidget):
         single_editable = entity is not None and selection_count <= 1 and not bool(entity.get("editor_locked", False))
         bulk_editable = entity is not None and selection_count > 1
         linked_proxy = None if entity else getattr(self.viewport, "_selected_scene_proxy", None)
-        title = str(entity.get("name") or "Actor") if entity else "Linked DCC object — source-owned"
+        linked_provider = str((linked_proxy or {}).get("provider_id") or "").strip().lower().split(":", 1)[0]
+        local_proxy = bool(linked_proxy and linked_provider in {"tech_connector", "tc_native_converted", "tc", "local", "native_fbx"})
+        if entity:
+            title = str(entity.get("name") or "Actor")
+        elif local_proxy:
+            title = "TC-native object — embedded"
+        else:
+            title = "Linked DCC object — source-owned"
         if selection_count > 1: title = f"{selection_count} actors selected · Primary: {title}"
         if entity and entity.get("editor_locked"): title += " · Locked"
         self.title.setText(title)
@@ -344,12 +351,15 @@ class ActorDetailsPanel(QWidget):
             else:
                 self.participation.setText(f"Editor only • Excluded from Play ({policy['reason'].replace('_', ' ')})")
                 self.participation.setStyleSheet("color:#e8c77a; background:#1c180d; border:1px solid #5b4920; padding:5px;")
+        elif local_proxy:
+            self.participation.setText("TC-native converted content • Editable locally without a DCC bridge")
+            self.participation.setStyleSheet("color:#74e6ad; background:#0b1b17; border:1px solid #23533f; padding:5px;")
         elif linked_proxy:
             self.participation.setText("Live source reference • Visible for authoring, excluded from Play until promoted to a TC asset")
             self.participation.setStyleSheet("color:#e8c77a; background:#1c180d; border:1px solid #5b4920; padding:5px;")
         else:
             self.participation.clear()
-        self.promote_source.setVisible(bool(linked_proxy))
+        self.promote_source.setVisible(bool(linked_proxy) and not local_proxy)
         self.name.setText(str(entity.get("name") or "") if entity else str((linked_proxy or {}).get("name") or ""))
         transform = (
             dict(entity.get("transform") or {})

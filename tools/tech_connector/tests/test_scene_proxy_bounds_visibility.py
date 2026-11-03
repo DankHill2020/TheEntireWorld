@@ -13,6 +13,7 @@ from PySide6.QtGui import QColor, QImage
 from tech_connector.ui.dcc_viewer.mesh_painter.geometry import (
     FBXMeshModel, active_dcc_plate_provider, frameable_scene_points,
     scene_proxy_bounds_visible, scene_proxy_needs_control_marker,
+    scene_proxy_uses_live_source,
 )
 from tech_connector.ui.dcc_viewer.gpu_viewport import (
     DynamicSceneGeometry, DynamicSceneWireGeometry, static_scene_excluded_proxy_keys,
@@ -26,9 +27,85 @@ from tech_connector.ui.dcc_viewer.mesh_painter.viewport_mixin_03 import (
     merge_scene_detail_snapshot,
 )
 from tech_connector.bridges.maya.maya_bridge import MayaBridge
+from tech_connector.game_engine.scene.federated_scene_service import EditableRigGraph
 
 
 class SceneProxyBoundsVisibilityTests(unittest.TestCase):
+    def test_only_live_dcc_proxies_auto_select_in_source(self):
+        self.assertTrue(scene_proxy_uses_live_source({"provider_id": "maya:7001"}))
+        self.assertTrue(scene_proxy_uses_live_source({"provider_id": "blender:7021"}))
+        self.assertFalse(scene_proxy_uses_live_source({"provider_id": "tech_connector"}))
+        self.assertFalse(scene_proxy_uses_live_source({"provider_id": "tc_native_converted"}))
+
+    def test_converted_proxy_source_selection_stays_local(self):
+        status = []
+        source = SimpleNamespace(
+            _selected_scene_proxy={
+                "provider_id": "tech_connector",
+                "native_id": "tc:node:pelvis_ctrl",
+                "name": "pelvis_ctrl",
+                "source_ref": {"provider_id": "maya:7001", "native_id": "|rig|pelvis_ctrl"},
+            },
+            _scene_snapshot_bridge=lambda _provider: self.fail("Converted content must not request a bridge"),
+            update_viewport_status=lambda: status.append(True),
+        )
+
+        ok, message = ThreeDMeshPainterViewportMixin04.select_selected_proxy_in_source(source)
+
+        self.assertTrue(ok)
+        self.assertEqual(message, "Selected local TC object pelvis_ctrl")
+        self.assertEqual(status, [True])
+
+    def test_converted_rig_node_uses_tc_provider_instead_of_origin_bridge(self):
+        node = {
+            "id": "tc:node:pelvis_ctrl",
+            "native_id": "tc:node:pelvis_ctrl",
+            "name": "pelvis_ctrl",
+            "source_type": "transform",
+            "ownership": "native",
+            "edit_policy": "full",
+            "source_ref": {"provider_id": "maya:7001", "native_id": "|rig|pelvis_ctrl"},
+            "attributes": {
+                "worldMatrix[0]": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 12, 34, 56, 1],
+                "translate": [12, 34, 56], "rotate": [0, 0, 0], "scale": [1, 1, 1],
+            },
+        }
+        source = SimpleNamespace(
+            mesh=SimpleNamespace(scene_proxy_objects=[], scene_center=(0, 0, 0), scene_scale=1.0),
+            _dcc_scene_snapshots={"tc_native_converted": {"provider_id": "tech_connector", "unit_linear": "cm", "up_axis": "y", "objects": []}},
+            _scene_snapshot_bridge=lambda _provider: self.fail("Converted rig nodes must not request the origin bridge"),
+        )
+
+        proxy = ThreeDMeshPainterViewportMixin04._scene_proxy_for_rig_node(source, node)
+
+        self.assertEqual(proxy["provider_id"], "tech_connector")
+        self.assertEqual(proxy["native_id"], "tc:node:pelvis_ctrl")
+
+    def test_converted_rig_transform_persists_in_local_graph_and_snapshot(self):
+        graph = EditableRigGraph()
+        graph.nodes["tc:node:pelvis_ctrl"] = {
+            "id": "tc:node:pelvis_ctrl", "name": "pelvis_ctrl", "edit_policy": "full",
+            "evaluation_mode": "local", "attributes": {},
+        }
+        snapshot_object = {"native_id": "tc:node:pelvis_ctrl", "translation": [0, 0, 0]}
+        lifecycle = SimpleNamespace(mark_dirty=lambda: setattr(lifecycle, "dirty", True), dirty=False)
+        source = SimpleNamespace(
+            editable_rig_graph=graph,
+            _selected_rig_node_id="tc:node:pelvis_ctrl",
+            _tc_native_scene_snapshot={"provider_id": "tech_connector", "objects": [snapshot_object]},
+            _scene_lifecycle=lifecycle,
+        )
+        proxy = {"provider_id": "tech_connector", "native_id": "tc:node:pelvis_ctrl", "name": "pelvis_ctrl"}
+
+        name = ThreeDMeshPainterViewportMixin05._commit_tc_native_proxy_channels(
+            source, proxy, translation=(1.0, 2.0, 3.0), rotation=(4.0, 5.0, 6.0)
+        )
+
+        self.assertEqual(name, "pelvis_ctrl")
+        self.assertEqual(graph.nodes["tc:node:pelvis_ctrl"]["attributes"]["translate"], [1.0, 2.0, 3.0])
+        self.assertEqual(snapshot_object["rotation"], [4.0, 5.0, 6.0])
+        self.assertTrue(lifecycle.dirty)
+
     def test_shaded_scene_compile_defers_uv_seam_vertex_expansion(self):
         snapshot = {
             "provider_id": "maya:7001", "unit_linear": "cm", "up_axis": "y",

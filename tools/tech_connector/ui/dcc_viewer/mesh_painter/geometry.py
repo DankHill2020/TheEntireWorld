@@ -150,6 +150,23 @@ def dcc_provider_base_key(provider_id: str) -> str:
     return str(provider_id or "").strip().lower().split(":", 1)[0]
 
 
+LIVE_SOURCE_SELECTION_PROVIDERS = frozenset({"maya", "blender", "unreal"})
+
+
+def scene_proxy_uses_live_source(proxy: SceneProxyInstance | dict[str, Any] | None) -> bool:
+    """Return whether selecting the proxy should also select it in a live DCC.
+
+    Converted scenes retain source provenance, but their provider is Tech
+    Connector and their data is embedded.  They must never wake a bridge just
+    because the original object came from Maya or another DCC.
+    """
+    return bool(
+        isinstance(proxy, (dict, SceneProxyInstance))
+        and dcc_provider_base_key(str(proxy.get("provider_id") or ""))
+        in LIVE_SOURCE_SELECTION_PROVIDERS
+    )
+
+
 PROVIDER_VIEW_COLORS: dict[str, tuple[QColor, QColor]] = {
     "maya": (QColor(74, 170, 255, 190), QColor(130, 215, 255, 235)),
     "blender": (QColor(255, 145, 55, 190), QColor(255, 195, 125, 235)),
@@ -4137,7 +4154,8 @@ class ThreeDMeshCanvas(QWidget):
                         self.owner._selected_scene_proxy = proxy
                     self.owner.update_instance_details_panel()
                     self.owner.update_viewport_status()
-                    QTimer.singleShot(0, self.owner.select_selected_proxy_in_source)
+                    if scene_proxy_uses_live_source(proxy):
+                        QTimer.singleShot(0, self.owner.select_selected_proxy_in_source)
                     self.update()
                     return
             if mode in {"Translate", "Rotate", "Scale"}:
@@ -4150,7 +4168,8 @@ class ThreeDMeshCanvas(QWidget):
                     self.owner.hover_transform_axis = ""
                     self.owner.update_instance_details_panel()
                     self.owner.update_viewport_status()
-                    QTimer.singleShot(0, self.owner.select_selected_proxy_in_source)
+                    if scene_proxy_uses_live_source(proxy):
+                        QTimer.singleShot(0, self.owner.select_selected_proxy_in_source)
                     if hasattr(self.owner, "refresh_viewport_cursor"):
                         self.owner.refresh_viewport_cursor()
                     else:
@@ -4168,7 +4187,8 @@ class ThreeDMeshCanvas(QWidget):
                     self.owner.hover_transform_axis = ""
                     self.owner.update_instance_details_panel()
                     self.owner.update_viewport_status()
-                    QTimer.singleShot(0, self.owner.select_selected_proxy_in_source)
+                    if scene_proxy_uses_live_source(proxy):
+                        QTimer.singleShot(0, self.owner.select_selected_proxy_in_source)
                 else:
                     selector = getattr(self.owner, "select_level_actor_proxy", None)
                     if callable(selector) and not (mods & (Qt.ShiftModifier | Qt.ControlModifier)): selector(None)

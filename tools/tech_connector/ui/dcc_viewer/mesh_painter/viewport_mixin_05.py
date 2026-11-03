@@ -3628,6 +3628,68 @@ class ThreeDMeshPainterViewportMixin05:
         )
         self._refresh_native_fbx_rig_pose()
 
+    def _commit_tc_native_proxy_channels(
+        self,
+        proxy: SceneProxyInstance | dict[str, Any],
+        *,
+        translation: tuple[float, float, float] | None = None,
+        rotation: tuple[float, float, float] | None = None,
+        scale: tuple[float, float, float] | None = None,
+    ) -> str:
+        """Persist converted TC content locally without consulting its source DCC."""
+        native_id = str(proxy.get("native_id") or "")
+        graph = getattr(self, "editable_rig_graph", None)
+        node_id = native_id if isinstance(graph, EditableRigGraph) and native_id in graph.nodes else str(
+            getattr(self, "_selected_rig_node_id", "") or ""
+        )
+        updated = False
+        if isinstance(graph, EditableRigGraph) and node_id in graph.nodes:
+            node = graph.nodes[node_id]
+            if str(node.get("edit_policy") or "full") != "full":
+                raise PermissionError("This converted rig node is not locally editable.")
+            attributes = node.setdefault("attributes", {})
+            if translation is not None:
+                attributes["translate"] = [float(value) for value in translation]
+            if rotation is not None:
+                attributes["rotate"] = [float(value) for value in rotation]
+            if scale is not None:
+                attributes["scale"] = [float(value) for value in scale]
+            graph.evaluate_direct_attribute_connections()
+            updated = True
+
+        snapshot = getattr(self, "_tc_native_scene_snapshot", None)
+        if not isinstance(snapshot, dict):
+            snapshot = next(
+                (
+                    value for value in (getattr(self, "_dcc_scene_snapshots", {}) or {}).values()
+                    if isinstance(value, dict)
+                    and dcc_provider_base_key(str(value.get("provider_id") or "")) == "tech_connector"
+                ),
+                None,
+            )
+        if isinstance(snapshot, dict):
+            snapshot_object = next(
+                (
+                    item for item in snapshot.get("objects") or ()
+                    if isinstance(item, dict) and str(item.get("native_id") or item.get("id") or "") == native_id
+                ),
+                None,
+            )
+            if snapshot_object is not None:
+                if translation is not None:
+                    snapshot_object["translation"] = [float(value) for value in translation]
+                if rotation is not None:
+                    snapshot_object["rotation"] = [float(value) for value in rotation]
+                if scale is not None:
+                    snapshot_object["scale"] = [float(value) for value in scale]
+                updated = True
+
+        if not updated:
+            raise KeyError(f"Converted TC object does not exist: {native_id}")
+        proxy["sync_state"] = "dirty"
+        self._scene_lifecycle.mark_dirty()
+        return str(proxy.get("name") or native_id)
+
     def commit_selected_proxy_transform(self) -> tuple[bool, str]:
         mode = str(getattr(self, "viewport_mode", "Translate") or "Translate")
         if mode == "Translate":
@@ -3646,7 +3708,16 @@ class ThreeDMeshPainterViewportMixin05:
         try:
             if provider == "tech_connector":
                 entity = self._runtime_entity_for_proxy(proxy)
-                if entity is None: return False, "The selected level actor no longer exists."
+                if entity is None:
+                    target_name = self._commit_tc_native_proxy_channels(
+                        proxy,
+                        rotation=tuple(float(v) for v in rotation) if rotation is not None else None,
+                        scale=tuple(float(v) for v in scale) if scale is not None else None,
+                    )
+                    self._resolved_shaded_status = f"{mode} committed locally: {target_name}"
+                    self.auto_key_committed_transform(proxy, "rotate" if rotation is not None else "scale")
+                    self.update_viewport_status()
+                    return True, self._resolved_shaded_status
                 if bool(entity.get("editor_locked", False)): return False, "The selected level actor is locked."
                 transform = entity.setdefault("transform", {})
                 old_rotation = list(transform.get("rotation") or (0.0, 0.0, 0.0)); old_scale = list(transform.get("scale") or (1.0, 1.0, 1.0))
@@ -3741,7 +3812,16 @@ class ThreeDMeshPainterViewportMixin05:
         try:
             if provider == "tech_connector":
                 entity = self._runtime_entity_for_proxy(proxy)
-                if entity is None: return False, "The selected level actor no longer exists."
+                if entity is None:
+                    local_transform = dict(proxy.get("local_transform") or {})
+                    target_name = self._commit_tc_native_proxy_channels(
+                        proxy,
+                        translation=tuple(float(value) for value in local_transform.get("translation") or (0.0, 0.0, 0.0)),
+                    )
+                    self._resolved_shaded_status = f"Moved converted TC object locally: {target_name}"
+                    self.auto_key_committed_transform(proxy, "translate")
+                    self.update_viewport_status()
+                    return True, self._resolved_shaded_status
                 if bool(entity.get("editor_locked", False)): return False, "The selected level actor is locked."
                 transform = entity.setdefault("transform", {}); transform["position"] = [float(v) for v in (proxy.get("local_transform") or {}).get("translation", proxy.get("center") or (0.0, 0.0, 0.0))]
                 for other_proxy in self._editable_selected_level_actor_proxies():

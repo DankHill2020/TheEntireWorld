@@ -1360,8 +1360,16 @@ class ThreeDMeshPainterViewportMixin04:
     def _scene_proxy_for_rig_node(self, node: dict[str, Any]) -> SceneProxyInstance | dict[str, Any] | None:
         """Resolve or lazily hydrate one selectable DAG control without loading the full graph."""
         source_ref = node.get("source_ref") if isinstance(node.get("source_ref"), dict) else {}
-        provider = str(source_ref.get("provider_id") or "")
-        native_id = str(source_ref.get("native_id") or node.get("native_id") or "")
+        is_tc_native = (
+            str(node.get("ownership") or "").lower() == "native"
+            or str(node.get("edit_policy") or "").lower() == "full"
+        )
+        provider = "tech_connector" if is_tc_native else str(source_ref.get("provider_id") or "")
+        native_id = (
+            str(node.get("id") or node.get("native_id") or "")
+            if is_tc_native
+            else str(source_ref.get("native_id") or node.get("native_id") or "")
+        )
         for proxy in getattr(self.mesh, "scene_proxy_objects", []) or []:
             if (
                 str(proxy.get("provider_id") or "") == provider
@@ -1375,7 +1383,11 @@ class ThreeDMeshPainterViewportMixin04:
             (
                 value for key, value in (getattr(self, "_dcc_scene_snapshots", {}) or {}).items()
                 if isinstance(value, dict)
-                and (str(key) == provider or dcc_provider_base_key(str(key)) == dcc_provider_base_key(provider))
+                and (
+                    str(key) == provider
+                    or dcc_provider_base_key(str(key)) == dcc_provider_base_key(provider)
+                    or dcc_provider_base_key(str(value.get("provider_id") or "")) == dcc_provider_base_key(provider)
+                )
             ),
             {},
         )
@@ -2135,9 +2147,13 @@ class ThreeDMeshPainterViewportMixin04:
         name = str(proxy.get("name") or native_id or "object")
         if not provider or not native_id:
             return False, "Selected proxy does not have a native target."
+        provider_base = dcc_provider_base_key(provider)
+        if provider_base in {"tech_connector", "tc_native_converted", "tc", "local", "native_fbx"}:
+            self._resolved_shaded_status = f"Selected local TC object {name}"
+            self.update_viewport_status()
+            return True, self._resolved_shaded_status
         try:
             bridge = self._scene_snapshot_bridge(provider)
-            provider_base = dcc_provider_base_key(provider)
             if provider_base == "maya":
                 code = (
                     "import maya.cmds as cmds\n"
