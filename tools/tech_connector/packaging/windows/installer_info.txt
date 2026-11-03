@@ -10,6 +10,14 @@ entitlement, registered-project identifiers, and device activation. Project
 assets, scenes, source files, animation data, and other creative work are not
 uploaded for licensing.
 
+You may choose the application installation folder and optionally connect an
+existing project. Project connection records the selected path in local Tech
+Connector settings and does not copy application files into the project.
+
+This installer supports Community, Community Plus, Indie Annual, and Indie
+Perpetual access. Your signed-in account and license determine the features you
+can use. Enterprise deployment is arranged separately.
+
 Production releases must be signed by The Entire World and downloaded from an
 official distribution location. Do not continue if the installer signature is
 missing or invalid.

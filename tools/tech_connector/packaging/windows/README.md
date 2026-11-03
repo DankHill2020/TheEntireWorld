@@ -41,6 +41,22 @@ Create the Inno Setup installer EXE:
 powershell -ExecutionPolicy Bypass -File tech_connector\packaging\windows\build_windows_package.ps1 -Tier core -Mode installer -SigningCertificateThumbprint <thumbprint>
 ```
 
+Create a clearly labeled unsigned desktop beta installer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tech_connector\packaging\windows\Build_TechConnector_Windows_Package.ps1 -Tier core -Mode beta-installer -BetaCandidate -DesktopOnlyBeta
+```
+
+Both installer modes show the application destination page. Users can install
+to another drive and may optionally connect an existing project. Project
+connection stores the path in local settings; application files remain in the
+chosen installation directory.
+
+The same self-service installer serves Community, Community Plus, Indie
+Annual, and Indie Perpetual members. The signed-in account and issued license
+select the member's entitlement; separate binaries are not required. Enterprise
+deployments remain managed and do not use this public installer workflow.
+
 Use `-Tier combined` for the combined package. Use `-Tier official-tools -Mode
 stage` for the separately downloadable bundle. Installer mode fails closed
 unless Inno Setup 6, production HTTPS licensing endpoints, entitlement public

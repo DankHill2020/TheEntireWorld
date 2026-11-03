@@ -24,6 +24,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $freezeRoot "TechConnector.exe"))) {
     -Path $freezeRoot -Recurse -ExpectedPublisher $ExpectedPublisher
 
 $isccCandidates = @(
+    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
     "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
     "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
 )

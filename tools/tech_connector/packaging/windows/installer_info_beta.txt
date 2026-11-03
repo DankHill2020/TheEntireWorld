@@ -1,0 +1,18 @@
+THE ENTIRE WORLD TECH CONNECTOR — DESKTOP BETA
+
+This installer is an unsigned, desktop-only evaluation build. It is not a
+production release and does not include the signed Android companion.
+
+The installer lets you choose where the application is installed and can
+optionally connect an existing project. Connecting a project records the
+selected folder in local Tech Connector settings; it does not copy files into,
+initialize, or otherwise modify that project.
+
+The same installer supports Community, Community Plus, Indie Annual, and Indie
+Perpetual accounts. The account's license selects its entitlement after sign-in.
+Enterprise deployment is arranged separately.
+
+Tech Connector licensing is still required. The licensing service receives
+only the minimum metadata needed for identity, entitlement, registered-project
+identifiers, and device activation. Creative project content is not uploaded
+for licensing.

@@ -3,7 +3,7 @@ param(
     [ValidateSet("core", "official-tools", "combined", "reasoning-runtime", "full-tools")]
     [string]$Tier = "core",
 
-    [ValidateSet("stage", "freeze", "installer")]
+    [ValidateSet("stage", "freeze", "beta-installer", "installer")]
     [string]$Mode = "freeze",
 
     [string]$Version = "",
@@ -12,11 +12,16 @@ param(
     [string]$SigningCertificateThumbprint = "",
     [string]$TimestampUrl = "http://timestamp.digicert.com",
     [switch]$RequireCodeSigning,
+    [switch]$BetaCandidate,
+    [switch]$DesktopOnlyBeta,
     [switch]$NoClean,
     [switch]$SkipDependencyInstall
 )
 
 $ErrorActionPreference = "Stop"
+if ($DesktopOnlyBeta -and (-not $BetaCandidate -or $Mode -notin @("freeze", "beta-installer"))) {
+    throw "DesktopOnlyBeta requires BetaCandidate and is limited to freeze or beta-installer mode."
+}
 
 function Sign-ReleaseFile {
     param([Parameter(Mandatory = $true)][string]$Path)
@@ -118,6 +123,7 @@ function Read-AppVersion {
 
 function Find-InnoCompiler {
     $candidates = @(
+        "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
         "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
         "$env:ProgramFiles\Inno Setup 6\ISCC.exe"
     )
@@ -134,22 +140,25 @@ function Find-InnoCompiler {
 }
 
 function Build-NativeGraphRuntime {
-    param([string]$RepoRoot, [string]$OutputRoot, [string]$StageDir)
+    param([string]$RepoRoot, [string]$OutputRoot, [string]$StageDir, [switch]$SkipTests)
     $cmake = Get-Command cmake.exe -ErrorAction SilentlyContinue
     if (-not $cmake) {
         throw "CMake is required to build the TC native graph runtime."
     }
     $source = Join-Path $RepoRoot "tech_connector\game_engine\native"
     $build = Join-Path $OutputRoot "native\graph-runtime"
-    & $cmake.Source -S $source -B $build -A x64 | Out-Host
+    $testSetting = if ($SkipTests) { "OFF" } else { "ON" }
+    & $cmake.Source -S $source -B $build -A x64 "-DTC_GRAPH_BUILD_TESTS=$testSetting" | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Native graph runtime configure failed." }
     & $cmake.Source --build $build --config Release --parallel | Out-Host
     if ($LASTEXITCODE -ne 0) { throw "Native graph runtime build failed." }
-    & $cmake.Source --build $build --config Release --target tc_graph_runtime_tests | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "Native graph runtime test target failed to build." }
-    $ctest = Join-Path (Split-Path -Parent $cmake.Source) "ctest.exe"
-    & $ctest --test-dir $build -C Release --output-on-failure | Out-Host
-    if ($LASTEXITCODE -ne 0) { throw "Native graph runtime tests failed." }
+    if (-not $SkipTests) {
+        & $cmake.Source --build $build --config Release --target tc_graph_runtime_tests | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Native graph runtime test target failed to build." }
+        $ctest = Join-Path (Split-Path -Parent $cmake.Source) "ctest.exe"
+        & $ctest --test-dir $build -C Release --output-on-failure | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "Native graph runtime tests failed." }
+    }
     $dll = Get-ChildItem -LiteralPath $build -Filter tc_graph_runtime.dll -Recurse | Select-Object -First 1
     if (-not $dll) { throw "Native graph runtime DLL was not produced." }
     $player = Get-ChildItem -LiteralPath $build -Filter tc_player.exe -Recurse | Select-Object -First 1
@@ -200,17 +209,24 @@ Assert-ReleasePython $pythonInfo
 Write-Host "Python: $($pythonInfo.implementation) $($pythonInfo.major).$($pythonInfo.minor).$($pythonInfo.micro) ($($pythonInfo.bits)-bit)"
 
 if ($Mode -eq "installer") {
+    if ($BetaCandidate) {
+        throw "BetaCandidate cannot be used for a signed installer or production release."
+    }
     if (-not $SigningCertificateThumbprint) {
         throw "Installer releases require -SigningCertificateThumbprint."
     }
     $RequireCodeSigning = $true
     Invoke-Python tech_connector\packaging\release_gate.py --source-root $repoRoot --production
 }
+if ($Mode -eq "beta-installer" -and (-not $BetaCandidate -or -not $DesktopOnlyBeta)) {
+    throw "beta-installer mode requires both -BetaCandidate and -DesktopOnlyBeta."
+}
 
 $stageArgs = @("tech_connector\packaging\stage_package.py", $Tier, "--out", $stageRoot)
 if ($NoClean) {
     $stageArgs += "--no-clean"
 }
+if ($DesktopOnlyBeta) { $stageArgs += "--desktop-only-beta" }
 Invoke-Python @stageArgs
 
 if ($Mode -eq "stage") {
@@ -218,7 +234,10 @@ if ($Mode -eq "stage") {
     exit 0
 }
 
-$nativeGraphDll = Build-NativeGraphRuntime $repoRoot $buildRoot $stageDir
+if ($BetaCandidate) {
+    Write-Warning "BETA CANDIDATE: Native C++ test sources are absent; this unsigned freeze is not release-qualified."
+}
+$nativeGraphDll = Build-NativeGraphRuntime $repoRoot $buildRoot $stageDir -SkipTests:$BetaCandidate
 $nativePlayerExe = Join-Path (Split-Path -Parent $nativeGraphDll) "tc_player.exe"
 
 $venvDir = Join-Path $distRootAbs ".venv-build"
@@ -269,10 +288,16 @@ for candidate in (root, root / "PySide6", root / "shiboken6"):
         if hasattr(os, "add_dll_directory"):
             _tc_dll_directories.append(os.add_dll_directory(str(candidate)))
 
-from tech_connector.app.application import run_application
-
 if __name__ == "__main__":
-    run_application()
+    from tech_connector.installers.project_registration import handle_installer_command
+
+    result = handle_installer_command(sys.argv)
+    if result is None:
+        from tech_connector.app.application import run_application
+
+        run_application()
+    else:
+        raise SystemExit(result)
 "@ | Set-Content -LiteralPath $launcherPath -Encoding ASCII
 
 if (-not $NoClean) {
@@ -351,6 +376,13 @@ try {
     $env:TECH_CONNECTOR_SMOKE_TEST = $previousSmoke
 }
 
+if (-not $DesktopOnlyBeta -and -not (Test-Path -LiteralPath (Join-Path $frozenAppDir "_internal\tech_connector\mobile_apk\TechConnector-Mobile.apk"))) {
+    throw "Frozen app is missing the required release-signed mobile APK."
+}
+if ($DesktopOnlyBeta) {
+    Copy-Item -LiteralPath (Join-Path $stageDir "DESKTOP_ONLY_BETA.txt") -Destination $frozenAppDir
+}
+
 @"
 CPython $($pythonInfo.major).$($pythonInfo.minor).$($pythonInfo.micro)
 $($pythonInfo.bits)-bit
@@ -391,27 +423,32 @@ if (-not $iscc) {
 
 New-Item -ItemType Directory -Force -Path $installerRoot | Out-Null
 $iss = Join-Path $repoRoot "tech_connector\packaging\windows\tech_connector_installer.iss"
+$isBetaInstaller = $Mode -eq "beta-installer"
+$installerSuffix = if ($isBetaInstaller) { "win64-beta-setup" } else { "win64-setup" }
+$installerInfoName = if ($isBetaInstaller) { "installer_info_beta.txt" } else { "installer_info.txt" }
 & $iscc `
     "/DAppName=$productName" `
     "/DAppVersion=$Version" `
     "/DAppPublisher=The Entire World" `
     "/DSourceDir=$frozenAppDir" `
     "/DOutputDir=$installerRoot" `
-    "/DOutputBaseFilename=$appName-$Version-win64-setup" `
+    "/DOutputBaseFilename=$appName-$Version-$installerSuffix" `
     "/DExeName=$exeName.exe" `
     "/DLicenseFile=$(Join-Path $repoRoot 'tech_connector\LICENSE.md')" `
-    "/DInfoBeforeFile=$(Join-Path $repoRoot 'tech_connector\packaging\windows\installer_info.txt')" `
+    "/DInfoBeforeFile=$(Join-Path $repoRoot "tech_connector\packaging\windows\$installerInfoName")" `
     $iss
 
 if ($LASTEXITCODE -ne 0) {
     throw "Inno Setup failed with exit code $LASTEXITCODE."
 }
 
-$installer = Join-Path $installerRoot "$appName-$Version-win64-setup.exe"
+$installer = Join-Path $installerRoot "$appName-$Version-$installerSuffix.exe"
 if (-not (Test-Path -LiteralPath $installer)) {
     throw "Installer was not created: $installer"
 }
-Sign-ReleaseFile $installer
+if (-not $isBetaInstaller) {
+    Sign-ReleaseFile $installer
+}
 Write-Host "Installer: $installer"
 $installerChecksum = Write-Sha256Sidecar $installer
 Write-Host "Installer checksum: $installerChecksum"

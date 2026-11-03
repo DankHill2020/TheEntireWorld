@@ -2,7 +2,7 @@ param(
     [ValidateSet("core", "official-tools", "combined", "reasoning-runtime", "full-tools")]
     [string]$Tier = "core",
 
-    [ValidateSet("stage", "freeze", "installer")]
+    [ValidateSet("stage", "freeze", "beta-installer", "installer")]
     [string]$Mode = "freeze",
 
     [string]$Version = "",
