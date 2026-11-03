@@ -400,19 +400,26 @@ print(json.dumps({
         self,
         *,
         selected_only: bool = False,
-        include_geometry: bool = False,
+        include_geometry: bool = True,
+        include_materials: bool = True,
         limit: int = 500,
         **_kwargs,
     ) -> str:
         from tech_connector.game_engine.integration.scene_snapshot_provider import motionbuilder_scene_snapshot_code
 
-        return motionbuilder_scene_snapshot_code(selected_only=selected_only, limit=limit)
+        return motionbuilder_scene_snapshot_code(
+            selected_only=selected_only,
+            include_geometry=include_geometry,
+            include_materials=include_materials,
+            limit=limit,
+        )
 
     def get_scene_snapshot(
         self,
         *,
         selected_only: bool = False,
-        include_geometry: bool = False,
+        include_geometry: bool = True,
+        include_materials: bool = True,
         limit: int = 500,
         timeout: float = 10.0,
         port: int | None = None,
@@ -423,6 +430,7 @@ print(json.dumps({
         code = self.get_scene_snapshot_code(
             selected_only=selected_only,
             include_geometry=include_geometry,
+            include_materials=include_materials,
             limit=limit,
         )
         if port is None:

@@ -807,10 +807,33 @@ def _standalone_snapshot(snapshot: dict[str, Any], provider: str, *, include_mat
         if not geometry.get("vertices") and geometry.get("vertices_f32"):
             flat = list(geometry.pop("vertices_f32"))
             geometry["vertices"] = [flat[index:index + 3] for index in range(0, len(flat) - 2, 3)]
+        if not geometry.get("faces") and geometry.get("indices"):
+            flat_indices = list(geometry.pop("indices"))
+            geometry["faces"] = [
+                flat_indices[index:index + 3]
+                for index in range(0, len(flat_indices) - 2, 3)
+            ]
+        if not geometry.get("normals") and geometry.get("normals_f32"):
+            flat_normals = list(geometry.pop("normals_f32"))
+            geometry["normals"] = [
+                flat_normals[index:index + 3]
+                for index in range(0, len(flat_normals) - 2, 3)
+            ]
+        if not geometry.get("uvs") and geometry.get("uvs_f32"):
+            flat_uvs = list(geometry.pop("uvs_f32"))
+            geometry["uvs"] = [
+                flat_uvs[index:index + 2]
+                for index in range(0, len(flat_uvs) - 1, 2)
+            ]
         if isinstance(geometry.get("vertices"), list):
             geometry["vertices"] = [
                 list(axis_basis.native_to_shared(point, centimeters_per_unit))
                 for point in geometry["vertices"] if isinstance(point, (list, tuple)) and len(point) >= 3
+            ]
+        if isinstance(geometry.get("normals"), list):
+            geometry["normals"] = [
+                list(axis_basis.native_to_shared(point, 1.0))
+                for point in geometry["normals"] if isinstance(point, (list, tuple)) and len(point) >= 3
             ]
         geometry.pop("vertex_encoding", None)
         if not include_materials:

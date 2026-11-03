@@ -50,9 +50,9 @@ _ADAPTERS = {
         ("Armature topology, exact skin weights, animation curves, and linked-library boundaries still need bridge extractors.",),
     ),
     "motionbuilder": SourceConversionAdapter(
-        "motionbuilder", "partial", True, True, False, False, True, False, False, True, False,
+        "motionbuilder", "static_scene_ready", True, True, True, True, True, False, False, True, False,
         ("fbx",),
-        ("The bridge exposes takes and character metadata but not render geometry, rig topology, or exact skin bindings.",),
+        ("Polygon geometry, hierarchy, materials, cameras, and takes convert live; character topology and exact skin bindings still require FBX interchange.",),
     ),
     "3dsmax": SourceConversionAdapter(
         "3dsmax", "static_scene_ready", True, True, True, True, True, False, False, False, False,
@@ -70,7 +70,7 @@ _ADAPTERS = {
         ("Blueprints, Niagara graphs, custom materials, and gameplay code require translation or baking.",),
     ),
     "unity": SourceConversionAdapter(
-        "unity", "federated_partial", True, True, False, True, True, False, False, True, True,
+        "unity", "static_scene_ready", True, True, True, True, True, False, False, True, True,
         ("usd", "fbx", "gltf", "alembic"),
         ("MonoBehaviours, Shader Graphs, and custom runtime components require translation or replacement.",),
     ),

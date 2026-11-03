@@ -178,6 +178,7 @@ class UnityBridge(DCCBridgeDelegateMixin):
         self,
         *,
         selected_only: bool = False,
+        include_geometry: bool = True,
         include_materials: bool = True,
         limit: int = 500,
         **_kwargs,
@@ -189,6 +190,7 @@ class UnityBridge(DCCBridgeDelegateMixin):
             "scene.snapshot",
             {
                 "selected_only": bool(selected_only),
+                "include_geometry": bool(include_geometry),
                 "include_materials": bool(include_materials),
                 "limit": max(1, int(limit)),
             },

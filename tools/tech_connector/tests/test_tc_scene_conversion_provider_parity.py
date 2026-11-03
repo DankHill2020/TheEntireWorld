@@ -8,7 +8,7 @@ from tech_connector.game_engine.scene.source_conversion_adapter_service import c
 from tech_connector.game_engine.scene import tc_scene_conversion_service as conversion
 
 
-STATIC_PROVIDERS = ("maya", "blender", "houdini", "3dsmax")
+STATIC_PROVIDERS = ("maya", "blender", "houdini", "3dsmax", "motionbuilder", "unity")
 
 
 def _snapshot(provider: str, *, complete: bool = True) -> dict:
@@ -92,7 +92,7 @@ def test_registered_static_provider_claims_match_live_conversion(provider):
     assert "static_scene" in readiness["fully_functional_modes"]
 
 
-@pytest.mark.parametrize("provider", ("motionbuilder", "unreal", "unity"))
+@pytest.mark.parametrize("provider", ("unreal",))
 def test_bounds_or_metadata_only_bridges_do_not_claim_static_runtime_parity(provider):
     readiness = conversion_readiness(provider)
     assert readiness["static_scene_conversion_ready"] is False
@@ -116,3 +116,27 @@ def test_generic_live_capture_uses_provider_bridge_and_applies_selection(monkeyp
     assert calls[0]["include_geometry"] is True
     assert [item["native_id"] for item in snapshot["objects"]] == ["root|meshB"]
     assert issues == []
+
+
+def test_flat_unity_mesh_buffers_are_normalized_for_the_tc_viewport():
+    snapshot = _snapshot("unity")
+    snapshot["unit_linear"] = "meters"
+    snapshot["objects"] = [{
+        "native_id": "unity-mesh",
+        "name": "Unity Mesh",
+        "type": "MeshRenderer",
+        "geometry": {
+            "representation": "mesh",
+            "vertices_f32": [0, 0, 0, 1, 0, 0, 0, 1, 0],
+            "indices": [0, 1, 2],
+            "normals_f32": [0, 0, 1, 0, 0, 1, 0, 0, 1],
+            "uvs_f32": [0, 0, 1, 0, 0, 1],
+        },
+    }]
+    result = conversion.convert_scene_packets_to_tc(snapshot, source_provider="unity")
+    geometry = result.scene_snapshot["objects"][0]["geometry"]
+    assert geometry["vertices"] == [[0, 0, 0], [100, 0, 0], [0, 100, 0]]
+    assert geometry["faces"] == [[0, 1, 2]]
+    assert len(geometry["normals"]) == 3
+    assert geometry["uvs"] == [[0, 0], [1, 0], [0, 1]]
+    assert result.report["runtime_guarantee"]["standalone_runtime_ready"] is True

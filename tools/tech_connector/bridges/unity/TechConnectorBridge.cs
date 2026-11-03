@@ -48,6 +48,7 @@ namespace TechConnector
             public float[] position;
             public bool instantiate;
             public bool selected_only;
+            public bool include_geometry = true;
             public bool include_materials = true;
             public int limit = 500;
         }
@@ -98,8 +99,21 @@ namespace TechConnector
             public float[] scale;
             public bool active;
             public bool visible;
+            public GeometryInfo geometry;
             public List<MaterialInfo> materials = new List<MaterialInfo>();
             public List<MaterialAssignmentInfo> material_assignments = new List<MaterialAssignmentInfo>();
+        }
+
+        [Serializable]
+        private sealed class GeometryInfo
+        {
+            public string representation = "mesh";
+            public string coordinate_space = "object";
+            public float[] vertices_f32;
+            public int[] indices;
+            public float[] normals_f32;
+            public float[] uvs_f32;
+            public string active_uv_set = "uv0";
         }
 
         [Serializable]
@@ -632,7 +646,7 @@ namespace TechConnector
                 isolation = new SnapshotIsolation
                 {
                     selected_only = request.selected_only,
-                    include_geometry = false,
+                    include_geometry = request.include_geometry,
                     include_materials = request.include_materials,
                 },
             };
@@ -663,11 +677,89 @@ namespace TechConnector
                     active = value.activeInHierarchy,
                     visible = value.activeInHierarchy && (renderer == null || renderer.enabled),
                 };
+                Mesh mesh = ResolveSceneMesh(value, renderer);
+                if (request.include_geometry && mesh != null)
+                    info.geometry = CaptureMeshGeometry(mesh);
                 if (request.include_materials && renderer != null)
+                {
                     CaptureRendererMaterials(renderer, info);
+                    CaptureMaterialFaceAssignments(mesh, info);
+                }
                 snapshot.objects.Add(info);
             }
             return JsonUtility.ToJson(snapshot);
+        }
+
+        private static Mesh ResolveSceneMesh(GameObject value, Renderer renderer)
+        {
+            SkinnedMeshRenderer skinned = renderer as SkinnedMeshRenderer;
+            if (skinned != null)
+                return skinned.sharedMesh;
+            MeshFilter filter = value.GetComponent<MeshFilter>();
+            return filter == null ? null : filter.sharedMesh;
+        }
+
+        private static GeometryInfo CaptureMeshGeometry(Mesh mesh)
+        {
+            if (mesh == null || mesh.vertexCount <= 0 || mesh.vertexCount > 2000000)
+                return null;
+            Vector3[] sourceVertices = mesh.vertices;
+            Vector3[] sourceNormals = mesh.normals;
+            Vector2[] sourceUvs = mesh.uv;
+            List<int> indices = new List<int>();
+            for (int submesh = 0; submesh < mesh.subMeshCount; submesh++)
+            {
+                int[] submeshIndices = mesh.GetTriangles(submesh, true);
+                indices.AddRange(submeshIndices);
+            }
+            if (indices.Count < 3 || indices.Count > 6000000)
+                return null;
+            float[] vertices = new float[sourceVertices.Length * 3];
+            for (int index = 0; index < sourceVertices.Length; index++)
+            {
+                vertices[index * 3] = sourceVertices[index].x;
+                vertices[index * 3 + 1] = sourceVertices[index].y;
+                vertices[index * 3 + 2] = sourceVertices[index].z;
+            }
+            float[] normals = new float[sourceNormals.Length * 3];
+            for (int index = 0; index < sourceNormals.Length; index++)
+            {
+                normals[index * 3] = sourceNormals[index].x;
+                normals[index * 3 + 1] = sourceNormals[index].y;
+                normals[index * 3 + 2] = sourceNormals[index].z;
+            }
+            float[] uvs = new float[sourceUvs.Length * 2];
+            for (int index = 0; index < sourceUvs.Length; index++)
+            {
+                uvs[index * 2] = sourceUvs[index].x;
+                uvs[index * 2 + 1] = sourceUvs[index].y;
+            }
+            return new GeometryInfo
+            {
+                vertices_f32 = vertices,
+                indices = indices.ToArray(),
+                normals_f32 = normals,
+                uvs_f32 = uvs,
+            };
+        }
+
+        private static void CaptureMaterialFaceAssignments(Mesh mesh, SceneObjectInfo info)
+        {
+            if (mesh == null || info.material_assignments == null)
+                return;
+            int faceOffset = 0;
+            for (int slot = 0; slot < mesh.subMeshCount; slot++)
+            {
+                int faceCount = mesh.GetTriangles(slot, true).Length / 3;
+                if (slot < info.material_assignments.Count)
+                {
+                    int[] indices = new int[faceCount];
+                    for (int index = 0; index < faceCount; index++)
+                        indices[index] = faceOffset + index;
+                    info.material_assignments[slot].face_indices = indices;
+                }
+                faceOffset += faceCount;
+            }
         }
 
         private static void CaptureRendererMaterials(Renderer renderer, SceneObjectInfo info)

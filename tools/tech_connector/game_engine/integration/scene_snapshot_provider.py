@@ -374,13 +374,18 @@ print(json.dumps(payload))
 """
 
 
-def motionbuilder_scene_snapshot_code(*, selected_only: bool = False, limit: int = 500) -> str:
+def motionbuilder_scene_snapshot_code(
+    *, selected_only: bool = False, include_geometry: bool = True,
+    include_materials: bool = True, limit: int = 500,
+) -> str:
     return f"""
 import json
 import os
 from pyfbsdk import FBSystem, FBModelList, FBGetSelectedModels, FBCamera
 
 selected_only = {bool(selected_only)!r}
+include_geometry = {bool(include_geometry)!r}
+include_materials = {bool(include_materials)!r}
 limit = int({int(limit)!r})
 
 def _vec(values):
@@ -404,6 +409,59 @@ def _bbox_from_model(model):
         except Exception:
             return [0, 0, 0, 0, 0, 0]
 
+def _geometry_payload(model):
+    if not include_geometry:
+        return None
+    geometry = getattr(model, "Geometry", None)
+    if geometry is None:
+        return None
+    try:
+        vertex_count = int(geometry.VertexCount())
+        polygon_count = int(geometry.PolygonCount())
+    except Exception:
+        return None
+    if vertex_count <= 0 or vertex_count > 2000000 or polygon_count <= 0 or polygon_count > 2000000:
+        return None
+    vertices = []
+    for vertex_index in range(vertex_count):
+        try:
+            point = geometry.VertexGet(vertex_index)
+            vertices.append([float(point[0]), float(point[1]), float(point[2])])
+        except Exception:
+            return None
+    faces = []
+    for polygon_index in range(polygon_count):
+        try:
+            count = int(geometry.PolygonVertexCount(polygon_index))
+            face = [int(geometry.PolygonVertexIndex(polygon_index, corner)) for corner in range(count)]
+            if len(face) >= 3:
+                faces.append(face)
+        except Exception:
+            continue
+    if not faces:
+        return None
+    return {{"representation": "mesh", "coordinate_space": "object", "vertices": vertices, "faces": faces}}
+
+def _materials_payload(model):
+    if not include_materials:
+        return []
+    result = []
+    for material in list(getattr(model, "Materials", []) or []):
+        try:
+            color = getattr(material, "Diffuse", None)
+            values = color.Data if hasattr(color, "Data") else color
+            rgb = [float(values[index]) for index in range(3)] if values is not None else [0.5, 0.5, 0.5]
+            result.append({{
+                "name": str(getattr(material, "Name", "Material")),
+                "source_material_id": str(getattr(material, "LongName", "") or getattr(material, "Name", "Material")),
+                "source_shader": material.__class__.__name__,
+                "color": rgb + [1.0], "roughness": 0.5, "metalness": 0.0,
+                "specular": 0.5, "opacity": 1.0, "textures": [],
+            }})
+        except Exception:
+            continue
+    return result
+
 scene = FBSystem().Scene
 selected = FBModelList()
 FBGetSelectedModels(selected)
@@ -416,6 +474,7 @@ for model in source[:limit]:
         item = {{
             "native_id": name,
             "name": model.Name,
+            "parent_id": str(model.Parent.LongName or model.Parent.Name) if getattr(model, "Parent", None) else "",
             "type": model.ClassName() if hasattr(model, "ClassName") else model.__class__.__name__,
             "shape_types": [model.__class__.__name__],
             "bbox": _bbox_from_model(model),
@@ -424,6 +483,17 @@ for model in source[:limit]:
             "scale": _vec(model.Scaling.Data) if hasattr(model, "Scaling") else [1, 1, 1],
             "visible": bool(model.Show),
         }}
+        geometry = _geometry_payload(model)
+        if geometry is not None:
+            item["geometry"] = geometry
+        materials = _materials_payload(model)
+        if materials:
+            item["material"] = materials[0]
+            item["materials"] = materials
+            item["material_assignments"] = [{{
+                "material_id": materials[0]["source_material_id"], "slot_index": 0,
+                "face_indices": list(range(len(geometry.get("faces") or []))) if geometry else [], "uv_set": "",
+            }}]
         objects.append(item)
     except Exception as exc:
         objects.append({{"native_id": getattr(model, "Name", ""), "name": getattr(model, "Name", ""), "type": "error", "error": str(exc)}})
@@ -459,7 +529,8 @@ payload = {{
     "active_camera": "",
     "isolation": {{
         "selected_only": selected_only,
-        "include_geometry": False,
+        "include_geometry": include_geometry,
+        "include_materials": include_materials,
         "transparent_background": True,
         "excluded_categories": ["background", "grid", "hud", "manipulators"],
     }},
