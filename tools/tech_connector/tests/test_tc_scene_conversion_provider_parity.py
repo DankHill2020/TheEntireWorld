@@ -6,6 +6,8 @@ import pytest
 
 from tech_connector.game_engine.scene.source_conversion_adapter_service import conversion_readiness
 from tech_connector.game_engine.scene import tc_scene_conversion_service as conversion
+from tech_connector.game_engine.scene.federated_scene_service import EditableRigGraph
+from tech_connector.game_engine.scene.tc_native_scene_compiler_service import compile_graph_to_tc_native
 from tech_connector.game_engine.integration.scene_snapshot_provider import (
     motionbuilder_scene_snapshot_code,
     unreal_scene_snapshot_code,
@@ -153,3 +155,20 @@ def test_unreal_live_snapshot_reads_actor_local_mesh_descriptions():
     assert "static_mesh.get_mesh_description(0)" in source
     assert "description.get_triangle_vertices" in source
     assert "actor_transform.inverse_transform_location" in source
+
+
+def test_native_compiler_keeps_one_skin_per_mesh_on_shared_skeleton():
+    graph = EditableRigGraph()
+    graph.skins = {
+        "skin-a": {
+            "id": "skin-a", "mesh_id": "mesh-a", "joint_ids": [],
+            "source_ref": {"native_id": "skeleton", "mesh_native_id": "mesh-a"},
+        },
+        "skin-b": {
+            "id": "skin-b", "mesh_id": "mesh-b", "joint_ids": [],
+            "source_ref": {"native_id": "skeleton", "mesh_native_id": "mesh-b"},
+        },
+    }
+    receipt = compile_graph_to_tc_native(graph, "blender")
+    assert len(graph.skins) == 2
+    assert receipt["skin_ids"]["skin-a"] != receipt["skin_ids"]["skin-b"]

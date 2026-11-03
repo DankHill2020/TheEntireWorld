@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import time
 import threading
+import tempfile
 from typing import Any
 
 from tech_connector.game_engine.deformation.deformation_contract import normalize_deformation_binding
@@ -71,6 +72,7 @@ def convert_to_tc(
     total_started = time.perf_counter()
     provider = str(source_provider or "maya").strip().lower().split(":", 1)[0]
     capture_issues: list[dict[str, Any]] = []
+    native_scene_asset: Any = None
     if scene_snapshot is None:
         if not port:
             raise ValueError("A scene snapshot or a live DCC command port is required.")
@@ -93,20 +95,43 @@ def convert_to_tc(
                 progress_callback=progress_callback,
                 cancel_event=cancel_event,
             )
+            if (
+                provider == "blender"
+                and str(scope or "scene").lower() == "scene"
+                and any(
+                    str(item.get("type") or "").upper() == "ARMATURE"
+                    for item in scene_snapshot.get("objects") or []
+                    if isinstance(item, dict)
+                )
+            ):
+                _emit_progress(progress_callback, 35, "Capturing Blender armatures, skin weights, constraints, and actions")
+                native_scene_asset = capture_blender_native_scene_asset(
+                    int(port), cancel_event=cancel_event
+                )
+                capture_issues = []
     _raise_if_cancelled(cancel_event)
     _emit_progress(progress_callback, 96, "Compiling validated TC scene chunks")
     compile_started = time.perf_counter()
-    result = convert_scene_packets_to_tc(
-        scene_snapshot,
-        rig_topology=rig_topology,
-        deformation_binding=deformation_binding,
-        source_provider=provider,
-        source_native_id=source_native_id,
-        scope=scope,
-        include_animation=include_animation,
-        include_materials=include_materials,
-        initial_issues=capture_issues,
-    )
+    if native_scene_asset is not None:
+        result = convert_native_scene_asset_to_tc(
+            native_scene_asset,
+            source_provider=provider,
+            include_animation=include_animation,
+            include_materials=include_materials,
+        )
+        scene_snapshot = result.scene_snapshot
+    else:
+        result = convert_scene_packets_to_tc(
+            scene_snapshot,
+            rig_topology=rig_topology,
+            deformation_binding=deformation_binding,
+            source_provider=provider,
+            source_native_id=source_native_id,
+            scope=scope,
+            include_animation=include_animation,
+            include_materials=include_materials,
+            initial_issues=capture_issues,
+        )
     compile_ms = (time.perf_counter() - compile_started) * 1000.0
     package_ms = 0.0
     if output_path:
@@ -155,6 +180,50 @@ def _scene_snapshot_bridge(provider: str) -> Any:
         from tech_connector.bridges.unity.unity_bridge import UnityBridge
         return UnityBridge()
     raise ValueError(f"No live TC scene conversion adapter is registered for {provider}.")
+
+
+def capture_blender_native_scene_asset(port: int, *, cancel_event: Any = None) -> Any:
+    """Capture a loaded Blender character into TC's packed native scene contract."""
+    from tech_connector.bridges.blender.blender_bridge import BlenderBridge
+    from tech_connector.game_engine.scene.native_fbx_service import NativeFbxAsset
+
+    _raise_if_cancelled(cancel_event)
+    with tempfile.TemporaryDirectory(prefix="tc_blender_character_") as directory:
+        root = Path(directory)
+        manifest_path = root / "scene.json"
+        float_path = root / "scene.f32"
+        uint_path = root / "scene.u32"
+        code = "\n".join((
+            "import json",
+            "from tech_connector.game_engine.integration.blender_fbx_extract import extract",
+            f"extract('__TECH_CONNECTOR_CURRENT_SCENE__', {str(manifest_path)!r}, {str(float_path)!r}, {str(uint_path)!r})",
+            "print(json.dumps({'ok': True}))",
+        ))
+        ok, payload = BlenderBridge().execute_on_port(
+            code,
+            port=int(port),
+            timeout=300.0,
+            cancel_event=cancel_event,
+        )
+        if not ok:
+            raise RuntimeError(f"Blender character capture failed: {payload}")
+        if not manifest_path.is_file() or not float_path.is_file() or not uint_path.is_file():
+            raise RuntimeError("Blender character capture did not produce its native scene buffers.")
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        floats = array.array("f")
+        integers = array.array("I")
+        with float_path.open("rb") as stream:
+            floats.fromfile(stream, float_path.stat().st_size // floats.itemsize)
+        with uint_path.open("rb") as stream:
+            integers.fromfile(stream, uint_path.stat().st_size // integers.itemsize)
+        if not manifest.get("armatures"):
+            raise RuntimeError("The loaded Blender scene did not contain an armature to convert.")
+        return NativeFbxAsset(
+            str(manifest.get("source_path") or "current_scene.blend"),
+            manifest,
+            floats,
+            integers,
+        )
 
 
 def capture_live_scene(
@@ -529,6 +598,8 @@ def convert_scene_packets_to_tc(
     include_animation: bool = True,
     include_materials: bool = True,
     initial_issues: list[dict[str, Any]] | None = None,
+    prebuilt_graph: EditableRigGraph | None = None,
+    prebuilt_blobs: dict[str, bytes] | None = None,
 ) -> TCSceneConversionResult:
     """Create an editable, self-contained TC document from provider packets."""
     conversion_started = time.perf_counter()
@@ -557,10 +628,11 @@ def convert_scene_packets_to_tc(
     if not objects:
         raise ValueError("The source scene did not contain any convertible objects.")
 
-    graph = EditableRigGraph()
-    blobs: dict[str, bytes] = {
+    graph = copy.deepcopy(prebuilt_graph) if prebuilt_graph is not None else EditableRigGraph()
+    blobs: dict[str, bytes] = dict(prebuilt_blobs or {})
+    blobs.update({
         EMBEDDED_SCENE_SNAPSHOT_BLOB: json.dumps(snapshot, separators=(",", ":"), sort_keys=True).encode("utf-8")
-    }
+    })
     issues = list(initial_issues or [])
     if normalized_topology:
         phase_started = time.perf_counter()
@@ -658,6 +730,39 @@ def convert_scene_packets_to_tc(
         (time.perf_counter() - conversion_started) * 1000.0, 3
     )
     return TCSceneConversionResult(document=document, blobs=blobs, report=report, scene_snapshot=snapshot)
+
+
+def convert_native_scene_asset_to_tc(
+    asset: Any,
+    *,
+    source_provider: str,
+    include_animation: bool = True,
+    include_materials: bool = True,
+) -> TCSceneConversionResult:
+    """Promote a Blender-normalized native scene asset into the same standalone TC contract."""
+    graph, blobs = asset.to_editable_rig_graph()
+    binding = copy.deepcopy(asset.build_deformation_binding(graph))
+    prefix = "native_fbx::"
+    for skeleton in binding.get("skeletons") or []:
+        for joint in skeleton.get("joints") or []:
+            for key in ("native_id", "parent_native_id"):
+                value = str(joint.get(key) or "")
+                if value.startswith(prefix):
+                    joint[key] = value[len(prefix):]
+    # The editable graph's compact skin placeholders reference the raw import
+    # buffers. Replace them with the exact normalized sparse GPU bindings used
+    # by saved TC scenes and the local runtime.
+    graph.skins.clear()
+    blobs.update(graph.merge_deformation_binding(binding, provider_id="native_fbx"))
+    snapshot = asset.to_scene_snapshot(source_provider=source_provider)
+    return convert_scene_packets_to_tc(
+        snapshot,
+        source_provider=source_provider,
+        include_animation=include_animation,
+        include_materials=include_materials,
+        prebuilt_graph=graph,
+        prebuilt_blobs=blobs,
+    )
 
 
 def _runtime_conversion_guarantee(

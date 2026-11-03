@@ -52,7 +52,7 @@ def compile_graph_to_tc_native(graph: EditableRigGraph, provider: str) -> dict[s
         old: stable_tc_id("connection", provider, _source_identity(item, old))
         for old, item in graph.connections.items()
     }
-    skin_ids = {old: stable_tc_id("skin", provider, _source_identity(item, old)) for old, item in graph.skins.items()}
+    skin_ids = {old: stable_tc_id("skin", provider, _skin_source_identity(item, old)) for old, item in graph.skins.items()}
     constraint_ids = {
         old: node_ids.get(old, stable_tc_id("constraint", provider, _source_identity(item, old)))
         for old, item in graph.constraints.items()
@@ -182,6 +182,16 @@ def compile_graph_to_tc_native(graph: EditableRigGraph, provider: str) -> dict[s
 def _source_identity(item: dict[str, Any], fallback: str) -> str:
     source_ref = item.get("source_ref") if isinstance(item.get("source_ref"), dict) else {}
     return str(source_ref.get("native_id") or item.get("native_id") or fallback)
+
+
+def _skin_source_identity(item: dict[str, Any], fallback: str) -> str:
+    """Keep one stable skin identity per mesh even when meshes share a skeleton."""
+    source_ref = item.get("source_ref") if isinstance(item.get("source_ref"), dict) else {}
+    skeleton_id = str(source_ref.get("native_id") or "")
+    mesh_id = str(source_ref.get("mesh_native_id") or item.get("mesh_id") or "")
+    if mesh_id:
+        return f"{skeleton_id}::{mesh_id}" if skeleton_id else mesh_id
+    return _source_identity(item, fallback)
 
 
 def _provenance(item: dict[str, Any], provider: str, source_id: str) -> dict[str, Any]:

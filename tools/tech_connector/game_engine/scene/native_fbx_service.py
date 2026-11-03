@@ -44,6 +44,81 @@ class NativeFbxAsset:
             or Path(self.source_path).suffix.lower().lstrip(".")
         )
 
+    def to_scene_snapshot(self, *, source_provider: str = "native_fbx") -> dict[str, Any]:
+        """Materialize packed native-scene geometry as canonical TC polygon objects."""
+        if np is None:
+            raise RuntimeError("NumPy is required for native scene conversion.")
+        from tech_connector.game_engine.scene.coordinate_space_service import provider_axis_basis
+
+        float_values = np.frombuffer(self.floats, dtype=np.float32)
+        integer_values = np.frombuffer(self.integers, dtype=np.uint32)
+        centimeters_per_unit = max(
+            1.0e-12,
+            float(self.manifest.get("unit_scale", 1.0) or 1.0) * 100.0,
+        )
+        basis = provider_axis_basis("blender", "z")
+        objects: list[dict[str, Any]] = []
+        for mesh in self.manifest.get("meshes") or []:
+            vertex_count = int(mesh.get("vertex_count", 0) or 0)
+            triangle_count = int(mesh.get("triangle_count", 0) or 0)
+            if vertex_count <= 0 or triangle_count <= 0:
+                continue
+            position_start = int(mesh.get("position_float_offset", 0) or 0)
+            index_start = int(mesh.get("triangle_index_offset", 0) or 0)
+            source_positions = float_values[
+                position_start:position_start + vertex_count * 3
+            ].reshape((-1, 3))
+            world = np.asarray(
+                mesh.get("world_matrix") or IDENTITY_MATRIX,
+                dtype=np.float64,
+            ).reshape((4, 4))
+            points_h = np.ones((vertex_count, 4), dtype=np.float64)
+            points_h[:, :3] = source_positions
+            world_positions = (world @ points_h.T).T[:, :3]
+            positions = [
+                list(basis.native_to_shared(point, centimeters_per_unit))
+                for point in world_positions
+            ]
+            raw_indices = integer_values[
+                index_start:index_start + triangle_count * 3
+            ].astype(np.int64, copy=False)
+            faces = raw_indices.reshape((-1, 3)).tolist()
+            mins = np.asarray(positions, dtype=np.float64).min(axis=0)
+            maxs = np.asarray(positions, dtype=np.float64).max(axis=0)
+            native_id = str(mesh.get("native_id") or mesh.get("name") or f"Mesh{len(objects)}")
+            materials = [dict(item) for item in mesh.get("materials") or [] if isinstance(item, dict)]
+            objects.append({
+                "native_id": native_id,
+                "name": str(mesh.get("name") or native_id),
+                "type": "skeletal_mesh" if mesh.get("armature_id") else "mesh",
+                "bbox": [*mins.tolist(), *maxs.tolist()],
+                "translation": [0.0, 0.0, 0.0],
+                "rotation": [0.0, 0.0, 0.0],
+                "scale": [1.0, 1.0, 1.0],
+                "visible": True,
+                "geometry": {
+                    "representation": "mesh",
+                    "coordinate_space": "world",
+                    "vertices": positions,
+                    "faces": faces,
+                },
+                "material": materials[0] if materials else {},
+                "materials": materials,
+            })
+        return {
+            "schema": "tech_connector.native_scene_snapshot.v1",
+            "provider_id": source_provider,
+            "scene": self.source_path,
+            "unit_linear": "centimeters",
+            "up_axis": "y",
+            "current_time": float(self.manifest.get("frame_start", 1) or 1),
+            "frame_start": float(self.manifest.get("frame_start", 1) or 1),
+            "frame_end": float(self.manifest.get("frame_end", 1) or 1),
+            "frame_rate": float(self.manifest.get("fps", 24.0) or 24.0),
+            "objects": objects,
+            "cameras": [],
+        }
+
     def to_editable_rig_graph(self) -> tuple[EditableRigGraph, dict[str, bytes]]:
         graph = EditableRigGraph()
         blobs = {

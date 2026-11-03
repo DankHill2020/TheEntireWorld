@@ -274,10 +274,14 @@ def _import_source_scene(bpy, input_path: str):
 def extract(input_path: str, manifest_path: str, float_path: str, uint_path: str) -> None:
     import bpy
 
-    _clear_factory_scene(bpy)
-    status = _import_source_scene(bpy, input_path)
-    if "FINISHED" not in status:
-        raise RuntimeError(f"Blender scene import did not finish: {status}")
+    current_scene = str(input_path) == "__TECH_CONNECTOR_CURRENT_SCENE__"
+    if current_scene:
+        input_path = str(bpy.data.filepath or "current_scene.blend")
+    else:
+        _clear_factory_scene(bpy)
+        status = _import_source_scene(bpy, input_path)
+        if "FINISHED" not in status:
+            raise RuntimeError(f"Blender scene import did not finish: {status}")
 
     floats = array.array("f")
     integers = array.array("I")
