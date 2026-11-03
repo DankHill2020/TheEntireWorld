@@ -930,15 +930,64 @@ def convert_native_scene_asset_to_tc(
     # by saved TC scenes and the local runtime.
     graph.skins.clear()
     blobs.update(graph.merge_deformation_binding(binding, provider_id="native_fbx"))
+    control_issues = _generate_native_character_controls(graph, source_provider=source_provider)
     snapshot = asset.to_scene_snapshot(source_provider=source_provider)
     return convert_scene_packets_to_tc(
         snapshot,
         source_provider=source_provider,
         include_animation=include_animation,
         include_materials=include_materials,
+        initial_issues=control_issues,
         prebuilt_graph=graph,
         prebuilt_blobs=blobs,
     )
+
+
+def _generate_native_character_controls(
+    graph: EditableRigGraph,
+    *,
+    source_provider: str,
+) -> list[dict[str, Any]]:
+    """Auto-map a native skeleton and build the same TC controls exposed by Create Rig From Mapping."""
+    if not graph.joints or not graph.skins:
+        return []
+    from tech_connector.game_engine.authoring.rigging_workspace_service import (
+        auto_map_character,
+        validate_character_definition,
+    )
+    from tech_connector.game_engine.integration.tc_rigging_host_adapter import TCRiggingHostAdapter
+
+    adapter = TCRiggingHostAdapter(graph)
+    joints = adapter.scene_joints()
+    definition = auto_map_character(
+        joints,
+        name="Converted Character",
+        source_provider=source_provider,
+    )
+    validation = validate_character_definition(definition, joints)
+    if not validation.ok:
+        return [_issue(
+            "warning", "control_rig", "",
+            "The skeleton and skin converted, but automatic control mapping is incomplete: "
+            + ", ".join(validation.missing_required + validation.hierarchy_errors[:4]),
+            "Open Character Mapping, assign the missing semantic joints, then choose Build Full Control Rig.",
+        )]
+    result = adapter.execute("rig.build_full", {
+        "definition": definition.to_dict(),
+        "options": {"set_t_pose": False, "ground": False},
+    })
+    if not result.ok:
+        return [_issue(
+            "warning", "control_rig", "", result.message,
+            "The skeleton remains playable; rebuild controls from the saved character mapping.",
+        )]
+    graph.metadata.setdefault("character_definition", definition.to_dict())
+    graph.metadata["generated_control_rig"] = {
+        "source": "automatic_character_mapping",
+        "module_count": len(result.data.get("modules") or []),
+        "created_count": len(result.created_ids),
+    }
+    return []
 
 
 def _runtime_conversion_guarantee(
