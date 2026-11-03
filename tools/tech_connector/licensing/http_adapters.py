@@ -221,6 +221,13 @@ class HttpLicensingGateway:
             raise LicensingNetworkError(f"Licensing endpoint '{name}' is not configured.")
         return self.transport.validate_url(value)
 
+    def list_licenses(self, access_token: str) -> Mapping[str, Any]:
+        return self.transport.request(
+            "GET",
+            self._endpoint("licenses"),
+            access_token=access_token,
+        ).payload
+
     def register_project(self, access_token: str, project_id: str, license_id: str) -> Mapping[str, Any]:
         return self.transport.request(
             "POST",

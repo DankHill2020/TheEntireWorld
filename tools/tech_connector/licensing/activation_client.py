@@ -50,6 +50,17 @@ class ActivationOutcome:
     activation_id: str
 
 
+@dataclass(frozen=True)
+class AvailableLicense:
+    license_id: str
+    display_name: str
+    plan: str
+    market_segment: str
+    grant_model: str
+    offer_id: str
+    expires_at: datetime | None = None
+
+
 class LicensingActivationClient:
     """Coordinates replaceable providers without ever handling project content."""
 
@@ -172,6 +183,30 @@ class LicensingActivationClient:
         )
         return ActivationOutcome(claims, claims.license.license_id, claims.activation.activation_id)
 
+    def available_licenses(self) -> tuple[AvailableLicense, ...]:
+        payload = self.gateway.list_licenses(self._valid_access_token())
+        rows = payload.get("licenses")
+        if not isinstance(rows, list):
+            raise ValueError("license list response is invalid")
+        result: list[AvailableLicense] = []
+        for row in rows:
+            if not isinstance(row, Mapping):
+                raise ValueError("license list contains an invalid entry")
+            expires_value = row.get("expires_at")
+            result.append(AvailableLicense(
+                license_id=_required_text(row, "license_id"),
+                display_name=_required_text(row, "display_name"),
+                plan=_required_text(row, "plan"),
+                market_segment=_required_text(row, "market_segment"),
+                grant_model=_required_text(row, "grant_model"),
+                offer_id=_required_text(row, "offer_id"),
+                expires_at=(
+                    parse_timestamp(expires_value, field_name="expires_at")
+                    if expires_value else None
+                ),
+            ))
+        return tuple(result)
+
     def refresh_entitlement(self) -> EntitlementClaims:
         token = self.gateway.refresh_entitlement(self._valid_access_token())
         claims = self.licensing_context.cache_verified_token(token, now=self.clock())
@@ -253,6 +288,10 @@ class LicensingActivationClient:
         payload = self.authentication.refresh_session(refresh_credential)
         self._accept_session(payload)
         return self._access_token
+
+    def access_token_for_authenticated_service(self) -> str:
+        """Return a refreshed desktop credential for another first-party HTTPS API."""
+        return self._valid_access_token()
 
     def _record(self, event: str, **metadata: str) -> None:
         if self.audit_sink is None:

@@ -10,6 +10,7 @@
     "login_poll": "https://license.theentireworld.net/v1/login/poll",
     "session_refresh": "https://license.theentireworld.net/v1/session/refresh",
     "logout": "https://license.theentireworld.net/v1/logout",
+    "licenses": "https://license.theentireworld.net/v1/licenses",
     "entitlement": "https://license.theentireworld.net/v1/entitlements/refresh",
     "activation": "https://license.theentireworld.net/v1/activations",
     "deactivation": "https://license.theentireworld.net/v1/activations/deactivate",

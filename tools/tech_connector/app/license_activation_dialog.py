@@ -9,8 +9,11 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QTimer, Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
+    QFileDialog,
     QHBoxLayout,
     QLabel,
     QLineEdit,
@@ -30,7 +33,7 @@ class _OperationSignals(QObject):
 
 
 class LicenseActivationDialog(QDialog):
-    """Run a browser/device login without embedding passwords in Tech Connector."""
+    """Fallback activation when no valid local entitlement is available."""
 
     def __init__(self, activation_client, reason: str = "", project_root: str = "", parent=None) -> None:
         super().__init__(parent)
@@ -46,14 +49,14 @@ class LicenseActivationDialog(QDialog):
         self.resize(560, 310)
 
         layout = QVBoxLayout(self)
-        title = QLabel("Sign in and activate this installation")
+        title = QLabel("Activate Tech Connector")
         title.setStyleSheet("font-size: 18px; font-weight: bold;")
         layout.addWidget(title)
 
         explanation = QLabel(
-            "Tech Connector opens your account page in a browser. Passwords are never "
-            "entered into this application. Activation sends only account, entitlement, "
-            "project-ID, and pseudonymous installation metadata—not creative content."
+            "Import a signed license file to activate this installation. If you need a "
+            "license, sign up on our website. Existing account sign-in is also available "
+            "when the account service is online."
         )
         explanation.setWordWrap(True)
         layout.addWidget(explanation)
@@ -74,23 +77,51 @@ class LicenseActivationDialog(QDialog):
         self.code_label.setStyleSheet("font-family: monospace; font-size: 20px; font-weight: bold;")
         layout.addWidget(self.code_label)
 
-        self.license_id = QLineEdit()
-        self.license_id.setPlaceholderText("Optional license ID when your account has multiple licenses")
-        layout.addWidget(self.license_id)
+        self.license_selector = QComboBox()
+        self.license_selector.addItem("Licenses appear here after sign-in", "")
+        self.license_selector.setEnabled(False)
+        self.license_selector.currentIndexChanged.connect(self._license_selection_changed)
+        layout.addWidget(self.license_selector)
 
         self.status_label = QLabel("Ready to sign in.")
         self.status_label.setWordWrap(True)
         layout.addWidget(self.status_label)
 
+        self.import_file_button = QPushButton("Import signed license file…")
+        self.import_file_button.setToolTip("Use a device-bound .tclicense file issued by The Entire World.")
+        self.import_file_button.clicked.connect(self.import_license_file)
+        layout.addWidget(self.import_file_button)
+
+        self.website_button = QPushButton("Sign up for a license on the website")
+        self.website_button.clicked.connect(self.open_license_website)
+        layout.addWidget(self.website_button)
+
+        installation_label = QLabel("Installation ID for a manually issued license")
+        layout.addWidget(installation_label)
+        self.installation_id = QLineEdit(
+            self.activation_client.licensing_context.device_identity.device_id_hash()
+        )
+        self.installation_id.setReadOnly(True)
+        layout.addWidget(self.installation_id)
+        copy_id_button = QPushButton("Copy installation ID")
+        copy_id_button.clicked.connect(
+            lambda: QApplication.clipboard().setText(self.installation_id.text())
+        )
+        layout.addWidget(copy_id_button)
+
         buttons = QHBoxLayout()
-        self.sign_in_button = QPushButton("Sign in or create account")
+        self.sign_in_button = QPushButton("Sign in to an existing account")
         self.sign_in_button.clicked.connect(self.start_login)
+        self.activate_button = QPushButton("Activate selected license")
+        self.activate_button.setEnabled(False)
+        self.activate_button.clicked.connect(self.activate_selected_license)
         self.open_browser_button = QPushButton("Open account page")
         self.open_browser_button.setEnabled(False)
         self.open_browser_button.clicked.connect(self.open_browser)
         cancel_button = QPushButton("Cancel")
         cancel_button.clicked.connect(self.reject)
         buttons.addWidget(self.sign_in_button)
+        buttons.addWidget(self.activate_button)
         buttons.addWidget(self.open_browser_button)
         buttons.addStretch()
         buttons.addWidget(cancel_button)
@@ -99,12 +130,36 @@ class LicenseActivationDialog(QDialog):
         self.poll_timer = QTimer(self)
         self.poll_timer.timeout.connect(self.poll_login)
 
+    def import_license_file(self) -> None:
+        path, _filter = QFileDialog.getOpenFileName(
+            self, "Import Tech Connector license", "", "Tech Connector license (*.tclicense);;All files (*)"
+        )
+        if not path:
+            return
+        try:
+            claims = self.activation_client.licensing_context.import_entitlement_file(path)
+        except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
+            self.status_label.setText(f"License file was not accepted: {exc}")
+            return
+        self.poll_timer.stop()
+        self.status_label.setText(f"Signed license {claims.license.license_id} verified for this installation.")
+        self._finish_activation()
+
+    def open_license_website(self) -> None:
+        QDesktopServices.openUrl(
+            QUrl("https://theentireworld.net/wp-content/dist/license-selection.html?signup=1")
+        )
+
     def start_login(self) -> None:
         self.poll_timer.stop()
         self.challenge = None
         self._action_url = ""
         self.code_label.setText("")
         self.open_browser_button.setEnabled(False)
+        self.activate_button.setEnabled(False)
+        self.license_selector.clear()
+        self.license_selector.addItem("Licenses appear here after sign-in", "")
+        self.license_selector.setEnabled(False)
         self.status_label.setText("Requesting a secure sign-in code...")
         self._run_async(
             lambda: self.activation_client.begin_login(self.project_root),
@@ -146,14 +201,61 @@ class LicenseActivationDialog(QDialog):
             return
         self.poll_timer.stop()
         if result.state is LoginState.AUTHENTICATED:
-            self.status_label.setText("Account verified. Activating this installation...")
+            self.status_label.setText("Account verified. Checking available licenses...")
             self._run_async(
-                lambda: self.activation_client.activate_device(self.license_id.text()),
-                self._activation_completed,
+                self.activation_client.available_licenses,
+                self._licenses_loaded,
             )
             return
         self.status_label.setText(
             "Sign-in was denied or expired. Start sign-in again when you are ready."
+        )
+
+    def _licenses_loaded(self, licenses) -> None:
+        self.license_selector.clear()
+        if not licenses:
+            self.license_selector.addItem("No active licenses found", "")
+            self.license_selector.setEnabled(False)
+            self.activate_button.setEnabled(False)
+            self.status_label.setText(
+                "No active license is available. Enroll or purchase on the website, then sign in again."
+            )
+            return
+        if len(licenses) == 1:
+            license_row = licenses[0]
+            self.license_selector.addItem(self._license_label(license_row), license_row.license_id)
+            self.license_selector.setEnabled(False)
+            self.status_label.setText("License found. Activating this installation...")
+            self._activate_license(license_row.license_id)
+            return
+        self.license_selector.addItem("Choose a license…", "")
+        for license_row in licenses:
+            self.license_selector.addItem(self._license_label(license_row), license_row.license_id)
+        self.license_selector.setEnabled(True)
+        self.activate_button.setEnabled(False)
+        self.status_label.setText("Choose which license this installation should use.")
+
+    @staticmethod
+    def _license_label(license_row) -> str:
+        grant = str(license_row.grant_model).replace("_", " ")
+        return f"{license_row.display_name} · {grant}"
+
+    def _license_selection_changed(self, _index: int) -> None:
+        self.activate_button.setEnabled(bool(self.license_selector.currentData()) and not self._busy)
+
+    def activate_selected_license(self) -> None:
+        license_id = str(self.license_selector.currentData() or "").strip()
+        if not license_id:
+            self.status_label.setText("Choose a license before activation.")
+            return
+        self._activate_license(license_id)
+
+    def _activate_license(self, license_id: str) -> None:
+        self.activate_button.setEnabled(False)
+        self.status_label.setText("Activating this installation...")
+        self._run_async(
+            lambda: self.activation_client.activate_device(license_id),
+            self._activation_completed,
         )
 
     def _activation_completed(self, outcome) -> None:
@@ -186,12 +288,14 @@ class LicenseActivationDialog(QDialog):
             return
         self._busy = True
         self.sign_in_button.setEnabled(False)
+        self.activate_button.setEnabled(False)
         signals = _OperationSignals(self)
         self._operations.add(signals)
 
         def cleanup() -> None:
             self._busy = False
             self.sign_in_button.setEnabled(True)
+            self.activate_button.setEnabled(bool(self.license_selector.currentData()))
             self._operations.discard(signals)
 
         def success(value) -> None:
@@ -311,7 +415,25 @@ class LicenseManagementDialog(QDialog):
         buttons.addStretch()
         buttons.addWidget(close_button)
         layout.addLayout(buttons)
+        self.import_file_button = QPushButton("Import signed license file…")
+        self.import_file_button.clicked.connect(self.import_license_file)
+        layout.addWidget(self.import_file_button)
         self._render(evaluation)
+
+    def import_license_file(self) -> None:
+        path, _filter = QFileDialog.getOpenFileName(
+            self, "Import Tech Connector license", "", "Tech Connector license (*.tclicense);;All files (*)"
+        )
+        if not path:
+            return
+        try:
+            claims = self.activation_client.licensing_context.import_entitlement_file(path)
+        except (OSError, UnicodeError, ValueError, RuntimeError) as exc:
+            self.status.setText(f"License file was not accepted: {exc}")
+            return
+        self.summary.setText(_claims_summary(claims))
+        self.deactivate_button.setEnabled(False)
+        self.status.setText("Signed license verified. Close and reopen this panel to manage it; project access is checked on use.")
 
     def open_acceptance_receipts(self) -> None:
         if self.acceptance_receipts_path.is_file():

@@ -16,6 +16,7 @@ REQUIRED_PRODUCTION_ENDPOINTS = (
     "login_start",
     "login_poll",
     "session_refresh",
+    "licenses",
     "entitlement",
     "activation",
     "deactivation",
