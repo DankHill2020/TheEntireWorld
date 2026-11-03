@@ -11,6 +11,7 @@ import array
 import json
 import os
 from pathlib import Path
+import re
 import sys
 
 
@@ -23,6 +24,68 @@ def _json_object_property(obj, name):
         return dict(parsed) if isinstance(parsed, dict) else {}
     except (TypeError, ValueError, json.JSONDecodeError):
         return {}
+
+
+def _id_properties(obj):
+    result = {}
+    try:
+        keys = list(obj.keys())
+    except Exception:
+        return result
+    for key in keys:
+        if str(key) == "_RNA_UI":
+            continue
+        try:
+            value = obj[key]
+            json.dumps(value)
+            result[str(key)] = value
+        except (TypeError, ValueError):
+            try:
+                result[str(key)] = list(value)
+            except Exception:
+                result[str(key)] = str(value)
+    return result
+
+
+def _driver_endpoint_id(owner, data_path):
+    match = re.search(r'pose\.bones\["([^"]+)"\]', str(data_path or ""))
+    if match and getattr(owner, "type", "") == "ARMATURE":
+        return f"{owner.name_full}:{match.group(1)}"
+    return owner.name_full
+
+
+def _driver_connections(scene_objects):
+    rows = []
+    for owner in scene_objects:
+        animation_data = getattr(owner, "animation_data", None)
+        for curve in list(getattr(animation_data, "drivers", None) or []):
+            driver = curve.driver
+            target_id = _driver_endpoint_id(owner, curve.data_path)
+            target_attribute = str(curve.data_path or "")
+            if int(getattr(curve, "array_index", -1)) >= 0:
+                target_attribute += f"[{int(curve.array_index)}]"
+            for variable in driver.variables:
+                for target in variable.targets:
+                    source_owner = getattr(target, "id", None)
+                    if source_owner is None or not hasattr(source_owner, "name_full"):
+                        continue
+                    bone_target = str(getattr(target, "bone_target", "") or "")
+                    source_id = (
+                        f"{source_owner.name_full}:{bone_target}"
+                        if bone_target else source_owner.name_full
+                    )
+                    rows.append({
+                        "source_native_id": source_id,
+                        "source_attribute": str(getattr(target, "data_path", "") or variable.name),
+                        "target_native_id": target_id,
+                        "target_attribute": target_attribute,
+                        "connection_type": "driver_expression",
+                        "driver_type": str(driver.type),
+                        "expression": str(driver.expression or ""),
+                        "variable": str(variable.name),
+                        "variable_type": str(variable.type),
+                    })
+    return rows
 
 
 def _matrix_values(matrix):
@@ -338,6 +401,61 @@ def extract(input_path: str, manifest_path: str, float_path: str, uint_path: str
         })
         armature_objects.append(obj)
 
+    rig_nodes = []
+    rig_constraints = []
+    for obj in bpy.context.scene.objects:
+        properties = _id_properties(obj)
+        name_lower = str(obj.name).casefold()
+        is_control = bool(
+            properties.get("tc_rig_module")
+            or properties.get("tc_target_bone")
+            or name_lower.endswith(("_ctrl", "_ctl", "_control"))
+        )
+        if obj.type not in {"ARMATURE", "EMPTY", "CURVE"} and not is_control:
+            continue
+        curve_paths = []
+        if obj.type == "CURVE" and obj.data is not None:
+            for spline in obj.data.splines:
+                points = []
+                source_points = spline.bezier_points if spline.type == "BEZIER" else spline.points
+                for point in source_points:
+                    coordinate = point.co
+                    points.append([float(coordinate[0]), float(coordinate[1]), float(coordinate[2])])
+                if bool(getattr(spline, "use_cyclic_u", False)) and points and points[0] != points[-1]:
+                    points.append(list(points[0]))
+                if points:
+                    curve_paths.append(points)
+        rig_nodes.append({
+            "native_id": obj.name_full,
+            "name": obj.name,
+            "node_type": "dag.control" if is_control else "dag.transform",
+            "source_type": str(obj.type).lower(),
+            "dag_parent_native_id": obj.parent.name_full if obj.parent else "",
+            "local_matrix": _matrix_values(obj.matrix_local),
+            "world_matrix": _matrix_values(obj.matrix_world),
+            "custom_properties": properties,
+            "curve_paths": curve_paths,
+            "display": {
+                "type": str(getattr(obj, "empty_display_type", "") or ""),
+                "size": float(getattr(obj, "empty_display_size", 1.0) or 1.0),
+                "color": [float(value) for value in getattr(obj, "color", (1.0, 1.0, 1.0, 1.0))],
+                "show_in_front": bool(getattr(obj, "show_in_front", False)),
+            },
+        })
+        for constraint in obj.constraints:
+            target = getattr(constraint, "target", None)
+            rig_constraints.append({
+                "driven_native_id": obj.name_full,
+                "name": constraint.name,
+                "type": constraint.type,
+                "target_native_id": target.name_full if target else "",
+                "subtarget": str(getattr(constraint, "subtarget", "") or ""),
+                "influence": float(getattr(constraint, "influence", 1.0)),
+                "mute": bool(getattr(constraint, "mute", False)),
+                "owner_space": str(getattr(constraint, "owner_space", "") or ""),
+                "target_space": str(getattr(constraint, "target_space", "") or ""),
+            })
+
     meshes = []
     for obj in bpy.context.scene.objects:
         if obj.type != "MESH" or obj.data is None:
@@ -465,6 +583,9 @@ def extract(input_path: str, manifest_path: str, float_path: str, uint_path: str
         "frame_end": frame_end,
         "unit_scale": float(bpy.context.scene.unit_settings.scale_length),
         "armatures": armatures,
+        "rig_nodes": rig_nodes,
+        "rig_constraints": rig_constraints,
+        "rig_connections": _driver_connections(list(bpy.context.scene.objects)),
         "meshes": meshes,
         "actions": actions,
     }

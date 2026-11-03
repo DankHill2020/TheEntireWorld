@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import array
 import json
 
 import pytest
@@ -10,6 +11,7 @@ from tech_connector.game_engine.scene.source_conversion_adapter_service import c
 from tech_connector.game_engine.scene import tc_scene_conversion_service as conversion
 from tech_connector.game_engine.scene.federated_scene_service import EditableRigGraph
 from tech_connector.game_engine.scene.tc_native_scene_compiler_service import compile_graph_to_tc_native
+from tech_connector.game_engine.scene.native_fbx_service import NativeFbxAsset
 from tech_connector.game_engine.integration.scene_snapshot_provider import (
     motionbuilder_scene_snapshot_code,
     unreal_scene_snapshot_code,
@@ -182,7 +184,7 @@ def test_native_compiler_keeps_one_skin_per_mesh_on_shared_skeleton():
     assert receipt["skin_ids"]["skin-a"] != receipt["skin_ids"]["skin-b"]
 
 
-def test_unmapped_custom_skeleton_gets_source_hierarchy_controls():
+def test_unmapped_skeleton_without_rig_graph_is_not_given_invented_controls():
     graph = EditableRigGraph()
     root = graph.add_joint("custom_A", joint_id="joint-a")
     middle = graph.add_joint("custom_B", parent_id=root, joint_id="joint-b")
@@ -194,41 +196,77 @@ def test_unmapped_custom_skeleton_gets_source_hierarchy_controls():
     issues = conversion._generate_native_character_controls(graph, source_provider="maya")
 
     strategy = graph.metadata["character_conversion_strategy"]
-    assert issues == []
-    assert strategy["mode"] == "source_hierarchy_fallback"
+    assert len(issues) == 1
+    assert strategy["mode"] == "baked_skeleton_only"
     assert strategy["reason"] == "character_mapping_incomplete"
     assert strategy["mapping_resolution"] == "auto_detect"
-    assert len(conversion._authored_control_ids(graph)) == 3
-    assert graph.nodes[f"source_control::{middle}"]["dag_parent_id"] == f"source_control::{root}"
-    assert {
-        item["target_id"] for item in graph.constraints.values()
-        if (item.get("settings") or {}).get("conversion_role") == "custom_rig_fk_driver"
-    } == {root, middle, tip}
-    root_control = graph.nodes[f"source_control::{root}"]
-    moved = list(root_control["attributes"]["matrix"])
-    moved[12] = 5.0
-    root_control["attributes"]["matrix"] = moved
-    evaluated = graph.evaluate_local()
-    assert evaluated.ok is True
-    assert evaluated.world_matrices[root][12] == pytest.approx(5.0)
+    assert strategy["generated_fallback_controls"] is False
+    assert conversion._authored_control_ids(graph) == []
 
 
 def test_existing_custom_controls_are_preserved_instead_of_remapped():
     graph = EditableRigGraph()
     root = graph.add_joint("root_joint", joint_id="root-joint")
     graph.add_node("artist_root_ctrl", "dag.control", node_id="artist-control")
+    graph.nodes["artist-control"]["attributes"]["drive"] = 0.0
+    graph.connect_attributes("artist-control", "drive", root, "rotateX")
     graph.skins["skin"] = {"id": "skin", "mesh_id": "mesh", "joint_ids": [root]}
 
     issues = conversion._generate_native_character_controls(graph, source_provider="maya")
 
     assert issues == []
-    assert graph.metadata["character_conversion_strategy"] == {
-        "mode": "preserved_source_rig",
-        "reason": "authored_controls_available",
-        "control_count": 1,
-        "source_provider": "maya",
-    }
+    strategy = graph.metadata["character_conversion_strategy"]
+    assert strategy["mode"] == "reconstructed_source_rig"
+    assert strategy["reason"] == "authored_controls_and_connections_available"
+    assert strategy["control_count"] == 1
+    assert strategy["connection_count"] == 1
+    assert strategy["generated_fallback_controls"] is False
     assert conversion._authored_control_ids(graph) == ["artist-control"]
+
+
+def test_native_scene_reconstructs_controls_constraints_and_driver_connections():
+    identity = [
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ]
+    asset = NativeFbxAsset("custom.blend", {
+        "unit_scale": 1.0,
+        "rig_nodes": [{
+            "native_id": "artist_ctrl", "name": "artist_ctrl",
+            "node_type": "dag.control", "source_type": "empty",
+            "local_matrix": identity, "world_matrix": identity,
+            "custom_properties": {"drive": 0.25},
+        }],
+        "armatures": [{
+            "native_id": "Rig", "name": "Rig", "world_matrix": identity,
+            "bones": [{"name": "custom_joint", "parent": "", "matrix_local": identity}],
+            "constraints": [{
+                "bone": "custom_joint", "type": "COPY_TRANSFORMS",
+                "target_object": "artist_ctrl", "subtarget": "",
+            }],
+        }],
+        "rig_connections": [{
+            "source_native_id": "artist_ctrl", "source_attribute": "drive",
+            "target_native_id": "Rig:custom_joint", "target_attribute": "rotateX",
+            "connection_type": "driver_expression", "expression": "drive * 2.0",
+            "variable": "drive", "variable_type": "SINGLE_PROP",
+        }],
+        "meshes": [], "actions": [],
+    }, array.array("f"), array.array("I"))
+
+    graph, _blobs = asset.to_editable_rig_graph()
+
+    control_id = "native_fbx::rig::artist_ctrl"
+    joint_id = "native_fbx::Rig::custom_joint"
+    assert graph.nodes[control_id]["node_type"] == "dag.control"
+    assert graph.nodes[control_id]["attribute_specs"]["drive"]["value"] == 0.25
+    assert next(iter(graph.constraints.values()))["source_ids"] == [control_id]
+    connection = next(iter(graph.connections.values()))
+    assert connection["source_node"] == control_id
+    assert connection["target_node"] == joint_id
+    assert connection["expression"] == "drive * 2.0"
 
 
 def test_mapping_identity_is_portable_and_detectable_from_dcc_attributes():

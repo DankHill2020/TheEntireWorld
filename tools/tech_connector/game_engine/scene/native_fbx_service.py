@@ -129,6 +129,45 @@ class NativeFbxAsset:
             1.0e-12,
             float(self.manifest.get("unit_scale", 1.0) or 1.0) * 100.0,
         )
+        rig_node_ids = {
+            str(item.get("native_id") or ""): f"native_fbx::rig::{str(item.get('native_id') or '')}"
+            for item in self.manifest.get("rig_nodes") or []
+            if isinstance(item, dict) and str(item.get("native_id") or "")
+        }
+        for source in self.manifest.get("rig_nodes") or []:
+            if not isinstance(source, dict):
+                continue
+            native_id = str(source.get("native_id") or "")
+            node_id = rig_node_ids.get(native_id, "")
+            if not node_id:
+                continue
+            properties = dict(source.get("custom_properties") or {})
+            graph.add_node(
+                str(source.get("name") or native_id),
+                str(source.get("node_type") or "dag.transform"),
+                node_id=node_id,
+                attributes={
+                    "matrix": list(source.get("local_matrix") or IDENTITY_MATRIX),
+                    "world_matrix": list(source.get("world_matrix") or IDENTITY_MATRIX),
+                    "curve_paths": list(source.get("curve_paths") or []),
+                    "display": dict(source.get("display") or {}),
+                    **properties,
+                },
+                source_type=str(source.get("source_type") or "transform"),
+                source_ref={"provider_id": "native_fbx", "native_id": native_id},
+            )
+            graph.nodes[node_id]["attribute_specs"] = {
+                str(name): {"value": value, "data_type": type(value).__name__}
+                for name, value in properties.items()
+            }
+        for source in self.manifest.get("rig_nodes") or []:
+            native_id = str(source.get("native_id") or "") if isinstance(source, dict) else ""
+            node_id = rig_node_ids.get(native_id, "")
+            parent_id = rig_node_ids.get(str(source.get("dag_parent_native_id") or ""), "") if isinstance(source, dict) else ""
+            if node_id in graph.nodes:
+                graph.nodes[node_id]["dag_parent_id"] = parent_id
+
+        armature_joint_ids: dict[str, dict[str, str]] = {}
         for armature in self.manifest.get("armatures") or []:
             armature_id = str(armature.get("native_id") or "Armature")
             marker = armature.get("rig_mapping_identity")
@@ -140,6 +179,7 @@ class NativeFbxAsset:
                 graph.metadata["rig_mapping_identity"] = dict(marker)
             bones = list(armature.get("bones") or [])
             ids = {str(bone.get("name") or ""): f"native_fbx::{armature_id}::{bone.get('name') or ''}" for bone in bones}
+            armature_joint_ids[armature_id] = ids
             bind_world = _armature_bind_world_matrices(
                 armature,
                 centimeters_per_unit=centimeters_per_unit,
@@ -184,7 +224,12 @@ class NativeFbxAsset:
                     continue
                 target_id = ids.get(str(constraint.get("bone") or ""), "")
                 if target_id:
-                    source_id = ids.get(str(constraint.get("subtarget") or ""), "")
+                    target_object = str(constraint.get("target_object") or "")
+                    subtarget = str(constraint.get("subtarget") or "")
+                    source_id = (
+                        armature_joint_ids.get(target_object, {}).get(subtarget, "")
+                        if subtarget else ""
+                    ) or rig_node_ids.get(target_object, "") or ids.get(subtarget, "")
                     constraint_id = graph.add_constraint(
                         kind,
                         [source_id] if source_id else [],
@@ -200,6 +245,58 @@ class NativeFbxAsset:
                                 "its imported bind/animation result remains authoritative."
                             ),
                         })
+        def resolve_rig_endpoint(native_id: str) -> str:
+            value = str(native_id or "")
+            if value in rig_node_ids:
+                return rig_node_ids[value]
+            for armature_id, joint_ids in armature_joint_ids.items():
+                prefix = armature_id + ":"
+                if value.startswith(prefix):
+                    return joint_ids.get(value[len(prefix):], "")
+            return ""
+
+        for index, source in enumerate(self.manifest.get("rig_constraints") or []):
+            if not isinstance(source, dict):
+                continue
+            kind = _constraint_kind(str(source.get("type") or ""))
+            driven_id = resolve_rig_endpoint(str(source.get("driven_native_id") or ""))
+            target_native_id = str(source.get("target_native_id") or "")
+            subtarget = str(source.get("subtarget") or "")
+            source_id = resolve_rig_endpoint(
+                f"{target_native_id}:{subtarget}" if target_native_id and subtarget else target_native_id
+            )
+            if not kind or not driven_id or not source_id:
+                continue
+            graph.add_constraint(
+                kind,
+                [source_id],
+                driven_id,
+                constraint_id=f"native_fbx::rig_constraint::{index}",
+                settings=dict(source),
+            )
+
+        for index, source in enumerate(self.manifest.get("rig_connections") or []):
+            if not isinstance(source, dict):
+                continue
+            source_id = resolve_rig_endpoint(str(source.get("source_native_id") or ""))
+            target_id = resolve_rig_endpoint(str(source.get("target_native_id") or ""))
+            if not source_id or not target_id:
+                continue
+            connection_id = f"native_fbx::rig_connection::{index}"
+            graph.connections[connection_id] = {
+                "id": connection_id,
+                "source_node": source_id,
+                "source_attribute": str(source.get("source_attribute") or "value"),
+                "target_node": target_id,
+                "target_attribute": str(source.get("target_attribute") or "value"),
+                "connection_type": str(source.get("connection_type") or "driver_expression"),
+                "driver_type": str(source.get("driver_type") or ""),
+                "expression": str(source.get("expression") or ""),
+                "variable": str(source.get("variable") or ""),
+                "variable_type": str(source.get("variable_type") or ""),
+                "ownership": "native",
+                "edit_policy": "full",
+            }
         for mesh in self.manifest.get("meshes") or []:
             armature_id = str(mesh.get("armature_id") or "")
             armature = next(

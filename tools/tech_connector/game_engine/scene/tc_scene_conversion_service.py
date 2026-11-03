@@ -16,7 +16,6 @@ from tech_connector.game_engine.deformation.deformation_contract import normaliz
 from tech_connector.game_engine.scene.federated_scene_service import (
     EditableRigGraph,
     FederatedSceneDocument,
-    IDENTITY_MATRIX,
     save_federated_scene,
 )
 from tech_connector.game_engine.authoring.rig_topology_contract import normalize_rig_topology
@@ -819,6 +818,7 @@ def convert_scene_packets_to_tc(
             graph.metadata["rig_mapping_identity"] = marker
         authored_controls = _authored_control_ids(graph)
         if authored_controls:
+            detected = _detected_source_rig_contract(graph)
             graph.metadata["character_conversion_strategy"] = {
                 "mode": (
                     "preserved_mapping_system_rig"
@@ -828,9 +828,18 @@ def convert_scene_packets_to_tc(
                     "portable_mapping_marker"
                     if marker else "authored_controls_available"
                 ),
-                "control_count": len(authored_controls),
                 "source_provider": provider,
+                **detected,
             }
+        else:
+            detected = _detected_source_rig_contract(graph)
+            if detected["has_reconstructable_graph"]:
+                graph.metadata["character_conversion_strategy"] = {
+                    "mode": "reconstructed_source_rig",
+                    "reason": "dependency_graph_available",
+                    "source_provider": provider,
+                    **detected,
+                }
         phase_timings["merge_topology"] = (time.perf_counter() - phase_started) * 1000.0
 
     normalized_binding: dict[str, Any] | None = None
@@ -981,11 +990,20 @@ def _generate_native_character_controls(
         return []
     authored_controls = _authored_control_ids(graph)
     if authored_controls:
+        detected = _detected_source_rig_contract(graph)
         graph.metadata["character_conversion_strategy"] = {
-            "mode": "preserved_source_rig",
-            "reason": "authored_controls_available",
-            "control_count": len(authored_controls),
+            "mode": (
+                "preserved_mapping_system_rig"
+                if graph.metadata.get("rig_mapping_identity")
+                else "reconstructed_source_rig"
+            ),
+            "reason": (
+                "portable_mapping_marker"
+                if graph.metadata.get("rig_mapping_identity")
+                else "authored_controls_and_connections_available"
+            ),
             "source_provider": str(source_provider or ""),
+            **detected,
         }
         return []
     from tech_connector.game_engine.authoring.rigging_workspace_service import (
@@ -1016,32 +1034,49 @@ def _generate_native_character_controls(
         validation = validate_character_definition(definition, joints)
         mapping_resolution = "auto_detect_after_stale_marker"
     if not validation.ok:
-        created = _build_source_hierarchy_control_rig(graph)
+        detected = _detected_source_rig_contract(graph)
         graph.metadata["character_conversion_strategy"] = {
-            "mode": "source_hierarchy_fallback",
+            "mode": (
+                "reconstructed_source_rig"
+                if detected["has_reconstructable_graph"]
+                else "baked_skeleton_only"
+            ),
             "reason": "character_mapping_incomplete",
-            "control_count": len(created),
             "source_provider": str(source_provider or ""),
             "mapping_resolution": mapping_resolution,
             "mapping_validation": validation.to_dict(),
+            **detected,
         }
-        return []
+        if detected["has_reconstructable_graph"]:
+            return []
+        return [_issue(
+            "warning", "control_rig", "",
+            "The character skeleton and skin were preserved, but the interchange source exposed no control or dependency graph to reconstruct.",
+            "Capture the live source scene with rig topology enabled, or export a format that retains controls, constraints, custom attributes, and driver connections.",
+        )]
     result = adapter.execute("rig.build_full", {
         "definition": definition.to_dict(),
         "options": {"set_t_pose": False, "ground": False},
     })
     if not result.ok:
-        created = _build_source_hierarchy_control_rig(graph)
+        detected = _detected_source_rig_contract(graph)
         graph.metadata["character_conversion_strategy"] = {
-            "mode": "source_hierarchy_fallback",
+            "mode": (
+                "reconstructed_source_rig"
+                if detected["has_reconstructable_graph"]
+                else "baked_skeleton_only"
+            ),
             "reason": "mapped_rig_build_failed",
-            "control_count": len(created),
             "source_provider": str(source_provider or ""),
             "mapping_resolution": mapping_resolution,
             "mapping_validation": validation.to_dict(),
             "mapped_build_error": str(result.message or ""),
+            **detected,
         }
-        return []
+        return [_issue(
+            "warning", "control_rig", "", result.message,
+            "The detected source rig graph was retained. Repair the mapped-rig build or recapture any source-only solver nodes before runtime packaging.",
+        )]
     graph.metadata.setdefault("character_definition", definition.to_dict())
     graph.metadata["generated_control_rig"] = {
         "source": "automatic_character_mapping",
@@ -1145,88 +1180,39 @@ def _authored_control_ids(graph: EditableRigGraph) -> list[str]:
     )
 
 
-def _build_source_hierarchy_control_rig(graph: EditableRigGraph) -> list[str]:
-    """Build a lossless-hierarchy FK fallback for an unmapped custom skeleton.
-
-    Every source joint gets one editable control at the same local transform and
-    in the same parent order.  The resulting rig is intentionally conservative:
-    it does not invent humanoid IK, facial modules, or retarget semantics that
-    the source data did not prove.  Existing portable constraints are retained;
-    joints without an authored driver receive a native parent constraint from
-    their generated control.
-    """
-    existing = _authored_control_ids(graph)
-    if existing:
-        return existing
-
-    control_by_joint = {
-        joint_id: f"source_control::{joint_id}"
-        for joint_id in graph.joints
+def _detected_source_rig_contract(graph: EditableRigGraph) -> dict[str, Any]:
+    """Inventory the actual custom rig graph without inventing replacement controls."""
+    control_ids = _authored_control_ids(graph)
+    custom_attribute_count = sum(
+        len(node.get("attribute_specs") or {})
+        for node in graph.nodes.values()
+        if isinstance(node.get("attribute_specs"), dict)
+    )
+    driver_connections = [
+        item for item in graph.connections.values()
+        if str(item.get("connection_type") or "attribute") != "attribute"
+    ]
+    reconstructable_constraints = [
+        item for item in graph.constraints.values()
+        if str(item.get("ownership") or "native") != "baked"
+        and bool(item.get("source_ids"))
+        and bool(item.get("target_id"))
+    ]
+    has_graph = bool(
+        control_ids
+        or graph.connections
+        or reconstructable_constraints
+    )
+    return {
+        "has_reconstructable_graph": has_graph,
+        "control_count": len(control_ids),
+        "connection_count": len(graph.connections),
+        "driver_connection_count": len(driver_connections),
+        "constraint_count": len(graph.constraints),
+        "reconstructable_constraint_count": len(reconstructable_constraints),
+        "custom_attribute_count": custom_attribute_count,
+        "generated_fallback_controls": False,
     }
-    depth_cache: dict[str, int] = {}
-
-    def depth(joint_id: str, trail: set[str] | None = None) -> int:
-        if joint_id in depth_cache:
-            return depth_cache[joint_id]
-        seen = set(trail or ())
-        if joint_id in seen:
-            return 0
-        seen.add(joint_id)
-        parent_id = str(graph.joints.get(joint_id, {}).get("parent_id") or "")
-        value = 0 if parent_id not in graph.joints else 1 + depth(parent_id, seen)
-        depth_cache[joint_id] = value
-        return value
-
-    children: dict[str, list[str]] = {}
-    for joint_id, joint in graph.joints.items():
-        children.setdefault(str(joint.get("parent_id") or ""), []).append(joint_id)
-
-    created: list[str] = []
-    for joint_id in sorted(graph.joints, key=lambda value: (depth(value), value)):
-        joint = graph.joints[joint_id]
-        control_id = control_by_joint[joint_id]
-        parent_joint = str(joint.get("parent_id") or "")
-        parent_control = control_by_joint.get(parent_joint, "")
-        source_name = str(joint.get("name") or joint_id)
-        graph.add_node(
-            source_name + "_ctrl",
-            "dag.control",
-            parent_id=parent_control if parent_control in graph.nodes else "",
-            node_id=control_id,
-            attributes={
-                "matrix": list(joint.get("local_matrix") or IDENTITY_MATRIX),
-                "control_shape": "circle" if children.get(joint_id) else "diamond",
-                "rig_module": "source_hierarchy",
-                "source_joint_id": joint_id,
-                "conversion_role": "custom_rig_fk_control",
-                "channels_locked": False,
-            },
-        )
-        created.append(control_id)
-
-    already_driven = {
-        str(constraint.get("target_id") or "")
-        for constraint in graph.constraints.values()
-        if bool(constraint.get("enabled", True))
-    }
-    for joint_id, control_id in control_by_joint.items():
-        if joint_id in already_driven:
-            graph.nodes[control_id].setdefault("attributes", {})["preserves_source_driver"] = True
-            continue
-        constraint_id = f"source_control_constraint::{joint_id}"
-        graph.add_constraint(
-            "parent",
-            [control_id],
-            joint_id,
-            constraint_id=constraint_id,
-            settings={
-                "rig_module": "source_hierarchy",
-                "conversion_role": "custom_rig_fk_driver",
-                "maintain_offset": False,
-            },
-        )
-        created.append(constraint_id)
-    return created
 
 
 def _runtime_conversion_guarantee(
@@ -1261,6 +1247,16 @@ def _runtime_conversion_guarantee(
     )
     mode = "character" if is_character else "static_scene"
     standalone_ready = character_ready if is_character else static_ready and not source_proxy_nodes
+    strategy = dict(graph.metadata.get("character_conversion_strategy") or {})
+    rig_authoring_ready = bool(
+        not is_character
+        or strategy.get("mode") in {
+            "create_rig_from_mapping",
+            "preserved_mapping_system_rig",
+            "preserved_source_rig",
+            "reconstructed_source_rig",
+        }
+    )
     blockers: list[str] = []
     if not renderables:
         blockers.append("no polygon render meshes were produced")
@@ -1284,6 +1280,8 @@ def _runtime_conversion_guarantee(
         "static_scene_ready": static_ready,
         "character_ready": character_ready,
         "animation_ready": bool(graph.animation) if include_animation and is_character else True,
+        "rig_authoring_ready": rig_authoring_ready,
+        "rig_conversion_mode": str(strategy.get("mode") or ""),
         "source_dcc_required": bool(source_proxy_nodes),
         "incomplete_meshes": incomplete_meshes,
         "source_proxy_nodes": source_proxy_nodes,
