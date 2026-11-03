@@ -1192,6 +1192,8 @@ def _rebuild_recognized_mapping_rig(
         source_node = copy.deepcopy(graph.nodes.get(node_id) or {})
         joint = candidate.joints.get(node_id)
         if joint is not None:
+            source_attributes = dict(source_node.get("attributes") or {})
+            exact_local_matrix = source_attributes.get("matrix") or joint.get("local_matrix") or IDENTITY_MATRIX
             source_node.update({
                 "id": node_id,
                 "native_id": node_id,
@@ -1200,9 +1202,13 @@ def _rebuild_recognized_mapping_rig(
                 "contract_node_type": "dag.joint",
                 "source_type": "joint",
                 "dag_parent_id": str(joint.get("parent_id") or ""),
+                # Keep the exact authored local matrix.  Retaining Maya's TRS
+                # channels here would make the generic evaluator rebuild the
+                # matrix without jointOrient/rotateAxis and mirror limbs into
+                # the wrong quadrants.
                 "attributes": {
-                    **dict(source_node.get("attributes") or {}),
-                    "matrix": list(joint.get("local_matrix") or IDENTITY_MATRIX),
+                    "matrix": list(exact_local_matrix),
+                    "visibility": bool(source_attributes.get("visibility", True)),
                 },
             })
         else:
@@ -1723,19 +1729,54 @@ def _snapshot_with_native_rig_controls(
     existing_ids = {
         str(item.get("native_id") or item.get("id") or "") for item in objects
     }
+    try:
+        world_matrices = dict(graph.evaluate_local().world_matrices)
+    except Exception:
+        world_matrices = {}
     for node_id, node in graph.nodes.items():
         if str(node.get("contract_node_type") or node.get("node_type") or "") != "dag.control":
             continue
         if node_id in existing_ids:
             continue
         attributes = dict(node.get("attributes") or {})
-        curve_paths = attributes.get("control_cv_positions")
+        world_matrix = list(
+            world_matrices.get(node_id)
+            or attributes.get("matrix")
+            or IDENTITY_MATRIX
+        )
+        raw_curve_paths = attributes.get("control_cv_positions")
+        if (
+            isinstance(raw_curve_paths, list)
+            and raw_curve_paths
+            and isinstance(raw_curve_paths[0], (list, tuple))
+            and raw_curve_paths[0]
+            and isinstance(raw_curve_paths[0][0], (int, float))
+        ):
+            raw_curve_paths = [raw_curve_paths]
+        curve_paths = None
+        if isinstance(raw_curve_paths, list) and len(world_matrix) == 16:
+            curve_paths = []
+            for path in raw_curve_paths:
+                converted = []
+                for point in path if isinstance(path, (list, tuple)) else []:
+                    if not isinstance(point, (list, tuple)) or len(point) < 3:
+                        continue
+                    x, y, z = (float(point[0]), float(point[1]), float(point[2]))
+                    converted.append([
+                        x * world_matrix[0] + y * world_matrix[4] + z * world_matrix[8] + world_matrix[12],
+                        x * world_matrix[1] + y * world_matrix[5] + z * world_matrix[9] + world_matrix[13],
+                        x * world_matrix[2] + y * world_matrix[6] + z * world_matrix[10] + world_matrix[14],
+                    ])
+                if converted:
+                    curve_paths.append(converted)
         if not (
             isinstance(curve_paths, list)
             and curve_paths
             and isinstance(curve_paths[0], list)
         ):
-            curve_paths = _fallback_control_paths(node)
+            shape_node = copy.deepcopy(node)
+            shape_node["attributes"] = {**attributes, "matrix": world_matrix}
+            curve_paths = _fallback_control_paths(shape_node)
         points = [
             point for path in curve_paths for point in path
             if isinstance(point, (list, tuple)) and len(point) >= 3
@@ -1747,8 +1788,7 @@ def _snapshot_with_native_rig_controls(
             ] + [
                 max(float(point[axis]) for point in points) for axis in range(3)
             ]
-        matrix = list(attributes.get("matrix") or IDENTITY_MATRIX)
-        translation = matrix[12:15] if len(matrix) == 16 else [0.0, 0.0, 0.0]
+        translation = world_matrix[12:15] if len(world_matrix) == 16 else [0.0, 0.0, 0.0]
         objects.append({
             "native_id": node_id,
             "id": node_id,

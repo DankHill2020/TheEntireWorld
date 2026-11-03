@@ -654,6 +654,9 @@ class EngineWorkspaceWindow(QMainWindow):
         self.document_state_label.setToolTip("Shows which level, asset, or sequence documents have unsaved changes")
         self.statusBar().addPermanentWidget(self.document_state_label)
         self.statusBar().addPermanentWidget(QLabel(str(self.project_root)))
+        scene_load_finished = getattr(self.viewport, "scene_load_finished", None)
+        if scene_load_finished is not None:
+            scene_load_finished.connect(self._on_async_level_loaded)
         self._document_state_timer = QTimer(self); self._document_state_timer.setInterval(250); self._document_state_timer.timeout.connect(self._update_document_state_indicators); self._document_state_timer.start(); self._update_document_state_indicators()
 
     def _build_main_toolbar(self) -> None:
@@ -950,6 +953,15 @@ class EngineWorkspaceWindow(QMainWindow):
         return self.load_level(path) if path else False
 
     def load_level(self, path: str | Path) -> bool:
+        async_loader = getattr(self.viewport, "load_federated_scene_file_async", None)
+        if callable(async_loader):
+            accepted = bool(async_loader(str(path)))
+            if accepted:
+                self._pending_level_load_path = str(path)
+                self._status(f"Opening {Path(path).name} in the background…")
+                return True
+            self._status("Another level is already loading.")
+            return False
         loader = getattr(self.viewport, "load_federated_scene_file", None)
         if not callable(loader): return False
         loaded, message = loader(str(path), interactive=True)
@@ -959,6 +971,16 @@ class EngineWorkspaceWindow(QMainWindow):
         if loaded: self._update_runtime_controls()
         if loaded: self.editor_state.touch_level(path)
         return bool(loaded)
+
+    def _on_async_level_loaded(self, loaded: bool, path: str, message: str, elapsed_ms: float) -> None:
+        self._pending_level_load_path = ""
+        self._status(message or (f"Opened {Path(path).name}" if loaded else "Level load failed"))
+        if not loaded:
+            return
+        self.levelChanged.emit(str(path))
+        self.world_settings.load_settings(dict(getattr(self.viewport, "_engine_world_settings", {}) or {}))
+        self._update_runtime_controls()
+        self.editor_state.touch_level(path)
 
     def save_level(self) -> bool:
         path = self.current_level_path

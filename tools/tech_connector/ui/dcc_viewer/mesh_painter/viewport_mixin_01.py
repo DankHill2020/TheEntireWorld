@@ -49,6 +49,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QProgressBar,
     QScrollArea,
     QSizePolicy,
     QSlider,
@@ -404,6 +405,8 @@ class ThreeDMeshPainterViewportMixin01:
         self._runtime_geometry_results: dict[str, dict[str, Any]] = {}
         self._tc_scene_conversion_thread: QThread | None = None
         self._tc_scene_conversion_worker: TCSceneConversionWorker | None = None
+        self._federated_scene_load_thread: QThread | None = None
+        self._federated_scene_load_worker: Any = None
         self._native_scene_model: FBXMeshModel | None = None
         self._native_fbx_asset: Any = None
         self._native_fbx_current_pose: dict[str, Any] | None = None
@@ -2441,6 +2444,14 @@ class ThreeDMeshPainterViewportMixin01:
         self.viewport_status_label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         set_ui_role(self.viewport_status_label, "muted")
         root.addWidget(self.viewport_status_label)
+        self.scene_load_progress = QProgressBar(self)
+        self.scene_load_progress.setRange(0, 100)
+        self.scene_load_progress.setValue(0)
+        self.scene_load_progress.setTextVisible(True)
+        self.scene_load_progress.setFormat("Opening scene… %p%")
+        self.scene_load_progress.setAccessibleName("Scene loading progress")
+        self.scene_load_progress.hide()
+        root.addWidget(self.scene_load_progress)
 
         # 3. Bottom 3D Animation Scrubber & Timeline Bar (FPS, Keyframes, Playback, Onion Skinning)
         from tech_connector.ui.game_engine.animation_timeline import AnimationFrameSequence, AnimationTimelineBar

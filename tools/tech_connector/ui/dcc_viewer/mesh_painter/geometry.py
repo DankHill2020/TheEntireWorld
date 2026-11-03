@@ -925,6 +925,7 @@ class FBXMeshModel:
         scene_scale: float | None = None,
         use_texture_coordinates: bool = True,
         cancel_event: threading.Event | None = None,
+        progress_callback: Any = None,
     ) -> "FBXMeshModel":
         """Build isolated provider scene geometry with bounds fallback."""
         if cancel_event is not None and cancel_event.is_set():
@@ -939,6 +940,17 @@ class FBXMeshModel:
         ]
         if not objects:
             raise ValueError("Scene snapshot did not contain visible element bounds.")
+        total_faces = sum(
+            len((obj.get("geometry") or {}).get("faces") or [])
+            for obj in objects if isinstance(obj.get("geometry"), dict)
+        )
+        processed_faces = 0
+
+        def report_progress(label: str) -> None:
+            if callable(progress_callback):
+                progress_callback(processed_faces, max(1, total_faces), label)
+
+        report_progress("Preparing scene geometry")
         unit_linear = str(snapshot.get("unit_linear") or "")
         up_axis = str(snapshot.get("up_axis") or "")
         provider_base = dcc_provider_base_key(provider_id)
@@ -1143,6 +1155,7 @@ class FBXMeshModel:
             material_color: QColor,
             material_colors_by_face: dict[int, QColor] | None = None,
         ) -> tuple[tuple[float, float, float] | None, list[int], int, bool]:
+            nonlocal processed_faces
             geometry = obj.get("geometry") or {}
             if geometry.get("representation") != "mesh":
                 return None, [], 0, False
@@ -1190,7 +1203,10 @@ class FBXMeshModel:
             for face_index, face in enumerate(source_faces):
                 if face_index % 2048 == 0 and cancel_event is not None and cancel_event.is_set():
                     raise RuntimeError("Scene model compilation canceled.")
+                if face_index % 4096 == 0:
+                    report_progress("Building viewport geometry")
                 if not isinstance(face, (list, tuple)) or len(face) < 3:
+                    processed_faces += 1
                     continue
                 source_face_uvs = face_uv_indices[face_index] if face_index < len(face_uv_indices) else []
                 indices: list[int] = []
@@ -1217,6 +1233,7 @@ class FBXMeshModel:
                     model.faces.append((indices[0], indices[offset], indices[offset + 1]))
                     model.face_colors.append(QColor(face_color))
                     model.face_proxy_indices.append(proxy_index)
+                processed_faces += 1
             if len(model.faces) == faces_before:
                 model.vertices = model.vertices[:start]
                 model.quad_faces = model.quad_faces[:quads_before]
@@ -1368,6 +1385,8 @@ class FBXMeshModel:
             f"{provider_name}: {scene_name} "
             f"({real_mesh_count} meshes, {bounds_fallback_count} bounds)"
         )
+        processed_faces = total_faces
+        report_progress("Viewport geometry ready")
         model.texture_coordinates_compiled = bool(use_texture_coordinates)
         model.update_default_pose()
         return model

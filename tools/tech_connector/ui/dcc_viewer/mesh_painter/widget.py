@@ -245,3 +245,4 @@ from tech_connector.ui.dcc_viewer.mesh_painter.viewport_mixin_06 import ThreeDMe
 class ThreeDMeshPainterViewport(ThreeDMeshPainterViewportMixin01, ThreeDMeshPainterViewportMixin02, ThreeDMeshPainterViewportMixin03, ThreeDMeshPainterViewportMixin04, ThreeDMeshPainterViewportMixin05, ThreeDMeshPainterViewportMixin06, QWidget):
     """Interactive 3D mesh paint viewport with toolbar and 360-degree orbit canvas."""
     color_hovered = Signal(int, int, QColor)
+    scene_load_finished = Signal(bool, str, str, float)

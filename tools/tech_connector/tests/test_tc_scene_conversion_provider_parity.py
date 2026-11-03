@@ -228,6 +228,9 @@ def test_existing_custom_controls_are_preserved_instead_of_remapped():
 def test_recognized_legacy_mapping_rig_is_rebuilt_without_dcc_proxies():
     graph = EditableRigGraph()
     pelvis = graph.add_joint("pelvis", joint_id="pelvis")
+    # Maya joints expose both an exact local matrix and decomposed TRS values.
+    # The matrix must remain authoritative because TRS alone omits jointOrient.
+    graph.nodes[pelvis]["attributes"]["translate"] = [999.0, 0.0, 0.0]
     spine = graph.add_joint("spine1", parent_id=pelvis, joint_id="spine1")
     neck = graph.add_joint("neck1", parent_id=spine, joint_id="neck1")
     graph.add_joint("head1", parent_id=neck, joint_id="head1")
@@ -263,6 +266,39 @@ def test_recognized_legacy_mapping_rig_is_rebuilt_without_dcc_proxies():
     assert conversion._authored_control_ids(graph)
     assert all(node.get("evaluation_mode") == "local" for node in graph.nodes.values())
     assert rig_runtime_capabilities(graph)["requires_source_or_baked_evaluation"] is False
+    pelvis_control = next(
+        node_id for node_id, node in graph.nodes.items()
+        if node.get("name") == "pelvis_Hips_ctrl"
+    )
+    assert graph.evaluate_local().world_matrices[pelvis_control][12:15] == pytest.approx([0.0, 0.0, 0.0])
+
+
+def test_native_control_snapshot_uses_composed_world_positions():
+    graph = EditableRigGraph()
+    parent_matrix = [
+        1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 20, 30, 1,
+    ]
+    child_matrix = [
+        1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1,
+    ]
+    parent = graph.add_node(
+        "parent_ctrl", "dag.control", node_id="parent", attributes={"matrix": parent_matrix}
+    )
+    graph.add_node(
+        "child_ctrl", "dag.control", node_id="child", parent_id=parent,
+        attributes={"matrix": child_matrix},
+    )
+
+    snapshot = conversion._snapshot_with_native_rig_controls(
+        {"objects": []}, graph
+    )
+    child = next(item for item in snapshot["objects"] if item["native_id"] == "child")
+
+    assert child["translation"] == pytest.approx([15.0, 20.0, 30.0])
+    bbox = child["bbox"]
+    assert [(bbox[axis] + bbox[axis + 3]) * 0.5 for axis in range(3)] == pytest.approx(
+        [15.0, 20.0, 30.0]
+    )
 
 
 def test_native_scene_reconstructs_controls_constraints_and_driver_connections():

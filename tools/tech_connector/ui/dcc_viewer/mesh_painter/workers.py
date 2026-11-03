@@ -1814,6 +1814,7 @@ class TCRigPoseWorker(QObject):
 class FederatedSceneLoadWorker(QObject):
     """Read and compile a saved Garden scene without blocking the desktop UI."""
 
+    progress = Signal(int, str)
     finished = Signal(bool, object, str, float)
 
     def __init__(self, path: str):
@@ -1824,7 +1825,9 @@ class FederatedSceneLoadWorker(QObject):
     def run(self) -> None:
         started = time.perf_counter()
         try:
+            self.progress.emit(3, "Reading scene archive")
             document, blobs = load_federated_scene(self.path)
+            self.progress.emit(12, "Validating rig and scene data")
             from tech_connector.game_engine.scene.tc_scene_conversion_service import (
                 promote_curve_parent_controls,
             )
@@ -1833,6 +1836,7 @@ class FederatedSceneLoadWorker(QObject):
             payload: dict[str, Any] = {"document": document, "blobs": blobs}
             snapshot_blob = str(document.metadata.get("tc_native_scene_snapshot_blob") or "")
             if snapshot_blob:
+                self.progress.emit(18, "Reading embedded scene")
                 snapshot = json.loads(blobs[snapshot_blob].decode("utf-8"))
                 if not isinstance(snapshot, dict):
                     raise ValueError("Embedded TC scene snapshot is not a dictionary.")
@@ -1840,10 +1844,16 @@ class FederatedSceneLoadWorker(QObject):
                 # Garden opens in shaded mode. Avoid UV-seam vertex expansion
                 # until the user asks for textured mode (6), matching the live
                 # DCC progressive compiler and keeping startup responsive.
+                def model_progress(current: int, total: int, label: str) -> None:
+                    fraction = float(current) / max(1.0, float(total))
+                    self.progress.emit(22 + int(round(fraction * 58.0)), str(label))
+
                 payload["tc_model"] = FBXMeshModel.from_scene_snapshot(
                     snapshot,
                     use_texture_coordinates=False,
+                    progress_callback=model_progress,
                 )
+                self.progress.emit(84, "Preparing native deformation")
                 from tech_connector.game_engine.scene.native_fbx_service import (
                     build_rig_graph_deformation_binding,
                 )
@@ -1853,6 +1863,7 @@ class FederatedSceneLoadWorker(QObject):
                     blobs,
                     provider_id="tech_connector",
                 )
+            self.progress.emit(92, "Scene compiled; applying to viewport")
             self.finished.emit(True, payload, "", (time.perf_counter() - started) * 1000.0)
         except Exception as exc:
             self.finished.emit(False, {}, str(exc), (time.perf_counter() - started) * 1000.0)

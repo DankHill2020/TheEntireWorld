@@ -1812,7 +1812,7 @@ class ThreeDMeshPainterViewportMixin05:
             options=QFileDialog.DontUseNativeDialog,
         )
         if path:
-            self.load_federated_scene_file(path, interactive=True)
+            self.load_federated_scene_file_async(path)
 
     def _cached_dcc_snapshots_from_scene(
         self,
@@ -2387,6 +2387,7 @@ class ThreeDMeshPainterViewportMixin05:
         worker = FederatedSceneLoadWorker(str(path))
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
+        worker.progress.connect(self._update_federated_scene_load_progress)
         worker.finished.connect(
             lambda ok, payload, error, elapsed, requested=str(path):
                 self._capture_federated_scene_load(requested, ok, payload, error, elapsed)
@@ -2397,10 +2398,20 @@ class ThreeDMeshPainterViewportMixin05:
         thread.finished.connect(self._finish_federated_scene_load)
         self._federated_scene_load_thread = thread
         self._federated_scene_load_worker = worker
-        self._resolved_shaded_status = f"Opening {Path(path).name} in the background…"
-        self.update_viewport_status()
+        self._update_federated_scene_load_progress(0, f"Opening {Path(path).name}")
         thread.start()
         return True
+
+    @Slot(int, str)
+    def _update_federated_scene_load_progress(self, value: int, label: str) -> None:
+        progress = getattr(self, "scene_load_progress", None)
+        bounded = max(0, min(100, int(value)))
+        if progress is not None:
+            progress.setValue(bounded)
+            progress.setFormat(f"{str(label or 'Opening scene')} · %p%")
+            progress.show()
+        self._resolved_shaded_status = f"{str(label or 'Opening scene')}… {bounded}%"
+        self.update_viewport_status()
 
     @Slot(str, bool, object, str, float)
     def _capture_federated_scene_load(
@@ -2414,7 +2425,11 @@ class ThreeDMeshPainterViewportMixin05:
         if not ok:
             self._resolved_shaded_status = f"Scene open failed: {error}"
             self.update_viewport_status()
+            signal = getattr(self, "scene_load_finished", None)
+            if signal is not None:
+                signal.emit(False, path, str(error), float(elapsed_ms))
             return
+        self._update_federated_scene_load_progress(94, "Applying scene state")
         loaded, message = self.load_federated_scene_file(
             path,
             interactive=False,
@@ -2422,14 +2437,21 @@ class ThreeDMeshPainterViewportMixin05:
         )
         if loaded:
             self._last_federated_scene_load_ms = float(elapsed_ms)
+            self._update_federated_scene_load_progress(100, "Scene ready")
         else:
             self._resolved_shaded_status = message
             self.update_viewport_status()
+        signal = getattr(self, "scene_load_finished", None)
+        if signal is not None:
+            signal.emit(bool(loaded), path, str(message), float(elapsed_ms))
 
     @Slot()
     def _finish_federated_scene_load(self) -> None:
         self._federated_scene_load_thread = None
         self._federated_scene_load_worker = None
+        progress = getattr(self, "scene_load_progress", None)
+        if progress is not None:
+            QTimer.singleShot(900, progress.hide)
 
     def _detach_tc_native_background_workers(self) -> None:
         """Let local conversion workers finish safely if their viewport closes."""
