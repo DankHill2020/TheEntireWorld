@@ -176,6 +176,20 @@ def convert_to_tc(
                         "The Unreal level references multiple independent skeletal FBX sources.",
                         "Convert each skeletal actor selection separately to preserve its source skeleton and animation contract.",
                     ))
+            elif (
+                provider == "houdini"
+                and str(scope or "scene").lower() == "scene"
+                and any(
+                    any(token in str(item.get("type") or "").lower() for token in ("bone", "agent", "character", "kinefx", "skeleton"))
+                    for item in scene_snapshot.get("objects") or []
+                    if isinstance(item, dict)
+                )
+            ):
+                _emit_progress(progress_callback, 35, "Baking Houdini character data through a temporary FBX ROP")
+                native_scene_asset = capture_houdini_native_scene_asset(
+                    int(port), cancel_event=cancel_event
+                )
+                capture_issues = []
     _raise_if_cancelled(cancel_event)
     _emit_progress(progress_callback, 96, "Compiling validated TC scene chunks")
     compile_started = time.perf_counter()
@@ -345,6 +359,46 @@ def capture_max_native_scene_asset(port: int, *, cancel_event: Any = None) -> An
         _raise_if_cancelled(cancel_event)
         if not ok or not fbx_path.is_file() or fbx_path.stat().st_size <= 0:
             raise RuntimeError(f"3ds Max character bake failed: {payload}")
+        return import_native_fbx(fbx_path)
+
+
+def capture_houdini_native_scene_asset(port: int, *, cancel_event: Any = None) -> Any:
+    """Export Houdini's character network through a disposable FBX ROP."""
+    from tech_connector.bridges.houdini.houdini_bridge import HoudiniBridge
+    from tech_connector.game_engine.scene.native_fbx_service import import_native_fbx
+
+    _raise_if_cancelled(cancel_event)
+    with tempfile.TemporaryDirectory(prefix="tc_houdini_character_") as directory:
+        fbx_path = Path(directory) / "houdini_character.fbx"
+        code = "\n".join((
+            "import json",
+            "import hou",
+            "rop = None",
+            "ok = False",
+            "error = ''",
+            "try:",
+            "    out = hou.node('/out')",
+            "    rop = out.createNode('filmboxfbx')",
+            f"    rop.parm('sopoutput').set({str(fbx_path)!r})",
+            "    rop.parm('startnode').set('/obj') if rop.parm('startnode') else None",
+            "    rop.parm('trange').set(1) if rop.parm('trange') else None",
+            "    rop.parmTuple('f').set((hou.playbar.frameRange()[0], hou.playbar.frameRange()[1], 1)) if rop.parmTuple('f') else None",
+            "    rop.render()",
+            "    ok = True",
+            "except Exception as exc:",
+            "    error = str(exc)",
+            "finally:",
+            "    rop.destroy() if rop is not None else None",
+            "print(json.dumps({'ok': ok, 'error': error}))",
+        ))
+        ok, payload = HoudiniBridge().execute_on_port(
+            code,
+            port=int(port),
+            timeout=300.0,
+        )
+        _raise_if_cancelled(cancel_event)
+        if not ok or not fbx_path.is_file() or fbx_path.stat().st_size <= 0:
+            raise RuntimeError(f"Houdini character bake failed: {payload}")
         return import_native_fbx(fbx_path)
 
 
