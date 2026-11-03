@@ -25,7 +25,7 @@ except Exception:  # pragma: no cover - native FBX conversion already requires t
 NATIVE_FBX_SCHEMA = "tech_connector.native_fbx_asset.v1"
 NATIVE_SCENE_SCHEMA = "tech_connector.native_scene_asset.v1"
 NATIVE_SCENE_EXTENSIONS = frozenset({
-    ".abc", ".fbx", ".glb", ".gltf", ".obj", ".stl",
+    ".abc", ".blend", ".fbx", ".glb", ".gltf", ".obj", ".stl",
     ".usd", ".usda", ".usdc", ".usdz",
 })
 
@@ -859,8 +859,8 @@ def native_scene_import_capabilities() -> dict[str, Any]:
             "uvs": True,
             "materials": True,
             "hierarchy": True,
-            "skinning": extension in {".fbx", ".glb", ".gltf", ".usd", ".usda", ".usdc", ".usdz"},
-            "animation": extension in {".abc", ".fbx", ".glb", ".gltf", ".usd", ".usda", ".usdc", ".usdz"},
+            "skinning": extension in {".blend", ".fbx", ".glb", ".gltf", ".usd", ".usda", ".usdc", ".usdz"},
+            "animation": extension in {".abc", ".blend", ".fbx", ".glb", ".gltf", ".usd", ".usda", ".usdc", ".usdz"},
         }
     return {
         "schema": "tech_connector.scene_import_capabilities.v1",

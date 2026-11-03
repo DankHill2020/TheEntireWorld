@@ -2013,6 +2013,40 @@ class TCSceneConversionWorker(QObject):
             self.finished.emit(False, None, str(exc))
 
 
+class OfflineSceneConversionWorker(QObject):
+    """Convert a saved DCC scene in an isolated provider process."""
+
+    finished = Signal(bool, str, str)
+    progress = Signal(int, str)
+
+    def __init__(self, source_path: str, output_path: str):
+        super().__init__()
+        self.source_path = str(source_path)
+        self.output_path = str(output_path)
+        self._cancel_event = threading.Event()
+
+    @Slot()
+    def cancel(self) -> None:
+        self._cancel_event.set()
+
+    @Slot()
+    def run(self) -> None:
+        try:
+            from tech_connector.game_engine.scene.offline_scene_conversion_service import (
+                convert_scene_file_to_tc,
+            )
+
+            output = convert_scene_file_to_tc(
+                self.source_path,
+                self.output_path,
+                progress_callback=self.progress.emit,
+                cancel_event=self._cancel_event,
+            )
+            self.finished.emit(True, str(output), "Offline scene conversion complete.")
+        except Exception as exc:
+            self.finished.emit(False, "", str(exc))
+
+
 class DccDeformationBindingWorker(QObject):
     """Build and calibrate a Maya skin cache without blocking the viewer UI."""
 

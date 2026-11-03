@@ -865,6 +865,18 @@ class ThreeDMeshPainterViewportMixin02:
                 pass
         if thread is not None and thread.isRunning():
             self._release_background_thread(thread)
+        offline_thread = getattr(self, "_offline_scene_conversion_thread", None)
+        offline_worker = getattr(self, "_offline_scene_conversion_worker", None)
+        self._offline_scene_conversion_thread = None
+        self._offline_scene_conversion_worker = None
+        if offline_worker is not None:
+            offline_worker.cancel()
+            try:
+                offline_worker.finished.disconnect(self._on_offline_scene_conversion_finished)
+            except (RuntimeError, TypeError):
+                pass
+        if offline_thread is not None and offline_thread.isRunning():
+            self._release_background_thread(offline_thread)
 
     def _install_tc_scene_conversion_result(self, result: object, *, output_path: str = "") -> dict[str, Any]:
         """Atomically replace bridge state only after every conversion chunk validates."""
@@ -1001,6 +1013,112 @@ class ThreeDMeshPainterViewportMixin02:
             self.update_viewport_status()
         except Exception as exc:
             QMessageBox.warning(self, "Convert To TC Failed", str(exc))
+
+    def convert_scene_file_to_tc_dialog(self) -> None:
+        """Choose and convert a saved DCC scene without a live DCC session."""
+        from tech_connector.game_engine.scene.offline_scene_conversion_service import (
+            OFFLINE_SCENE_EXTENSIONS,
+        )
+
+        filters = " ".join(f"*{extension}" for extension in sorted(OFFLINE_SCENE_EXTENSIONS))
+        source_path, _selected_filter = QFileDialog.getOpenFileName(
+            self,
+            "Convert Scene File To Tech Connector",
+            "",
+            f"Supported Scene Files ({filters});;All Files (*)",
+        )
+        if not source_path:
+            return
+        project_root = Path(getattr(self.window(), "project_root", Path.cwd())).expanduser().resolve()
+        output_dir = project_root / "Assets" / "Converted"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        default_output = output_dir / f"{Path(source_path).stem}_native.tcscene"
+        output_path, _selected_filter = QFileDialog.getSaveFileName(
+            self,
+            "Save Converted TC Scene",
+            str(default_output),
+            "Tech Connector Scene (*.tcscene)",
+        )
+        if output_path:
+            self._start_offline_scene_conversion(source_path, output_path)
+
+    def _start_offline_scene_conversion(self, source_path: str, output_path: str) -> bool:
+        thread = getattr(self, "_offline_scene_conversion_thread", None)
+        if thread is not None and thread.isRunning():
+            QMessageBox.information(self, "Scene Conversion", "A saved scene conversion is already running.")
+            return False
+        from tech_connector.ui.dcc_viewer.mesh_painter.workers import OfflineSceneConversionWorker
+
+        thread = QThread(self)
+        worker = OfflineSceneConversionWorker(source_path, output_path)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.progress.connect(self._on_offline_scene_conversion_progress)
+        worker.finished.connect(self._on_offline_scene_conversion_finished)
+        worker.finished.connect(thread.quit)
+        worker.finished.connect(worker.deleteLater)
+        thread.finished.connect(self._finish_offline_scene_conversion_thread)
+        thread.finished.connect(thread.deleteLater)
+        self._offline_scene_conversion_thread = thread
+        self._offline_scene_conversion_worker = worker
+        progress = getattr(self, "scene_load_progress", None)
+        if progress is not None:
+            progress.setValue(0)
+            progress.setFormat(f"Converting {Path(source_path).name} · %p%")
+            progress.show()
+        cancel_button = getattr(self, "scene_task_cancel_btn", None)
+        if cancel_button is not None:
+            try:
+                cancel_button.clicked.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            cancel_button.clicked.connect(worker.cancel)
+            cancel_button.setEnabled(True)
+            cancel_button.show()
+        self._resolved_shaded_status = f"Converting {Path(source_path).name} without opening its DCC UI…"
+        self.update_viewport_status()
+        thread.start()
+        return True
+
+    @Slot(int, str)
+    def _on_offline_scene_conversion_progress(self, percent: int, description: str) -> None:
+        progress = getattr(self, "scene_load_progress", None)
+        if progress is not None:
+            progress.setValue(max(0, min(100, int(percent))))
+            progress.setFormat(f"{description} · %p%")
+            progress.show()
+        self._resolved_shaded_status = f"Offline conversion {int(percent)}%: {description}"
+        self.update_viewport_status()
+
+    @Slot(bool, str, str)
+    def _on_offline_scene_conversion_finished(self, ok: bool, output_path: str, message: str) -> None:
+        cancel_button = getattr(self, "scene_task_cancel_btn", None)
+        if cancel_button is not None:
+            cancel_button.hide()
+            try:
+                cancel_button.clicked.disconnect()
+            except (RuntimeError, TypeError):
+                pass
+            cancel_button.clicked.connect(self.cancel_tc_scene_conversion)
+        if not ok:
+            self._resolved_shaded_status = (
+                "Offline scene conversion canceled."
+                if "cancel" in str(message).lower()
+                else f"Offline scene conversion failed: {message}"
+            )
+            self.update_viewport_status()
+            return
+        self._resolved_shaded_status = f"Converted {Path(output_path).name}; opening in Garden…"
+        self.update_viewport_status()
+        self.load_federated_scene_file_async(output_path)
+
+    @Slot()
+    def _finish_offline_scene_conversion_thread(self) -> None:
+        self._offline_scene_conversion_thread = None
+        self._offline_scene_conversion_worker = None
+        progress = getattr(self, "scene_load_progress", None)
+        if progress is not None and getattr(self, "_federated_scene_load_thread", None) is None:
+            QTimer.singleShot(900, progress.hide)
 
     def create_simulation_preset(self, simulation_type: str, material: str) -> dict[str, Any]:
         result = self._execute_tc_simulation_command(

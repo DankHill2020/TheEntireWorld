@@ -240,6 +240,12 @@ if (-not $SkipDependencyInstall) {
     & $venvPython -m pip install -r tech_connector\packaging\requirements-runtime.txt
 }
 
+# PySide6 and shiboken6 are a matched binary pair. A mixed pair can freeze
+# successfully but fail before QApplication exists with "DLL load failed while
+# importing QtCore: The specified procedure could not be found."
+& $venvPython -c "import PySide6, shiboken6; assert PySide6.__version__ == shiboken6.__version__, 'PySide6/shiboken6 binary version mismatch: %s != %s' % (PySide6.__version__, shiboken6.__version__); from PySide6 import QtCore; print('Qt runtime', PySide6.__version__, QtCore.qVersion())"
+if ($LASTEXITCODE -ne 0) { throw "The build environment does not contain a loadable matched PySide6/shiboken6 runtime." }
+
 $launcherDir = Join-Path $buildRoot "launcher"
 New-Item -ItemType Directory -Force -Path $launcherDir | Out-Null
 $launcherPath = Join-Path $launcherDir "tech_connector_frozen_entry.py"
@@ -252,6 +258,16 @@ root = Path(__file__).resolve().parent
 os.environ.setdefault("AI_STUDIO_TOOLS_ROOT", str(root))
 if str(root) not in sys.path:
     sys.path.insert(0, str(root))
+
+# Keep the frozen Qt runtime ahead of Autodesk/Epic/Blender Qt DLLs that may
+# be present in a studio PATH. Retain add_dll_directory handles for the full
+# process lifetime; releasing them removes the directory from DLL resolution.
+_tc_dll_directories = []
+for candidate in (root, root / "PySide6", root / "shiboken6"):
+    if candidate.is_dir():
+        os.environ["PATH"] = str(candidate) + os.pathsep + os.environ.get("PATH", "")
+        if hasattr(os, "add_dll_directory"):
+            _tc_dll_directories.append(os.add_dll_directory(str(candidate)))
 
 from tech_connector.app.application import run_application
 
@@ -279,6 +295,10 @@ $pyiArgs = @(
     "--add-data", "$stageDir\tech_connector\knowledge;tech_connector\knowledge",
     "--collect-submodules", "tech_connector",
     "--collect-submodules", "reasoning_runtime",
+    "--collect-all", "PySide6",
+    "--collect-all", "shiboken6",
+    "--add-data", "$stageDir\tech_connector\game_engine\integration\blender_fbx_extract.py;tech_connector\game_engine\integration",
+    "--add-data", "$stageDir\tech_connector\game_engine\integration\maya_offline_scene_extract.py;tech_connector\game_engine\integration",
     "--add-binary", "$nativeGraphDll;tech_connector\game_engine\native\bin",
     "--add-binary", "$nativePlayerExe;tech_connector\game_engine\native\bin",
     $launcherPath
@@ -302,6 +322,33 @@ $frozenAppDir = Join-Path $freezeRoot $exeName
 $frozenExe = Join-Path $frozenAppDir "$exeName.exe"
 if (-not (Test-Path -LiteralPath $frozenExe)) {
     throw "Frozen executable was not created: $frozenExe"
+}
+foreach ($requiredQtFile in @(
+    "_internal\PySide6\QtCore.pyd",
+    "_internal\PySide6\Qt6Core.dll"
+)) {
+    $requiredQtPath = Join-Path $frozenAppDir $requiredQtFile
+    if (-not (Test-Path -LiteralPath $requiredQtPath -PathType Leaf)) {
+        throw "Frozen app is missing required Qt runtime file: $requiredQtFile"
+    }
+}
+
+# Execute the exact frozen binary before signing or publishing. This catches
+# missing/wrong Qt DLLs instead of shipping an installer that only fails on
+# the user's desktop. TECH_CONNECTOR_SMOKE_TEST exits on the first event turn.
+$previousSmoke = $env:TECH_CONNECTOR_SMOKE_TEST
+$env:TECH_CONNECTOR_SMOKE_TEST = "1"
+try {
+    $smokeProcess = Start-Process -FilePath $frozenExe -PassThru -WindowStyle Hidden
+    if (-not $smokeProcess.WaitForExit(30000)) {
+        Stop-Process -Id $smokeProcess.Id -Force -ErrorAction SilentlyContinue
+        throw "Frozen application smoke test timed out before Qt startup completed."
+    }
+    if ($smokeProcess.ExitCode -ne 0) {
+        throw "Frozen application smoke test failed with exit code $($smokeProcess.ExitCode)."
+    }
+} finally {
+    $env:TECH_CONNECTOR_SMOKE_TEST = $previousSmoke
 }
 
 @"

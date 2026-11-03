@@ -405,6 +405,8 @@ class ThreeDMeshPainterViewportMixin01:
         self._runtime_geometry_results: dict[str, dict[str, Any]] = {}
         self._tc_scene_conversion_thread: QThread | None = None
         self._tc_scene_conversion_worker: TCSceneConversionWorker | None = None
+        self._offline_scene_conversion_thread: QThread | None = None
+        self._offline_scene_conversion_worker: Any = None
         self._federated_scene_load_thread: QThread | None = None
         self._federated_scene_load_worker: Any = None
         self._native_scene_model: FBXMeshModel | None = None
@@ -541,7 +543,15 @@ class ThreeDMeshPainterViewportMixin01:
             self.camera_drive_lock_timer.start()
             QTimer.singleShot(0, lambda: self.schedule_dcc_camera_drive("viewer shown"))
         QTimer.singleShot(0, self._start_maya_deformation_bindings_for_loaded_scenes)
-        if not self._startup_recovery_checked and os.environ.get("QT_QPA_PLATFORM", "").casefold() != "offscreen":
+        # The unified Garden embeds this viewport in the main application.
+        # Only the standalone viewer owns a startup recovery prompt; embedded
+        # recovery is handled non-modally by EngineWorkspaceWindow.
+        standalone_viewer = self.window() is self
+        if (
+            standalone_viewer
+            and not self._startup_recovery_checked
+            and os.environ.get("QT_QPA_PLATFORM", "").casefold() != "offscreen"
+        ):
             self._startup_recovery_checked = True
             QTimer.singleShot(0, self._offer_startup_scene_recovery)
 
@@ -1521,6 +1531,7 @@ class ThreeDMeshPainterViewportMixin01:
         restore_menu.addAction("Linked Source Status...", self.show_dcc_scene_restore_status)
         self._dcc_scene_restore_action_group = restore_group
         scene_menu.addSeparator()
+        scene_menu.addAction("Convert Scene File To TC...", self.convert_scene_file_to_tc_dialog)
         scene_menu.addAction("Convert Loaded DCC Scene To TC", self.convert_loaded_dcc_scene_to_tc)
         scene_menu.addAction("Convert Selected DCC Object To TC", lambda: self.convert_loaded_dcc_scene_to_tc(selection=True))
         scene_menu.addSeparator()
@@ -1551,8 +1562,11 @@ class ThreeDMeshPainterViewportMixin01:
         hdr.addWidget(load_dcc_btn)
         self.load_dcc_btn = load_dcc_btn
         import_scene_btn = QPushButton("Import Scene")
-        configure_button(import_scene_btn, "external_link", text="Import scene", tooltip="Browse all live DCC sessions from every supported app and import selected scenes.")
-        import_scene_btn.clicked.connect(self.show_import_scene_dialog)
+        configure_button(import_scene_btn, "external_link", text="Import scene", tooltip="Import a live DCC session or convert a saved scene file without opening its authoring app.")
+        import_scene_menu = QMenu(import_scene_btn)
+        import_scene_menu.addAction("Import Live DCC Scene...", self.show_import_scene_dialog)
+        import_scene_menu.addAction("Convert Saved Scene File To TC...", self.convert_scene_file_to_tc_dialog)
+        import_scene_btn.setMenu(import_scene_menu)
         hdr.addWidget(import_scene_btn)
 
         self.maya_selected_only_checkbox = QCheckBox("Selected")

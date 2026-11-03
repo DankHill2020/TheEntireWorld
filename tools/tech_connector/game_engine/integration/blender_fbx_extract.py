@@ -328,6 +328,8 @@ def _clear_factory_scene(bpy) -> None:
 
 def _import_source_scene(bpy, input_path: str):
     extension = Path(input_path).suffix.lower()
+    if extension == ".blend":
+        return bpy.ops.wm.open_mainfile(filepath=input_path, load_ui=False)
     if extension == ".fbx":
         return bpy.ops.import_scene.fbx(filepath=input_path, use_anim=True, ignore_leaf_bones=False)
     if extension in {".gltf", ".glb"}:
@@ -352,7 +354,8 @@ def extract(input_path: str, manifest_path: str, float_path: str, uint_path: str
     if current_scene:
         input_path = str(bpy.data.filepath or "current_scene.blend")
     else:
-        _clear_factory_scene(bpy)
+        if Path(input_path).suffix.lower() != ".blend":
+            _clear_factory_scene(bpy)
         status = _import_source_scene(bpy, input_path)
         if "FINISHED" not in status:
             raise RuntimeError(f"Blender scene import did not finish: {status}")

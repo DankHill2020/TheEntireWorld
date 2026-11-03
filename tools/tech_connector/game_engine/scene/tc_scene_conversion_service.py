@@ -473,11 +473,12 @@ def capture_maya_scene(
     include_animation: bool = True,
     progress_callback: Any = None,
     cancel_event: Any = None,
+    bridge: Any = None,
 ) -> tuple[dict[str, Any], dict[str, Any] | None, dict[str, Any] | None, list[dict[str, Any]]]:
     """Capture the three Maya packets needed for an offline conversion."""
     from tech_connector.bridges.maya.maya_bridge import MayaBridge
 
-    bridge = MayaBridge()
+    bridge = bridge or MayaBridge()
     capture_started = time.perf_counter()
     _raise_if_cancelled(cancel_event)
     _emit_progress(progress_callback, 2, "Inventorying Maya render assets and references")

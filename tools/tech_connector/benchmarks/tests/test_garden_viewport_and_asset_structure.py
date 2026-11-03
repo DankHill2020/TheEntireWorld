@@ -49,6 +49,32 @@ class GardenViewportAndStructureTests(unittest.TestCase):
             finally:
                 window.close()
 
+    def test_embedded_garden_does_not_auto_present_recovery_surface(self) -> None:
+        previous_platform = os.environ.pop("QT_QPA_PLATFORM", None)
+        calls = []
+
+        class ProbeWorkspace(EngineWorkspaceWindow):
+            def _show_startup_recovery_if_needed(self):
+                calls.append("recovery")
+                return False
+
+        try:
+            with TemporaryDirectory() as directory:
+                window = ProbeWorkspace(
+                    Path(directory), embedded=True,
+                    viewport_factory=lambda parent: QWidget(parent),
+                )
+                try:
+                    window.show()
+                    self.app.processEvents()
+                    self.app.processEvents()
+                    self.assertEqual([], calls)
+                finally:
+                    window.close()
+        finally:
+            if previous_platform is not None:
+                os.environ["QT_QPA_PLATFORM"] = previous_platform
+
     def test_viewport_has_space_and_focus_restores_prior_docks(self) -> None:
         with TemporaryDirectory() as directory:
             window = EngineWorkspaceWindow(Path(directory), viewport_factory=lambda parent: QWidget(parent))

@@ -46,7 +46,11 @@ ASSET_REFERENCE_TYPES = {
 }
 
 GARDEN_FEATURE_CAPABILITIES = {
-    "scene_sources": ("show_import_scene_dialog", "discover_importable_dcc_scene_sources"),
+    "scene_sources": (
+        "show_import_scene_dialog",
+        "discover_importable_dcc_scene_sources",
+        "convert_scene_file_to_tc_dialog",
+    ),
     "outliner_and_selection": ("refresh_scene_outliner", "focus_selected_scene_element"),
     "transform_authoring": ("configure_transform_snapping", "commit_selected_proxy_transform", "commit_instance_transform_channels"),
     "viewport_display": ("set_viewport_display_preset", "toggle_texture_display"),
@@ -611,7 +615,11 @@ class EngineWorkspaceWindow(QMainWindow):
         self._content_browser_requested = False
         self._sequence_timer = QTimer(self); self._sequence_timer.timeout.connect(self._advance_sequence)
         self._build(viewport_factory)
-        if os.environ.get("QT_QPA_PLATFORM", "").casefold() != "offscreen":
+        # An embedded Garden must never present a second top-level recovery
+        # surface during its first paint.  Doing so deactivates the desktop
+        # window and changes the dock layout, which looks like the entire app
+        # minimized and reopened. Recovery stays available from Window.
+        if not self._embedded and os.environ.get("QT_QPA_PLATFORM", "").casefold() != "offscreen":
             QTimer.singleShot(0, self._show_startup_recovery_if_needed)
 
     def garden_feature_migration_report(self) -> dict[str, Any]:
