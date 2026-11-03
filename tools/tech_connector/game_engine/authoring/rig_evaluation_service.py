@@ -41,6 +41,14 @@ LOCAL_NODE_TYPES = {
     "solver.ribbon_attachment",
     "utility.pose_reader",
     "animation.curve",
+    # Maya constraint dependency nodes are represented separately in the
+    # normalized constraint table.  Their DG nodes still participate in plug
+    # propagation, but evaluation itself is handled by _evaluate_constraints.
+    "constraint.parent",
+    "constraint.point",
+    "constraint.orient",
+    "constraint.scale",
+    "constraint.aim",
 }
 LOCAL_CONSTRAINT_TYPES = {
     "parent", "point", "orient", "rotate", "scale", "aim", "ik", "ik_chain", "spine_stretch", "motion_path", "ribbon",
@@ -233,6 +241,8 @@ def _evaluate_node(node_type: str, attributes: dict[str, Any]) -> None:
         "solver.motion_path", "solver.ribbon_attachment", "utility.pose_reader",
     }:
         return
+    if node_type.startswith("constraint."):
+        return
     if node_type == "math.multiply_divide_power":
         first = _vector(attributes, "input1", (0.0, 0.0, 0.0))
         second = _vector(attributes, "input2", (1.0, 1.0, 1.0))
@@ -352,6 +362,11 @@ def _sample_animation_curve(keys: list[dict[str, Any]], input_value: float) -> f
 
 
 def _evaluate_constraints(constraints: dict[str, dict[str, Any]], nodes: dict[str, dict[str, Any]], result: RigEvaluationResult) -> None:
+    children: dict[str, list[str]] = {}
+    for node_id in result.local_matrices:
+        parent_id = str(nodes.get(node_id, {}).get("dag_parent_id") or "")
+        children.setdefault(parent_id, []).append(node_id)
+    result._world_children = children
     for constraint_id, constraint in constraints.items():
         if not bool(constraint.get("enabled", True)):
             continue
@@ -434,7 +449,7 @@ def _evaluate_constraints(constraints: dict[str, dict[str, Any]], nodes: dict[st
         parent_id = str(nodes[target_id].get("dag_parent_id") or "")
         parent_world = _matrix(result.world_matrices[parent_id]) if parent_id in result.world_matrices else np.eye(4)
         result.local_matrices[target_id] = (constrained @ np.linalg.inv(parent_world)).reshape(-1).tolist()
-        _rebuild_world_matrices(nodes, result)
+        _rebuild_world_matrices(nodes, result, roots=(target_id,))
 
 
 def _solve_surface_attachment_constraint(
@@ -467,7 +482,7 @@ def _solve_surface_attachment_constraint(
     parent_id = str(nodes[target_id].get("dag_parent_id") or "")
     parent_world = _matrix(result.world_matrices[parent_id]) if parent_id in result.world_matrices else np.eye(4)
     result.local_matrices[target_id] = (constrained @ np.linalg.inv(parent_world)).reshape(-1).tolist()
-    _rebuild_world_matrices(nodes, result)
+    _rebuild_world_matrices(nodes, result, roots=(target_id,))
 
 
 def _solve_aim_constraint(current: Any, blended_source: Any, settings: dict[str, Any]):
@@ -606,7 +621,7 @@ def _solve_spine_stretch(constraint: dict[str, Any], nodes: dict[str, dict[str, 
         local_matrix = desired_world @ np.linalg.inv(parent_world)
         result.local_matrices[joint_id] = local_matrix.reshape(-1).tolist()
         solved_world[joint_id] = desired_world
-    _rebuild_world_matrices(nodes, result)
+    _rebuild_world_matrices(nodes, result, roots=tuple(joint_ids))
 
 
 def _solve_rotate_plane_chain_ik(
@@ -701,7 +716,7 @@ def _solve_rotate_plane_chain_ik(
         if parent_world is None:
             parent_world = np.eye(4)
         result.local_matrices[node_id] = (solved_world[node_id] @ np.linalg.inv(parent_world)).reshape(-1).tolist()
-    _rebuild_world_matrices(nodes, result)
+    _rebuild_world_matrices(nodes, result, roots=tuple(joint_ids))
 
 
 def _solve_two_bone_ik(constraint: dict[str, Any], nodes: dict[str, dict[str, Any]], result: RigEvaluationResult) -> None:
@@ -806,7 +821,7 @@ def _solve_two_bone_ik(constraint: dict[str, Any], nodes: dict[str, dict[str, An
         result.local_matrices[node_id] = (
             solved_world[node_id] @ np.linalg.inv(parent_world)
         ).reshape(-1).tolist()
-    _rebuild_world_matrices(nodes, result)
+    _rebuild_world_matrices(nodes, result, roots=(start_id, mid_id, end_id))
 
 
 def _solve_surface_or_path_constraint(
@@ -846,7 +861,7 @@ def _solve_surface_or_path_constraint(
     parent_id = str(nodes[target_id].get("dag_parent_id") or "")
     parent_world = _matrix(result.world_matrices[parent_id]) if parent_id in result.world_matrices else np.eye(4)
     result.local_matrices[target_id] = (constrained @ np.linalg.inv(parent_world)).reshape(-1).tolist()
-    _rebuild_world_matrices(nodes, result)
+    _rebuild_world_matrices(nodes, result, roots=(target_id,))
 
 
 def _sample_motion_path(control_points: Any, parameter: float, *, closed: bool) -> tuple[Any, Any]:
@@ -927,23 +942,66 @@ def _aim_bone_world_matrix(current_world: Any, current_direction: Any, desired_d
     return _compose_matrix(translation, solved_rotation, scale)
 
 
-def _rebuild_world_matrices(nodes: dict[str, dict[str, Any]], result: RigEvaluationResult) -> None:
-    result.world_matrices = {}
-    pending = set(result.local_matrices)
-    while pending:
-        progressed = False
-        for node_id in list(pending):
-            parent_id = str(nodes.get(node_id, {}).get("dag_parent_id") or "")
-            if parent_id and parent_id in result.local_matrices and parent_id not in result.world_matrices:
+def _rebuild_world_matrices(
+    nodes: dict[str, dict[str, Any]],
+    result: RigEvaluationResult,
+    *,
+    roots: tuple[str, ...] | None = None,
+) -> None:
+    """Rebuild world matrices in linear time with parent memoization.
+
+    The previous pending-set scan was quadratic for deep DAGs and was invoked
+    after each constraint.  A 2,850-node converted character therefore spent
+    tens of seconds repeatedly searching for already-resolved parents.
+    """
+    if roots is None:
+        result.world_matrices = {}
+    visiting: set[str] = set()
+
+    def resolve(node_id: str) -> list[float]:
+        cached = result.world_matrices.get(node_id)
+        if cached is not None:
+            return cached
+        if node_id in visiting:
+            raise ValueError("Transform DAG could not be evaluated because its hierarchy is cyclic.")
+        visiting.add(node_id)
+        parent_id = str(nodes.get(node_id, {}).get("dag_parent_id") or "")
+        parent_world = (
+            _matrix(resolve(parent_id))
+            if parent_id in result.local_matrices
+            else np.eye(4)
+        )
+        world = (_matrix(result.local_matrices[node_id]) @ parent_world).reshape(-1).tolist()
+        result.world_matrices[node_id] = world
+        visiting.discard(node_id)
+        return world
+
+    try:
+        if roots is None:
+            for node_id in result.local_matrices:
+                resolve(node_id)
+            return
+
+        children = getattr(result, "_world_children", None)
+        if not isinstance(children, dict):
+            children = {}
+            for node_id in result.local_matrices:
+                parent_id = str(nodes.get(node_id, {}).get("dag_parent_id") or "")
+                children.setdefault(parent_id, []).append(node_id)
+        pending = list(dict.fromkeys(str(root) for root in roots if str(root) in result.local_matrices))
+        affected: list[str] = []
+        while pending:
+            node_id = pending.pop()
+            if node_id in affected:
                 continue
-            local = _matrix(result.local_matrices[node_id])
-            parent_world = _matrix(result.world_matrices[parent_id]) if parent_id in result.world_matrices else np.eye(4)
-            result.world_matrices[node_id] = (local @ parent_world).reshape(-1).tolist()
-            pending.remove(node_id)
-            progressed = True
-        if not progressed:
-            result.errors.append("Transform DAG could not be evaluated because its hierarchy is cyclic.")
-            break
+            affected.append(node_id)
+            pending.extend(children.get(node_id, ()))
+        for node_id in affected:
+            result.world_matrices.pop(node_id, None)
+        for node_id in affected:
+            resolve(node_id)
+    except ValueError as exc:
+        result.errors.append(str(exc))
 
 
 def _local_matrix(attributes: dict[str, Any], fallback: Any = None):

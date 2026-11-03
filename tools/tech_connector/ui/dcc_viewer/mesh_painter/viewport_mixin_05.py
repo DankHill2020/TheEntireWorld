@@ -2099,7 +2099,13 @@ class ThreeDMeshPainterViewportMixin05:
         self._dcc_scene_restore_report = None
         thread.setParent(QApplication.instance())
 
-    def load_federated_scene_file(self, path: str, *, interactive: bool = True) -> tuple[bool, str]:
+    def load_federated_scene_file(
+        self,
+        path: str,
+        *,
+        interactive: bool = True,
+        _preloaded: dict[str, Any] | None = None,
+    ) -> tuple[bool, str]:
         """Restore local authoring state and reconnect or reopen linked DCC files."""
         requested_path = Path(path).resolve()
         load_path = requested_path
@@ -2123,12 +2129,16 @@ class ThreeDMeshPainterViewportMixin05:
             if answer == QMessageBox.Yes:
                 load_path = recovery_path
                 recovered_autosave = True
-        try:
-            document, blobs = load_federated_scene(load_path)
-        except Exception as exc:
-            if interactive:
-                QMessageBox.warning(self, "Scene Open Failed", str(exc))
-            return False, str(exc)
+        if _preloaded is None:
+            try:
+                document, blobs = load_federated_scene(load_path)
+            except Exception as exc:
+                if interactive:
+                    QMessageBox.warning(self, "Scene Open Failed", str(exc))
+                return False, str(exc)
+        else:
+            document = _preloaded["document"]
+            blobs = _preloaded["blobs"]
 
         self._detach_timeline_cache_for_close()
         self._detach_dcc_scene_restore()
@@ -2297,13 +2307,27 @@ class ThreeDMeshPainterViewportMixin05:
         embedded_snapshot_blob = str(document.metadata.get("tc_native_scene_snapshot_blob") or "")
         if embedded_snapshot_blob:
             try:
-                embedded_snapshot = json.loads(blobs[embedded_snapshot_blob].decode("utf-8"))
+                embedded_snapshot = (
+                    _preloaded.get("tc_snapshot")
+                    if isinstance(_preloaded, dict) and isinstance(_preloaded.get("tc_snapshot"), dict)
+                    else json.loads(blobs[embedded_snapshot_blob].decode("utf-8"))
+                )
                 if not isinstance(embedded_snapshot, dict):
                     raise ValueError("Embedded TC scene snapshot is not a dictionary.")
                 self._tc_native_scene_snapshot = embedded_snapshot
                 self._tc_scene_conversion_report = dict(document.metadata.get("conversion_report") or {})
                 self._dcc_scene_snapshots = {"tc_native_converted": embedded_snapshot}
-                self.mesh = FBXMeshModel.from_scene_snapshot(embedded_snapshot)
+                self.mesh = (
+                    _preloaded.get("tc_model")
+                    if isinstance(_preloaded, dict) and _preloaded.get("tc_model") is not None
+                    else FBXMeshModel.from_scene_snapshot(
+                        embedded_snapshot,
+                        use_texture_coordinates=False,
+                    )
+                )
+                self._install_tc_native_deformation_runtime(
+                    _preloaded.get("tc_binding") if isinstance(_preloaded, dict) else None
+                )
                 self.sync_gpu_viewport(full=True)
                 self.refresh_scene_outliner()
             except Exception as exc:
@@ -2352,6 +2376,80 @@ class ThreeDMeshPainterViewportMixin05:
         self._resolved_shaded_status = message
         self.update_viewport_status()
         return True, message
+
+    def load_federated_scene_file_async(self, path: str) -> bool:
+        """Open a saved scene after its archive, mesh, and rig are compiled in a worker."""
+        if getattr(self, "_federated_scene_load_thread", None) is not None:
+            return False
+        from tech_connector.ui.dcc_viewer.mesh_painter.workers import FederatedSceneLoadWorker
+
+        thread = QThread(self)
+        worker = FederatedSceneLoadWorker(str(path))
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(
+            lambda ok, payload, error, elapsed, requested=str(path):
+                self._capture_federated_scene_load(requested, ok, payload, error, elapsed)
+        )
+        worker.finished.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._finish_federated_scene_load)
+        self._federated_scene_load_thread = thread
+        self._federated_scene_load_worker = worker
+        self._resolved_shaded_status = f"Opening {Path(path).name} in the background…"
+        self.update_viewport_status()
+        thread.start()
+        return True
+
+    @Slot(str, bool, object, str, float)
+    def _capture_federated_scene_load(
+        self,
+        path: str,
+        ok: bool,
+        payload: dict[str, Any],
+        error: str,
+        elapsed_ms: float,
+    ) -> None:
+        if not ok:
+            self._resolved_shaded_status = f"Scene open failed: {error}"
+            self.update_viewport_status()
+            return
+        loaded, message = self.load_federated_scene_file(
+            path,
+            interactive=False,
+            _preloaded=payload,
+        )
+        if loaded:
+            self._last_federated_scene_load_ms = float(elapsed_ms)
+        else:
+            self._resolved_shaded_status = message
+            self.update_viewport_status()
+
+    @Slot()
+    def _finish_federated_scene_load(self) -> None:
+        self._federated_scene_load_thread = None
+        self._federated_scene_load_worker = None
+
+    def _detach_tc_native_background_workers(self) -> None:
+        """Let local conversion workers finish safely if their viewport closes."""
+        for thread_name, worker_name in (
+            ("_federated_scene_load_thread", "_federated_scene_load_worker"),
+            ("_tc_rig_pose_thread", "_tc_rig_pose_worker"),
+        ):
+            thread = getattr(self, thread_name, None)
+            worker = getattr(self, worker_name, None)
+            if thread is None:
+                continue
+            if worker is not None:
+                try:
+                    worker.finished.disconnect()
+                except (RuntimeError, TypeError):
+                    pass
+                worker.finished.connect(thread.quit)
+            setattr(self, thread_name, None)
+            setattr(self, worker_name, None)
+            thread.setParent(QApplication.instance())
 
     def _open_saved_source_in_dcc(
         self,
@@ -3609,6 +3707,103 @@ class ThreeDMeshPainterViewportMixin05:
             self.canvas.update()
         return changed, "Native rig pose evaluated locally."
 
+    def _install_tc_native_deformation_runtime(self, compiled_binding: Any = None) -> None:
+        from tech_connector.game_engine.scene.native_fbx_service import (
+            build_rig_graph_deformation_binding,
+        )
+
+        binding = compiled_binding if isinstance(compiled_binding, dict) else build_rig_graph_deformation_binding(
+            self.editable_rig_graph,
+            getattr(self, "_federated_scene_blobs", {}) or {},
+            provider_id="tech_connector",
+        )
+        if not binding.get("meshes") or binding.get("contract_errors"):
+            self._dcc_deformation_bindings.pop("tech_connector", None)
+            return
+        binding["current_pose"] = binding.get("initial_pose")
+        self._dcc_deformation_bindings["tech_connector"] = binding
+
+    def _refresh_tc_native_rig_pose(self) -> tuple[bool, str]:
+        binding = (getattr(self, "_dcc_deformation_bindings", {}) or {}).get("tech_connector")
+        if not isinstance(binding, dict):
+            return False, "The converted rig has no executable skin binding."
+        from tech_connector.game_engine.scene.native_fbx_service import (
+            build_native_fbx_deformation_pose,
+        )
+
+        pose = build_native_fbx_deformation_pose(self.editable_rig_graph, binding)
+        binding["current_pose"] = pose
+        changed = False
+        gpu = getattr(self, "gpu_viewport", None)
+        if self.gpu_surface_active() and gpu is not None:
+            changed = bool(gpu.update_deformation_pose("tech_connector", binding, pose))
+        if getattr(self, "canvas", None) is not None:
+            self.canvas.update()
+        return changed, "Converted rig pose evaluated locally."
+
+    def _request_tc_native_rig_pose_refresh(self) -> None:
+        """Coalesce local rig edits and evaluate the settled pose off the UI thread."""
+        binding = (getattr(self, "_dcc_deformation_bindings", {}) or {}).get("tech_connector")
+        graph = getattr(self, "editable_rig_graph", None)
+        if not isinstance(binding, dict) or not isinstance(graph, EditableRigGraph):
+            return
+        if not isinstance(self, QObject):
+            self._refresh_tc_native_rig_pose()
+            return
+        if getattr(self, "_tc_rig_pose_thread", None) is not None:
+            self._tc_rig_pose_pending = True
+            return
+
+        # Freeze the authored graph before handing it to a worker. A second
+        # drag can safely update the live graph and is coalesced below.
+        frozen_graph = EditableRigGraph.from_dict(graph.to_dict())
+        from tech_connector.ui.dcc_viewer.mesh_painter.workers import TCRigPoseWorker
+
+        thread = QThread(self)
+        worker = TCRigPoseWorker(frozen_graph, binding)
+        worker.moveToThread(thread)
+        thread.started.connect(worker.run)
+        worker.finished.connect(self._capture_tc_native_rig_pose)
+        worker.finished.connect(thread.quit)
+        thread.finished.connect(worker.deleteLater)
+        thread.finished.connect(thread.deleteLater)
+        thread.finished.connect(self._finish_tc_native_rig_pose_refresh)
+        self._tc_rig_pose_thread = thread
+        self._tc_rig_pose_worker = worker
+        self._tc_rig_pose_pending = False
+        thread.start()
+
+    @Slot(bool, object, str, float)
+    def _capture_tc_native_rig_pose(
+        self,
+        ok: bool,
+        pose: dict[str, Any],
+        error: str,
+        elapsed_ms: float,
+    ) -> None:
+        if not ok:
+            self._resolved_shaded_status = f"Converted rig evaluation failed: {error}"
+            self.update_viewport_status()
+            return
+        binding = (getattr(self, "_dcc_deformation_bindings", {}) or {}).get("tech_connector")
+        if not isinstance(binding, dict):
+            return
+        binding["current_pose"] = pose
+        gpu = getattr(self, "gpu_viewport", None)
+        if self.gpu_surface_active() and gpu is not None:
+            gpu.update_deformation_pose("tech_connector", binding, pose)
+        self._last_tc_rig_evaluation_ms = float(elapsed_ms)
+        if getattr(self, "canvas", None) is not None:
+            self.canvas.update()
+
+    @Slot()
+    def _finish_tc_native_rig_pose_refresh(self) -> None:
+        self._tc_rig_pose_thread = None
+        self._tc_rig_pose_worker = None
+        if bool(getattr(self, "_tc_rig_pose_pending", False)):
+            self._tc_rig_pose_pending = False
+            QTimer.singleShot(0, self._request_tc_native_rig_pose_refresh)
+
     def _commit_native_fbx_joint_transform(
         self,
         joint_id: str,
@@ -3687,6 +3882,10 @@ class ThreeDMeshPainterViewportMixin05:
         if not updated:
             raise KeyError(f"Converted TC object does not exist: {native_id}")
         proxy["sync_state"] = "dirty"
+        if isinstance(graph, EditableRigGraph) and node_id in graph.nodes:
+            refresh_pose = getattr(self, "_request_tc_native_rig_pose_refresh", None)
+            if callable(refresh_pose):
+                refresh_pose()
         self._scene_lifecycle.mark_dirty()
         return str(proxy.get("name") or native_id)
 
@@ -3813,10 +4012,23 @@ class ThreeDMeshPainterViewportMixin05:
             if provider == "tech_connector":
                 entity = self._runtime_entity_for_proxy(proxy)
                 if entity is None:
-                    local_transform = dict(proxy.get("local_transform") or {})
+                    graph = getattr(self, "editable_rig_graph", None)
+                    graph_node = graph.nodes.get(native_id) if isinstance(graph, EditableRigGraph) else None
+                    if graph_node is None and isinstance(graph, EditableRigGraph):
+                        graph_node = graph.nodes.get(str(getattr(self, "_selected_rig_node_id", "") or ""))
+                    current_translation = list(
+                        (graph_node or {}).get("attributes", {}).get("translate")
+                        or (0.0, 0.0, 0.0)
+                    )
+                    while len(current_translation) < 3:
+                        current_translation.append(0.0)
+                    target_translation = tuple(
+                        float(current_translation[index]) + float(shared_delta[index])
+                        for index in range(3)
+                    )
                     target_name = self._commit_tc_native_proxy_channels(
                         proxy,
-                        translation=tuple(float(value) for value in local_transform.get("translation") or (0.0, 0.0, 0.0)),
+                        translation=target_translation,
                     )
                     self._resolved_shaded_status = f"Moved converted TC object locally: {target_name}"
                     self.auto_key_committed_transform(proxy, "translate")

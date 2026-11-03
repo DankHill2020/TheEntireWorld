@@ -502,6 +502,38 @@ class ThreeDMeshPainterViewportMixin04:
 
     def on_scene_outliner_item_expanded(self, item: QTreeWidgetItem) -> None:
         self._populate_lazy_source_dag_item(item)
+        payload = self._scene_outliner_item_data(item)
+        if payload.get("kind") == "lazy_rig_hierarchy" and not payload.get("lazy_loaded"):
+            old_children = item.takeChildren()
+            for child in old_children:
+                token = child.data(0, Qt.UserRole)
+                if token is not None:
+                    (getattr(self, "_scene_outliner_item_records", {}) or {}).pop(token, None)
+                    (getattr(self, "_scene_outliner_items_by_token", {}) or {}).pop(token, None)
+            dag_nodes = getattr(self, "_lazy_rig_dag_nodes", {}) or {}
+            children_by_parent = getattr(self, "_lazy_rig_children", {}) or {}
+
+            def sort_key(node_id: str) -> tuple[int, str]:
+                node = dag_nodes.get(node_id) or {}
+                return int(node.get("source_order", 0) or 0), str(node.get("name") or node_id).lower()
+
+            def add_node(parent_item: QTreeWidgetItem, node_id: str, ancestry: set[str]) -> None:
+                if node_id in ancestry:
+                    return
+                node = dag_nodes.get(node_id) or {}
+                node_type = str(node.get("node_type") or node.get("source_type") or "node")
+                state = str(node.get("evaluation_mode") or "source_proxy").replace("_", " ")
+                child = QTreeWidgetItem([str(node.get("name") or node_id), node_type, state])
+                self._set_scene_outliner_item_data(child, {"kind": "rig_node", "node_id": node_id})
+                child.setToolTip(0, str(node.get("native_id") or node_id))
+                child.setForeground(0, QColor(245, 215, 100))
+                parent_item.addChild(child)
+                for descendant in sorted(children_by_parent.get(node_id, []), key=sort_key):
+                    add_node(child, descendant, ancestry | {node_id})
+
+            for root_id in sorted(children_by_parent.get("", []), key=sort_key):
+                add_node(item, root_id, set())
+            payload["lazy_loaded"] = True
 
     def _materialize_lazy_source_path(self, provider: str, key: str) -> QTreeWidgetItem | None:
         registry = (getattr(self, "_scene_outliner_lazy_registry", {}) or {}).get(provider, {})
@@ -936,8 +968,19 @@ class ThreeDMeshPainterViewportMixin04:
                     for child_id in sorted(children_by_parent.get(node_id, []), key=hierarchy_sort_key):
                         add_dag_item(item, child_id, ancestry | {node_id})
 
-                for root_id in sorted(children_by_parent.get("", []), key=hierarchy_sort_key):
-                    add_dag_item(hierarchy_parent, root_id, set())
+                if len(dag_nodes) > 500:
+                    self._lazy_rig_dag_nodes = dag_nodes
+                    self._lazy_rig_children = children_by_parent
+                    self._set_scene_outliner_item_data(
+                        hierarchy_parent,
+                        {"kind": "lazy_rig_hierarchy", "lazy_loaded": False},
+                    )
+                    hierarchy_parent.addChild(QTreeWidgetItem([
+                        "Expand to load hierarchy", "deferred", f"{len(dag_nodes)} nodes",
+                    ]))
+                else:
+                    for root_id in sorted(children_by_parent.get("", []), key=hierarchy_sort_key):
+                        add_dag_item(hierarchy_parent, root_id, set())
 
                 dependency_nodes = [(node_id, node) for node_id, node in rig_graph.nodes.items() if node_id not in dag_nodes]
                 dependency_parent = QTreeWidgetItem(["Dependency Nodes", "DG", str(len(dependency_nodes))])
@@ -971,8 +1014,9 @@ class ThreeDMeshPainterViewportMixin04:
                 for connection_type, connections in sorted(connections_by_type.items()):
                     type_parent = QTreeWidgetItem([connection_type.title(), "connection", str(len(connections))])
                     connections_parent.addChild(type_parent)
+                    connection_limit = 100 if len(rig_graph.connections) > 1000 else 500
                     for connection in connections:
-                        if shown_connections >= 500:
+                        if shown_connections >= connection_limit:
                             break
                         source_node = rig_graph.nodes.get(str(connection.get("source_node") or ""), {})
                         target_node = rig_graph.nodes.get(str(connection.get("target_node") or ""), {})
@@ -1047,7 +1091,9 @@ class ThreeDMeshPainterViewportMixin04:
                 node = rig_graph.nodes.get(str(node_id)) or rig_graph.joints.get(str(node_id)) or {}
                 return str(node.get("name") or node_id).split("::")[-1]
 
-            for constraint_id, constraint in sorted(rig_graph.constraints.items()):
+            constraint_rows = sorted(rig_graph.constraints.items())
+            constraint_limit = 100 if len(constraint_rows) > 250 else len(constraint_rows)
+            for constraint_id, constraint in constraint_rows[:constraint_limit]:
                 source_ids = [str(value) for value in constraint.get("source_ids") or []]
                 source_labels = [rig_node_label(value) for value in source_ids]
                 compact_sources = ", ".join(source_labels[:2])
@@ -1073,6 +1119,12 @@ class ThreeDMeshPainterViewportMixin04:
                     )),
                 )
                 constraints_parent.addChild(item)
+            if len(constraint_rows) > constraint_limit:
+                constraints_parent.addChild(QTreeWidgetItem([
+                    f"{len(constraint_rows) - constraint_limit} more constraints",
+                    "bounded view",
+                    "stored in rig",
+                ]))
             deformers_parent = QTreeWidgetItem(["Deformers", "stack", str(len(rig_graph.deformers))])
             rig_item.addChild(deformers_parent)
             for deformer_id, deformer in sorted(
@@ -3013,11 +3065,16 @@ class ThreeDMeshPainterViewportMixin04:
             )
         self.apply_cached_simulation_frame(self._current_dcc_frame)
         native_changed, native_message = self._apply_native_fbx_animation_frame(self._current_dcc_frame)
-        # Paint the new frame/time HUD immediately. Evaluated DCC geometry can
-        # arrive asynchronously without making the viewport appear frozen.
+        loaded_providers = bool(getattr(self, "_loaded_scene_providers", None))
+        # A local-only timeline has no remote work to wait for. Repaint now so
+        # the displayed latency measures this frame instead of unrelated queued
+        # UI work. Linked DCC scenes keep the non-blocking queued update path.
         if hasattr(self, "canvas") and self.canvas:
-            self.canvas.update()
-        if not getattr(self, "_loaded_scene_providers", None):
+            if loaded_providers:
+                self.canvas.update()
+            else:
+                self.canvas.repaint()
+        if not loaded_providers:
             if native_message:
                 self._resolved_shaded_status = native_message
                 self.update_viewport_status()

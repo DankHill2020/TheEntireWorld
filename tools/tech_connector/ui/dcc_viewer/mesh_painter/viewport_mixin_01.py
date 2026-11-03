@@ -598,6 +598,7 @@ class ThreeDMeshPainterViewportMixin01:
         self._detach_mesh_lod_worker()
         self._detach_runtime_geometry_worker()
         self._detach_tc_scene_conversion_worker()
+        self._detach_tc_native_background_workers()
         super().closeEvent(event)
 
     @property

@@ -372,10 +372,135 @@ def build_native_fbx_deformation_pose(
             "joint_matrix_float_offset": 0,
         })
     return {
-        "provider_id": "native_fbx",
+        "provider_id": str(binding.get("provider_id") or "native_fbx"),
         "skeletons": skeletons,
         "objects": [],
     }
+
+
+def build_rig_graph_deformation_binding(
+    graph: EditableRigGraph,
+    blobs: dict[str, bytes],
+    *,
+    provider_id: str = "tech_connector",
+) -> dict[str, Any]:
+    """Rehydrate converted TC skin data into the viewport's sparse GPU contract.
+
+    Federated scenes intentionally store skin buffers separately from the graph.
+    A converted scene is only independent from its source DCC when those buffers
+    are restored as an executable deformation binding, not merely kept as archive
+    data.
+    """
+    if np is None:
+        raise RuntimeError("NumPy is required for converted rig skinning.")
+
+    skeletons: list[dict[str, Any]] = []
+    meshes: list[dict[str, Any]] = []
+    skeleton_ids: dict[tuple[str, tuple[str, ...]], str] = {}
+    for skin_id, skin in graph.skins.items():
+        if not bool(skin.get("enabled", True)):
+            continue
+        joint_ids = tuple(str(value) for value in skin.get("joint_ids") or [] if value)
+        inverse_blob_name = str(skin.get("inverse_bind_blob") or "")
+        rest_blob_name = str(skin.get("rest_positions_blob") or "")
+        offsets_blob_name = str(skin.get("influence_offsets_blob") or "")
+        indices_blob_name = str(skin.get("joint_indices_blob") or "")
+        weights_blob_name = str(skin.get("weights_blob") or "")
+        required = {
+            inverse_blob_name, rest_blob_name, offsets_blob_name,
+            indices_blob_name, weights_blob_name,
+        }
+        if not joint_ids or "" in required or any(name not in blobs for name in required):
+            continue
+
+        vertex_count = int(skin.get("vertex_count", 0) or 0)
+        inverse_bind = np.frombuffer(blobs[inverse_blob_name], dtype=np.float32)
+        rest_vertices = np.frombuffer(blobs[rest_blob_name], dtype=np.float32)
+        offsets = np.frombuffer(blobs[offsets_blob_name], dtype=np.uint32)
+        indices = np.frombuffer(blobs[indices_blob_name], dtype=np.uint32)
+        weights = np.frombuffer(blobs[weights_blob_name], dtype=np.float32)
+        valid = bool(
+            vertex_count > 0
+            and inverse_bind.size == len(joint_ids) * 16
+            and rest_vertices.size == vertex_count * 3
+            and offsets.size == vertex_count + 1
+            and offsets.size > 0
+            and int(offsets[0]) == 0
+            and int(offsets[-1]) == indices.size == weights.size
+            and bool(np.all(offsets[1:] >= offsets[:-1]))
+            and bool(np.all(np.diff(offsets.astype(np.int64)) > 0))
+            and (indices.size == 0 or int(indices.max()) < len(joint_ids))
+            and bool(np.all(np.isfinite(weights)))
+            # Maya can emit harmless float32 underflow around zero (for
+            # example -1e-8) after normalization.  Preserve the skin while
+            # rejecting genuinely negative weights.
+            and bool(np.all(weights >= -1.0e-6))
+        )
+        maximum = int(skin.get("max_influences_per_vertex", 0) or 0)
+        gpu_exact = bool(valid and 0 < maximum <= 32)
+
+        skeleton_key = (inverse_blob_name, joint_ids)
+        skeleton_id = skeleton_ids.get(skeleton_key)
+        if skeleton_id is None:
+            skeleton_id = f"tc_skeleton::{len(skeletons)}"
+            skeleton_ids[skeleton_key] = skeleton_id
+            skeletons.append({
+                "native_id": skeleton_id,
+                "joints": [
+                    {
+                        "native_id": joint_id,
+                        "name": str((graph.joints.get(joint_id) or {}).get("name") or joint_id),
+                        "parent_native_id": str(
+                            (graph.joints.get(joint_id) or {}).get("parent_id") or ""
+                        ),
+                    }
+                    for joint_id in joint_ids
+                ],
+                "inverse_bind_matrices_f32": blobs[inverse_blob_name],
+                "inverse_bind_float_offset": 0,
+            })
+
+        meshes.append({
+            "native_id": str(skin.get("mesh_id") or skin_id),
+            "skeleton_id": skeleton_id,
+            "vertex_count": vertex_count,
+            "bind_vertices_f32": blobs[rest_blob_name],
+            "bind_vertex_float_offset": 0,
+            "influence_offsets_u32": offsets.copy(),
+            "influence_offset_offset": 0,
+            "joint_indices_u32": indices.copy(),
+            "joint_index_offset": 0,
+            "weights_f32": np.maximum(weights, 0.0).astype(np.float32, copy=False).tobytes(order="C"),
+            "weight_float_offset": 0,
+            "sparse_influence_count": int(indices.size),
+            "max_influences_per_vertex": maximum,
+            "bind_geometry_matrix": list(skin.get("bind_geometry_matrix") or IDENTITY_MATRIX),
+            "deformation_mode": str(skin.get("deformation_mode") or "linear_blend_skinning"),
+            "runtime_mode": "skeletal" if gpu_exact else "point_cache",
+            "gpu_runtime_mode": "skeletal" if gpu_exact else "point_cache",
+            "gpu_influence_mode": "sparse" if gpu_exact else "point_cache",
+            "gpu_influence_width": 0,
+            "exact_parity_accepted": gpu_exact,
+            "contract_errors": [] if gpu_exact else [
+                f"Converted skin {skin_id} has invalid or unsupported sparse weights."
+            ],
+        })
+
+    binding = {
+        "provider_id": str(provider_id or "tech_connector"),
+        "unit_linear": "centimeters",
+        "up_axis": "y",
+        "skeletons": skeletons,
+        "meshes": meshes,
+        "contract_errors": [
+            error
+            for mesh in meshes
+            for error in mesh.get("contract_errors") or []
+        ],
+    }
+    if meshes and not binding["contract_errors"]:
+        binding["initial_pose"] = build_native_fbx_deformation_pose(graph, binding)
+    return binding
 
 
 def apply_native_joint_matrix_override(

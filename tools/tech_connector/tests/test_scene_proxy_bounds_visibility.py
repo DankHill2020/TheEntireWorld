@@ -28,9 +28,54 @@ from tech_connector.ui.dcc_viewer.mesh_painter.viewport_mixin_03 import (
 )
 from tech_connector.bridges.maya.maya_bridge import MayaBridge
 from tech_connector.game_engine.scene.federated_scene_service import EditableRigGraph
+from tech_connector.game_engine.scene.native_fbx_service import (
+    build_native_fbx_deformation_pose,
+    build_rig_graph_deformation_binding,
+)
 
 
 class SceneProxyBoundsVisibilityTests(unittest.TestCase):
+    def test_converted_skin_archive_becomes_executable_local_gpu_binding(self):
+        graph = EditableRigGraph()
+        graph.add_joint("root", joint_id="tc.node.root")
+        graph.add_joint("child", parent_id="tc.node.root", joint_id="tc.node.child")
+        graph.add_skin(
+            "tc.node.mesh",
+            ["tc.node.root", "tc.node.child"],
+            skin_id="tc.skin.body",
+            inverse_bind_blob="rig/inverse.f32",
+            weights_blob="rig/weights.f32",
+        )
+        graph.skins["tc.skin.body"].update({
+            "vertex_count": 1,
+            "rest_positions_blob": "rig/rest.f32",
+            "influence_offsets_blob": "rig/offsets.u32",
+            "joint_indices_blob": "rig/indices.u32",
+            "max_influences_per_vertex": 2,
+            "deformation_mode": "linear_blend_skinning",
+        })
+        blobs = {
+            "rig/inverse.f32": array.array("f", [
+                1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+                1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1,
+            ]).tobytes(),
+            "rig/rest.f32": array.array("f", [1, 2, 3]).tobytes(),
+            "rig/offsets.u32": array.array("I", [0, 2]).tobytes(),
+            "rig/indices.u32": array.array("I", [0, 1]).tobytes(),
+            # Small negative normalization noise must not disable a whole skin.
+            "rig/weights.f32": array.array("f", [1.0, -1.0e-8]).tobytes(),
+        }
+
+        binding = build_rig_graph_deformation_binding(graph, blobs)
+        pose = build_native_fbx_deformation_pose(graph, binding)
+
+        self.assertEqual(binding["provider_id"], "tech_connector")
+        self.assertEqual(binding["contract_errors"], [])
+        self.assertEqual(binding["meshes"][0]["gpu_runtime_mode"], "skeletal")
+        self.assertEqual(binding["meshes"][0]["native_id"], "tc.node.mesh")
+        self.assertEqual(pose["provider_id"], "tech_connector")
+        self.assertEqual(len(pose["skeletons"]), 1)
+
     def test_only_live_dcc_proxies_auto_select_in_source(self):
         self.assertTrue(scene_proxy_uses_live_source({"provider_id": "maya:7001"}))
         self.assertTrue(scene_proxy_uses_live_source({"provider_id": "blender:7021"}))

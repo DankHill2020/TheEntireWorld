@@ -587,7 +587,7 @@ class EngineWorkspaceWindow(QMainWindow):
     def __init__(
         self, project_root: str | Path, *, database: AssetDatabase | None = None,
         registry: AssetTypeRegistry | None = None, viewport_factory: Callable[..., QWidget] | None = None,
-        parent=None,
+        parent=None, embedded: bool = False,
     ) -> None:
         super().__init__(parent)
         self.project_root = Path(project_root).expanduser().resolve()
@@ -603,6 +603,7 @@ class EngineWorkspaceWindow(QMainWindow):
         self._mode = "edit"
         self._authoring_context = "all"
         self._paused = False
+        self._embedded = bool(embedded)
         self._viewport_focus_state: bytes | None = None
         self._default_docks_sized = False
         self._asset_editor_dock_sized = False
@@ -633,7 +634,7 @@ class EngineWorkspaceWindow(QMainWindow):
     def _build(self, viewport_factory: Callable[..., QWidget] | None) -> None:
         self.setObjectName("TechConnectorEngineWorkspace")
         self.setWindowTitle(f"The Garden — {self.project_root.name}")
-        self.setDockNestingEnabled(True); self.setAnimated(True)
+        self.setDockNestingEnabled(True); self.setAnimated(not self._embedded)
         if viewport_factory is None:
             from tech_connector.ui.dcc_viewer.mesh_painter.widget import ThreeDMeshPainterViewport
             viewport_factory = ThreeDMeshPainterViewport

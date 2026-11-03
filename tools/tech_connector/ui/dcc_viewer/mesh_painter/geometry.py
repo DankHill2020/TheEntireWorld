@@ -3676,7 +3676,7 @@ class ThreeDMeshCanvas(QWidget):
         if paint_ms > 0.0:
             counts += f"  |  draw {paint_ms:.0f} ms"
         if total_ms > 0.0:
-            counts += f"  |  frame {total_ms:.0f} ms"
+            counts += f"  |  latency {total_ms:.0f} ms"
         if sync_ms > 0.0:
             counts += f"  |  sync {sync_ms:.0f} ms"
         self._draw_pill(painter, 16, h - 44, counts, QColor(8, 15, 22, 190), QColor(170, 195, 205))

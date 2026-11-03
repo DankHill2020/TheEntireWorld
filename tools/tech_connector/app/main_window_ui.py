@@ -3118,6 +3118,9 @@ class MainWindowUiMixin:
         path = str(self.settings.get("last_tc_player_scene") or "")
         if not path or not Path(path).is_file():
             return False
+        async_loader = getattr(viewer, "load_federated_scene_file_async", None)
+        if callable(async_loader):
+            return bool(async_loader(path))
         loader = getattr(viewer, "load_federated_scene_file", None)
         if not callable(loader):
             return False
@@ -3738,12 +3741,7 @@ class MainWindowUiMixin:
             QMessageBox.warning(self, "The Garden unavailable", str(exc))
             return None
         directories = resolve_project_directories(getattr(self, "settings", {}) or {})
-        workspace = EngineWorkspaceWindow(directories.game_project, parent=self)
-        # This QMainWindow is an embedded workspace, never a transient native
-        # window.  Keeping it explicitly widget-scoped avoids a hide/show or
-        # taskbar-state transition while the Garden tab is being attached.
-        workspace.setWindowFlag(Qt.Window, False)
-        workspace.setAnimated(False)
+        workspace = EngineWorkspaceWindow(directories.game_project, parent=self, embedded=True)
         workspace.garden_viewer = workspace.viewport
         workspace.viewport.invert_orbit_x = bool(self.settings.get("garden_invert_orbit_x", False))
         workspace.viewport.invert_orbit_y = bool(self.settings.get("garden_invert_orbit_y", False))

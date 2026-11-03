@@ -5,6 +5,7 @@ from tech_connector.game_engine.scene.tc_scene_conversion_service import (
     capture_maya_scene,
     convert_scene_packets_to_tc,
     convert_to_tc,
+    promote_curve_parent_controls,
 )
 from tech_connector.game_engine.integration import tc_hik_ui_host
 from tech_connector.game_engine.scene.federated_scene_service import EditableRigGraph
@@ -139,6 +140,24 @@ def test_tc_conversion_never_drops_a_control_when_curve_sampling_is_empty():
     assert control["control_shape_fallback"] is True
     assert len(control["curve_paths"]) == 2
     assert control["bbox"] == [6.0, 16.0, 26.0, 14.0, 24.0, 34.0]
+
+
+def test_legacy_converted_curve_parent_is_promoted_to_editable_control():
+    graph = EditableRigGraph()
+    graph.nodes = {
+        "ctrl": {
+            "id": "ctrl", "name": "pelvis_ctrl", "source_type": "transform",
+            "contract_node_type": "dag.transform", "evaluation_mode": "local",
+        },
+        "shape": {
+            "id": "shape", "name": "pelvis_ctrlShape", "source_type": "nurbsCurve",
+            "node_type": "tc.extension.source_proxy", "dag_parent_id": "ctrl",
+            "evaluation_mode": "source_proxy",
+        },
+    }
+
+    assert promote_curve_parent_controls(graph) == 1
+    assert graph.nodes["ctrl"]["contract_node_type"] == "dag.control"
 
 
 def test_tc_create_rig_from_mapping_uses_shared_mapping_contract(monkeypatch):

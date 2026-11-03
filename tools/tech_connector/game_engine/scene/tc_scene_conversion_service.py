@@ -739,6 +739,7 @@ def _canonicalize_point_field(
 
 
 def _promote_graph_to_native(graph: EditableRigGraph, provider: str, issues: list[dict[str, Any]]) -> None:
+    promote_curve_parent_controls(graph)
     collections = (graph.nodes, graph.connections, graph.joints, graph.skins, graph.constraints, graph.deformers)
     for collection in collections:
         for item in collection.values():
@@ -771,6 +772,32 @@ def _promote_graph_to_native(graph: EditableRigGraph, provider: str, issues: lis
         issue["count"] = len(source_ids)
         issue["sample_source_ids"] = source_ids[:8]
         issues.append(issue)
+
+
+def promote_curve_parent_controls(graph: EditableRigGraph) -> int:
+    """Mark transform owners of DCC control curves as native rig controls.
+
+    Older conversion packages captured the curve shape correctly but left its
+    transform typed as a generic DAG node. That made a complete converted rig
+    look control-less and prevented control-specific editor behavior.
+    """
+    promoted: set[str] = set()
+    for node_id, node in graph.nodes.items():
+        node_type = str(node.get("node_type") or "")
+        source_type = str(node.get("source_type") or "")
+        if source_type != "nurbsCurve" and node_type not in {"control.curve", "tc.rig.control_shape"}:
+            continue
+        parent_id = str(node.get("dag_parent_id") or "")
+        parent = graph.nodes.get(parent_id)
+        if parent is not None:
+            parent["contract_node_type"] = "dag.control"
+            promoted.add(parent_id)
+    for node_id, node in graph.nodes.items():
+        name = str(node.get("name") or "").casefold()
+        if name.endswith(("_ctrl", "_ctl", "_control")) and str(node.get("source_type") or "") == "transform":
+            node["contract_node_type"] = "dag.control"
+            promoted.add(node_id)
+    return len(promoted)
 
 
 def _convert_animation_curves(

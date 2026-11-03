@@ -1787,6 +1787,77 @@ class DccSceneModelCompileWorker(QObject):
         self._cancel_event.set()
 
 
+class TCRigPoseWorker(QObject):
+    """Evaluate a converted native rig without stalling Qt's event loop."""
+
+    finished = Signal(bool, object, str, float)
+
+    def __init__(self, graph: EditableRigGraph, binding: dict[str, Any]):
+        super().__init__()
+        self.graph = graph
+        self.binding = binding
+
+    @Slot()
+    def run(self) -> None:
+        started = time.perf_counter()
+        try:
+            from tech_connector.game_engine.scene.native_fbx_service import (
+                build_native_fbx_deformation_pose,
+            )
+
+            pose = build_native_fbx_deformation_pose(self.graph, self.binding)
+            self.finished.emit(True, pose, "", (time.perf_counter() - started) * 1000.0)
+        except Exception as exc:
+            self.finished.emit(False, {}, str(exc), (time.perf_counter() - started) * 1000.0)
+
+
+class FederatedSceneLoadWorker(QObject):
+    """Read and compile a saved Garden scene without blocking the desktop UI."""
+
+    finished = Signal(bool, object, str, float)
+
+    def __init__(self, path: str):
+        super().__init__()
+        self.path = str(path)
+
+    @Slot()
+    def run(self) -> None:
+        started = time.perf_counter()
+        try:
+            document, blobs = load_federated_scene(self.path)
+            from tech_connector.game_engine.scene.tc_scene_conversion_service import (
+                promote_curve_parent_controls,
+            )
+
+            promote_curve_parent_controls(document.rig_graph)
+            payload: dict[str, Any] = {"document": document, "blobs": blobs}
+            snapshot_blob = str(document.metadata.get("tc_native_scene_snapshot_blob") or "")
+            if snapshot_blob:
+                snapshot = json.loads(blobs[snapshot_blob].decode("utf-8"))
+                if not isinstance(snapshot, dict):
+                    raise ValueError("Embedded TC scene snapshot is not a dictionary.")
+                payload["tc_snapshot"] = snapshot
+                # Garden opens in shaded mode. Avoid UV-seam vertex expansion
+                # until the user asks for textured mode (6), matching the live
+                # DCC progressive compiler and keeping startup responsive.
+                payload["tc_model"] = FBXMeshModel.from_scene_snapshot(
+                    snapshot,
+                    use_texture_coordinates=False,
+                )
+                from tech_connector.game_engine.scene.native_fbx_service import (
+                    build_rig_graph_deformation_binding,
+                )
+
+                payload["tc_binding"] = build_rig_graph_deformation_binding(
+                    document.rig_graph,
+                    blobs,
+                    provider_id="tech_connector",
+                )
+            self.finished.emit(True, payload, "", (time.perf_counter() - started) * 1000.0)
+        except Exception as exc:
+            self.finished.emit(False, {}, str(exc), (time.perf_counter() - started) * 1000.0)
+
+
 class DccSceneRestoreWorker(QObject):
     """Reconnect, launch, and snapshot linked DCC sources outside Qt's UI thread."""
 
