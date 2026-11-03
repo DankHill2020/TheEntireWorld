@@ -29,10 +29,15 @@ class SourceConversionAdapter:
         required = (self.scene_hierarchy, self.geometry, self.materials, self.rig_topology, self.skin_weights, self.animation)
         data["standalone_character_conversion_ready"] = all(required)
         data["static_scene_conversion_ready"] = self.scene_hierarchy and self.geometry
+        data["automatic_character_interchange_ready"] = bool(
+            data["standalone_character_conversion_ready"]
+            or (self.live_bridge and "fbx" in self.interchange_fallbacks)
+        )
         data["fully_functional_modes"] = [
             mode for mode, ready in (
                 ("static_scene", data["static_scene_conversion_ready"]),
                 ("character", data["standalone_character_conversion_ready"]),
+                ("character_interchange", data["automatic_character_interchange_ready"]),
             ) if ready
         ]
         return data
@@ -47,22 +52,22 @@ _ADAPTERS = {
     "blender": SourceConversionAdapter(
         "blender", "static_scene_ready", True, True, True, True, True, False, False, False, False,
         ("usd", "gltf", "fbx", "alembic"),
-        ("Armature topology, exact skin weights, animation curves, and linked-library boundaries still need bridge extractors.",),
+        ("Loaded armatures use direct packed extraction; linked libraries must be locally resolvable before conversion.",),
     ),
     "motionbuilder": SourceConversionAdapter(
         "motionbuilder", "static_scene_ready", True, True, True, True, True, False, False, True, False,
         ("fbx",),
-        ("Polygon geometry, hierarchy, materials, cameras, and takes convert live; character topology and exact skin bindings still require FBX interchange.",),
+        ("Character topology, weights, and takes are automatically baked through a temporary FBX without modifying the open scene.",),
     ),
     "3dsmax": SourceConversionAdapter(
         "3dsmax", "static_scene_ready", True, True, True, True, True, False, False, False, False,
         ("usd", "fbx", "alembic"),
-        ("Controllers, modifiers, skin weights, and animation require FBX/USD interchange or a future rig extractor.",),
+        ("Rig controllers, skin weights, and animation are automatically baked through a temporary FBX during character conversion.",),
     ),
     "houdini": SourceConversionAdapter(
         "houdini", "static_scene_ready", True, True, True, True, True, False, False, False, False,
         ("usd", "fbx", "alembic"),
-        ("SOP geometry and materials convert live; KineFX rigs, simulations, and procedural networks must be baked or interchanged.",),
+        ("Detected character networks use a disposable FBX ROP; simulations and procedural networks still require their authored bake ranges.",),
     ),
     "unreal": SourceConversionAdapter(
         "unreal", "static_scene_ready", True, True, True, True, True, False, False, True, True,
@@ -92,6 +97,8 @@ def conversion_readiness(provider: str) -> dict[str, Any]:
             "implementation_state": "unknown",
             "standalone_character_conversion_ready": False,
             "static_scene_conversion_ready": False,
+            "automatic_character_interchange_ready": False,
+            "fully_functional_modes": [],
             "limitations": ["No registered TC source adapter."],
         }
     return adapter.readiness()

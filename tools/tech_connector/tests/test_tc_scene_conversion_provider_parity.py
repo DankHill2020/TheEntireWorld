@@ -96,6 +96,8 @@ def test_registered_static_provider_claims_match_live_conversion(provider):
     assert readiness["live_bridge"] is True
     assert readiness["static_scene_conversion_ready"] is True
     assert "static_scene" in readiness["fully_functional_modes"]
+    assert readiness["automatic_character_interchange_ready"] is True
+    assert "character_interchange" in readiness["fully_functional_modes"]
 
 
 def test_generic_live_capture_uses_provider_bridge_and_applies_selection(monkeypatch):
