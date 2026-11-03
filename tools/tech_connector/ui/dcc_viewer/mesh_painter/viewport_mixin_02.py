@@ -783,24 +783,58 @@ class ThreeDMeshPainterViewportMixin02:
         self._tc_scene_conversion_thread = thread
         self._tc_scene_conversion_worker = worker
         self._resolved_shaded_status = "Converting DCC assets to TC in independent geometry, skeleton, skin, and rig chunks"
+        progress = getattr(self, "scene_load_progress", None)
+        if progress is not None:
+            progress.setValue(0)
+            progress.setFormat("Starting TC conversion… %p%")
+            progress.show()
+        cancel_button = getattr(self, "scene_task_cancel_btn", None)
+        if cancel_button is not None:
+            cancel_button.setEnabled(True)
+            cancel_button.show()
         self.update_viewport_status()
         thread.start()
         return {"started": True, "message": self._resolved_shaded_status}
 
     @Slot(int, str)
     def _on_live_tc_scene_conversion_progress(self, percent: int, description: str) -> None:
+        progress = getattr(self, "scene_load_progress", None)
+        if progress is not None:
+            progress.setValue(max(0, min(100, int(percent))))
+            progress.setFormat(f"{str(description or 'Converting scene')} · %p%")
+            progress.show()
         self._resolved_shaded_status = f"TC conversion {int(percent)}%: {description}"
+        self.update_viewport_status()
+
+    def cancel_tc_scene_conversion(self) -> None:
+        worker = getattr(self, "_tc_scene_conversion_worker", None)
+        if worker is None:
+            return
+        worker.cancel()
+        cancel_button = getattr(self, "scene_task_cancel_btn", None)
+        if cancel_button is not None:
+            cancel_button.setEnabled(False)
+        self._resolved_shaded_status = "Canceling TC scene conversion…"
         self.update_viewport_status()
 
     @Slot(bool, object, str)
     def _on_live_tc_scene_conversion_finished(self, ok: bool, result: object, message: str) -> None:
+        cancel_button = getattr(self, "scene_task_cancel_btn", None)
+        if cancel_button is not None:
+            cancel_button.hide()
         details = getattr(self.window(), "actor_details", None)
         promote_button = getattr(details, "promote_source", None)
         if promote_button is not None:
             promote_button.setEnabled(True)
         if not ok or result is None:
-            self._resolved_shaded_status = f"TC scene conversion failed: {message}"
+            canceled = "cancel" in str(message).lower()
+            self._resolved_shaded_status = (
+                "TC scene conversion canceled." if canceled else f"TC scene conversion failed: {message}"
+            )
             self.update_viewport_status()
+            progress = getattr(self, "scene_load_progress", None)
+            if progress is not None:
+                QTimer.singleShot(900, progress.hide)
             return
         try:
             self._install_tc_scene_conversion_result(result)
@@ -814,6 +848,9 @@ class ThreeDMeshPainterViewportMixin02:
     def _finish_live_tc_scene_conversion_thread(self) -> None:
         self._tc_scene_conversion_thread = None
         self._tc_scene_conversion_worker = None
+        progress = getattr(self, "scene_load_progress", None)
+        if progress is not None:
+            QTimer.singleShot(900, progress.hide)
 
     def _detach_tc_scene_conversion_worker(self) -> None:
         thread = getattr(self, "_tc_scene_conversion_thread", None)
@@ -852,11 +889,14 @@ class ThreeDMeshPainterViewportMixin02:
         from tech_connector.game_engine.scene.tc_scene_conversion_service import promote_curve_parent_controls
 
         promote_curve_parent_controls(self.editable_rig_graph)
-        self.mesh = FBXMeshModel.from_scene_snapshot(
+        prepared_mesh = getattr(result, "prepared_mesh", None)
+        self.mesh = prepared_mesh or FBXMeshModel.from_scene_snapshot(
             scene_snapshot,
             use_texture_coordinates=False,
         )
-        self._install_tc_native_deformation_runtime()
+        self._install_tc_native_deformation_runtime(
+            getattr(result, "prepared_deformation_binding", None)
+        )
         self.sync_gpu_viewport(full=True)
         self.refresh_scene_outliner()
         counts = report.get("counts") or {}

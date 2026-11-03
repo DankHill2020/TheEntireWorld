@@ -2451,7 +2451,15 @@ class ThreeDMeshPainterViewportMixin01:
         self.scene_load_progress.setFormat("Opening scene… %p%")
         self.scene_load_progress.setAccessibleName("Scene loading progress")
         self.scene_load_progress.hide()
-        root.addWidget(self.scene_load_progress)
+        self.scene_task_cancel_btn = QPushButton("Cancel", self)
+        self.scene_task_cancel_btn.setAccessibleName("Cancel scene task")
+        self.scene_task_cancel_btn.clicked.connect(self.cancel_tc_scene_conversion)
+        self.scene_task_cancel_btn.hide()
+        scene_task_row = QHBoxLayout()
+        scene_task_row.setContentsMargins(0, 0, 0, 0)
+        scene_task_row.addWidget(self.scene_load_progress, 1)
+        scene_task_row.addWidget(self.scene_task_cancel_btn)
+        root.addLayout(scene_task_row)
 
         # 3. Bottom 3D Animation Scrubber & Timeline Bar (FPS, Keyframes, Playback, Onion Skinning)
         from tech_connector.ui.game_engine.animation_timeline import AnimationFrameSequence, AnimationTimelineBar

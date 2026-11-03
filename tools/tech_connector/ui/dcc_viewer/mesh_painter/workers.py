@@ -1962,6 +1962,13 @@ class TCSceneConversionWorker(QObject):
         try:
             from tech_connector.game_engine.scene.tc_scene_conversion_service import convert_to_tc
 
+            def conversion_progress(percent: int, description: str) -> None:
+                # Leave room for the display mesh and deformation runtime.  Those
+                # used to run in the GUI-thread completion slot and were the
+                # largest source of the apparent conversion lock-up.
+                bounded = max(0, min(100, int(percent)))
+                self.progress.emit(int(round(bounded * 0.88)), str(description))
+
             result = convert_to_tc(
                 source_provider=self.provider,
                 port=self.port,
@@ -1970,9 +1977,37 @@ class TCSceneConversionWorker(QObject):
                 include_animation=bool(self.payload.get("include_animation", True)),
                 include_materials=bool(self.payload.get("include_materials", True)),
                 output_path=str(self.payload.get("output_path") or "") or None,
-                progress_callback=self.progress.emit,
+                progress_callback=conversion_progress,
                 cancel_event=self._cancel_event,
             )
+            if self._cancel_event.is_set():
+                raise RuntimeError("TC scene conversion canceled.")
+            self.progress.emit(89, "Compiling the converted display mesh")
+            from tech_connector.ui.dcc_viewer.mesh_painter.geometry import FBXMeshModel
+
+            def model_progress(current: int, total: int, label: str) -> None:
+                fraction = float(current) / max(1.0, float(total))
+                self.progress.emit(89 + int(round(fraction * 8.0)), str(label))
+
+            result.prepared_mesh = FBXMeshModel.from_scene_snapshot(
+                result.scene_snapshot,
+                use_texture_coordinates=False,
+                progress_callback=model_progress,
+                cancel_event=self._cancel_event,
+            )
+            if self._cancel_event.is_set():
+                raise RuntimeError("TC scene conversion canceled.")
+            self.progress.emit(98, "Preparing the converted rig runtime")
+            from tech_connector.game_engine.scene.native_fbx_service import (
+                build_rig_graph_deformation_binding,
+            )
+
+            result.prepared_deformation_binding = build_rig_graph_deformation_binding(
+                result.document.rig_graph,
+                result.blobs,
+                provider_id="tech_connector",
+            )
+            self.progress.emit(100, "Converted scene ready")
             self.finished.emit(True, result, "Live DCC conversion complete.")
         except Exception as exc:
             self.finished.emit(False, None, str(exc))
