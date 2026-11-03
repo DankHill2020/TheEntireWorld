@@ -29,6 +29,12 @@ class SourceConversionAdapter:
         required = (self.scene_hierarchy, self.geometry, self.materials, self.rig_topology, self.skin_weights, self.animation)
         data["standalone_character_conversion_ready"] = all(required)
         data["static_scene_conversion_ready"] = self.scene_hierarchy and self.geometry
+        data["fully_functional_modes"] = [
+            mode for mode, ready in (
+                ("static_scene", data["static_scene_conversion_ready"]),
+                ("character", data["standalone_character_conversion_ready"]),
+            ) if ready
+        ]
         return data
 
 
@@ -39,7 +45,7 @@ _ADAPTERS = {
         ("Unsupported plug-in nodes remain explicit source proxies until baked or replaced.",),
     ),
     "blender": SourceConversionAdapter(
-        "blender", "partial", True, True, True, True, True, False, False, False, False,
+        "blender", "static_scene_ready", True, True, True, True, True, False, False, False, False,
         ("usd", "gltf", "fbx", "alembic"),
         ("Armature topology, exact skin weights, animation curves, and linked-library boundaries still need bridge extractors.",),
     ),
@@ -49,17 +55,22 @@ _ADAPTERS = {
         ("The bridge exposes takes and character metadata but not render geometry, rig topology, or exact skin bindings.",),
     ),
     "3dsmax": SourceConversionAdapter(
-        "3dsmax", "blocked", False, False, False, False, False, False, False, False, False,
+        "3dsmax", "static_scene_ready", True, True, True, True, True, False, False, False, False,
         ("usd", "fbx", "alembic"),
-        ("A native 3ds Max live bridge has not been implemented yet.",),
+        ("Controllers, modifiers, skin weights, and animation require FBX/USD interchange or a future rig extractor.",),
+    ),
+    "houdini": SourceConversionAdapter(
+        "houdini", "static_scene_ready", True, True, True, True, True, False, False, False, False,
+        ("usd", "fbx", "alembic"),
+        ("SOP geometry and materials convert live; KineFX rigs, simulations, and procedural networks must be baked or interchanged.",),
     ),
     "unreal": SourceConversionAdapter(
-        "unreal", "federated_partial", True, True, True, True, True, False, False, True, True,
+        "unreal", "federated_partial", True, True, False, True, True, False, False, True, True,
         ("usd", "fbx", "gltf", "alembic"),
         ("Blueprints, Niagara graphs, custom materials, and gameplay code require translation or baking.",),
     ),
     "unity": SourceConversionAdapter(
-        "unity", "federated_partial", True, True, True, True, True, False, False, True, True,
+        "unity", "federated_partial", True, True, False, True, True, False, False, True, True,
         ("usd", "fbx", "gltf", "alembic"),
         ("MonoBehaviours, Shader Graphs, and custom runtime components require translation or replacement.",),
     ),

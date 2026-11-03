@@ -730,7 +730,7 @@ class ThreeDMeshPainterViewportMixin02:
         snapshot = (getattr(self, "_dcc_scene_snapshots", {}) or {}).get(snapshot_key)
         if not isinstance(snapshot, dict):
             raise ValueError(f"Load a {provider_base.title()} scene into {THE_GARDEN_DCC_VIEWER_NAME} before converting it.")
-        if provider_base == "maya" and ":" in snapshot_key and not bool(payload.get("use_cached_packets", False)):
+        if ":" in snapshot_key and not bool(payload.get("use_cached_packets", False)):
             try:
                 port = int(snapshot_key.rsplit(":", 1)[-1])
             except ValueError:
@@ -849,7 +849,14 @@ class ThreeDMeshPainterViewportMixin02:
         self._dcc_deformation_binding_fingerprints = {}
         self._native_scene_model = None
         self._native_fbx_asset = None
-        self.mesh = FBXMeshModel.from_scene_snapshot(scene_snapshot)
+        from tech_connector.game_engine.scene.tc_scene_conversion_service import promote_curve_parent_controls
+
+        promote_curve_parent_controls(self.editable_rig_graph)
+        self.mesh = FBXMeshModel.from_scene_snapshot(
+            scene_snapshot,
+            use_texture_coordinates=False,
+        )
+        self._install_tc_native_deformation_runtime()
         self.sync_gpu_viewport(full=True)
         self.refresh_scene_outliner()
         counts = report.get("counts") or {}
@@ -865,7 +872,13 @@ class ThreeDMeshPainterViewportMixin02:
         if total_ms > 0.0:
             message += f" in {total_ms / 1000.0:.1f}s"
             if capture_ms > 0.0:
-                message += f" (Maya {capture_ms / 1000.0:.1f}s, TC {compile_ms / 1000.0:.1f}s)"
+                provider_label = str(report.get("source_provider") or "DCC").replace("3dsmax", "3ds Max").title()
+                message += f" ({provider_label} {capture_ms / 1000.0:.1f}s, TC {compile_ms / 1000.0:.1f}s)"
+        guarantee = report.get("runtime_guarantee") or {}
+        if guarantee.get("standalone_runtime_ready"):
+            message += "; standalone runtime ready"
+        else:
+            message += "; needs bake/interchange before standalone play"
         if warning_count:
             message += f"; {warning_count} item(s) retained with conversion warnings"
         self._resolved_shaded_status = message
@@ -878,7 +891,7 @@ class ThreeDMeshPainterViewportMixin02:
         return {"message": message, "report": report, "output_path": output_path}
 
     def promote_selected_dcc_object_to_tc_asset(self, project_root: str | Path | None = None) -> dict[str, Any]:
-        """Save the selected live DCC object as a standalone, runtime-ready TC level asset."""
+        """Convert and validate the selected live DCC object as a TC level asset."""
         selected = getattr(self, "_selected_scene_proxy", None)
         if selected is None:
             raise ValueError("Select a live DCC object before creating a TC asset.")
@@ -909,7 +922,7 @@ class ThreeDMeshPainterViewportMixin02:
         )
         if bool(result.get("started")):
             result["output_path"] = str(output_path)
-            result["message"] = f"Creating runtime-ready TC asset: {output_path.name}"
+            result["message"] = f"Converting and validating TC asset: {output_path.name}"
         return result
 
     def convert_loaded_dcc_scene_to_tc(self, *, selection: bool = False) -> None:

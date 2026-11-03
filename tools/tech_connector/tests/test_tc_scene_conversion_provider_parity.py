@@ -1,0 +1,118 @@
+"""Cross-provider guarantees for converting live DCC packets to TC assets."""
+
+from __future__ import annotations
+
+import pytest
+
+from tech_connector.game_engine.scene.source_conversion_adapter_service import conversion_readiness
+from tech_connector.game_engine.scene import tc_scene_conversion_service as conversion
+
+
+STATIC_PROVIDERS = ("maya", "blender", "houdini", "3dsmax")
+
+
+def _snapshot(provider: str, *, complete: bool = True) -> dict:
+    geometry = {
+        "representation": "mesh",
+        "vertices": [[0, 0, 0], [1, 0, 0], [0, 1, 0]],
+        "faces": [[0, 1, 2]] if complete else [],
+    }
+    return {
+        "provider_id": provider,
+        "scene": f"C:/scene/{provider}_demo.scene",
+        "unit_linear": "centimeters",
+        "up_axis": "y",
+        "objects": [
+            {
+                "native_id": "root|meshA",
+                "name": "meshA",
+                # 3ds Max reports its source class instead of the word mesh.
+                "type": "Editable_Poly" if provider == "3dsmax" else "mesh",
+                "geometry": geometry,
+                "material": {"name": "Demo", "source_material_id": "matA"},
+            },
+            {
+                "native_id": "root|meshB",
+                "name": "meshB",
+                "type": "mesh",
+                "geometry": {
+                    "representation": "mesh",
+                    "vertices": [[0, 0, 0], [0, 0, 1], [0, 1, 0]],
+                    "faces": [[0, 1, 2]],
+                },
+            },
+        ],
+        "cameras": [],
+    }
+
+
+@pytest.mark.parametrize("provider", STATIC_PROVIDERS)
+def test_static_provider_packet_becomes_standalone_tc_scene(provider):
+    result = conversion.convert_scene_packets_to_tc(_snapshot(provider), source_provider=provider)
+
+    assert result.scene_snapshot["provider_id"] == "tech_connector"
+    assert result.report["counts"]["meshes"] == 2
+    assert result.report["runtime_guarantee"]["standalone_runtime_ready"] is True
+    assert result.report["runtime_guarantee"]["mode"] == "static_scene"
+    assert result.report["status"] == "converted"
+    assert all(item["source_ref"]["provider_id"] == provider for item in result.scene_snapshot["objects"])
+
+
+@pytest.mark.parametrize("provider", STATIC_PROVIDERS)
+def test_selection_conversion_packages_only_the_requested_object(provider):
+    result = conversion.convert_scene_packets_to_tc(
+        _snapshot(provider),
+        source_provider=provider,
+        source_native_id="root|meshB",
+        scope="selection",
+    )
+
+    assert len(result.scene_snapshot["objects"]) == 1
+    assert result.scene_snapshot["objects"][0]["source_ref"]["native_id"] == "root|meshB"
+    assert result.scene_snapshot["isolation"]["selected_only"] is True
+
+
+def test_incomplete_polygon_packet_is_not_labeled_runtime_ready():
+    result = conversion.convert_scene_packets_to_tc(
+        {**_snapshot("blender", complete=False), "objects": [_snapshot("blender", complete=False)["objects"][0]]},
+        source_provider="blender",
+    )
+
+    guarantee = result.report["runtime_guarantee"]
+    assert guarantee["standalone_runtime_ready"] is False
+    assert guarantee["incomplete_meshes"] == ["root|meshA"]
+    assert result.report["status"] == "converted_with_warnings"
+
+
+@pytest.mark.parametrize("provider", STATIC_PROVIDERS)
+def test_registered_static_provider_claims_match_live_conversion(provider):
+    readiness = conversion_readiness(provider)
+    assert readiness["live_bridge"] is True
+    assert readiness["static_scene_conversion_ready"] is True
+    assert "static_scene" in readiness["fully_functional_modes"]
+
+
+@pytest.mark.parametrize("provider", ("motionbuilder", "unreal", "unity"))
+def test_bounds_or_metadata_only_bridges_do_not_claim_static_runtime_parity(provider):
+    readiness = conversion_readiness(provider)
+    assert readiness["static_scene_conversion_ready"] is False
+    assert "static_scene" not in readiness["fully_functional_modes"]
+
+
+def test_generic_live_capture_uses_provider_bridge_and_applies_selection(monkeypatch):
+    calls = []
+
+    class Bridge:
+        def get_scene_snapshot(self, **kwargs):
+            calls.append(kwargs)
+            return True, _snapshot("blender")
+
+    monkeypatch.setattr(conversion, "_scene_snapshot_bridge", lambda provider: Bridge())
+    snapshot, issues = conversion.capture_live_scene(
+        "blender", 7021, source_native_id="root|meshB", scope="selection"
+    )
+
+    assert calls[0]["port"] == 7021
+    assert calls[0]["include_geometry"] is True
+    assert [item["native_id"] for item in snapshot["objects"]] == ["root|meshB"]
+    assert issues == []

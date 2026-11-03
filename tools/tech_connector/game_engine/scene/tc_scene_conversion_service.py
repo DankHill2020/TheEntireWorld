@@ -67,21 +67,32 @@ def convert_to_tc(
     progress_callback: Any = None,
     cancel_event: Any = None,
 ) -> TCSceneConversionResult:
-    """Convert supplied packets, or capture a live Maya session when ``port`` is set."""
+    """Convert supplied packets, or capture a supported live DCC session."""
     total_started = time.perf_counter()
     provider = str(source_provider or "maya").strip().lower().split(":", 1)[0]
     capture_issues: list[dict[str, Any]] = []
     if scene_snapshot is None:
-        if provider != "maya" or not port:
-            raise ValueError("A scene snapshot or a live Maya command port is required.")
-        scene_snapshot, rig_topology, deformation_binding, capture_issues = capture_maya_scene(
-            int(port),
-            source_native_id=source_native_id,
-            scope=scope,
-            include_animation=include_animation,
-            progress_callback=progress_callback,
-            cancel_event=cancel_event,
-        )
+        if not port:
+            raise ValueError("A scene snapshot or a live DCC command port is required.")
+        if provider == "maya":
+            scene_snapshot, rig_topology, deformation_binding, capture_issues = capture_maya_scene(
+                int(port),
+                source_native_id=source_native_id,
+                scope=scope,
+                include_animation=include_animation,
+                progress_callback=progress_callback,
+                cancel_event=cancel_event,
+            )
+        else:
+            scene_snapshot, capture_issues = capture_live_scene(
+                provider,
+                int(port),
+                source_native_id=source_native_id,
+                scope=scope,
+                include_materials=include_materials,
+                progress_callback=progress_callback,
+                cancel_event=cancel_event,
+            )
     _raise_if_cancelled(cancel_event)
     _emit_progress(progress_callback, 96, "Compiling validated TC scene chunks")
     compile_started = time.perf_counter()
@@ -118,6 +129,94 @@ def convert_to_tc(
     }
     _emit_progress(progress_callback, 100, "TC scene conversion complete")
     return result
+
+
+def _scene_snapshot_bridge(provider: str) -> Any:
+    key = str(provider or "").strip().lower().split(":", 1)[0]
+    if key == "maya":
+        from tech_connector.bridges.maya.maya_bridge import MayaBridge
+        return MayaBridge()
+    if key == "blender":
+        from tech_connector.bridges.blender.blender_bridge import BlenderBridge
+        return BlenderBridge()
+    if key == "houdini":
+        from tech_connector.bridges.houdini.houdini_bridge import HoudiniBridge
+        return HoudiniBridge()
+    if key in {"3dsmax", "max"}:
+        from tech_connector.bridges.max.max_bridge import MaxBridge
+        return MaxBridge()
+    if key == "motionbuilder":
+        from tech_connector.bridges.motionbuilder.motionbuilder_bridge import MotionBuilderBridge
+        return MotionBuilderBridge()
+    if key == "unreal":
+        from tech_connector.bridges.unreal.unreal_bridge import UnrealBridge
+        return UnrealBridge(forced_port=None)
+    if key == "unity":
+        from tech_connector.bridges.unity.unity_bridge import UnityBridge
+        return UnityBridge()
+    raise ValueError(f"No live TC scene conversion adapter is registered for {provider}.")
+
+
+def capture_live_scene(
+    provider: str,
+    port: int,
+    *,
+    source_native_id: str = "",
+    scope: str = "scene",
+    include_materials: bool = True,
+    progress_callback: Any = None,
+    cancel_event: Any = None,
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Capture the authoritative static scene packet shared by non-Maya adapters."""
+    _raise_if_cancelled(cancel_event)
+    key = str(provider or "").strip().lower().split(":", 1)[0]
+    bridge = _scene_snapshot_bridge(key)
+    selected = str(scope or "scene").lower() == "selection"
+    _emit_progress(progress_callback, 5, f"Capturing {key.title()} hierarchy, geometry, and materials")
+    kwargs = {
+        "port": int(port),
+        "selected_only": selected and not bool(source_native_id),
+        "include_geometry": True,
+        "include_materials": bool(include_materials),
+        "limit": 5000,
+        "max_vertices_per_object": 2_000_000,
+        "max_faces_per_object": 2_000_000,
+        "timeout": 180.0,
+        "cancel_event": cancel_event,
+    }
+    try:
+        ok, payload = bridge.get_scene_snapshot(**kwargs)
+    except TypeError:
+        compatible = {
+            name: value for name, value in kwargs.items()
+            if name in {"port", "selected_only", "include_materials", "limit", "timeout"}
+        }
+        ok, payload = bridge.get_scene_snapshot(**compatible)
+    if not ok or not isinstance(payload, dict):
+        raise RuntimeError(f"{key.title()} scene capture failed: {payload}")
+    snapshot = _scoped_scene_snapshot(
+        payload,
+        source_native_id=source_native_id,
+        scope=scope,
+    )
+    issues: list[dict[str, Any]] = []
+    incomplete = [
+        str(item.get("native_id") or item.get("name") or "object")
+        for item in snapshot.get("objects") or []
+        if isinstance(item, dict)
+        and str(item.get("type") or "").lower() not in {"camera", "light"}
+        and str((item.get("geometry") or {}).get("representation") or "") != "mesh"
+    ]
+    if incomplete:
+        issues.append(_issue(
+            "warning",
+            "geometry",
+            incomplete[0] if len(incomplete) == 1 else "",
+            f"{len(incomplete)} {key.title()} object(s) do not expose authoritative polygon geometry.",
+            "Use the provider's FBX/USD interchange conversion for those objects before runtime packaging.",
+        ))
+    _emit_progress(progress_callback, 92, f"Captured {len(snapshot.get('objects') or [])} {key.title()} scene object(s)")
+    return snapshot, issues
 
 
 def capture_maya_scene(
@@ -446,7 +545,12 @@ def convert_scene_packets_to_tc(
         if contract_errors:
             raise ValueError("Invalid source rig topology: " + "; ".join(contract_errors[:8]))
     phase_started = time.perf_counter()
-    snapshot_source = _snapshot_with_rig_controls(scene_snapshot, normalized_topology)
+    scoped_snapshot = _scoped_scene_snapshot(
+        scene_snapshot,
+        source_native_id=source_native_id,
+        scope=scope,
+    )
+    snapshot_source = _snapshot_with_rig_controls(scoped_snapshot, normalized_topology)
     snapshot = _standalone_snapshot(snapshot_source, provider, include_materials=include_materials)
     phase_timings["snapshot"] = (time.perf_counter() - phase_started) * 1000.0
     objects = [item for item in snapshot.get("objects") or [] if isinstance(item, dict)]
@@ -489,6 +593,15 @@ def convert_scene_packets_to_tc(
     scene_path = str(scene_snapshot.get("scene") or scene_snapshot.get("file") or "")
     scene_name = Path(scene_path).stem if scene_path else "Converted TC Scene"
     counts = _conversion_counts(snapshot, graph)
+    guarantee = _runtime_conversion_guarantee(snapshot, graph, include_animation=include_animation)
+    if not guarantee["standalone_runtime_ready"]:
+        issues.append(_issue(
+            "warning",
+            "runtime_validation",
+            str(source_native_id or ""),
+            guarantee["summary"],
+            guarantee["recommended_action"],
+        ))
     report = {
         "schema": CONVERSION_SCHEMA,
         "source_provider": provider,
@@ -498,6 +611,7 @@ def convert_scene_packets_to_tc(
         "status": "converted_with_warnings" if issues else "converted",
         "counts": counts,
         "issues": issues,
+        "runtime_guarantee": guarantee,
         "adapter_readiness": conversion_readiness(provider),
         "native_conversion_receipt": conversion_receipt,
         "engine_transfer": {
@@ -544,6 +658,101 @@ def convert_scene_packets_to_tc(
         (time.perf_counter() - conversion_started) * 1000.0, 3
     )
     return TCSceneConversionResult(document=document, blobs=blobs, report=report, scene_snapshot=snapshot)
+
+
+def _runtime_conversion_guarantee(
+    snapshot: dict[str, Any],
+    graph: EditableRigGraph,
+    *,
+    include_animation: bool,
+) -> dict[str, Any]:
+    """Validate the produced asset, rather than trusting provider-level capability claims."""
+    objects = [item for item in snapshot.get("objects") or [] if isinstance(item, dict)]
+    renderables = [item for item in objects if _is_polygon_mesh_object(item)]
+    incomplete_meshes: list[str] = []
+    for item in renderables:
+        geometry = item.get("geometry") if isinstance(item.get("geometry"), dict) else {}
+        vertices = geometry.get("vertices") or geometry.get("vertices_f32") or []
+        faces = geometry.get("faces") or geometry.get("indices") or geometry.get("triangles") or []
+        if str(geometry.get("representation") or "").lower() != "mesh" or not vertices or not faces:
+            incomplete_meshes.append(str((item.get("source_ref") or {}).get("native_id") or item.get("name") or item.get("id") or "mesh"))
+    source_proxy_nodes = [
+        str((node.get("source_ref") or {}).get("native_id") or node.get("name") or node_id)
+        for node_id, node in graph.nodes.items()
+        if str(node.get("evaluation_mode") or "") == "source_proxy"
+    ]
+    static_ready = bool(renderables) and not incomplete_meshes
+    is_character = bool(graph.nodes or graph.joints or graph.skins or graph.constraints or graph.deformers)
+    character_ready = bool(
+        is_character
+        and static_ready
+        and graph.joints
+        and graph.skins
+        and not source_proxy_nodes
+    )
+    mode = "character" if is_character else "static_scene"
+    standalone_ready = character_ready if is_character else static_ready and not source_proxy_nodes
+    blockers: list[str] = []
+    if not renderables:
+        blockers.append("no polygon render meshes were produced")
+    if incomplete_meshes:
+        blockers.append(f"{len(incomplete_meshes)} mesh object(s) contain bounds or incomplete polygon data")
+    if is_character and not graph.joints:
+        blockers.append("no native skeleton was produced")
+    if is_character and not graph.skins:
+        blockers.append("no native skin binding was produced")
+    if source_proxy_nodes:
+        blockers.append(f"{len(source_proxy_nodes)} rig node(s) still require the source DCC")
+    if standalone_ready:
+        summary = "Standalone TC runtime validation passed."
+        action = "The asset can be edited and played without its source DCC."
+    else:
+        summary = "Standalone TC runtime validation is incomplete: " + "; ".join(blockers or ["required runtime data is missing"]) + "."
+        action = "Bake or export the missing data through FBX/USD, then reconvert and validate the asset."
+    return {
+        "mode": mode,
+        "standalone_runtime_ready": standalone_ready,
+        "static_scene_ready": static_ready,
+        "character_ready": character_ready,
+        "animation_ready": bool(graph.animation) if include_animation and is_character else True,
+        "source_dcc_required": bool(source_proxy_nodes),
+        "incomplete_meshes": incomplete_meshes,
+        "source_proxy_nodes": source_proxy_nodes,
+        "blockers": blockers,
+        "summary": summary,
+        "recommended_action": action,
+    }
+
+
+def _scoped_scene_snapshot(
+    snapshot: dict[str, Any],
+    *,
+    source_native_id: str,
+    scope: str,
+) -> dict[str, Any]:
+    """Apply scene/selection conversion scope before IDs are promoted to TC IDs."""
+    if str(scope or "scene").lower() != "selection" or not str(source_native_id or ""):
+        return snapshot
+    target = str(source_native_id)
+    result = dict(snapshot)
+    objects = [
+        item for item in snapshot.get("objects") or []
+        if isinstance(item, dict)
+        and target in {
+            str(item.get("native_id") or ""),
+            str(item.get("id") or ""),
+            str((item.get("source_ref") or {}).get("native_id") or ""),
+        }
+    ]
+    if not objects:
+        raise ValueError(f"The selected source object was not present in the captured scene: {target}")
+    result["objects"] = objects
+    result["isolation"] = {
+        **dict(snapshot.get("isolation") or {}),
+        "selected_only": True,
+        "target_native_ids": [target],
+    }
+    return result
 
 
 def _standalone_snapshot(snapshot: dict[str, Any], provider: str, *, include_materials: bool) -> dict[str, Any]:
@@ -863,7 +1072,7 @@ def _conversion_counts(snapshot: dict[str, Any], graph: EditableRigGraph) -> dic
     objects = [item for item in snapshot.get("objects") or [] if isinstance(item, dict)]
     return {
         "objects": len(objects),
-        "meshes": sum(1 for item in objects if str(item.get("type") or "").lower() in {"mesh", "skeletal_mesh"}),
+        "meshes": sum(1 for item in objects if _is_polygon_mesh_object(item)),
         "materials": sum(1 for item in objects if item.get("material") or item.get("materials")),
         "cameras": len(snapshot.get("cameras") or []) + sum(1 for item in objects if str(item.get("type") or "").lower() == "camera"),
         "rig_nodes": len(graph.nodes),
@@ -873,6 +1082,14 @@ def _conversion_counts(snapshot: dict[str, Any], graph: EditableRigGraph) -> dic
         "constraints": len(graph.constraints),
         "animation_takes": len(graph.animation),
     }
+
+
+def _is_polygon_mesh_object(item: dict[str, Any]) -> bool:
+    geometry = item.get("geometry") if isinstance(item.get("geometry"), dict) else {}
+    return (
+        str(item.get("type") or "").lower() in {"mesh", "skeletal_mesh"}
+        or str(geometry.get("representation") or "").lower() == "mesh"
+    )
 
 
 def _conversion_build_chunks(snapshot: dict[str, Any], graph: EditableRigGraph) -> dict[str, Any]:
