@@ -157,6 +157,25 @@ def convert_to_tc(
                         "The Unity scene references multiple independent skinned FBX assets.",
                         "Convert each character selection separately so every skeleton keeps its own authoritative source.",
                     ))
+            elif provider == "unreal":
+                unreal_fbx_paths = list(dict.fromkeys(
+                    str(item.get("source_asset_absolute_path") or "")
+                    for item in scene_snapshot.get("objects") or []
+                    if isinstance(item, dict)
+                    and str(item.get("source_asset_absolute_path") or "").lower().endswith(".fbx")
+                ))
+                if len(unreal_fbx_paths) == 1 and Path(unreal_fbx_paths[0]).is_file():
+                    _emit_progress(progress_callback, 35, "Importing Unreal's authoritative skeletal FBX into TC")
+                    from tech_connector.game_engine.scene.native_fbx_service import import_native_fbx
+
+                    native_scene_asset = import_native_fbx(unreal_fbx_paths[0])
+                    capture_issues = []
+                elif len(unreal_fbx_paths) > 1:
+                    capture_issues.append(_issue(
+                        "warning", "character_interchange", "",
+                        "The Unreal level references multiple independent skeletal FBX sources.",
+                        "Convert each skeletal actor selection separately to preserve its source skeleton and animation contract.",
+                    ))
     _raise_if_cancelled(cancel_event)
     _emit_progress(progress_callback, 96, "Compiling validated TC scene chunks")
     compile_started = time.perf_counter()

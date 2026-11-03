@@ -1010,6 +1010,32 @@ def _actor_static_mesh_geometry(actor):
         "faces": faces,
     }}
 
+def _actor_skeletal_source(actor):
+    try:
+        components = list(actor.get_components_by_class(unreal.SkeletalMeshComponent) or [])
+    except Exception:
+        components = []
+    for component in components:
+        skeletal_mesh = None
+        for property_name in ("skeletal_mesh_asset", "skeletal_mesh"):
+            try:
+                skeletal_mesh = component.get_editor_property(property_name)
+            except Exception:
+                skeletal_mesh = None
+            if skeletal_mesh is not None:
+                break
+        if skeletal_mesh is None:
+            continue
+        package_path = skeletal_mesh.get_path_name() if hasattr(skeletal_mesh, "get_path_name") else ""
+        try:
+            import_data = skeletal_mesh.get_editor_property("asset_import_data")
+            filenames = list(import_data.extract_filenames() or []) if import_data else []
+            source_file = str(filenames[0]) if filenames else ""
+        except Exception:
+            source_file = ""
+        return source_file, package_path
+    return "", ""
+
 def _parameter_value(material, getter_name, parameter_name):
     getter = getattr(material, getter_name, None)
     if not callable(getter):
@@ -1162,6 +1188,10 @@ for actor in source[:limit]:
         geometry = _actor_static_mesh_geometry(actor)
         if geometry is not None:
             item["geometry"] = geometry
+        source_file, source_asset_path = _actor_skeletal_source(actor)
+        if source_file:
+            item["source_asset_absolute_path"] = source_file
+            item["source_asset_path"] = source_asset_path
         materials, material_assignments = _material_state(actor)
         if materials:
             item["material"] = materials[0]
