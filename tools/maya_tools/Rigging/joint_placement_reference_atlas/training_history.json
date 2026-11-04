@@ -1,0 +1,148 @@
+{
+  "runs": [
+    {
+      "accepted": true,
+      "after": {
+        "active_regions": {
+          "forearms": true,
+          "hands": false,
+          "shoulders": true,
+          "spine": true,
+          "upper_arms": true
+        },
+        "approved_examples": [
+          "candidate_danni_pregnant",
+          "candidate_danni_young",
+          "candidate_doctor_female",
+          "candidate_grandma",
+          "candidate_indian_woman_young",
+          "candidate_lj",
+          "candidate_lj_healthy",
+          "candidate_lost_soul_kid",
+          "candidate_mayan_woman",
+          "candidate_tay_teen",
+          "candidate_tay_toddler"
+        ],
+        "approved_families": [
+          "danni",
+          "doctor_female",
+          "grandma",
+          "indian_woman_young",
+          "lj",
+          "lost_soul_kid",
+          "mayan_woman",
+          "tay"
+        ],
+        "baseline_grouped_holdout_mean_error_over_height": 0.030343379122927536,
+        "grouped_holdout_max_case_error_over_height": 0.03861969566007777,
+        "grouped_holdout_mean_error_over_height": 0.019649591929968617,
+        "region_metrics": {
+          "forearms": {
+            "active": true,
+            "baseline_grouped_holdout_mean_error_over_height": 0.031823942608679254,
+            "grouped_holdout_max_case_error_over_height": 0.04746347745036507,
+            "grouped_holdout_mean_error_over_height": 0.01835682843741201
+          },
+          "hands": {
+            "active": false,
+            "baseline_grouped_holdout_mean_error_over_height": 0.03242316017151641,
+            "grouped_holdout_max_case_error_over_height": 0.04262252636332067,
+            "grouped_holdout_mean_error_over_height": 0.02660114663401839
+          },
+          "shoulders": {
+            "active": true,
+            "baseline_grouped_holdout_mean_error_over_height": 0.028828112959348107,
+            "grouped_holdout_max_case_error_over_height": 0.0324969208186013,
+            "grouped_holdout_mean_error_over_height": 0.014101337678972014
+          },
+          "spine": {
+            "active": true,
+            "baseline_grouped_holdout_mean_error_over_height": 0.035812256204444774,
+            "grouped_holdout_max_case_error_over_height": 0.041485990541729266,
+            "grouped_holdout_mean_error_over_height": 0.01757087170874104
+          },
+          "upper_arms": {
+            "active": true,
+            "baseline_grouped_holdout_mean_error_over_height": 0.03329679001093911,
+            "grouped_holdout_max_case_error_over_height": 0.03765779906816051,
+            "grouped_holdout_mean_error_over_height": 0.018823660929105014
+          }
+        }
+      },
+      "before": {
+        "active_regions": {
+          "forearms": false,
+          "hands": false,
+          "shoulders": true,
+          "spine": true,
+          "upper_arms": true
+        },
+        "approved_examples": [
+          "candidate_danni_pregnant",
+          "candidate_danni_young",
+          "candidate_doctor_female",
+          "candidate_grandma",
+          "candidate_indian_woman_young",
+          "candidate_lj",
+          "candidate_lj_healthy",
+          "candidate_lost_soul_kid",
+          "candidate_mayan_woman",
+          "candidate_tay_teen",
+          "candidate_tay_toddler"
+        ],
+        "approved_families": [
+          "danni",
+          "doctor_female",
+          "grandma",
+          "indian_woman_young",
+          "lj",
+          "lost_soul_kid",
+          "mayan_woman",
+          "tay"
+        ],
+        "baseline_grouped_holdout_mean_error_over_height": 0.030343379122927536,
+        "grouped_holdout_max_case_error_over_height": 0.04254470134500728,
+        "grouped_holdout_mean_error_over_height": 0.0205235213416734,
+        "region_metrics": {
+          "forearms": {
+            "active": false,
+            "baseline_grouped_holdout_mean_error_over_height": 0.031823942608679254,
+            "grouped_holdout_max_case_error_over_height": 0.05205937536484849,
+            "grouped_holdout_mean_error_over_height": 0.018281683748433013
+          },
+          "hands": {
+            "active": false,
+            "baseline_grouped_holdout_mean_error_over_height": 0.03242316017151641,
+            "grouped_holdout_max_case_error_over_height": 0.08059671513487579,
+            "grouped_holdout_mean_error_over_height": 0.032499431655828775
+          },
+          "shoulders": {
+            "active": true,
+            "baseline_grouped_holdout_mean_error_over_height": 0.028828112959348107,
+            "grouped_holdout_max_case_error_over_height": 0.0324969208186013,
+            "grouped_holdout_mean_error_over_height": 0.014101337678972014
+          },
+          "spine": {
+            "active": true,
+            "baseline_grouped_holdout_mean_error_over_height": 0.035812256204444774,
+            "grouped_holdout_max_case_error_over_height": 0.041485990541729266,
+            "grouped_holdout_mean_error_over_height": 0.01757087170874104
+          },
+          "upper_arms": {
+            "active": true,
+            "baseline_grouped_holdout_mean_error_over_height": 0.03329679001093911,
+            "grouped_holdout_max_case_error_over_height": 0.03765779906816051,
+            "grouped_holdout_mean_error_over_height": 0.018823660929105014
+          }
+        }
+      },
+      "captured_utc": "2026-10-30T17:29:51+00:00",
+      "case_id": null,
+      "family": "multiple",
+      "notes": "Regional models use independent regularization. Forearms now pass the held-out family error gate; existing active spine, shoulder, and upper-arm regions retain their prior metrics. Hands remain gated off.",
+      "run_type": "region_specific_retrain",
+      "source": "existing approved production rig corpus"
+    }
+  ],
+  "schema_version": 1
+}

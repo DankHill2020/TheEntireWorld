@@ -456,10 +456,27 @@ def aim_joint_x_axis_to_world_x(joint_name, side=None):
             )
 
     matrix = cmds.xform(joint_name, q=True, ws=True, matrix=True)
-    actual_axes = {
+    raw_axes = {
         "x": tuple(matrix[0:3]),
         "y": tuple(matrix[4:7]),
         "z": tuple(matrix[8:11]),
+    }
+    world_axis_lengths = {
+        axis: math.sqrt(sum(component * component for component in vector))
+        for axis, vector in raw_axes.items()
+    }
+    # The world matrix rows contain both orientation and inherited joint
+    # scale. T-pose alignment validates axis directions, so remove scale before
+    # comparing with the unit target frame. Non-uniform scale on a bind joint
+    # must not be reported as an orientation error.
+    actual_axes = {
+        axis: tuple(
+            component / world_axis_lengths[axis]
+            for component in vector
+        )
+        if world_axis_lengths[axis] > 1.0e-12
+        else vector
+        for axis, vector in raw_axes.items()
     }
     axis_errors = {
         "x": max(abs(actual_axes["x"][index] - x_axis[index]) for index in range(3)),
@@ -476,6 +493,7 @@ def aim_joint_x_axis_to_world_x(joint_name, side=None):
         "world_x": actual_axes["x"],
         "world_y": actual_axes["y"],
         "world_z": actual_axes["z"],
+        "world_axis_lengths": world_axis_lengths,
         "axis_errors": axis_errors,
         "roll_preserved": side not in ("l", "r"),
         "roll_normalized": side in ("l", "r"),
@@ -1205,7 +1223,13 @@ def _mirror_right_foot_pose_from_left(leg_chains, side_reports):
     }
 
 def _ground_flattened_feet_with_pelvis(pelvis, side_reports):
-    """Center the solved heel/ball/tip contacts tightly around world Y=0."""
+    """Report foot contact heights without moving the pelvis.
+
+    Footwear may extend below or outside the skinned body mesh, so sampled
+    body-mesh contacts are not a reliable ground-plane reference. Keep the
+    authored pelvis height and leave ground placement to an explicit footwear-
+    aware operation.
+    """
     available = [
         report["foot_mesh_grounding"]
         for report in side_reports.values()
@@ -1216,44 +1240,17 @@ def _ground_flattened_feet_with_pelvis(pelvis, side_reports):
         for report in available
         for height in report.get("contact_heights", {}).values()
     ]
-    primary_heights = sorted(
-        float(report.get("contact_heights", {}).get(label))
-        for report in available
-        for label in ("heel", "ball", "tip")
-        if report.get("contact_heights", {}).get(label) is not None
-    )
-    if primary_heights:
-        middle = len(primary_heights) // 2
-        ground_reference = (
-            primary_heights[middle]
-            if len(primary_heights) % 2
-            else 0.5 * (
-                primary_heights[middle - 1] + primary_heights[middle]
-            )
-        )
-    else:
-        ground_reference = min(heights) if heights else None
+    # Ground to the lowest sampled mesh contact. Centering contacts around zero
+    # can push a heel several centimeters below the floor when an intentionally
+    # external toeTip pivot or an arched toe raises the median.
+    ground_reference = min(heights) if heights else None
     grounding = {
         "applied": False,
         "world_y_shift": 0.0,
         "ground_height_before": min(heights) if heights else None,
         "ground_reference_before": ground_reference,
+        "reason": "pelvis_height_preserved_footwear_invalidates_mesh_only_grounding",
     }
-    if pelvis and cmds.objExists(pelvis) and ground_reference is not None:
-        position = cmds.xform(
-            pelvis, query=True, worldSpace=True, translation=True
-        )
-        shift = -ground_reference
-        cmds.xform(
-            pelvis,
-            worldSpace=True,
-            translation=(position[0], position[1] + shift, position[2]),
-        )
-        grounding.update({
-            "applied": True,
-            "world_y_shift": shift,
-            "pelvis": pelvis,
-        })
 
     for report in available:
         regions = report.pop("_contact_regions", {})
@@ -1282,9 +1279,10 @@ def _prepare_legs_for_t_pose(leg_chains, pelvis=None):
     """Flatten each leg in front view using only the thigh rotate channel.
 
     Rotating the complete fitted chain at the thigh preserves its authored
-    segment lengths, depth prebend, feet, translates, and jointOrient values.
-    The studio thigh uses local Z for this frontal abduction/adduction, so the
-    final value should normally resolve to an exact signed right angle.
+    segment lengths, depth prebend, foot pose, and jointOrient values. After
+    flattening, translate the pelvis in world Y to place sampled sole contacts
+    on the ground plane. Foot joints are already mesh-fitted; changing their
+    rotations to chase the toeTip pivot can skew a correctly grounded sole.
     """
     valid = {}
     for side, chain in leg_chains.items():
@@ -1336,17 +1334,53 @@ def _prepare_legs_for_t_pose(leg_chains, pelvis=None):
             "front_line_error": _front_leg_line_error(thigh, knee, ankle),
         }
 
+        if toe and tip and all(cmds.objExists(joint) for joint in (ankle, toe, tip)):
+            mesh = _skin_mesh_for_joints((ankle, toe, tip))
+            regions = _foot_mesh_contact_regions(mesh, ankle, tip) if mesh else {}
+            if regions:
+                metrics = _foot_pose_metrics(regions, ankle, toe, tip)
+                result[side]["foot_mesh_grounding"] = {
+                    "available": True,
+                    "mesh": mesh,
+                    "hinge_axes": {"ankle": "preserved", "toe": "preserved"},
+                    "contact_heights": metrics["heights"],
+                    "contact_spread": metrics["contact_spread"],
+                    "support_spread": metrics["support_spread"],
+                    "toe_clearance": metrics["toe_clearance"],
+                    "tip_clearance": metrics["tip_clearance"],
+                    "tip_support_offset": metrics["tip_support_offset"],
+                    "front_error": metrics["front_error"],
+                    "_contact_regions": regions,
+                }
+            else:
+                result[side]["foot_mesh_grounding"] = {
+                    "available": False,
+                    "reason": "no_contact_regions",
+                    "mesh": mesh,
+                }
+        else:
+            result[side]["foot_mesh_grounding"] = {
+                "available": False,
+                "reason": "incomplete_foot_chain",
+            }
+
+    foot_pose_mirroring = {
+        "applied": False,
+        "reason": "preserve_independent_mesh_fitted_foot_rotations",
+    }
+    pelvis_grounding = _ground_flattened_feet_with_pelvis(pelvis, result)
+
     return {
-        "translation_preserved": True,
+        "joint_translations_preserved_except_pelvis": True,
         "rotated_joints": rotated_joints,
         "sides": result,
-        "foot_pose_mirroring": {"skipped": True, "reason": "rigid_chain_rotation"},
-        "pelvis_grounding": {"skipped": True, "reason": "rigid_chain_rotation"},
+        "foot_pose_mirroring": foot_pose_mirroring,
+        "pelvis_grounding": pelvis_grounding,
     }
 
 
 _T_POSE_SNAPSHOT_ATTR = "tcTposeWorldMatrices"
-_T_POSE_SNAPSHOT_VERSION = 11
+_T_POSE_SNAPSHOT_VERSION = 12
 _T_POSE_MATRIX_TOLERANCE = 1.0e-5
 
 
@@ -1578,14 +1612,26 @@ def validate_t_pose_channels(joint_map):
 
 @undoable("Set T-Pose")
 @cleanup_temp_bones
-def set_t_pose(l_upperarm=None, r_upperarm=None, l_clav=None, r_clav=None, l_elbow=None, r_elbow=None, l_hand=None, r_hand=None, joint_map=None, pelvis=None):
+def set_t_pose(
+        l_upperarm=None,
+        r_upperarm=None,
+        l_clav=None,
+        r_clav=None,
+        l_elbow=None,
+        r_elbow=None,
+        l_hand=None,
+        r_hand=None,
+        joint_map=None,
+        pelvis=None,
+        snap_rfl=True,
+        shoe_meshes=None):
     """
     T-pose the arms and legs before snapping reverse-foot helpers.
 
-    Only arm and thigh rotate channels are changed on the deformation skeleton.
-    Authored translate and jointOrient values remain untouched. Arms extend
-    along world X while each fitted leg becomes vertical in front view without
-    removing its side-view knee prebend.
+    Arm and thigh rotate channels are changed on the deformation skeleton. The
+    pelvis translation and all jointOrient values remain untouched. Arms extend
+    along world X while each fitted leg becomes
+    vertical in front view without removing its side-view knee prebend.
     """
     if not joint_map:
         try:
@@ -1647,6 +1693,29 @@ def set_t_pose(l_upperarm=None, r_upperarm=None, l_clav=None, r_clav=None, l_elb
         ) + tuple(leg_chains["l"]) + tuple(leg_chains["r"]),
     )
     snapshot_holder = pelvis if pelvis and cmds.objExists(pelvis) else (pose_joints[0] if pose_joints else None)
+
+    def _snap_rfl_helpers():
+        report = {
+            "stage": "post_t_pose",
+            "skeleton_count": 0,
+            "reports": [],
+        }
+        if not snap_rfl:
+            report["skipped"] = True
+            report["reason"] = "disabled_in_ui"
+            return report
+        try:
+            from maya_tools.Rigging import joint_placer
+            return joint_placer.snap_all_reverse_foot_helpers_after_t_pose(
+                shoe_meshes=shoe_meshes
+            )
+        except Exception as exc:
+            cmds.warning(
+                "T-pose completed, but reverse-foot snapping failed: " + str(exc)
+            )
+            report["error"] = str(exc)
+            return report
+
     if _matches_t_pose_snapshot(snapshot_holder, pose_joints):
         print("[setup_hik.set_t_pose] Skeleton already matches the stored T-pose; no changes made.")
         return {
@@ -1660,7 +1729,7 @@ def set_t_pose(l_upperarm=None, r_upperarm=None, l_clav=None, r_clav=None, l_elb
             },
             "preferred_bends": {},
             "authored_channels": {"skipped": True},
-            "rfl_snap": {"stage": "already_in_t_pose", "skeleton_count": 0, "reports": []},
+            "rfl_snap": _snap_rfl_helpers(),
         }
 
     # Temporary orient constraints solve the arm channels against each joint's
@@ -1676,7 +1745,7 @@ def set_t_pose(l_upperarm=None, r_upperarm=None, l_clav=None, r_clav=None, l_elb
         )
     ]
     leg_channels = [
-        (chain[0], "Z") for chain in leg_chains.values() if chain
+        (chain[0], "Z") for chain in leg_chains.values() if chain and chain[0]
     ]
     _require_editable_t_pose_channels(arm_channels + leg_channels)
 
@@ -1727,21 +1796,9 @@ def set_t_pose(l_upperarm=None, r_upperarm=None, l_clav=None, r_clav=None, l_elb
             print(f"{label} not found: {joint}")
 
     leg_report = _prepare_legs_for_t_pose(leg_chains, pelvis=pelvis)
-    rfl_report = {
-        "stage": "post_t_pose",
-        "skeleton_count": 0,
-        "reports": [],
-    }
-    try:
-        # Preferred angles belong to joint placement, after every mapped joint
-        # has received its final position and orientation. T-pose only rotates
-        # the fitted skeleton and must not rewrite that placement metadata.
-        from maya_tools.Rigging import joint_placer
-        if leg_report.get("sides"):
-            rfl_report = joint_placer.snap_all_reverse_foot_helpers_after_t_pose()
-    except Exception as exc:
-        cmds.warning("T-pose completed, but post-pose rig metadata could not be refreshed: " + str(exc))
-        rfl_report["error"] = str(exc)
+    # RFL snapping is an explicit user option. The mesh-based pivot fit accepts
+    # optional footwear geometry, while deformation-joint placement stays put.
+    rfl_report = _snap_rfl_helpers()
     authored_channel_report = _validate_t_pose_authored_channels(
         authored_channel_snapshot,
         pelvis=pelvis,
@@ -2278,7 +2335,7 @@ def guess_joint_map_from_root(root_joint, base_joint_map=None):
     return joint_map
 
 
-def create_rig_mapping(root_joint=None):
+def create_rig_mapping(root_joint="origin"):
     """
     Standalone HIK mapping function. Auto-detects the skeleton root if none is provided,
     then runs guess_joint_map_from_root and populate_default_face_map_from_scene.

@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "cases": [
+    {"case_id":"candidate_danni_pregnant","family":"danni","status":"approved","source_scene":"P:/The Other Side/Production/Assets/Chars/Danni_Pregnant/danni_pregnant_rig.ma"},
+    {"case_id":"candidate_danni_young","family":"danni","status":"approved","source_scene":"P:/The Other Side/Production/Assets/Chars/Danni_Young/danni_young_rig.ma"},
+    {"case_id":"candidate_doctor_female","family":"doctor_female","status":"approved","source_scene":"P:/The Other Side/Production/Assets/Chars/DoctorFemale_Hostpial_B/doctor_female_rig.ma"},
+    {"case_id":"candidate_grandma","family":"grandma","status":"approved","source_scene":"P:/The Other Side/Production/Assets/Chars/Grandma_LadywithCart/Grandma_LadywithCart_rig.ma"},
+    {"case_id":"candidate_indian_woman_young","family":"indian_woman_young","status":"approved","source_scene":"P:/The Other Side/Production/Assets/Chars/IndianWoman_Young/Indian_Woman_Young_rig.ma"},
+    {"case_id":"candidate_lj","family":"lj","status":"approved","source_scene":"P:/The Other Side/Production/Assets/Chars/LJ/LJ_rig.ma"},
+    {"case_id":"candidate_lj_healthy","family":"lj","status":"approved","source_scene":"P:/The Other Side/Production/Assets/Chars/LJ_Healthy/LJHealthy_rig.ma"},
+    {"case_id":"candidate_lost_soul_kid","family":"lost_soul_kid","status":"approved","source_scene":"P:/The Other Side/Production/Assets/Chars/LostSoulKid/Lost_Soul_Kid_rig.ma"},
+    {"case_id":"candidate_mayan_woman","family":"mayan_woman","status":"approved","source_scene":"P:/The Other Side/Production/Assets/Chars/MayanWomen/Mayan_Woman_rig.ma"},
+    {"case_id":"candidate_tay_teen","family":"tay","status":"approved","source_scene":"P:/The Other Side/Production/Assets/Chars/Tay_Teen/tay_teen_rig.ma"},
+    {"case_id":"candidate_tay_toddler","family":"tay","status":"approved","source_scene":"P:/The Other Side/Production/Assets/Chars/Tay_Toddler/tay_toddler_rig.ma"}
+  ]
+}

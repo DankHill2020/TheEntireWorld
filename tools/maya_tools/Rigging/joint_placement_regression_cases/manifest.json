@@ -6,14 +6,16 @@
       "scene": "C:/depot/ArtSource/Rigs/Juice_rig_update.ma",
       "mesh": "|juice|do_not_touch|body_geo1_Skinning",
       "baseline": "baselines/studio_juice_approved.json",
-      "build_skeleton": false
+      "build_skeleton": false,
+      "use_topology_reference": true
     },
     {
       "id": "studio_john_healthy_approved",
       "scene": "C:/depot/ArtSource/Rigs/johnHealthy_rig.ma",
       "mesh": "|john|geo|johnHealthy_model:model|johnHealthy_model:nude_mod|johnHealthy_model:body_mod|johnHealthy_model:body_geo",
       "baseline": "baselines/studio_john_healthy_approved.json",
-      "build_skeleton": false
+      "build_skeleton": false,
+      "use_topology_reference": true
     },
     {
       "id": "cc0_quaternius_superhero_female",
@@ -30,6 +32,63 @@
       "mesh": "source:SuperHero_Male",
       "baseline": "baselines/cc0_quaternius_superhero_male.json",
       "build_skeleton": true
+    },
+    {
+      "id": "studio_manny_smoke",
+      "scene": "C:/depot/ArtSource/Rigs/MannyRig_v01.mb",
+      "mesh": "|SKM_Manny|SKM_Manny_GEO",
+      "smoke_only": true,
+      "build_skeleton": true,
+      "template_namespace": "__manny_placement__"
+    },
+    {
+      "id": "studio_lester_phoenix_smoke",
+      "scene": "C:/depot/ArtSource/Rigs/LesterPhoenix_full_rig.ma",
+      "mesh": "|export_geo_GRP|m_med_nrw_lod0|m_med_nrw_combined_lod0_mesh",
+      "smoke_only": true,
+      "build_skeleton": true,
+      "template_namespace": "__lester_placement__",
+      "expected_rejection_contains": "requires a Y-up character mesh"
+    },
+    {
+      "id": "studio_danni_young_smoke",
+      "scene": "P:/The Other Side/Production/Assets/Chars/Danni_Young/danni_young_rig.ma",
+      "mesh": "|danni_rig|geo|DanniYoung|model_young|nude_mod_young|body_geo",
+      "smoke_only": true,
+      "build_skeleton": true,
+      "use_topology_reference": true,
+      "template_namespace": "__danni_placement__",
+      "optional": true
+    },
+    {
+      "id": "studio_grandma_smoke",
+      "scene": "P:/The Other Side/Production/Assets/Chars/Grandma_LadywithCart/Grandma_LadywithCart_rig.ma",
+      "mesh": "|Grandma_LadywithCart_rig|geo|Grandma_model_v05:Grandma|body_geo",
+      "smoke_only": true,
+      "build_skeleton": true,
+      "use_topology_reference": true,
+      "template_namespace": "__grandma_placement__",
+      "optional": true
+    },
+    {
+      "id": "studio_tay_toddler_smoke",
+      "scene": "P:/The Other Side/Production/Assets/Chars/Tay_Toddler/tay_toddler_rig.ma",
+      "mesh": "|toddler_tay_rig|geo|Tay_Toddler_Model:model|Tay_Toddler_Model:nude_mod|Tay_Toddler_Model:body_mod|body_geo1",
+      "smoke_only": true,
+      "build_skeleton": true,
+      "use_topology_reference": true,
+      "template_namespace": "__toddler_placement__",
+      "optional": true
+    },
+    {
+      "id": "studio_mayan_woman_smoke",
+      "scene": "P:/The Other Side/Production/Assets/Chars/MayanWomen/Mayan_Woman_rig.ma",
+      "mesh": "|Mayan_woman|body_geo",
+      "smoke_only": true,
+      "build_skeleton": true,
+      "use_topology_reference": true,
+      "template_namespace": "__mayan_placement__",
+      "optional": true
     }
   ]
 }

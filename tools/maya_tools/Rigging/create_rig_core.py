@@ -1512,22 +1512,10 @@ def create_ik_fk_limb(sel, root_parent):
             n=f"{driver_joints[i]}_orientConstraint"
         )[0]
 
-        cmds.setAttr(f"{orient_con}.interpType", 2)
-
-        # Scale constraints decompose world scale into local scale. On a
-        # volume-scaled parent this compounds the factor on child joints (the
-        # knee can receive the thigh factor twice). Blend local FK/IK scales
-        # directly for fleshy segments; keep scale constraints only for rigid
-        # ankle/foot joints that carry the foot-size control.
-        if i >= ik_end_index and is_leg:
-            scale_con = cmds.scaleConstraint(
-                fk_joints[i],
-                ik_joints[i],
-                driver_joints[i],
-                mo=False,
-                n=f"{driver_joints[i]}_scaleConstraint"
-            )[0]
-            blend_scale_constraints.append(scale_con)
+        # Use Maya's shortest quaternion path for the FK/IK blend. The longest
+        # path can invert mirrored right-thigh frames and move twist joints by
+        # 180 degrees while the switch is still at its neutral IK value.
+        cmds.setAttr(f"{orient_con}.interpType", 1)
 
         # Segment length is stored on the child joint's local translation.
         # Orientation/scale blending alone leaves the driver chain at its rest
@@ -1547,15 +1535,13 @@ def create_ik_fk_limb(sel, root_parent):
 
     for i in range(joint_count):
         cmds.parentConstraint(driver_joints[i], sel[i], mo=False)
-        if i < ik_end_index:
+        if i < ik_end_index or is_leg:
             for axis in "XYZ":
                 _connect_attr_once(
                     f"{driver_joints[i]}.scale{axis}",
                     f"{sel[i]}.scale{axis}",
                     force=True,
                 )
-        elif is_leg:
-            cmds.scaleConstraint(driver_joints[i], sel[i], mo=False)
     hand_joint = driver_joints[ik_end_index].replace('_driver', '')
 
     switch_ctrl_name = f"{hand_joint}_switch_ctrl"
@@ -1591,7 +1577,10 @@ def create_ik_fk_limb(sel, root_parent):
     cmds.setAttr(f"{switch_ctrl_name}.ikFkBlend", 1.0)
 
     scale_blend_nodes = []
-    for i in range(ik_end_index):
+    scale_blend_indices = (
+        range(joint_count) if is_leg else range(ik_end_index)
+    )
+    for i in scale_blend_indices:
         for axis in "XYZ":
             blend = cmds.createNode(
                 "blendColors",
@@ -2237,6 +2226,7 @@ def create_joint_controls(
         sub_ctrls=False,
         keep_constraint=True,
         sub_ctrl_shape_rotation_x=0.0,
+        sub_ctrl_shape_rotation_z=0.0,
 ):
     """
         Creates a control hierarchy for the joints
@@ -2246,6 +2236,7 @@ def create_joint_controls(
     :param sub_ctrls: do you want local sub controls
     :param keep_constraint: do you want to keep connected to the joint or just snapped to
     :param sub_ctrl_shape_rotation_x: local X rotation baked into sub-control CVs
+    :param sub_ctrl_shape_rotation_z: local Z rotation baked into sub-control CVs
     :return: each ctrl gets added to a list of results, which then has a dict for each joint in the list
         results.append({
             "joint": jnt,
@@ -2318,6 +2309,10 @@ def create_joint_controls(
                 # or undoing the spine sub-control shape orientation.
                 rotate_ctrl_cvs_object_x(
                     sub_ctrl, float(sub_ctrl_shape_rotation_x)
+                )
+            if abs(float(sub_ctrl_shape_rotation_z)) > 1.0e-8:
+                rotate_ctrl_cvs_object_z(
+                    sub_ctrl, float(sub_ctrl_shape_rotation_z)
                 )
             sub_sdk = cmds.group(sub_ctrl, n=f"{base}_sub_ctrl_sdk")
             sub_pad = cmds.group(sub_sdk, n=f"{base}_sub_ctrl_pad")
@@ -2447,7 +2442,7 @@ def rotate_ctrl_cvs_object_x(ctrl, degrees=90.0):
     if abs(delta_degrees) <= 1.0e-8:
         if not cmds.attributeQuery(schema_marker, node=ctrl, exists=True):
             cmds.addAttr(ctrl, longName=schema_marker, attributeType="long")
-        cmds.setAttr(f"{ctrl}.{schema_marker}", 1)
+        cmds.setAttr(f"{ctrl}.{schema_marker}", max(1, int(cmds.getAttr(f"{ctrl}.{schema_marker}"))))
         return
     shapes = cmds.listRelatives(ctrl, shapes=True, noIntermediate=True) or []
     radians = math.radians(delta_degrees)
@@ -2475,7 +2470,54 @@ def rotate_ctrl_cvs_object_x(ctrl, degrees=90.0):
     cmds.setAttr(f"{ctrl}.{marker}", float(degrees))
     if not cmds.attributeQuery(schema_marker, node=ctrl, exists=True):
         cmds.addAttr(ctrl, longName=schema_marker, attributeType="long")
-    cmds.setAttr(f"{ctrl}.{schema_marker}", 1)
+    cmds.setAttr(f"{ctrl}.{schema_marker}", max(1, int(cmds.getAttr(f"{ctrl}.{schema_marker}"))))
+
+
+def rotate_ctrl_cvs_object_z(ctrl, degrees=90.0):
+    """Rotate a control's shape CVs around local Z without rotating its transform."""
+    marker = "tcShapeRotationZ"
+    schema_marker = "tcShapeRotationSchema"
+    schema_is_current = (
+        cmds.attributeQuery(schema_marker, node=ctrl, exists=True)
+        and int(cmds.getAttr(f"{ctrl}.{schema_marker}")) >= 1
+    )
+    current = (
+        float(cmds.getAttr(f"{ctrl}.{marker}"))
+        if schema_is_current and cmds.attributeQuery(marker, node=ctrl, exists=True)
+        else 0.0
+    )
+    delta_degrees = float(degrees) - current
+    if abs(delta_degrees) <= 1.0e-8:
+        if not cmds.attributeQuery(schema_marker, node=ctrl, exists=True):
+            cmds.addAttr(ctrl, longName=schema_marker, attributeType="long")
+        cmds.setAttr(f"{ctrl}.{schema_marker}", max(2, int(cmds.getAttr(f"{ctrl}.{schema_marker}"))))
+        return
+    shapes = cmds.listRelatives(ctrl, shapes=True, noIntermediate=True) or []
+    radians = math.radians(delta_degrees)
+    cosine = math.cos(radians)
+    sine = math.sin(radians)
+    for shape in shapes:
+        if cmds.nodeType(shape) not in ("nurbsCurve", "nurbsSurface"):
+            continue
+        for cv in cmds.ls(f"{shape}.cv[*]", flatten=True) or []:
+            x_value, y_value, z_value = cmds.xform(
+                cv, query=True, objectSpace=True, translation=True
+            )
+            cmds.xform(
+                cv, objectSpace=True,
+                translation=(
+                    (x_value * cosine) - (y_value * sine),
+                    (x_value * sine) + (y_value * cosine),
+                    z_value,
+                ),
+            )
+    if not cmds.attributeQuery(marker, node=ctrl, exists=True):
+        cmds.addAttr(ctrl, longName=marker, attributeType="double")
+    cmds.setAttr(f"{ctrl}.{marker}", float(degrees))
+    if not cmds.attributeQuery(schema_marker, node=ctrl, exists=True):
+        cmds.addAttr(ctrl, longName=schema_marker, attributeType="long")
+    # Schema 2 adds the local-Z CV orientation field used by spine arrows.
+    cmds.setAttr(f"{ctrl}.{schema_marker}", 2)
 
 
 def rotate_ctrl_cvs_object_y(ctrl, degrees=90.0):
@@ -2495,7 +2537,7 @@ def rotate_ctrl_cvs_object_y(ctrl, degrees=90.0):
     if abs(delta_degrees) <= 1.0e-8:
         if not cmds.attributeQuery(schema_marker, node=ctrl, exists=True):
             cmds.addAttr(ctrl, longName=schema_marker, attributeType="long")
-        cmds.setAttr(f"{ctrl}.{schema_marker}", 1)
+        cmds.setAttr(f"{ctrl}.{schema_marker}", max(1, int(cmds.getAttr(f"{ctrl}.{schema_marker}"))))
         return
     shapes = cmds.listRelatives(ctrl, shapes=True, noIntermediate=True) or []
     radians = math.radians(delta_degrees)
@@ -2523,7 +2565,7 @@ def rotate_ctrl_cvs_object_y(ctrl, degrees=90.0):
     cmds.setAttr(f"{ctrl}.{marker}", float(degrees))
     if not cmds.attributeQuery(schema_marker, node=ctrl, exists=True):
         cmds.addAttr(ctrl, longName=schema_marker, attributeType="long")
-    cmds.setAttr(f"{ctrl}.{schema_marker}", 1)
+    cmds.setAttr(f"{ctrl}.{schema_marker}", max(1, int(cmds.getAttr(f"{ctrl}.{schema_marker}"))))
 
 
 def get_region_size_from_joints(joints):
@@ -3099,6 +3141,53 @@ def _bind_surface_to_joints(surface, influences, **skin_options):
     return skin, (cmds.ls(bind_surface, long=True) or [bind_surface])[0]
 
 
+def refresh_skin_bind_matrices_for_current_pose(influences):
+    """Make the current rigged pose the skin rest pose for selected influences.
+
+    Rig construction reparents and constrains the bind joints to their driver
+    chains. Some production scenes also arrive with joints that have already
+    been repositioned relative to their stored skin bind matrices. Refreshing
+    only the selected influences at the completed setup pose prevents the
+    newly built rig from changing the mesh in its default pose.
+    """
+    requested = set()
+    for influence in influences or []:
+        matches = cmds.ls(influence, long=True, type="joint") or []
+        for match in matches:
+            uuids = cmds.ls(match, uuid=True) or []
+            if uuids:
+                requested.add(uuids[0])
+    if not requested:
+        return []
+
+    refreshed = []
+    for skin in cmds.ls(type="skinCluster") or []:
+        for index in cmds.getAttr(skin + ".matrix", multiIndices=True) or []:
+            source_nodes = cmds.listConnections(
+                "{}.matrix[{}]".format(skin, index),
+                source=True,
+                destination=False,
+                type="joint",
+            ) or []
+            if not source_nodes:
+                continue
+            source = source_nodes[0]
+            source_uuids = cmds.ls(source, uuid=True) or []
+            if not source_uuids or source_uuids[0] not in requested:
+                continue
+            world_matrix = cmds.xform(
+                source, query=True, worldSpace=True, matrix=True,
+            )
+            bind_pre_matrix = om.MMatrix(tuple(world_matrix)).inverse()
+            cmds.setAttr(
+                "{}.bindPreMatrix[{}]".format(skin, index),
+                *tuple(bind_pre_matrix),
+                type="matrix",
+            )
+            refreshed.append((skin, source))
+    return refreshed
+
+
 def _face_surface_weight_role(influence, region):
     """Normalize a surface driver name to the anatomical role in the template."""
     leaf = influence.rsplit("|", 1)[-1].rsplit(":", 1)[-1].lower()
@@ -3288,6 +3377,22 @@ def _configure_twist_control_orientation_distribution(
     count = min(len(joint_chain), len(follicle_joints))
     if count < 2 or not neutral_frame or not full_twist_frame:
         return []
+    rest_world_matrices = {
+        joint: cmds.xform(joint, query=True, worldSpace=True, matrix=True)
+        for joint in joint_chain[:count]
+        if cmds.objExists(joint)
+    }
+
+    def orientation_error_degrees(rest_matrix, current_matrix):
+        # Compare only the 3x3 orientation bases, ignoring translation.
+        matrix_dot = sum(
+            rest_matrix[row * 4 + axis] * current_matrix[row * 4 + axis]
+            for row in range(3)
+            for axis in range(3)
+        )
+        cosine = max(-1.0, min(1.0, (matrix_dot - 1.0) * 0.5))
+        return math.degrees(math.acos(cosine))
+
     configured = []
     for index, joint in enumerate(joint_chain[:count]):
         ctrl = joint_to_ctrl.get(joint)
@@ -3336,13 +3441,42 @@ def _configure_twist_control_orientation_distribution(
             orientation = cmds.orientConstraint(
                 neutral_frame, full_twist_frame, pad, maintainOffset=True,
             )[0]
-        cmds.setAttr(orientation + ".interpType", 2)
+        # Use Maya's Shortest quaternion path. Longest (interpType=2) flips
+        # mirrored thigh frames and changes the right-side bind pose by 180 deg.
+        cmds.setAttr(orientation + ".interpType", 1)
         aliases = cmds.orientConstraint(orientation, query=True, weightAliasList=True) or []
         if len(aliases) != 2:
             raise RuntimeError("Could not set twist orientation weights on {!r}.".format(orientation))
         full_weight = index / float(count - 1)
         cmds.setAttr(orientation + "." + aliases[0], 1.0 - full_weight)
         cmds.setAttr(orientation + "." + aliases[1], full_weight)
+
+        # Maya's weighted orientConstraint can choose the opposite quaternion
+        # branch at mirrored endpoints when weights are changed after creation.
+        # That flips skinned twist joints at bind time. Keep the authored joint
+        # frame if that happens by correcting the local-X constraint offset.
+        rest_matrix = rest_world_matrices.get(joint)
+        if rest_matrix:
+            cmds.refresh(force=True)
+            current_matrix = cmds.xform(
+                joint, query=True, worldSpace=True, matrix=True,
+            )
+            rest_error = orientation_error_degrees(
+                rest_matrix, current_matrix,
+            )
+            if rest_error > 90.0:
+                offset_x = cmds.getAttr(orientation + ".offsetX")
+                cmds.setAttr(orientation + ".offsetX", offset_x + 180.0)
+                cmds.refresh(force=True)
+                corrected_matrix = cmds.xform(
+                    joint, query=True, worldSpace=True, matrix=True,
+                )
+                corrected_error = orientation_error_degrees(
+                    rest_matrix, corrected_matrix,
+                )
+                if corrected_error >= rest_error:
+                    cmds.setAttr(orientation + ".offsetX", offset_x)
+                    cmds.refresh(force=True)
         configured.append((pad, orientation, full_weight))
     return configured
 
@@ -4240,11 +4374,14 @@ def create_finger_rigs(finger_joints, hand_driver=None):
                 if measured:
                     bind_pose_stages[stage] = max(measured)
 
-            # Duplicate before controls add constraints below the source
-            # hierarchy; otherwise Maya can duplicate those constraint nodes
-            # as if they were thumb-chain transforms.
+            # Thumb01 is the metacarpal and remains FK controlled. The thumb
+            # IK chain starts at thumb02, matching the other digits' split
+            # between metacarpal FK and knuckle IK. Letting the RP solver own
+            # thumb01 makes its root rotate to satisfy the pole vector, which
+            # feeds back through the thumb01 control and shifts the bind chain.
+            thumb_ik_source = thumb_deform_chain[1:]
             _ik_root, ik_chain = duplicate_static_hierarchy(
-                fk_chain, suffix="ik"
+                thumb_ik_source, suffix="ik"
             )
             if actual_hand_driver and ik_chain:
                 current_parent = cmds.listRelatives(
@@ -4264,6 +4401,12 @@ def create_finger_rigs(finger_joints, hand_driver=None):
                 control_shape="cube",
                 root_parent=actual_hand_driver,
             )
+            if ik_chain and fk_ctrls:
+                # Keep thumb02 and the IK goal in metacarpal-control space.
+                # This carries the IK limb with thumb01 without a rest offset.
+                cmds.parent(
+                    ik_chain[0], fk_ctrls[0]["ctrl"], absolute=True
+                )
             for index, joint in enumerate(fk_chain):
                 if joint != fk_chain[-1]:
                     snap_ctrl_cvs_to_child(
@@ -4278,13 +4421,8 @@ def create_finger_rigs(finger_joints, hand_driver=None):
                             fk_ctrls[index]["ctrl"], children[0]
                         )
             _record_thumb_bind_pose_stage("after_fk_controls")
-            # Match the other digits: the RP solver root and IK goal both
-            # inherit the metacarpal control transform. Keep thumb01_ik under
-            # the hand driver because it supplies the metacarpal bind channels.
-            if len(ik_chain) > 1 and fk_ctrls:
-                cmds.parent(
-                    ik_chain[1], fk_ctrls[0]["ctrl"], absolute=True
-                )
+            # Thumb01 is the stable root of the IK chain; only downstream
+            # knuckle controls are driven from the IK solution.
 
             # Keep the duplicated IK chain at the bind joint positions. Its
             # rotate channels are already world-pose-preserving after the
@@ -4310,7 +4448,7 @@ def create_finger_rigs(finger_joints, hand_driver=None):
 
             ik_handle, _effector = cmds.ikHandle(
                 n=f"{side}_{finger}_ikh" if side else f"{finger}_ikh",
-                sj=ik_chain[1],
+                sj=ik_chain[0],
                 ee=ik_chain[-1],
                 sol="ikRPsolver",
             )
@@ -4363,58 +4501,11 @@ def create_finger_rigs(finger_joints, hand_driver=None):
                 )
             cmds.parent(ik_handle, ik_ctrl_info["ctrl"])
 
-            # Build a real thumb pole-vector control from the authored bend
-            # plane. Choose the intermediate joint furthest from the root-tip
-            # line so a subtly offset thumb01 cannot overpower the planar
-            # thumb02-04 hinge chain. This avoids the old fixed world-Z offset
-            # that inverted or twisted thumbs on the mirrored side.
-            start_position = ik_bind_positions[ik_chain[1]]
-            end_position = ik_bind_positions[ik_chain[-1]]
-            thumb_line = end_position - start_position
-            line_length_squared = thumb_line * thumb_line
-            pole_origin = start_position
-            pole_direction = om.MVector()
-            for candidate in ik_chain[2:-1]:
-                candidate_position = ik_bind_positions[candidate]
-                if line_length_squared > 1.0e-12:
-                    projection = start_position + thumb_line * (
-                        ((candidate_position - start_position) * thumb_line)
-                        / line_length_squared
-                    )
-                else:
-                    projection = start_position
-                candidate_direction = candidate_position - projection
-                if candidate_direction.length() > pole_direction.length():
-                    pole_origin = projection
-                    pole_direction = candidate_direction
-
-            if pole_direction.length() <= 1.0e-8:
-                # Deterministic fallback for an exactly straight authored
-                # thumb. Use a source-joint axis, projected perpendicular to
-                # the chain, rather than a scene-axis guess.
-                start_matrix = cmds.xform(
-                    ik_chain[1], query=True, worldSpace=True, matrix=True
-                )
-                source_axis = om.MVector(*start_matrix[8:11])
-                if line_length_squared > 1.0e-12:
-                    pole_direction = source_axis - thumb_line * (
-                        (source_axis * thumb_line) / line_length_squared
-                    )
-                else:
-                    pole_direction = source_axis
-                if pole_direction.length() <= 1.0e-8:
-                    pole_direction = om.MVector(0.0, 1.0, 0.0)
-            pole_direction.normalize()
-
-            # Thumb opposition commonly bends toward the palm, which makes
-            # the mathematically natural RP pole direction land underneath
-            # the hand. Controls belong on the dorsal side for visibility and
-            # manipulation. Use the hand frame's -Z anatomical dorsal normal,
-            # projected off the thumb line, to choose the visible half-space.
-            # Keep RP twist at its default; do not mirror the bend with a
-            # side-specific twist override.
-            pole_direction_flipped = False
-            dorsal_direction = om.MVector()
+            # Put the thumb pole-vector control directly off the dorsal side
+            # of its hinge. The hand template's local +Y is the dorsal axis;
+            # it is mirrored between sides, so keep the authored sign instead
+            # of forcing both hands toward world +Z.
+            dorsal_direction = None
             if actual_hand_driver and cmds.objExists(actual_hand_driver):
                 hand_matrix = cmds.xform(
                     actual_hand_driver,
@@ -4422,31 +4513,35 @@ def create_finger_rigs(finger_joints, hand_driver=None):
                     worldSpace=True,
                     matrix=True,
                 )
-                dorsal_direction = -om.MVector(*hand_matrix[8:11])
-                # Keep the pole control on the visible upper side of the palm
-                # consistently for both mirrored hands.
-                world_up = om.MVector(0.0, 1.0, 0.0)
-                if dorsal_direction * world_up < 0.0:
-                    dorsal_direction *= -1.0
-                if line_length_squared > 1.0e-12:
-                    dorsal_direction -= thumb_line * (
-                        (dorsal_direction * thumb_line)
-                        / line_length_squared
-                    )
-                if dorsal_direction.length() > 1.0e-8:
-                    dorsal_direction.normalize()
-                    if pole_direction * dorsal_direction < 0.0:
-                        pole_direction *= -1.0
-                        pole_direction_flipped = True
+                dorsal_direction = om.MVector(*hand_matrix[4:7])
+            else:
+                start_matrix = cmds.xform(
+                    ik_chain[1], query=True, worldSpace=True, matrix=True
+                )
+                dorsal_direction = om.MVector(*start_matrix[4:7])
+            if dorsal_direction.length() <= 1.0e-8:
+                raise RuntimeError(
+                    "Could not resolve the dorsal axis for the {} thumb pole vector.".format(side)
+                )
+            dorsal_direction.normalize()
 
-            # Match the established finger-PV spacing. The previous 1.5x
-            # chain-length offset pushed short/opposed thumbs much farther
-            # from the hand than the other digit PVs.
+            # The PV originates at the thumb hinge and offsets straight along
+            # the hand's dorsal axis. The RP solver projects this vector into
+            # its bend plane as needed.
             pole_distance = 5.0
-            pole_position = pole_origin + pole_direction * pole_distance
+            knuckle_position = ik_bind_positions[
+                ik_chain[1] if len(ik_chain) > 1 else ik_chain[0]
+            ]
+            pole_position = knuckle_position + dorsal_direction * pole_distance
+            pole_offset = pole_position - knuckle_position
+            pv_dorsal_aligned = (
+                pole_offset.length() > 1.0e-8
+                and pole_offset.normal() * dorsal_direction >= 0.999
+            )
             thumb_preferred_angles = _seed_finger_ik_preferred_angles(
-                ik_chain[1:],
+                ik_chain,
                 curl_degrees=9.0,
+                target_joints=ik_chain[1:-1],
                 pole_world_position=(
                     pole_position.x, pole_position.y, pole_position.z
                 ),
@@ -4454,7 +4549,7 @@ def create_finger_rigs(finger_joints, hand_driver=None):
             )
 
             pv_ctrl_info = create_joint_controls(
-                [ik_chain[2] if len(ik_chain) > 2 else ik_chain[1]],
+                [ik_chain[1] if len(ik_chain) > 1 else ik_chain[0]],
                 control_shape="diamond",
                 keep_constraint=False,
             )[0]
@@ -4477,8 +4572,9 @@ def create_finger_rigs(finger_joints, hand_driver=None):
             # while it authors the solver chain's joint state.
             preferred_angle_joints = ik_chain[1:-1]
             _seed_finger_ik_preferred_angles(
-                ik_chain[1:],
+                ik_chain,
                 curl_degrees=9.0,
+                target_joints=ik_chain[1:-1],
                 pole_world_position=(
                     pole_position.x, pole_position.y, pole_position.z
                 ),
@@ -4508,16 +4604,27 @@ def create_finger_rigs(finger_joints, hand_driver=None):
             )
             _record_thumb_bind_pose_stage("before_ik_pad_connections")
 
-            thumb_ik_connections = []
-            # Drive every thumb FK pad from its matching IK joint, including
-            # the root. RP solving applies much of the thumb's bend at the
-            # start joint; omitting this connection leaves the bind thumb
-            # motionless even while the IK chain follows its goal.
-            for ik_joint in ik_chain:
+            thumb_ik_pad_constraints = []
+            thumb_ik_constraints = []
+            # Match the proven thumb rig: IK joints drive the FK control pads
+            # through maintained-offset constraints. Direct local translate / rotate
+            # connections mix the IK chain's hand-driver space with the nested
+            # thumb FK spaces, shifting the bind pose and breaking the thumb.
+            for ik_joint in ik_chain[:-1]:
                 fk_joint = ik_joint.replace("_ik", "")
                 pad = f"{fk_joint}_ctrl_pad"
-                if _connect_ik_finger_channels_to_ctrl_pad(ik_joint, pad):
-                    thumb_ik_connections.append((ik_joint, pad))
+                if not cmds.objExists(pad):
+                    continue
+                existing_constraints = cmds.listConnections(
+                    pad, source=True, destination=False, type="constraint"
+                ) or []
+                if existing_constraints:
+                    cmds.delete(list(dict.fromkeys(existing_constraints)))
+                constraint = cmds.parentConstraint(
+                    ik_joint, pad, maintainOffset=True
+                )[0]
+                thumb_ik_constraints.append(constraint)
+                thumb_ik_pad_constraints.append((ik_joint, pad, constraint))
             _record_thumb_bind_pose_stage("after_ik_pad_connections")
 
             maximum_bind_error = max(
@@ -4535,18 +4642,16 @@ def create_finger_rigs(finger_joints, hand_driver=None):
                 "ik_ctrl": ik_ctrl_info["ctrl"],
                 "pv_ctrl": pv_ctrl_info["ctrl"],
                 "pv_constraint": pv_constraint,
-                "ik_constraints": [],
-                "ik_channel_connections": thumb_ik_connections,
+                "ik_constraints": thumb_ik_constraints,
+                "ik_channel_connections": [],
+                "ik_constraint_connections": thumb_ik_pad_constraints,
                 "preferred_angle_joints": preferred_angle_joints,
                 "fk_ctrls": fk_ctrls,
                 "joints": thumb_deform_chain,
                 "bind_pose_preserved": maximum_bind_error <= 1.0e-5,
                 "maximum_bind_matrix_error": maximum_bind_error,
-                "pv_dorsal_aligned": bool(
-                    dorsal_direction.length() > 1.0e-8
-                    and pole_direction * dorsal_direction >= 0.0
-                ),
-                "pv_pole_direction_flipped": pole_direction_flipped,
+                "pv_dorsal_aligned": pv_dorsal_aligned,
+                "pv_pole_direction_flipped": False,
             }
             continue
 
@@ -4717,6 +4822,27 @@ def create_finger_rigs(finger_joints, hand_driver=None):
                 raise RuntimeError(
                     "IK finger preferred curl angle missing for {}: {}"
                     .format(ik_joint, preferred)
+                )
+        for ik_joint, ctrl_pad, constraint in rig_data.get(
+                "ik_constraint_connections", []):
+            constraint_nodes = cmds.listConnections(
+                ctrl_pad, source=True, destination=False, type="parentConstraint"
+            ) or []
+            targets = (
+                cmds.parentConstraint(constraint, query=True, targetList=True) or []
+                if cmds.objExists(constraint) else []
+            )
+            ik_short = ik_joint.rsplit("|", 1)[-1]
+            if (
+                constraint not in constraint_nodes
+                or not any(
+                    target == ik_joint or target.rsplit("|", 1)[-1] == ik_short
+                    for target in targets
+                )
+            ):
+                raise RuntimeError(
+                    "Thumb IK pad constraint missing for {}: {} -> {}"
+                    .format(rig_name, ik_joint, ctrl_pad)
                 )
         for ik_joint, ctrl_pad in rig_data.get(
                 "ik_channel_connections", []):
@@ -5147,6 +5273,13 @@ def store_all_control_cv_positions(store_node=MODULE_STORE_NODE):
                     )
                     else 0.0
                 ),
+                "z": (
+                    float(cmds.getAttr(f"{ctrl}.tcShapeRotationZ"))
+                    if schema >= 2 and cmds.attributeQuery(
+                        "tcShapeRotationZ", node=ctrl, exists=True
+                    )
+                    else 0.0
+                ),
             }
 
     cmds.setAttr(f"{store_node}.{attr}", json.dumps(data), type="string")
@@ -5203,6 +5336,12 @@ def restore_all_control_cv_positions(store_node=MODULE_STORE_NODE):
             and cmds.attributeQuery("tcShapeRotationY", node=ctrl, exists=True)
             else 0.0
         )
+        desired_z = (
+            float(cmds.getAttr(f"{ctrl}.tcShapeRotationZ"))
+            if desired_schema >= 2
+            and cmds.attributeQuery("tcShapeRotationZ", node=ctrl, exists=True)
+            else 0.0
+        )
 
         shapes = cmds.listRelatives(ctrl, s=True, ni=True, fullPath=True) or []
         current_shapes = {
@@ -5237,9 +5376,11 @@ def restore_all_control_cv_positions(store_node=MODULE_STORE_NODE):
         stored_schema = int(stored_rotation.get("schema", 0))
         stored_x = float(stored_rotation.get("x", 0.0)) if stored_schema >= 1 else 0.0
         stored_y = float(stored_rotation.get("y", 0.0)) if stored_schema >= 1 else 0.0
+        stored_z = float(stored_rotation.get("z", 0.0)) if stored_schema >= 2 else 0.0
         for marker, value in (
             ("tcShapeRotationX", stored_x),
             ("tcShapeRotationY", stored_y),
+            ("tcShapeRotationZ", stored_z),
         ):
             if not cmds.attributeQuery(marker, node=ctrl, exists=True):
                 cmds.addAttr(ctrl, longName=marker, attributeType="double")
@@ -5253,12 +5394,13 @@ def restore_all_control_cv_positions(store_node=MODULE_STORE_NODE):
         cmds.setAttr(f"{ctrl}.tcShapeRotationSchema", stored_schema)
 
         # Reapply any newer build-standard orientation after restoring the
-        # artist's saved CV shape. This is the ordering fix that keeps the
-        # spine X90 and brow Y90 standards from being overwritten by rebuild.
+        # artist's saved CV shape, so rebuilds preserve animator-facing axes.
         if abs(desired_x - stored_x) > 1.0e-8:
             rotate_ctrl_cvs_object_x(ctrl, desired_x)
         if abs(desired_y - stored_y) > 1.0e-8:
             rotate_ctrl_cvs_object_y(ctrl, desired_y)
+        if abs(desired_z - stored_z) > 1.0e-8:
+            rotate_ctrl_cvs_object_z(ctrl, desired_z)
 
     return restored
 

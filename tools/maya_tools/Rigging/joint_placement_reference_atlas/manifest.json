@@ -44,6 +44,12 @@
       "case_id": "studio_tay_toddler",
       "joint_count": 295,
       "source_scene": "P:/The Other Side/Production/Assets/Chars/Tay_Toddler/tay_toddler_rig.ma"
+    },
+    {
+      "case_id": "studio_coolaid_rig_default_bind_thumb_adjusted_20261027",
+      "joint_count": 280,
+      "selection_priority": 110,
+      "source_scene": "P:/double_smooth/03_production/assets/chars/coolaid/Coolaid_rig.mb"
     }
   ],
   "failures": [],

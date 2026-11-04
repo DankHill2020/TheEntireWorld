@@ -1201,8 +1201,15 @@ def _recenter_along_direction(
     query: "MeshInteriorQuery",
     point: Vector3,
     direction: om.MVector,
+    max_offset: Optional[float] = None,
 ) -> Tuple[Vector3, float, bool]:
-    """Center a point through the mesh along an arbitrary world direction."""
+    """Center a point through the mesh along an arbitrary world direction.
+
+    ``max_offset`` keeps local features (notably fingertips) from snapping to a
+    different intersection interval elsewhere on a connected character mesh.
+    When supplied, only a section whose midpoint is within that distance of
+    the input point can be used.
+    """
     axis = om.MVector(direction)
     if axis.length() <= 1.0e-8:
         return point, 0.0, False
@@ -1218,10 +1225,15 @@ def _recenter_along_direction(
         (om.MVector(hit.x, hit.y, hit.z) - source) * axis
         for hit in hits
     ]
-    interval = _choose_interval(
-        _pair_intersection_intervals(distances, query.tolerance),
-        query.diagonal,
-    )
+    intervals = _pair_intersection_intervals(distances, query.tolerance)
+    if max_offset is not None:
+        max_offset = max(float(max_offset), query.tolerance)
+        intervals = [
+            interval for interval in intervals
+            if abs(((interval[0] + interval[1]) * 0.5) - query.diagonal)
+            <= max_offset
+        ]
+    interval = _choose_interval(intervals, query.diagonal)
     if interval is None:
         return point, 0.0, False
     midpoint = (interval[0] + interval[1]) * 0.5
@@ -4419,8 +4431,14 @@ def _fit_reverse_foot_chain(
     return True
 
 
-def _reverse_foot_source_mesh(root: str, points: Dict[str, Vector3]) -> str:
-    """Resolve the mesh used by Joint Placer, with a scene fallback for old rigs."""
+def _reverse_foot_source_mesh(
+    root: str,
+    points: Dict[str, Vector3],
+    preferred_mesh: Optional[str] = None,
+) -> str:
+    """Resolve an optional footwear mesh or Joint Placer's body-mesh fallback."""
+    if preferred_mesh:
+        return _as_mesh_transform(preferred_mesh)
     if cmds.attributeQuery(PLACEMENT_MESH_MESSAGE_ATTR, node=root, exists=True):
         connected = cmds.listConnections(
             "{0}.{1}".format(root, PLACEMENT_MESH_MESSAGE_ATTR),
@@ -4466,6 +4484,51 @@ def _reverse_foot_source_mesh(root: str, points: Dict[str, Vector3]) -> str:
         except (RuntimeError, TypeError, ValueError):
             continue
     return max(candidates, default=(0, 0.0, ""))[2]
+
+
+def _mesh_candidate_for_foot(
+    meshes: Sequence[str],
+    points: Dict[str, Vector3],
+    side: str,
+    fallback: str,
+) -> str:
+    """Choose selected footwear nearest this side's ankle-to-toe footprint."""
+    if not meshes:
+        return fallback
+    foot_points = [
+        points.get("{0}_{1}".format(side, label))
+        for label in ("ankle", "toe", "toeTip")
+    ]
+    foot_points = [point for point in foot_points if point]
+    if not foot_points:
+        return fallback
+
+    candidates = []
+    for mesh in meshes:
+        try:
+            bounds = cmds.exactWorldBoundingBox(mesh)
+            distances = []
+            for point in foot_points:
+                delta = [
+                    max(bounds[axis] - point[axis], 0.0, point[axis] - bounds[axis + 3])
+                    for axis in range(3)
+                ]
+                distances.append(om.MVector(*delta).length())
+            candidates.append((sum(distances) / len(distances), mesh))
+        except (RuntimeError, TypeError, ValueError):
+            continue
+    if not candidates:
+        return fallback
+    distance, mesh = min(candidates)
+    ankle = points.get("{0}_ankle".format(side))
+    toe_tip = points.get("{0}_toeTip".format(side))
+    foot_length = (
+        (om.MVector(*toe_tip) - om.MVector(*ankle)).length()
+        if ankle and toe_tip else 0.0
+    )
+    if distance > max(foot_length * 0.75, 1.0):
+        return fallback
+    return mesh
 
 
 def _solve_reverse_foot_ground_pivots(
@@ -4652,6 +4715,7 @@ def _mirror_reverse_foot_ground_pivots_if_symmetric(
 def snap_reverse_foot_helpers_to_deformation_skeleton(
     namespace: str = "",
     sides: Optional[Iterable[str]] = None,
+    shoe_meshes: Optional[Iterable[str]] = None,
 ) -> Dict[str, object]:
     """Snap RFL helpers to the finalized deformation-leg T-pose.
 
@@ -4707,13 +4771,28 @@ def snap_reverse_foot_helpers_to_deformation_skeleton(
             points["{0}_{1}".format(side, name)] = tuple(
                 cmds.xform(joint, query=True, worldSpace=True, translation=True)
             )
-    source_mesh = _reverse_foot_source_mesh(root, points)
-    query = None
-    if source_mesh:
-        clear_mesh_query_cache()
-        query = _cached_mesh_interior_query(source_mesh)
+    preferred_meshes = []
+    if isinstance(shoe_meshes, str):
+        shoe_meshes = (shoe_meshes,)
+    for mesh in shoe_meshes or ():
+        try:
+            resolved = _as_mesh_transform(mesh)
+        except RuntimeError:
+            continue
+        if resolved not in preferred_meshes:
+            preferred_meshes.append(resolved)
+    fallback_mesh = _reverse_foot_source_mesh(root, points)
+    source_mesh_by_side = {
+        side: _mesh_candidate_for_foot(
+            preferred_meshes, points, side, fallback_mesh
+        )
+        for side in requested_sides
+    }
+    clear_mesh_query_cache()
     ground_pivots = {}
     for side in requested_sides:
+        source_mesh = source_mesh_by_side.get(side)
+        query = _cached_mesh_interior_query(source_mesh) if source_mesh else None
         if query and all(
             points.get("{0}_{1}".format(side, name))
             for name in ("ankle", "toe", "toeTip")
@@ -4751,14 +4830,18 @@ def snap_reverse_foot_helpers_to_deformation_skeleton(
         "snapped_sides": snapped,
         "missing": missing,
         "desired_scale": desired_scale,
-        "source_mesh": source_mesh,
+        "source_mesh": fallback_mesh,
+        "source_mesh_by_side": source_mesh_by_side,
+        "shoe_meshes": preferred_meshes,
         "ground_pivots": ground_pivots,
         "mirrored_ground_pivots": mirrored_ground_pivots,
     }
 
 
-def snap_all_reverse_foot_helpers_after_t_pose() -> Dict[str, object]:
-    """Run the post-T-pose RFL stage for every studio skeleton in the scene."""
+def snap_all_reverse_foot_helpers_after_t_pose(
+    shoe_meshes: Optional[Iterable[str]] = None,
+) -> Dict[str, object]:
+    """Run post-T-pose RFL fitting, optionally using selected footwear meshes."""
     reports = []
     seen_namespaces = set()
     for joint in cmds.ls(type="joint", long=True) or []:
@@ -4769,7 +4852,9 @@ def snap_all_reverse_foot_helpers_after_t_pose() -> Dict[str, object]:
         if namespace in seen_namespaces:
             continue
         seen_namespaces.add(namespace)
-        report = snap_reverse_foot_helpers_to_deformation_skeleton(namespace)
+        report = snap_reverse_foot_helpers_to_deformation_skeleton(
+            namespace, shoe_meshes=shoe_meshes
+        )
         if report.get("snapped_sides"):
             reports.append(report)
     return {
@@ -5248,6 +5333,10 @@ def _studio_fingertip_center_offsets(
         )
         if direction.length() <= 1.0e-8 or not hand:
             continue
+        local_limit = max(
+            direction.length() * 0.75,
+            query.tolerance * 20.0,
+        )
         direction.normalize()
         up_axis = om.MVector(_joint_world_axes(hand)["y"])
         up_axis -= direction * (up_axis * direction)
@@ -5261,13 +5350,21 @@ def _studio_fingertip_center_offsets(
         expected = om.MVector(tip)
         for _pass in range(2):
             value, _clearance, up_ok = _recenter_along_direction(
-                query, (expected.x, expected.y, expected.z), up_axis
+                query, (expected.x, expected.y, expected.z), up_axis,
+                max_offset=local_limit,
             )
             expected = om.MVector(*value)
             value, _clearance, side_ok = _recenter_along_direction(
-                query, (expected.x, expected.y, expected.z), side_axis
+                query, (expected.x, expected.y, expected.z), side_axis,
+                max_offset=local_limit,
             )
             expected = om.MVector(*value)
+            if not (up_ok and side_ok):
+                break
+        if not (up_ok and side_ok):
+            # No local section was found; do not report a distant body
+            # intersection as the fingertip center.
+            continue
         offset = tip - expected
         result[name] = (
             float(abs(offset * up_axis)),
@@ -8772,6 +8869,7 @@ def orient_studio_digit_chains(
         section_direction = tip - parent
         if section_direction.length() <= 1.0e-8:
             section_direction = om.MVector(reach_direction)
+        section_length = section_direction.length()
         section_direction.normalize()
         up_axis = om.MVector(hand_axes["y"])
         up_axis -= section_direction * (up_axis * section_direction)
@@ -8780,6 +8878,11 @@ def orient_studio_digit_chains(
         up_axis.normalize()
         side_axis = section_direction ^ up_axis
         side_axis.normalize()
+        section_start = om.MVector(centered)
+        local_limit = max(
+            section_length * 0.75,
+            query.tolerance * 20.0,
+        )
         success = True
         # A finger cap is often slightly asymmetric, so two alternating
         # section-centering passes can leave a visible residual. Iterate to a
@@ -8789,16 +8892,28 @@ def orient_studio_digit_chains(
                 query,
                 (centered.x, centered.y, centered.z),
                 up_axis,
+                max_offset=local_limit,
             )
+            if not up_ok:
+                success = False
+                break
             centered = om.MVector(*value)
             value, _clearance, side_ok = _recenter_along_direction(
                 query,
                 (centered.x, centered.y, centered.z),
                 side_axis,
+                max_offset=local_limit,
             )
+            if not side_ok:
+                success = False
+                break
             centered = om.MVector(*value)
-            success = success and up_ok and side_ok
-        return centered, bool(success and query.point_inside(centered))
+        if not success:
+            # The reach ray already found the local fingertip cap. If a
+            # transverse ray misses its local section, keep that cap point
+            # instead of jumping to a torso/limb cross-section.
+            centered = section_start
+        return centered, bool(query.point_inside(centered))
 
     finger_chains = _studio_finger_chains(namespace)
     dorsal_by_side = {}
@@ -11260,6 +11375,7 @@ def validate_studio_final_joint_placement(
                     root_namespace,
                 )
                 if direction.length() > 1.0e-8 and hand:
+                    segment_length = direction.length()
                     direction.normalize()
                     hand_axes = _joint_world_axes(hand)
                     up_axis = om.MVector(hand_axes["y"])
@@ -11268,16 +11384,27 @@ def validate_studio_final_joint_placement(
                         up_axis.normalize()
                         side_axis = direction ^ up_axis
                         side_axis.normalize()
+                        local_limit = max(
+                            segment_length * 0.75,
+                            mesh_query.tolerance * 20.0,
+                        )
                         expected = tip_position
                         success = True
                         for _pass in range(2):
                             expected, _clearance, up_ok = _recenter_along_direction(
-                                mesh_query, expected, up_axis
+                                mesh_query, expected, up_axis,
+                                max_offset=local_limit,
                             )
+                            if not up_ok:
+                                success = False
+                                break
                             expected, _clearance, side_ok = _recenter_along_direction(
-                                mesh_query, expected, side_axis
+                                mesh_query, expected, side_axis,
+                                max_offset=local_limit,
                             )
-                            success = success and up_ok and side_ok
+                            if not side_ok:
+                                success = False
+                                break
                         offset = om.MVector(*tip_position) - om.MVector(*expected)
                         if success and (
                             abs(offset * up_axis) > fingertip_tolerance
@@ -13653,6 +13780,235 @@ def fit_mapped_skeleton(
     _set_string_attr(root, TEMPLATE_SOURCE_ATTR, "active_hik_rig_mapping")
     _set_string_attr(root, DETAIL_REPORT_ATTR, json.dumps(detail_report, sort_keys=True))
     return root, len(all_joints), 0, detail_report
+
+
+def fit_selected_mapped_joints(
+    mesh: str,
+    joint_map: dict,
+    selected_joints: Sequence[str],
+) -> Dict[str, object]:
+    """Fit only the requested mapped joints; mesh-detail fitters are scoped on return.
+
+    The face fitters operate on complete arcs for consistency. Snapshotting and
+    restoring unselected transforms lets the UI expose those proven fitters for
+    a selected subset without moving the rest of the character.
+    """
+    mesh = _as_mesh_transform(mesh)
+    canonical = mapped_anatomical_joints(joint_map)
+    root = _mapped_joint(joint_map, "Reference") or _common_mapped_root(
+        list(canonical.values())
+    )
+    if not root or not cmds.objExists(root):
+        raise RuntimeError("Selected-joint placement could not resolve the mapped skeleton root.")
+    root = (cmds.ls(root, long=True) or [root])[0]
+    hierarchy = [root] + (cmds.listRelatives(
+        root, allDescendents=True, type="joint", fullPath=True
+    ) or [])
+    by_short = {_short_name(node).split(":")[-1]: node for node in hierarchy}
+    selected_names = {
+        _short_name(node).split(":")[-1]
+        for value in selected_joints
+        for node in (cmds.ls(value, long=True) or [value])
+        if cmds.objExists(node) and cmds.nodeType(node) == "joint"
+    }
+    selected = {name: by_short[name] for name in selected_names if name in by_short}
+    if not selected:
+        raise RuntimeError("Select one or more joints in the mapped skeleton to place.")
+
+    # Capture all scene joint transforms before any whole-arc helper runs.
+    before = {
+        node: cmds.xform(node, query=True, worldSpace=True, matrix=True)
+        for node in hierarchy
+    }
+    namespace = _short_name(root).rsplit(":", 1)[0] if ":" in _short_name(root) else ""
+    center_x = float(cmds.xform(root, query=True, worldSpace=True, translation=True)[0])
+    selected_targets = {}
+    report = {"selected": sorted(selected), "placed": {}, "fitters": {}}
+
+    def run_scoped(key: str, callback) -> None:
+        callback()
+        report["fitters"][key] = "mesh fit applied; nonselected joint transforms restored"
+
+    names = set(selected)
+    has_brow = any(re.match(r"^(?:l|r)_brow(?:[1-5]|_end)$", name, re.I) for name in names)
+    has_lip = any(re.match(r"^(?:c_(?:upper|lower)_lip|[lr]_(?:upper|lower)_lip\d*|[lr]_lip_corner\d*)$", name, re.I) for name in names)
+    has_eyelid = any(re.match(r"^[lr]_(?:inner|outer|upper|lower)_eyelid(?:Tip)?\d*$", name, re.I) for name in names)
+    center_face = {
+        "head1", "head1_Tip", "neck1", "neck2", "jaw", "jaw_Tip", "chin",
+        "mandible", "nose_root", "nose_upper", "nose_tip", "nose_base",
+        "upper_teeth", "lower_teeth", "tongue1", "tongue2", "tongue3",
+        "tongue4", "adams_apple1", "l_eye", "r_eye",
+    }
+    if names & center_face:
+        # Use the same mesh-derived landmark solvers as the production full fit
+        # for selected facial anchors. The older proportional pivot pass could
+        # drag head/jaw/tongue away from the detected landmarks on varied meshes.
+        topology, _ = solve_topology_reference_points(mesh)
+        detail, _ = solve_reference_detail_points(mesh)
+        internal, _ = solve_reference_internal_head_points(mesh)
+        face_targets = dict(detail)
+        face_targets.update(internal)
+        face_targets.update(topology)
+        centered_face = {
+            "head1", "neck1", "neck2", "jaw", "jaw_Tip", "chin", "mandible",
+            "nose_root", "nose_upper", "nose_tip", "nose_base", "upper_teeth",
+            "lower_teeth", "tongue1", "tongue2", "tongue3", "tongue4",
+            "adams_apple1", "c_upper_lip", "c_lower_lip",
+        }
+        for name, joint in selected.items():
+            target = face_targets.get(name)
+            if target is None:
+                continue
+            point = tuple(float(value) for value in target)
+            if name in centered_face:
+                point = (center_x, point[1], point[2])
+            selected_targets[joint] = point
+        report["fitters"]["face_landmarks"] = (
+            "mesh-derived topology/detail/internal targets; centerline joints recentered"
+        )
+    if has_brow:
+        run_scoped(
+            "brows",
+            lambda: fit_studio_brow_arcs_to_surface(mesh, root, namespace=namespace),
+        )
+    if has_lip:
+        run_scoped(
+            "lips",
+            lambda: fit_studio_lip_joints_to_surface(mesh, namespace=namespace),
+        )
+    if has_eyelid:
+        run_scoped(
+            "eyelids",
+            lambda: fit_studio_eyelid_joints_to_surface(
+                mesh, root, namespace=namespace
+            ),
+        )
+
+    face_name_pattern = re.compile(
+        r"^(?:head1(?:_Tip)?|neck[12]|jaw(?:_Tip)?|chin|mandible|nose_(?:root|upper|tip|base)|"
+        r"(?:upper|lower)_teeth|tongue[1-4]|adams_apple1|[lr]_eye|"
+        r"[lr]_brow(?:[1-5]|_end)|[lr]_(?:inner|outer|upper|lower)_eyelid(?:Tip)?\d*|"
+        r"c_(?:upper|lower)_lip|[lr]_(?:upper|lower)_lip\d*|[lr]_lip_corner\d*)$",
+        re.IGNORECASE,
+    )
+    generic_names = {name for name in names if not face_name_pattern.match(name)}
+    if generic_names:
+        preview = preview_biped_joint_placement(
+            mesh, solver="production", create_guides=False, joint_map=joint_map
+        )
+        point_aliases = {
+            "head1": "head", "head1_Tip": "head_tip", "neck1": "neck",
+            "spine1": "spine_01", "spine3": "spine_02", "spine5": "spine_03",
+        }
+        reverse_core = {value: key for key, value in TEMPLATE_CORE_JOINTS.items()}
+        for name in generic_names:
+            joint = selected.get(name)
+            key = reverse_core.get(point_aliases.get(name, name), point_aliases.get(name, name))
+            target = preview.points.get(key)
+            if joint and target:
+                selected_targets[joint] = tuple(float(value) for value in target)
+
+    # Generic mapped anchors use the exact same mesh solver as full placement.
+    # Face joints with topology or reference targets use those mesh-derived
+    # positions when they are not part of a dedicated arc fitter.
+    if not (has_brow or has_lip or has_eyelid or names & center_face):
+        preview = preview_biped_joint_placement(
+            mesh, solver="production", create_guides=False, joint_map=joint_map
+        )
+        point_aliases = {
+            "head1": "head", "head1_Tip": "head_tip", "neck1": "neck",
+            "spine1": "spine_01", "spine3": "spine_02", "spine5": "spine_03",
+        }
+        reverse_core = {value: key for key, value in TEMPLATE_CORE_JOINTS.items()}
+        for name, joint in selected.items():
+            key = point_aliases.get(name, name)
+            key = reverse_core.get(key, key)
+            target = preview.points.get(key)
+            if target:
+                selected_targets[joint] = tuple(float(v) for v in target)
+
+        if not selected_targets:
+            topology, _ = solve_topology_reference_points(mesh)
+            detail, _ = solve_reference_detail_points(mesh)
+            internal, _ = solve_reference_internal_head_points(mesh)
+            targets = dict(detail)
+            targets.update(internal)
+            targets.update(topology)
+            for name, joint in selected.items():
+                if name in targets:
+                    selected_targets[joint] = tuple(float(v) for v in targets[name])
+
+    if not report["fitters"]:
+        topology, _ = solve_topology_reference_points(mesh)
+        detail, _ = solve_reference_detail_points(mesh)
+        internal, _ = solve_reference_internal_head_points(mesh)
+        targets = dict(detail)
+        targets.update(internal)
+        targets.update(topology)
+        for name, joint in selected.items():
+            if name in targets and joint not in selected_targets:
+                selected_targets[joint] = tuple(float(v) for v in targets[name])
+
+    for joint in selected.values():
+        if joint not in selected_targets and cmds.objExists(joint):
+            selected_targets[joint] = tuple(float(value) for value in cmds.xform(
+                joint, query=True, worldSpace=True, translation=True
+            ))
+
+    # Preserve every unselected joint's world transform, then reapply requested
+    # selected targets last so moved parents cannot displace the intended fit.
+    for node in sorted(hierarchy, key=lambda value: value.count("|")):
+        if node not in selected and cmds.objExists(node):
+            cmds.xform(node, worldSpace=True, matrix=before[node])
+    for joint, target in selected_targets.items():
+        if cmds.objExists(joint):
+            _set_joint_world_translation_preserving_children(joint, target)
+            report["placed"][_short_name(joint).split(":")[-1]] = target
+
+    # A selected-joint fit must author the same face frames as the production
+    # full fit. The position fitters above intentionally preserve rotations,
+    # which left a face-only rerun with stale or template-axis orientations.
+    # Run the established mesh-aware face orientation passes, then restore the
+    # world matrices of every unselected joint so scoped fitting stays scoped.
+    if names & center_face or has_brow or has_lip or has_eyelid:
+        orientation_before = {
+            node: cmds.xform(node, query=True, worldSpace=True, matrix=True)
+            for node in hierarchy
+        }
+        orientation_report = {}
+        if names & {
+            "neck1", "neck2", "head1", "head1_Tip", "jaw", "jaw_Tip",
+            "tongue1", "tongue2", "tongue3", "tongue4",
+        }:
+            orientation_report["head_chains"] = orient_studio_head_chains(
+                namespace=namespace, include_oral=True
+            )
+        orientation_report["face_local_y_up"] = orient_studio_face_local_y_up(root)
+        if has_brow:
+            orientation_report["brows"] = orient_studio_brow_joints(
+                mesh=mesh, namespace=namespace
+            )
+        if has_eyelid:
+            orientation_report["eyelids"] = orient_studio_eyelid_chains_to_tips(root)
+        if names & {
+            "chin", "mandible", "nose_root", "nose_upper", "nose_tip",
+            "nose_base", "c_upper_lip", "c_lower_lip", "upper_teeth",
+            "lower_teeth",
+        }:
+            orientation_report["surface_face"] = orient_studio_surface_face_joints(
+                mesh, root
+            )
+        for node in sorted(hierarchy, key=lambda value: value.count("|")):
+            if node not in selected and cmds.objExists(node):
+                cmds.xform(node, worldSpace=True, matrix=orientation_before[node])
+        for joint in selected.values():
+            if cmds.objExists(joint):
+                _move_joint_orientation_to_rotate(joint)
+        report["orientations"] = orientation_report
+
+    report["placed_count"] = len(report["placed"])
+    report["unmatched"] = sorted(names - set(report["placed"]))
+    return report
 
 
 @undoable("Fit Studio Skeleton")

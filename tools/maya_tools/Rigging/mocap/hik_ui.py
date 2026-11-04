@@ -415,7 +415,7 @@ class UnrealSkeletalExportDialog(QtWidgets.QDialog):
                 else f"{character_folder}/SK_{clean}"
             )
             action = "OVERWRITE EXISTING" if self.mesh_combo.currentData() else "CREATE NEW"
-            text = "{}\nMesh: {}\nSkeleton: {}\nPhysics: {}/PHYS_{}".format(
+            text = "{}\r\nMesh: {}\r\nSkeleton: {}\r\nPhysics: {}/PHYS_{}".format(
                 action, mesh, skeleton, character_folder, clean
             )
         except ValueError:
@@ -530,6 +530,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         )
         self.operation_status_label.hide()
         self.layout().addWidget(self.operation_status_label)
+        self._install_missing_tooltips()
 
         # Refresh detail widgets when the Rigging tab becomes active
         self.tabs.currentChanged.connect(self._on_tab_changed)
@@ -541,6 +542,71 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         )
         # Let Maya paint the window before querying module DAG/connection state.
         QtCore.QTimer.singleShot(100, self._refresh_all_module_details)
+
+    def _install_missing_tooltips(self):
+        """Fill tooltip gaps for interactive controls across every UI tab."""
+        interactive_types = (
+            QtWidgets.QAbstractButton,
+            QtWidgets.QComboBox,
+            QtWidgets.QLineEdit,
+            QtWidgets.QAbstractSpinBox,
+            QtWidgets.QSlider,
+        )
+
+        def _context(widget):
+            parent = widget.parentWidget()
+            if parent:
+                layout = parent.layout()
+                if isinstance(layout, QtWidgets.QFormLayout):
+                    label = layout.labelForField(widget)
+                    if label and label.text().strip():
+                        return label.text().replace(":", "").strip().lower()
+            current = parent
+            while current:
+                if isinstance(current, QtWidgets.QGroupBox):
+                    title = current.title().strip()
+                    if title:
+                        return title.lower()
+                current = current.parentWidget()
+            return ""
+
+        for widget in self.findChildren(QtWidgets.QWidget):
+            if not isinstance(widget, interactive_types) or widget.toolTip().strip():
+                continue
+            context = _context(widget)
+            accessible = widget.accessibleName().strip()
+            object_name = widget.objectName().replace("_", " ").strip()
+            if isinstance(widget, QtWidgets.QAbstractButton):
+                label = (widget.text() or accessible or object_name).strip()
+                if not label and context:
+                    label = context
+                if isinstance(widget, QtWidgets.QCheckBox):
+                    description = "Toggle {} on or off.".format(
+                        label.replace("&", "").strip().lower() or "this option"
+                    )
+                elif label in ("⌖", "...", "…"):
+                    description = "Choose or map the {}.".format(context or "target")
+                else:
+                    description = "Click to {}.".format(
+                        label.replace("&", "").strip().rstrip(".").lower()
+                        or "run this action"
+                    )
+            elif isinstance(widget, QtWidgets.QComboBox):
+                label = context or accessible or object_name or "setting"
+                description = "Choose the {} option.".format(label)
+            elif isinstance(widget, QtWidgets.QLineEdit):
+                label = (
+                    widget.placeholderText().strip()
+                    or context
+                    or accessible
+                    or object_name
+                    or "value"
+                )
+                description = "Enter {} here.".format(label.rstrip(".").lower())
+            else:
+                label = context or accessible or object_name or "setting"
+                description = "Set the {} value.".format(label.rstrip(".").lower())
+            widget.setToolTip(description)
 
     def _notify_operation(self, title, message, severity="info"):
         """Report an operation result without creating a top-level window."""
@@ -1246,9 +1312,52 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         mapping_btn.clicked.connect(self.create_rig_mapping)
         actions_layout.addWidget(mapping_btn)
 
+        self.snap_rfl_checkbox = QtWidgets.QCheckBox(
+            "Snap RFL helpers during T-pose"
+        )
+        self.snap_rfl_checkbox.setChecked(True)
+        self.snap_rfl_checkbox.setToolTip(
+            "Fit reverse-foot heel and bank pivots when you explicitly run Set T-Pose."
+        )
+        actions_layout.addWidget(self.snap_rfl_checkbox)
+
+        shoe_mesh_row = QtWidgets.QHBoxLayout()
+        shoe_mesh_label = QtWidgets.QLabel("Footwear mesh(es) (optional):")
+        shoe_mesh_label.setToolTip(
+            "Select one shoe mesh containing both shoes, or select separate left and right shoe meshes."
+        )
+        shoe_mesh_row.addWidget(shoe_mesh_label)
+        self.rfl_shoe_mesh_field = QtWidgets.QLineEdit()
+        self.rfl_shoe_mesh_field.setPlaceholderText(
+            "Use selected shoe mesh(es) to fit heel and bank pivots"
+        )
+        self.rfl_shoe_mesh_field.setToolTip(
+            "Optional mesh transform(s) for footwear-aware heel, inner-bank, and outer-bank placement. "
+            "Leave blank to use the mapped body mesh. Separate meshes with semicolons."
+        )
+        shoe_mesh_row.addWidget(self.rfl_shoe_mesh_field, 1)
+        select_shoe_mesh_btn = QtWidgets.QPushButton("Use Selected")
+        select_shoe_mesh_btn.setToolTip(
+            "Use the selected mesh transform(s) as footwear for RFL pivot fitting."
+        )
+        select_shoe_mesh_btn.clicked.connect(self.set_rfl_shoe_mesh_from_selection)
+        shoe_mesh_row.addWidget(select_shoe_mesh_btn)
+        clear_shoe_mesh_btn = QtWidgets.QPushButton("Clear")
+        clear_shoe_mesh_btn.setToolTip(
+            "Clear the footwear override and let RFL fitting use the mapped body mesh."
+        )
+        clear_shoe_mesh_btn.clicked.connect(self.rfl_shoe_mesh_field.clear)
+        shoe_mesh_row.addWidget(clear_shoe_mesh_btn)
+        actions_layout.addLayout(shoe_mesh_row)
+        if self.host_mode != "maya":
+            self.snap_rfl_checkbox.setEnabled(False)
+            self.rfl_shoe_mesh_field.setEnabled(False)
+            select_shoe_mesh_btn.setEnabled(False)
+            clear_shoe_mesh_btn.setEnabled(False)
+
         t_pose_btn = QtWidgets.QPushButton("Set T-Pose")
         t_pose_btn.setToolTip(
-            "Align mapped arms, straighten and ground mapped legs, then snap RFL joints."
+            "Align mapped arms and legs; optionally fit reverse-foot helpers using the selected footwear mesh."
         )
         t_pose_btn.clicked.connect(self.set_t_pose_from_mapping)
         actions_layout.addWidget(t_pose_btn)
@@ -1732,7 +1841,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         except Exception as exc:
             self._notify_operation(
                 "Unreal Asset Discovery Failed",
-                "Connect the Unreal Tech Connector bridge, then retry.\n\n{}".format(exc),
+                "Connect the Unreal Tech Connector bridge, then retry.\r\n\r\n{}".format(exc),
                 "error",
             )
             return
@@ -1808,7 +1917,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 else "Do not create"
             )
             self.mesh_export_preview.setText(
-                "{} | {} Maya mesh(es)\nSkeletal Mesh: {}\nSkeleton: {}\nPhysics: {}".format(
+                "{} | {} Maya mesh(es)\r\nSkeletal Mesh: {}\r\nSkeleton: {}\r\nPhysics: {}".format(
                     action,
                     count,
                     mesh,
@@ -1934,6 +2043,39 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             self.set_vehicle_steering_drive
         )
         build_layout.addWidget(self.vehicle_steering_drive_checkbox)
+
+        self.vehicle_chassis_ground_checkbox = QtWidgets.QCheckBox(
+            "Chassis follows suspension contact plane"
+        )
+        self.vehicle_chassis_ground_checkbox.setChecked(True)
+        self.vehicle_chassis_ground_checkbox.setToolTip(
+            "Fit a separate chassis driver to the four wheel contacts while "
+            "leaving the animator chassis control free for offsets."
+        )
+        self.vehicle_chassis_ground_checkbox.toggled.connect(
+            self.set_vehicle_chassis_ground_follow
+        )
+        build_layout.addWidget(self.vehicle_chassis_ground_checkbox)
+
+        chassis_follow_row = QtWidgets.QHBoxLayout()
+        for label, attribute, default in (
+            ("Height", "chassisHeightFollow", 1.0),
+            ("Pitch", "chassisPitchFollow", 0.65),
+            ("Roll", "chassisRollFollow", 0.65),
+        ):
+            chassis_follow_row.addWidget(QtWidgets.QLabel(label))
+            spin = QtWidgets.QDoubleSpinBox()
+            spin.setRange(0.0, 1.0)
+            spin.setSingleStep(0.05)
+            spin.setDecimals(2)
+            spin.setValue(default)
+            spin.valueChanged.connect(
+                lambda value, name=attribute: self.set_vehicle_chassis_follow_value(
+                    name, value
+                )
+            )
+            chassis_follow_row.addWidget(spin)
+        build_layout.addLayout(chassis_follow_row)
 
         save_btn = QtWidgets.QPushButton("Save Vehicle Rig As...")
         save_btn.clicked.connect(self.save_vehicle_rig_file)
@@ -2073,6 +2215,26 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             )
         except Exception as exc:
             self._notify_operation("Steering Drive Failed", str(exc), "error")
+
+    def set_vehicle_chassis_ground_follow(self, enabled):
+        try:
+            rig_root = vehicle_rig._find_rig_root()
+            chassis_control = str(cmds.getAttr(rig_root + ".tcChassisControl") or "")
+            vehicle_rig._ensure_auto_steer_attributes(rig_root, chassis_control)
+            cmds.setAttr(chassis_control + ".chassisGroundFollow", bool(enabled))
+            vehicle_rig.update_ground(rig_root)
+        except Exception as exc:
+            self._notify_operation("Chassis Ground Follow Failed", str(exc), "error")
+
+    def set_vehicle_chassis_follow_value(self, attribute, value):
+        try:
+            rig_root = vehicle_rig._find_rig_root()
+            chassis_control = str(cmds.getAttr(rig_root + ".tcChassisControl") or "")
+            vehicle_rig._ensure_auto_steer_attributes(rig_root, chassis_control)
+            cmds.setAttr(chassis_control + "." + str(attribute), float(value))
+            vehicle_rig.update_ground(rig_root)
+        except Exception as exc:
+            self._notify_operation("Chassis Suspension Tuning Failed", str(exc), "error")
 
     def bake_vehicle_ground(self):
         try:
@@ -2216,7 +2378,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         except Exception as exc:
             self._notify_operation(
                 "Joints Along Curve Failed",
-                f"Failed to create joints along the curve:\n{exc}",
+                f"Failed to create joints along the curve:\r\n{exc}",
                 "error",
             )
 
@@ -2282,10 +2444,10 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             self._refresh_all_module_details()
             self._notify_operation(
                 "TC Biped Template Loaded" if self.host_mode != "maya" else "Biped Template Loaded",
-                ("Loaded TC-native biped skeleton template.\n\n" if self.host_mode != "maya" else "Loaded biped rig template.\n\n")
+                ("Loaded TC-native biped skeleton template.\r\n\r\n" if self.host_mode != "maya" else "Loaded biped rig template.\r\n\r\n")
                 +
-                f"Root joints: {len(result.get('root_joints') or [])}\n"
-                f"RFL joints: {result.get('rfl_joint_count', 0)}\n"
+                f"Root joints: {len(result.get('root_joints') or [])}\r\n"
+                f"RFL joints: {result.get('rfl_joint_count', 0)}\r\n"
                 f"New nodes: {result.get('new_node_count', 0)}",
                 "success",
             )
@@ -2313,26 +2475,33 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             )
             placement_map = None if studio_namespace is not None else self.default_map
             cmds.undoInfo(openChunk=True, chunkName="Preview Joint Placement")
-            preview = joint_placer.preview_selected_mesh_joint_placement(
-                solver="production",
-                template_path=template_path,
-                create_guides=True,
-                joint_map=placement_map,
-            )
+            preview_fn = joint_placer.preview_selected_mesh_joint_placement
+            preview_kwargs = {
+                "solver": "production",
+                "template_path": template_path,
+                "create_guides": True,
+                "joint_map": placement_map,
+            }
+            if (
+                studio_namespace is not None
+                and "use_topology_reference" in inspect.signature(preview_fn).parameters
+            ):
+                preview_kwargs["use_topology_reference"] = True
+            preview = preview_fn(**preview_kwargs)
             details = []
             if preview.outside_joints:
                 details.append("Outside/unverified: {0}".format(", ".join(preview.outside_joints)))
             if preview.anatomical_issues:
                 details.append("Anatomy issues: {0}".format("; ".join(preview.anatomical_issues)))
             message = (
-                "Created {0} placement guides.\nPlacement source: {1}\nReview required: {2}".format(
+                "Created {0} placement guides.\r\nPlacement source: {1}\r\nReview required: {2}".format(
                     len(preview.guides),
                     "Active Rig Mapping" if joint_placer.mapped_hierarchy_requested(placement_map) else preview.template_path,
                     preview.requires_review,
                 )
             )
             if details:
-                message += "\n\n" + "\n".join(details)
+                message += "\r\n\r\n" + "\r\n".join(details)
             self._notify_operation(
                 "Joint Placement Preview",
                 message,
@@ -2352,13 +2521,69 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
     def fit_template_to_selected_mesh(self):
         """Fit the active mapped hierarchy, or the studio template as fallback."""
         action_started = time.perf_counter()
+        fit_chunk_opened = False
+        fit_failed = False
+        selection_before_reload = cmds.ls(selection=True, long=True) or []
         # Development hot reload: always execute the current on-disk placer.
         # Remove ``force=True`` when the rig stack returns to release mode.
         reload_rig_function_stack(force=True)
         reload_elapsed = time.perf_counter() - action_started
-        selection = cmds.ls(selection=True, long=False) or []
-        if not selection:
-            self._notify_operation("Fit Template", "Select a mesh transform first.", "warning")
+        surviving_selection = [
+            node for node in selection_before_reload if cmds.objExists(node)
+        ]
+        if surviving_selection:
+            cmds.select(surviving_selection, replace=True)
+        selection = cmds.ls(selection=True, long=True) or []
+        selected_joints = [
+            node for node in selection
+            if cmds.objExists(node) and cmds.nodeType(node) == "joint"
+        ]
+        selected_meshes = []
+        for node in selection:
+            if not cmds.objExists(node) or cmds.nodeType(node) == "joint":
+                continue
+            try:
+                mesh_node = joint_placer._as_mesh_transform(node)
+            except Exception:
+                continue
+            if mesh_node and mesh_node not in selected_meshes:
+                selected_meshes.append(mesh_node)
+
+        def _linked_placement_mesh():
+            roots = cmds.ls("origin", "*:origin", type="joint", long=True) or []
+            for root_node in roots:
+                message_attr = getattr(
+                    joint_placer, "PLACEMENT_MESH_MESSAGE_ATTR",
+                    "autoJointPlacerSourceMeshMessage",
+                )
+                if cmds.attributeQuery(message_attr, node=root_node, exists=True):
+                    linked = cmds.listConnections(
+                        "{0}.{1}".format(root_node, message_attr),
+                        source=True, destination=False, shapes=False,
+                    ) or []
+                    for candidate in linked:
+                        try:
+                            return joint_placer._as_mesh_transform(candidate)
+                        except Exception:
+                            pass
+                path_attr = getattr(
+                    joint_placer, "PLACEMENT_MESH_ATTR", "autoJointPlacerSourceMesh"
+                )
+                if cmds.attributeQuery(path_attr, node=root_node, exists=True):
+                    candidate = cmds.getAttr("{0}.{1}".format(root_node, path_attr)) or ""
+                    if candidate and cmds.objExists(candidate):
+                        try:
+                            return joint_placer._as_mesh_transform(candidate)
+                        except Exception:
+                            pass
+            return None
+
+        selected_mesh = selected_meshes[0] if selected_meshes else _linked_placement_mesh()
+        if not selected_mesh:
+            self._notify_operation(
+                "Fit Template", "Select a mesh or use a skeleton with a stored source-mesh link.",
+                "warning",
+            )
             return None
         template_path = self.rig_template_path_field.text().strip() or rig_template.DEFAULT_BIPED_RIG_TEMPLATE
         namespace = self.rig_template_namespace_field.text().strip()
@@ -2372,6 +2597,32 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 mapped_namespace_fn(self.default_map)
                 if callable(mapped_namespace_fn) else None
             )
+            if selected_joints:
+                cmds.undoInfo(openChunk=True, chunkName="Fit Selected Mapped Joints")
+                try:
+                    selected_report = joint_placer.fit_selected_mapped_joints(
+                        selected_mesh,
+                        self.default_map,
+                        selected_joints,
+                    )
+                finally:
+                    cmds.undoInfo(closeChunk=True)
+                placed_count = int(selected_report.get("placed_count", 0))
+                unmatched_count = len(selected_report.get("unmatched") or [])
+                print(
+                    "[HIK UI] Selected joint placement: {0} placed, {1} unmatched.".format(
+                        placed_count, unmatched_count
+                    )
+                )
+                self._notify_operation(
+                    "Selected Joints Placed",
+                    "Placed {0} selected joint(s) from the active mesh; {1} had no mesh target. "
+                    "No rig was built and the scene was not saved.".format(
+                        placed_count, unmatched_count
+                    ),
+                    "success" if placed_count else "warning",
+                )
+                return selected_report
             placement_map = None if studio_namespace is not None else self.default_map
             if studio_namespace is not None:
                 namespace = studio_namespace
@@ -2417,26 +2668,33 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                     )
                     return None
             cmds.undoInfo(openChunk=True, chunkName="Fit Mapped Skeleton Or Studio Template")
+            fit_chunk_opened = True
             if supports_template_fit:
-                result = builder(
-                    mesh=selection[0],
-                    solver="production",
-                    template_path=template_path,
-                    template_namespace=namespace,
-                    create_guides=True,
+                builder_kwargs = {
+                    "mesh": selected_mesh,
+                    "solver": "production",
+                    "template_path": template_path,
+                    "template_namespace": namespace,
+                    "create_guides": True,
                     # Match direct production placement: uncertain containment is
                     # reported for review, not promoted to a UI-only hard failure.
-                    require_interior=False,
-                    joint_map=placement_map,
-                    import_skin_weights=False,
-                )
+                    "require_interior": False,
+                    "joint_map": placement_map,
+                    "import_skin_weights": False,
+                }
+                if (
+                    studio_namespace is not None
+                    and "use_topology_reference" in builder_parameters
+                ):
+                    builder_kwargs["use_topology_reference"] = True
+                result = builder(**builder_kwargs)
             else:
                 # The GitHub placer has a smaller API: it generates its
                 # mesh-based biped directly and does not accept template or
                 # mapped-hierarchy options.
                 use_mapping = False
                 result = builder(
-                    mesh=selection[0],
+                    mesh=selected_mesh,
                     orient=True,
                     replace_existing=True,
                     create_guides=True,
@@ -2472,7 +2730,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             if detail_report.get("metahuman_style"):
                 skipped_count = len(detail_report.get("skipped_driven_or_locked") or [])
                 detail_message = (
-                    "\nMetaHuman detail placement: {0} twists, {1} corrective roots, "
+                    "\r\nMetaHuman detail placement: {0} twists, {1} corrective roots, "
                     "{2} twist correctives, {3} surface correctives; "
                     "{4}/{5} detected correctives verified; "
                     "{6} facial DNA joints protected; {7} driven/locked joints skipped."
@@ -2492,16 +2750,24 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 unclassified = detail_report.get("unclassified_corrective_joints") or []
                 if unverified or validation_errors or twist_errors or unclassified:
                     detail_message += (
-                        "\nDisable or remove RigLogic/RBF drivers in neutral-pose editing mode, "
+                        "\r\nDisable or remove RigLogic/RBF drivers in neutral-pose editing mode, "
                         "then run the fit again for any unverified corrective or twist joints."
                     )
             if supports_template_fit:
                 outside_joints = getattr(result, "outside_joints", []) or []
                 requires_review = bool(getattr(result, "requires_review", False))
+                preserved_pose = bool(
+                    detail_report.get("approved_same_mesh_pose_preserved")
+                )
                 self._notify_operation(
-                    "Mapped Skeleton Fitted" if use_mapping else "Studio Template Fitted",
-                    "Fitted {0} {1} skeleton joints using {2} verified anchors.\n"
-                    "Reverse-foot helpers: {3}\nReview required: {4}{5}".format(
+                    (
+                        "Existing Placement Preserved"
+                        if preserved_pose else
+                        ("Mapped Skeleton Fitted" if use_mapping else "Studio Template Fitted")
+                    ),
+                    "{0} {1} {2} skeleton joints using {3} verified anchors.\r\n"
+                    "Reverse-foot helpers: {4}\r\nReview required: {5}{6}".format(
+                        "Preserved" if preserved_pose else "Fitted",
                         result.template_joint_count,
                         "mapped" if use_mapping else "high-resolution template",
                         len(result.points) - len(outside_joints),
@@ -2521,14 +2787,21 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 )
             return result
         except Exception as exc:
+            fit_failed = True
             traceback.print_exc()
             self._notify_operation("Template Fit Failed", str(exc), "error")
             raise
         finally:
-            try:
-                cmds.undoInfo(closeChunk=True)
-            except Exception:
-                pass
+            if fit_chunk_opened:
+                try:
+                    cmds.undoInfo(closeChunk=True)
+                except Exception:
+                    pass
+                if fit_failed:
+                    try:
+                        cmds.undo()
+                    except Exception:
+                        traceback.print_exc()
 
     def capture_joint_placement_baseline(self):
         """Save the selected approved mesh/skeleton pair as normalized golden data."""
@@ -2553,12 +2826,54 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 case_id=os.path.splitext(os.path.basename(path))[0],
                 namespace=self.rig_template_namespace_field.text().strip(),
             )
+            training_status = None
+            try:
+                from maya_tools.Rigging import joint_placement_ml
+
+                source_scene = str(cmds.file(query=True, sceneName=True) or "")
+                source_parts = [part for part in source_scene.replace("\\", "/").split("/") if part]
+                family = os.path.basename(os.path.dirname(source_scene)) if source_scene else "approved_scene"
+                for index, part in enumerate(source_parts[:-1]):
+                    if part.casefold() == "chars" and index + 1 < len(source_parts) - 1:
+                        family = source_parts[index + 1]
+                        break
+                training_status = joint_placement_ml.record_approved_scene(
+                    case_id=os.path.splitext(os.path.basename(path))[0],
+                    family=family,
+                )
+            except Exception as train_exc:
+                # The regression baseline remains safely captured even when a
+                # candidate is too small or fails regional validation.
+                traceback.print_exc()
+                training_status = {"accepted": False, "error": str(train_exc)}
+            if training_status and training_status.get("accepted"):
+                metrics = training_status.get("region_metrics", {})
+                summary = ", ".join(
+                    "{} {:.3f}{}".format(
+                        region,
+                        values.get("grouped_holdout_mean_error_over_height", 0.0),
+                        " active" if values.get("active") else " held",
+                    )
+                    for region, values in sorted(metrics.items())
+                )
+                message = "Captured {0} anchors; trained model improved and passed regional gates ({1}).".format(
+                    len(data["skeleton"]["anchors"]), summary
+                )
+                title = "Placement Captured and Model Updated"
+                level = "success"
+            else:
+                error = training_status.get("error") if training_status else "candidate did not pass regional improvement checks"
+                held = training_status.get("rejected_regressions", {}) if training_status else {}
+                detail = " Candidate rejected regions: {}.".format(held) if held else ""
+                message = "Captured {0} baseline anchors; training example was recorded but the active model was kept. {1}{2}".format(
+                    len(data["skeleton"]["anchors"]), error, detail
+                )
+                title = "Placement Captured; Model Kept"
+                level = "warning"
             self._notify_operation(
-                "Placement Baseline Captured",
-                "Captured {0} approved anchors.\n{1}".format(
-                    len(data["skeleton"]["anchors"]), path
-                ),
-                "success",
+                title,
+                "{0}\r\n{1}".format(message, path),
+                level,
             )
             return data
         except Exception as exc:
@@ -2585,7 +2900,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             report = joint_placement_regression.evaluate_selected_mesh(path, template_path)
             metrics = report["metrics"]
             message = (
-                "{0}\nMean anchor error: {1:.5f}\nMax anchor error: {2:.5f}\n"
+                "{0}\r\nMean anchor error: {1:.5f}\r\nMax anchor error: {2:.5f}\r\n"
                 "Max plane deviation: {3:.8f}".format(
                     "PASS" if report["passed"] else "FAIL",
                     metrics["mean_anchor_error"],
@@ -2594,7 +2909,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 )
             )
             if report["failures"]:
-                message += "\n\n" + "\n".join(report["failures"])
+                message += "\r\n\r\n" + "\r\n".join(report["failures"])
             self._notify_operation(
                 "Joint Placement Validation",
                 message,
@@ -2641,9 +2956,9 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             stderr = bytes(process.readAllStandardError()).decode("utf-8", errors="replace").strip()
             message = "Report: {0}".format(report_path)
             if stdout:
-                message += "\n\n" + stdout[-1200:]
+                message += "\r\n\r\n" + stdout[-1200:]
             if stderr and exit_code:
-                message += "\n\n" + stderr[-1200:]
+                message += "\r\n\r\n" + stderr[-1200:]
             self._notify_operation(
                 "Placement Regression Suite",
                 message,
@@ -2702,6 +3017,38 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
 
         return True
 
+    def _rfl_shoe_meshes_from_ui(self):
+        if self.host_mode != "maya":
+            return []
+        return [
+            mesh.strip()
+            for mesh in self.rfl_shoe_mesh_field.text().split(";")
+            if mesh.strip()
+        ]
+
+    def set_rfl_shoe_mesh_from_selection(self):
+        """Store selected mesh transforms for footwear-aware RFL fitting."""
+        if self.host_mode != "maya":
+            return []
+        selection = cmds.ls(selection=True, long=True, objectsOnly=True) or []
+        meshes = []
+        for node in selection:
+            try:
+                mesh = joint_placer._as_mesh_transform(node)
+            except Exception:
+                continue
+            if mesh not in meshes:
+                meshes.append(mesh)
+        if not meshes:
+            self._notify_operation(
+                "Footwear Mesh",
+                "Select one or more shoe mesh transforms first.",
+                "warning",
+            )
+            return []
+        self.rfl_shoe_mesh_field.setText("; ".join(meshes))
+        return meshes
+
     def set_t_pose_from_mapping(self):
         """Set the mapped deformation skeleton to T-pose as one undoable action."""
         if self.host_mode != "maya":
@@ -2738,23 +3085,42 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
 
         cmds.undoInfo(openChunk=True, chunkName="Set T-Pose")
         try:
-            result = setup_hik.set_t_pose(joint_map=self.default_map)
+            result = setup_hik.set_t_pose(
+                joint_map=self.default_map,
+                snap_rfl=self.snap_rfl_checkbox.isChecked(),
+                shoe_meshes=self._rfl_shoe_meshes_from_ui(),
+            )
         except Exception as exc:
             traceback.print_exc()
             cmds.undoInfo(closeChunk=True)
             cmds.undo()
             self._notify_operation(
                 "Set T-Pose Failed",
-                "The skeleton was restored.\n\n{0}".format(exc),
+                "The skeleton was restored.\r\n\r\n{0}".format(exc),
                 "error",
             )
             return None
         cmds.undoInfo(closeChunk=True)
 
         if (result or {}).get("skipped"):
+            rfl_report = dict((result or {}).get("rfl_snap") or {})
+            if rfl_report.get("skipped"):
+                message = (
+                    "The mapped skeleton already matches the stored T-pose. "
+                    "No joint transforms or RFL helpers were changed."
+                )
+            else:
+                snapped_sides = sum(
+                    len(report.get("snapped_sides") or [])
+                    for report in rfl_report.get("reports") or []
+                )
+                message = (
+                    "The mapped skeleton already matches the stored T-pose. "
+                    "RFL sides snapped: {0}."
+                ).format(snapped_sides)
             self._notify_operation(
                 "Set T-Pose Complete",
-                "The mapped skeleton already matches the stored T-pose. No joint transforms were changed.",
+                message,
                 "success",
             )
             return result
@@ -2769,14 +3135,17 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         rotated_count = len(leg_report.get("rotated_joints") or [])
         translates_preserved = bool(leg_report.get("translation_preserved", False))
         message = (
-            "T-pose applied to the current mapping.\n"
-            "Leg sides aligned: {0}.\n"
-            "Leg joints rotated: {1}.\n"
-            "Deformation translations preserved: {2}.\n"
-            "Reverse-foot sides snapped: {3}."
-        ).format(side_count, rotated_count, translates_preserved, snapped_sides)
+            "T-pose applied to the current mapping.\r\n"
+            "Leg sides aligned: {0}.\r\n"
+            "Leg joints rotated: {1}.\r\n"
+            "Deformation translations preserved: {2}."
+        ).format(side_count, rotated_count, translates_preserved)
+        if rfl_report.get("skipped"):
+            message += "\r\nReverse-foot snapping was disabled."
+        else:
+            message += "\r\nReverse-foot sides snapped: {0}.".format(snapped_sides)
         if rfl_report.get("error"):
-            message += "\n\nRFL warning: {0}".format(rfl_report["error"])
+            message += "\r\n\r\nRFL warning: {0}".format(rfl_report["error"])
         self._notify_operation("Set T-Pose Complete", message, "success")
         return result
 
@@ -2810,9 +3179,9 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         still_empty = [slot for slot in self.default_map if not self.fields.get(slot)]
         if still_empty:
             msg = (
-                    "The following HumanIK slots are still unmapped:\n"
+                    "The following HumanIK slots are still unmapped:\r\n"
                     + ", ".join(still_empty)
-                    + "\n\nDo you want to proceed and build the rig anyway?"
+                    + "\r\n\r\nDo you want to proceed and build the rig anyway?"
             )
             res = cmds.confirmDialog(
                 title="Unmapped Slots Notice",
@@ -2874,11 +3243,6 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         success_summary = ""
 
         try:
-            # Full-rig construction always normalizes the deformation skeleton
-            # first.  setup_hik.set_t_pose is idempotent, so a skeleton that is
-            # already in the recorded T-pose is left byte-for-byte unchanged.
-            setup_hik.set_t_pose(joint_map=self.default_map)
-
             for module in all_modules:
                 if module in face_modules:
                     mapped_joints = self._get_face_module_joints(module)
@@ -2957,26 +3321,26 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 cmds.setAttr("Do_Not_Touch.visibility", 0)
 
             summary = (
-                    f"Full Rig Build Completed!\n\n"
-                    f"Built Modules ({len(built_modules)}):\n"
+                    f"Full Rig Build Completed!\r\n\r\n"
+                    f"Built Modules ({len(built_modules)}):\r\n"
                     + (", ".join(built_modules) if built_modules else "None")
             )
 
             if skipped_modules:
                 summary += (
-                        f"\n\nSkipped Modules (no mapped joints in scene) "
-                        f"({len(skipped_modules)}):\n"
+                        f"\r\n\r\nSkipped Modules (no mapped joints in scene) "
+                        f"({len(skipped_modules)}):\r\n"
                         + ", ".join(skipped_modules)
                 )
 
             if dynamic_restore.get("rebuilt"):
                 summary += (
-                    "\n\nRebuilt Additional Modules:\n"
+                    "\r\n\r\nRebuilt Additional Modules:\r\n"
                     + ", ".join(dynamic_restore["rebuilt"])
                 )
             if dynamic_restore.get("failed"):
                 summary += (
-                    "\n\nAdditional Modules Needing Attention:\n"
+                    "\r\n\r\nAdditional Modules Needing Attention:\r\n"
                     + ", ".join(
                         item.get("module_id", "Unnamed")
                         for item in dynamic_restore["failed"]
@@ -2986,17 +3350,17 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             restored_extensions = extension_restore.get("roots", [])
             if restored_extensions:
                 summary += (
-                    "\n\nRestored Post-Build Systems ({0}):\n{1}".format(
+                    "\r\n\r\nRestored Post-Build Systems ({0}):\r\n{1}".format(
                         len(restored_extensions), ", ".join(restored_extensions)
                     )
                 )
 
             if self._pending_module_discrepancies:
                 summary += (
-                    f"\n\nIgnored Missing Saved Joint References "
-                    f"({len(self._pending_module_discrepancies)}):\n"
+                    f"\r\n\r\nIgnored Missing Saved Joint References "
+                    f"({len(self._pending_module_discrepancies)}):\r\n"
                 )
-                summary += "\n".join(
+                summary += "\r\n".join(
                     f"• [{module_name}] {joint_name}"
                     for module_name, joint_name
                     in sorted(self._pending_module_discrepancies)
@@ -3052,8 +3416,8 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         if build_error is not None:
             self._notify_operation(
                 "Full Rig Build Failed",
-                f"Full Rig build failed and was rolled back:\n{build_error}\n\n"
-                + "\n".join(build_traceback.strip().splitlines()[-4:]),
+                f"Full Rig build failed and was rolled back:\r\n{build_error}\r\n\r\n"
+                + "\r\n".join(build_traceback.strip().splitlines()[-4:]),
                 "error",
             )
             cmds.warning(f"Failed to create full rig: {build_error}")
@@ -3092,7 +3456,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             create_rig.remove_full_rig(self.default_map, self.default_face_map)
             self._notify_operation("Full Rig Removed", "Full Rig removed successfully!", "success")
         except Exception as e:
-            self._notify_operation("Remove Full Rig Failed", f"Failed to remove full rig:\n{e}", "error")
+            self._notify_operation("Remove Full Rig Failed", f"Failed to remove full rig:\r\n{e}", "error")
             cmds.warning(f"Failed to remove full rig: {e}")
         finally:
             cmds.undoInfo(closeChunk=True)
@@ -3152,7 +3516,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             )
             warnings = list(import_result.get("warnings") or []) if isinstance(import_result, dict) else []
             message = (
-                "FBX: {0}\nSkeletal Mesh: {1}\nSkeleton: {2}\nPhysics Asset: {3}".format(
+                "FBX: {0}\r\nSkeletal Mesh: {1}\r\nSkeleton: {2}\r\nPhysics Asset: {3}".format(
                     export_result["fbx_path"],
                     import_result.get("skeletal_mesh_path", ""),
                     import_result.get("skeleton_path", ""),
@@ -3160,12 +3524,12 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 )
             )
             if warnings:
-                message += "\n\nWarnings:\n" + "\n".join(warnings)
+                message += "\r\n\r\nWarnings:\r\n" + "\r\n".join(warnings)
             self._notify_operation("Skeletal Mesh Sent to Unreal", message, "warning" if warnings else "success")
         except Exception as exc:
             self._notify_operation(
                 "Skeletal Mesh Export Failed",
-                "The Maya scene may already have its control rig removed. Undo in Maya if needed.\n\n{}".format(exc),
+                "The Maya scene may already have its control rig removed. Undo in Maya if needed.\r\n\r\n{}".format(exc),
                 "error",
             )
             cmds.warning("Skeletal Mesh export/import failed: {}".format(exc))
@@ -3247,7 +3611,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 "success",
             )
         except Exception as e:
-            self._notify_operation("Control Creation Failed", f"Failed to create control(s):\n{e}", "error")
+            self._notify_operation("Control Creation Failed", f"Failed to create control(s):\r\n{e}", "error")
             cmds.warning(f"Failed to create control(s): {e}")
 
     def create_additional_limb_module(self, module_type):
@@ -3293,7 +3657,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             traceback.print_exc()
             self._notify_operation(
                 "Additional Limb Failed",
-                "Failed to create '{}':\n{}".format(module_id, exc),
+                "Failed to create '{}':\r\n{}".format(module_id, exc),
                 "error",
             )
 
@@ -3356,10 +3720,10 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 for report in failure_reports
             )
             summary = (
-                "Imported skin weights for {0} mesh(es).\n"
-                "Existing bind influences preserved: {1}.\n"
-                "Missing imported influences added: {2}.\n"
-                "Saved influence names remapped: {3}.\n"
+                "Imported skin weights for {0} mesh(es).\r\n"
+                "Existing bind influences preserved: {1}.\r\n"
+                "Missing imported influences added: {2}.\r\n"
+                "Saved influence names remapped: {3}.\r\n"
                 "Confirmed scene joint renames: {4}."
             ).format(
                 len(imported), preserved_count, added_count,
@@ -3397,10 +3761,10 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                             if matches else " No similar scene joint was found."
                         )
                         details.append("  - {}.{}".format(influence, match_text))
-                message = "{}\nSkipped meshes: {}.\n{}".format(
+                message = "{}\r\nSkipped meshes: {}.\r\n{}".format(
                     summary,
                     len(failure_reports),
-                    "\n".join(details),
+                    "\r\n".join(details),
                 )
                 title = (
                     "Skin Import Partially Complete"
@@ -3410,7 +3774,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 self._notify_operation(title, message, severity)
             else:
                 message = (
-                    "{}\nReverse-foot joints were left unchanged; they snap after T-pose."
+                    "{}\r\nReverse-foot joints were left unchanged; they snap after T-pose."
                 ).format(summary)
                 self._notify_operation("Skin Import Complete", message, "success")
         return result
@@ -3463,7 +3827,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
 
         mapping_view = QtWidgets.QPlainTextEdit(dialog)
         mapping_view.setReadOnly(True)
-        mapping_view.setPlainText("\n".join(lines))
+        mapping_view.setPlainText("\r\n".join(lines))
         mapping_view.setLineWrapMode(QtWidgets.QPlainTextEdit.NoWrap)
         layout.addWidget(mapping_view, 1)
 
@@ -3510,7 +3874,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             traceback.print_exc()
             self._notify_operation(
                 "Surface-Spatial Skin Smoothing",
-                "Failed to smooth skin weights:\n{}".format(exc),
+                "Failed to smooth skin weights:\r\n{}".format(exc),
                 "error",
             )
             return
@@ -3522,7 +3886,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             self._notify_operation(
                 "Surface-Spatial Skin Smoothing",
                 (
-                    "No isolated weight spikes were found among {inspectedVertices} vertices.\n\n"
+                    "No isolated weight spikes were found among {inspectedVertices} vertices.\r\n\r\n"
                     "Coherent gradients and boundary vertices are intentionally preserved."
                 ).format(**result),
                 "warning",
@@ -3531,17 +3895,17 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         self._notify_operation(
             "Surface-Spatial Skin Smoothing",
             (
-                "Hammered {changedVertices} detected weight spikes on {mesh}.\n"
-                "Detected from weights: {weightArtifactVertices}; posed deformation: {deformationArtifactVertices}.\n"
-                "Inspected {inspectedVertices} vertices without changing coherent gradients.\n"
-                "Completed {iterations} iteration(s) with radius {radius:g}.\n"
+                "Hammered {changedVertices} detected weight spikes on {mesh}.\r\n"
+                "Detected from weights: {weightArtifactVertices}; posed deformation: {deformationArtifactVertices}.\r\n"
+                "Inspected {inspectedVertices} vertices without changing coherent gradients.\r\n"
+                "Completed {iterations} iteration(s) with radius {radius:g}.\r\n"
                 "Largest weight change: {maxDelta:.4f}."
                 "{radius_note}"
             ).format(
                 radius_note=(
-                    "\nAutomatic surface radius: {radius:g}.".format(**result)
+                    "\r\nAutomatic surface radius: {radius:g}.".format(**result)
                     if result.get("automaticRadius") else (
-                        "\nRadius auto-expanded from {requestedRadius:g} to {radius:g} with a blending margin.".format(**result)
+                        "\r\nRadius auto-expanded from {requestedRadius:g} to {radius:g} with a blending margin.".format(**result)
                         if result.get("autoExpandedRadius") else ""
                     )
                 ),
@@ -3570,7 +3934,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             traceback.print_exc()
             self._notify_operation(
                 "Smooth Skin Weights",
-                "Failed to smooth skin weights:\n{}".format(exc),
+                "Failed to smooth skin weights:\r\n{}".format(exc),
                 "error",
             )
             return
@@ -3588,8 +3952,8 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         self._notify_operation(
             "Smooth Skin Weights",
             (
-                "Smoothed {changedVertices} of {vertices} requested vertices on {mesh}.\n"
-                "Completed {iterations} iteration(s) with automatic radius {radius:g}.\n"
+                "Smoothed {changedVertices} of {vertices} requested vertices on {mesh}.\r\n"
+                "Completed {iterations} iteration(s) with automatic radius {radius:g}.\r\n"
                 "Largest weight change: {maxDelta:.4f}."
             ).format(**result),
             "success",
@@ -3613,7 +3977,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             traceback.print_exc()
             self._notify_operation(
                 "Surface Smooth Brush",
-                "Could not activate the brush:\n{}".format(exc),
+                "Could not activate the brush:\r\n{}".format(exc),
                 "error",
             )
 
@@ -3643,7 +4007,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         self._notify_operation(
             "Transfer Skin Weights",
             (
-                f"Transferred skin weights to '{selection[-1]}'.\n"
+                f"Transferred skin weights to '{selection[-1]}'.\r\n"
                 f"Created skinCluster: {result.get('skinCluster')}"
             ),
             "success",
@@ -3693,7 +4057,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             )
         except Exception as e:
             traceback.print_exc()
-            self._notify_operation("Surface Rig Failed", f"Failed to create surface rig:\n{e}", "error")
+            self._notify_operation("Surface Rig Failed", f"Failed to create surface rig:\r\n{e}", "error")
             cmds.warning(f"Failed to create surface rig: {e}")
 
     def sort_joints_by_bounding_box(self, joints):
@@ -4008,9 +4372,9 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         if not silent:
             message = "Rig connections and space switches stored successfully!"
             if stored_modules:
-                message += "\n\nStored data for:\n" + "\n".join([f"• {m}" for m in stored_modules])
+                message += "\r\n\r\nStored data for:\r\n" + "\r\n".join([f"• {m}" for m in stored_modules])
             else:
-                message += "\n(No active space switches or custom external connections were found in the scene)."
+                message += "\r\n(No active space switches or custom external connections were found in the scene)."
 
             self._notify_operation("Global Store", message, "success")
 
@@ -4089,7 +4453,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                     edit_info["parent_edit"].setText(parent)
             else:
                 msg_parent = f"'{parent}'" if parent else "None"
-                msg = f"Parent control {msg_parent} for module '{module}' does not exist in the scene.\n\nPlease select the desired parent control in the viewport and click 'Assign & Build', or click 'Cancel'."
+                msg = f"Parent control {msg_parent} for module '{module}' does not exist in the scene.\r\n\r\nPlease select the desired parent control in the viewport and click 'Assign & Build', or click 'Cancel'."
                 while True:
                     dialog = ParentSelectionDialog(msg, parent=self)
                     res = dialog.exec_()
@@ -4141,10 +4505,18 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 module_args = ("r", self.default_map, parent)
             elif module == "Left Leg":
                 module_func = create_rig.rig_leg_module
-                module_args = ("l", self.default_map, parent)
+                module_args = (
+                    "l", self.default_map, parent,
+                    self.snap_rfl_checkbox.isChecked(),
+                    self._rfl_shoe_meshes_from_ui(),
+                )
             elif module == "Right Leg":
                 module_func = create_rig.rig_leg_module
-                module_args = ("r", self.default_map, parent)
+                module_args = (
+                    "r", self.default_map, parent,
+                    self.snap_rfl_checkbox.isChecked(),
+                    self._rfl_shoe_meshes_from_ui(),
+                )
             elif module == "Root / Origin":
                 module_func = create_rig.rig_root_module
                 module_args = (self.default_map,)
@@ -4192,11 +4564,11 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             if not silent:
                 msg = f"Body Module '{module}' created successfully!"
                 if restored > 0:
-                    msg += f"\nRestored {restored} connections/space switches."
+                    msg += f"\r\nRestored {restored} connections/space switches."
                 renamed_count = len(identity_result.get("renamed", {}))
                 shape_count = identity_result.get("shapes", 0)
                 if renamed_count or shape_count:
-                    msg += f"\nRestored {renamed_count} control name(s) and {shape_count} control shape(s)."
+                    msg += f"\r\nRestored {renamed_count} control name(s) and {shape_count} control shape(s)."
                 self._notify_operation("Body Module Created", msg, "success")
             if not silent:
                 create_rig.restore_all_control_cv_positions()
@@ -4213,7 +4585,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 raise
             self._notify_operation(
                 "Body Module Creation Failed",
-                f"Failed to create body module setup:\n{e}",
+                f"Failed to create body module setup:\r\n{e}",
                 "error",
             )
         finally:
@@ -4258,13 +4630,13 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
 
             self._notify_operation(
                 "Body Module Removed",
-                f"Body Module '{module}' removed successfully!\nDeleted {deleted_count} rig nodes.",
+                f"Body Module '{module}' removed successfully!\r\nDeleted {deleted_count} rig nodes.",
                 "success",
             )
         except Exception as e:
             self._notify_operation(
                 "Body Module Removal Failed",
-                f"Failed to remove body module setup:\n{e}",
+                f"Failed to remove body module setup:\r\n{e}",
                 "error",
             )
         finally:
@@ -4301,7 +4673,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                     edit_info["parent_edit"].setText(parent)
             else:
                 msg_parent = f"'{parent}'" if parent else "None"
-                msg = f"Parent control {msg_parent} for module '{module}' does not exist in the scene.\n\nPlease select the desired parent control in the viewport and click 'Assign & Build', or click 'Cancel'."
+                msg = f"Parent control {msg_parent} for module '{module}' does not exist in the scene.\r\n\r\nPlease select the desired parent control in the viewport and click 'Assign & Build', or click 'Cancel'."
                 while True:
                     dialog = ParentSelectionDialog(msg, parent=self)
                     res = dialog.exec_()
@@ -4402,11 +4774,11 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             if not silent:
                 msg = f"Face Module '{module}' created successfully!"
                 if restored > 0:
-                    msg += f"\nRestored {restored} connections/space switches."
+                    msg += f"\r\nRestored {restored} connections/space switches."
                 renamed_count = len(identity_result.get("renamed", {}))
                 shape_count = identity_result.get("shapes", 0)
                 if renamed_count or shape_count:
-                    msg += f"\nRestored {renamed_count} control name(s) and {shape_count} control shape(s)."
+                    msg += f"\r\nRestored {renamed_count} control name(s) and {shape_count} control shape(s)."
                 self._notify_operation("Face Module Created", msg, "success")
             if not silent:
                 create_rig.restore_all_control_cv_positions()
@@ -4446,10 +4818,10 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             self._notify_operation(
                 "Face Module Creation Failed",
                 (
-                    f"Failed to create face module setup:\n{build_error}\n\n"
-                    f"Rig source: {getattr(create_rig_core, '__file__', 'unknown')}\n"
-                    f"Revision: {getattr(create_rig_core, 'RIG_BUILD_REVISION', 'unknown')}\n\n"
-                    + "\n".join(build_traceback.strip().splitlines()[-4:])
+                    f"Failed to create face module setup:\r\n{build_error}\r\n\r\n"
+                    f"Rig source: {getattr(create_rig_core, '__file__', 'unknown')}\r\n"
+                    f"Revision: {getattr(create_rig_core, 'RIG_BUILD_REVISION', 'unknown')}\r\n\r\n"
+                    + "\r\n".join(build_traceback.strip().splitlines()[-4:])
                 ),
                 "error",
             )
@@ -4495,13 +4867,13 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
 
             self._notify_operation(
                 "Face Module Removed",
-                f"Face Module '{module}' removed successfully!\nDeleted {deleted_count} rig nodes.",
+                f"Face Module '{module}' removed successfully!\r\nDeleted {deleted_count} rig nodes.",
                 "success",
             )
         except Exception as e:
             self._notify_operation(
                 "Face Module Removal Failed",
-                f"Failed to remove face module setup:\n{e}",
+                f"Failed to remove face module setup:\r\n{e}",
                 "error",
             )
         finally:
@@ -4590,10 +4962,10 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 self.module_jaw_jnt_field.setText(jaw_jnt)
 
         msg = f"Loaded settings from selection (detected as {'Body' if is_body else 'Face'}):"
-        if parent_ctrl: msg += f"\n• Parent: {parent_ctrl}"
+        if parent_ctrl: msg += f"\r\n• Parent: {parent_ctrl}"
         if not is_body:
-            if jaw_ctrl: msg += f"\n• Jaw Control: {jaw_ctrl}"
-            if jaw_jnt: msg += f"\n• Jaw Joint: {jaw_jnt}"
+            if jaw_ctrl: msg += f"\r\n• Jaw Control: {jaw_ctrl}"
+            if jaw_jnt: msg += f"\r\n• Jaw Joint: {jaw_jnt}"
         self._notify_operation("Settings Loaded", msg, "success")
         self._refresh_all_module_details()
 
@@ -5272,7 +5644,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         if lower_twist_joints:
             mapped_lines.append(f"Lower Twist: {self._short_node_list(lower_twist_joints)}")
 
-        module_widgets["mapped_joints_lbl"].setText("\n".join(mapped_lines) if mapped_lines else "—")
+        module_widgets["mapped_joints_lbl"].setText("\r\n".join(mapped_lines) if mapped_lines else "—")
 
     def _refresh_spaces_and_connections(self, module_id, module_widgets, main_control):
         spaces_container = module_widgets["spaces_container"]
@@ -5463,6 +5835,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             except Exception as e:
                 cmds.warning(f"[HIK UI] Could not refresh detail for '{module_id}': {e}")
         self._refresh_additional_systems()
+        self._install_missing_tooltips()
 
     def _refresh_additional_systems(self):
         """Render registered and external additions below the body modules."""
@@ -5521,6 +5894,9 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             toggle_btn = QtWidgets.QToolButton()
             toggle_btn.setText("▶")
             toggle_btn.setFixedSize(16, 16)
+            toggle_btn.setToolTip("Expand or collapse the {} system details.".format(
+                system.get("label", "additional")
+            ))
             toggle_btn.setStyleSheet("border: none; color: #aaaaaa;")
 
             select_btn = QtWidgets.QPushButton("⌖")
@@ -5564,10 +5940,10 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                     lambda checked=False, node=parent: self._select_node(node)
                 )
 
+            read_only = bool(system.get("read_only"))
             add_btn = QtWidgets.QPushButton("Add")
             add_btn.setFixedWidth(58)
             add_btn.setStyleSheet("background-color: #2e6930; color: white; font-weight: bold;")
-            read_only = bool(system.get("read_only"))
             add_btn.setEnabled(not read_only and state in {"preserved", "recipe saved"})
             add_btn.setVisible(not read_only)
             add_btn.setToolTip(
@@ -5622,7 +5998,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 lines.extend("  " + item for item in constraints)
                 lines.append("Connections ({}):".format(len(connections)))
                 lines.extend("  " + item for item in connections)
-            detail_view.setPlainText("\n".join(lines))
+            detail_view.setPlainText("\r\n".join(lines))
             detail_view.hide()
             toggle_btn.clicked.connect(
                 lambda checked=False, view=detail_view, button=toggle_btn:
@@ -6032,9 +6408,9 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 ]
                 msg = (
                         "The following joints referenced by saved rig modules were "
-                        "not found in the current scene:\n\n"
-                        + "\n".join(lines)
-                        + "\n\nThese missing references will be ignored."
+                        "not found in the current scene:\r\n\r\n"
+                        + "\r\n".join(lines)
+                        + "\r\n\r\nThese missing references will be ignored."
                 )
                 cmds.warning("[HIK UI] Module discrepancy detected.")
                 self._notify_operation(

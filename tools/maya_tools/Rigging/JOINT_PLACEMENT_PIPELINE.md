@@ -19,13 +19,19 @@ confidence checks all pass.
    - Detect boundary edges, non-manifold edges, and lamina faces.
    - Treat open, non-manifold, or multi-shell input as review-required.
 
-2. **Canonical proposal**
+2. **Multi-view anatomical proposal**
+   - Capture calibrated front, left/right three-quarter, and side images. The
+     three-quarter views disambiguate shoulder, thumb, knee, heel, and facial
+     depth on stylized characters.
+   - Detect normalized 2D anatomical landmarks with confidence per view.
+   - Triangulate only landmarks supported by at least two calibrated rays and
+     reject detections whose ray disagreement exceeds the project tolerance.
    - Read core joint world positions from the existing studio Maya template at
      `rig_template.DEFAULT_BIPED_RIG_TEMPLATE`.
    - Use the authored `.bps` bind-pose matrices directly from the Maya ASCII
      asset, without importing or referencing it into the working scene.
    - Scale that HIK-compatible template into the target mesh bounds.
-   - Permit an ML landmark provider to override known joint proposals.
+   - Prefer accepted image landmarks over template/reference proposals.
    - Ignore unknown provider outputs and never let inference create arbitrary
      Maya nodes directly.
 
@@ -74,11 +80,13 @@ confidence checks all pass.
 
 ## ML contract
 
-ML is a proposal provider, not the final authority. A provider returns a mapping
-of established joint names to world-space XYZ positions. The deterministic mesh
-solver performs the final embedding and validation. This allows RigNet-style or
-studio-trained inference to be added later without coupling model dependencies
-to Maya or weakening deterministic fallback behavior.
+ML is a proposal provider, not the final authority. The shared
+`multiview_landmark_service` accepts calibrated front, three-quarter, and side
+captures, detects normalized 2D pivots, and triangulates mutually consistent
+world-space XYZ positions. Each DCC supplies its capture and camera matrix; the
+deterministic mesh solver performs final embedding and validation. Unknown,
+single-view, low-confidence, and geometrically inconsistent detections are not
+promoted to rig joints.
 
 ## Acceptance criteria
 
@@ -119,18 +127,35 @@ scenes from `manifest.json`. Reports include mean/maximum normalized anchor
 error, mean/maximum bone-length ratio error, chain-plane deviation, containment,
 anatomical validation, and the 280+12 hierarchy counts. New solvers—including
 ML landmark providers—must pass the same corpus before becoming the default.
+The corpus includes generic, adult, child, elder, and stylized proportions;
+production-drive cases are optional when that drive is not mounted. Physically
+Z-up or lying meshes are rejected before any skeleton mutation unless an
+explicit mapped coordinate frame is supplied.
 
 ## Approved studio reference atlas
 
 `joint_placement_reference_atlas/` contains normalized full-hierarchy samples
-captured from approved studio `_rig.ma` files. When the target has an exact
-vertex/face topology match, the production solver selects the closest approved
-body proportion and transfers every joint through a local affine fit of the 32
-nearest corresponding vertices. This preserves anatomical depth, hands, feet,
-twist chains, facial branches, and correctives instead of inferring them from a
-front-view silhouette. For unrelated topology, the solver falls back to the
-normalized reference ranking and mesh-volume heuristics. Core chains still pass
+captured from approved studio `_rig.ma` files. Topology transfer is disabled by
+default and can be enabled as a project-specific refinement with
+`use_topology_reference=True`. When enabled for an approved topology, the solver
+selects the closest approved body proportion and transfers detailed joints
+through a local affine fit of the 32 nearest corresponding vertices. This can
+refine hands, feet, twist chains, facial branches, and correctives beyond the
+detected core landmarks. Otherwise, the solver uses image landmarks,
+normalized reference ranking, and mesh-volume heuristics. Core chains still pass
 through containment, plane, hierarchy, and anatomical validation in both modes.
+
+The profile learner in `joint_placement_ml.py` is trained from the same
+approved rig corpus and from later artist-approved captures. It fits separate
+models for spine, shoulders, upper arms, forearms, and hands, evaluates them
+with rig-family holdouts against the shape-neighbor baseline, and enables each
+region only when its mean and worst-case errors pass the acceptance gates.
+Predictions outside the approved profile range abstain and leave placement to
+the atlas/mesh-fit solver. **Capture Approved Baseline** writes the new sample,
+re-trains a candidate, and records before/after metrics in
+`training_history.json`; it activates the candidate only when it improves the
+overall holdout and does not regress an already-active region. The topology
+atlas remains a separate high-confidence path for matching production rigs.
 
 Run `joint_placement_reference_builder.py` with Maya's `mayapy` to regenerate
 the atlas from approved source rigs. Source scenes are opened read-only; the

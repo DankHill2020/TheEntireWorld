@@ -686,7 +686,8 @@ def hide_post_build_face_nodes(node_names=POST_BUILD_HIDDEN_FACE_NODES):
 
 
 def create_full_rig(arm_joints=None, leg_joints=None, spine_joints=None, neck_joints=None, root_joints=None,
-                    hip_swing="hipswing", face_joint_map=None, face_joints=None):
+                    hip_swing="hipswing", face_joint_map=None, face_joints=None,
+                    snap_rfl=True, shoe_meshes=None):
     """
         Builds the entire character rig by coordinating modular setup builders.
     :param arm_joints: list of mapped arm joints
@@ -697,6 +698,8 @@ def create_full_rig(arm_joints=None, leg_joints=None, spine_joints=None, neck_jo
     :param hip_swing: hipswing name or prefix
     :param face_joint_map: mapping dictionary for face joints
     :param face_joints: list of face joints
+    :param snap_rfl: whether to snap reverse-foot pivots during T-pose and leg setup
+    :param shoe_meshes: optional footwear meshes for reverse-foot pivot placement
     :return: dict
     """
     face_joint_map = _filter_existing_face_joint_map(face_joint_map)
@@ -772,6 +775,8 @@ def create_full_rig(arm_joints=None, leg_joints=None, spine_joints=None, neck_jo
         l_hand=padded_arms[6],
         r_hand=padded_arms[7],
         joint_map=body_joint_map,
+        snap_rfl=snap_rfl,
+        shoe_meshes=shoe_meshes,
     )
 
     # Ensure face_joint_map is populated
@@ -804,8 +809,8 @@ def create_full_rig(arm_joints=None, leg_joints=None, spine_joints=None, neck_jo
     rig_arm_module("r", body_joint_map)
 
     # 8. Build Legs
-    rig_leg_module("l", body_joint_map)
-    rig_leg_module("r", body_joint_map)
+    rig_leg_module("l", body_joint_map, snap_rfl=snap_rfl, shoe_meshes=shoe_meshes)
+    rig_leg_module("r", body_joint_map, snap_rfl=snap_rfl, shoe_meshes=shoe_meshes)
     # 9. Build Face modules
     head_joint = (body_joint_map.get("Head") or {}).get("joint") if body_joint_map else None
     if not head_joint or not cmds.objExists(head_joint):
@@ -1596,6 +1601,42 @@ def preserve_post_build_extensions():
     owned, base_joints, known_bases = _current_rig_ownership()
     roots = _extension_boundary_roots(owned, base_joints, known_bases)
 
+    # Divine Being secondary arms are built into the main control hierarchy,
+    # so the ownership scan classifies them as core rig nodes. Preserve their
+    # control-pad roots explicitly before standard arm teardown deletes their
+    # controls. Their source joints stay in the skeleton as usual.
+    root_paths = [
+        (cmds.ls(root, long=True) or [root])[0]
+        for root in roots
+        if cmds.objExists(root)
+    ]
+    for system in get_embedded_secondary_arm_systems():
+        root_ctrl = _resolve_unique_node(system.get("root", ""))
+        if not root_ctrl:
+            continue
+        root_pad = cmds.listRelatives(root_ctrl, parent=True, fullPath=True) or []
+        if not root_pad or not _short_scene_name(root_pad[0]).endswith("_ctrl_pad"):
+            continue
+        pad_path = root_pad[0]
+        if any(
+            pad_path == existing or pad_path.startswith(existing + "|")
+            for existing in root_paths
+        ):
+            continue
+        # Keep the highest root if a general extension scan found a nested
+        # authored system inside this built-in secondary arm.
+        nested_roots = [
+            root for root in roots
+            if (cmds.ls(root, long=True) or [root])[0].startswith(pad_path + "|")
+        ]
+        roots = [root for root in roots if root not in nested_roots]
+        root_paths = [
+            path for path in root_paths
+            if not path.startswith(pad_path + "|")
+        ]
+        roots.append(pad_path)
+        root_paths.append(pad_path)
+
     extension_nodes = set()
     extension_root_by_node = {}
     for root in roots:
@@ -2305,20 +2346,26 @@ def remove_full_rig(body_joint_map, face_joint_map=None):
 
     preserve_rfl_pivot_joints()
 
-    # 3. Clean up the Do_Not_Touch group
-    if cmds.objExists("Do_Not_Touch"):
+    # 3. Clean up generated DoNotTouch containers. Older scene files use the
+    # compact spelling while current tools create Do_Not_Touch.
+    touch_groups = []
+    for node in cmds.ls(type="transform", long=True) or []:
+        leaf = _short_scene_name(node).rsplit("|", 1)[-1].split(":")[-1]
+        if leaf.lower().replace("_", "") == "donottouch":
+            touch_groups.append(node)
+    for group in sorted(touch_groups, key=lambda item: item.count("|"), reverse=True):
+        if not cmds.objExists(group):
+            continue
         try:
-            for child in cmds.listRelatives("Do_Not_Touch", children=True, fullPath=False) or []:
+            # RFL pivots are the only joints intentionally retained from this
+            # generated container; detach them before deleting the container.
+            for child in cmds.listRelatives(group, children=True, fullPath=True) or []:
                 if _is_rfl_pivot_joint(child):
                     cmds.parent(child, world=True)
-                    continue
-                cmds.delete(child)
-            if not (cmds.listRelatives("Do_Not_Touch", children=True) or []):
-                cmds.delete("Do_Not_Touch")
-            else:
-                cmds.setAttr("Do_Not_Touch.visibility", 0)
+            if cmds.objExists(group):
+                cmds.delete(group)
         except Exception as e:
-            print(f"[Warning] Failed to delete Do_Not_Touch group: {e}")
+            print("[Warning] Failed to delete {} group: {}".format(group, e))
 
 
 @undoable("Build Full Rig")
@@ -4738,7 +4785,9 @@ def create_rfl_joints_template(side, ankle_jnt, toe_jnt, toe_tip_jnt):
     return [heel, outer, inner, tip, toe, ankle]
 
 
-def rig_leg_module(side, body_joint_map, parent_ctrl=None):
+def rig_leg_module(
+        side, body_joint_map, parent_ctrl=None, snap_rfl=True, shoe_meshes=None
+):
     """
         Rigs the Leg (IK/FK limb, Twist surface rigs, foot roll RFL, and switches).
     :param side: left or right side (l/r)
@@ -5028,19 +5077,19 @@ def rig_leg_module(side, body_joint_map, parent_ctrl=None):
                 "after template creation."
             )
 
-        # A removed leg module preserves its authored RFL pivots. Refresh only
-        # this side from the final deformation foot before recreating controls
-        # and constraints; legacy templates may call the toe pivot ball_RFL.
-        from maya_tools.Rigging import joint_placer
-        rfl_snap = joint_placer.snap_reverse_foot_helpers_to_deformation_skeleton(
-            sides=(side,)
-        )
-        if side not in (rfl_snap.get("snapped_sides") or []):
-            raise RuntimeError(
-                f"Could not snap the {side_prefix_title} Leg RFL pivots to "
-                "the finalized deformation foot before rebuilding the module."
+        # Respect the UI snap option. Unconditional snapping overwrote
+        # authored and footwear-aware RFL pivots during the full build.
+        if snap_rfl:
+            from maya_tools.Rigging import joint_placer
+            rfl_snap = joint_placer.snap_reverse_foot_helpers_to_deformation_skeleton(
+                sides=(side,), shoe_meshes=shoe_meshes
             )
-        rfl_joints = resolve_rfl_joints(side)
+            if side not in (rfl_snap.get("snapped_sides") or []):
+                raise RuntimeError(
+                    f"Could not snap the {side_prefix_title} Leg RFL pivots to "
+                    "the finalized deformation foot before rebuilding the module."
+                )
+            rfl_joints = resolve_rfl_joints(side)
 
         if all(cmds.objExists(joint) for joint in ik_leg_joints):
             build_rfl_ik_and_constraints(
@@ -5070,6 +5119,10 @@ def rig_leg_module(side, body_joint_map, parent_ctrl=None):
         "cleanup_nodes": (limb_data.get("stretch") or {}).get("nodes", []),
         "built": True
     })
+    # Do not rewrite skinCluster bindPreMatrix values during rig construction.
+    # Those matrices are part of the authored bind pose; resetting only the
+    # leg influences to their current world pose detaches the skinned leg from
+    # the rest of the mesh. Keep the existing skin bind matrices unchanged.
 
 
 def remove_leg_module(side, body_joint_map):
@@ -5260,10 +5313,11 @@ def rig_spine_module(body_joint_map, parent_ctrl=None):
             control_shape="sphere",
             root_parent=root_p,
             sub_ctrls=True,
-            # create_bi_arrow_ctrl already converts its original XZ points
-            # into the animator-facing XY plane. Do not rotate it a second
-            # time here.
-            sub_ctrl_shape_rotation_x=0.0,
+            # The spine joint basis maps local Z to world-side X. Align the
+            # arrow CVs to local Z so their visible direction is sideways in
+            # world space; rotating around local Z leaves them pointing up.
+            sub_ctrl_shape_rotation_x=90.0,
+            sub_ctrl_shape_rotation_z=0.0,
         )
         tip_root = spine_base[-1] + "_ctrl" if spine_base else root_p
         control_data.extend(create_joint_controls(
@@ -5286,7 +5340,8 @@ def rig_spine_module(body_joint_map, parent_ctrl=None):
                 control_shape="sphere",
                 root_parent=root_p,
                 sub_ctrls=True,
-                sub_ctrl_shape_rotation_x=0.0,
+                sub_ctrl_shape_rotation_x=90.0,
+                sub_ctrl_shape_rotation_z=0.0,
             )
         tip_root = spine_base[-1] + "_ctrl" if spine_base else root_p
         if cmds.objExists(spine_tip):

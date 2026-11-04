@@ -56,7 +56,7 @@ def _largest_body_mesh() -> str:
         transform = (cmds.listRelatives(shape, parent=True, fullPath=True) or [None])[0]
         if not transform:
             continue
-        bounds = cmds.exactWorldBoundingBox(transform)
+        bounds = cmds.exactWorldBoundingBox(shape)
         height = float(bounds[4] - bounds[1])
         width = float(bounds[3] - bounds[0])
         vertices = int(cmds.polyEvaluate(shape, vertex=True) or 0)
@@ -77,21 +77,79 @@ def _normalized_point(point, origin, height):
 
 
 def _mesh_points(mesh: str):
+    shapes = cmds.listRelatives(
+        mesh, shapes=True, noIntermediate=True, type="mesh", fullPath=True
+    ) or []
+    if len(shapes) != 1:
+        raise RuntimeError(
+            "Expected one evaluated mesh shape beneath {} (found {}).".format(
+                mesh, len(shapes)
+            )
+        )
     selection = om.MSelectionList()
-    selection.add(mesh)
+    selection.add(shapes[0])
     dag_path = selection.getDagPath(0)
-    if dag_path.node().hasFn(om.MFn.kTransform):
-        dag_path.extendToShape()
     return om.MFnMesh(dag_path).getPoints(om.MSpace.kWorld)
 
 
+def _mesh_profile_features(mesh_points, bounds, height: float):
+    """Build the shared normalized silhouette descriptor used by the learner."""
+    bins = 32
+    center_x = (float(bounds[0]) + float(bounds[3])) * 0.5
+    center_z = (float(bounds[2]) + float(bounds[5])) * 0.5
+    sections = [[] for _ in range(bins)]
+    for point in mesh_points:
+        normalized_y = (float(point.y) - float(bounds[1])) / height
+        index = min(bins - 1, max(0, int(normalized_y * bins)))
+        sections[index].append(
+            ((float(point.x) - center_x) / height,
+             (float(point.z) - center_z) / height)
+        )
+
+    def quantile(values, q):
+        values = sorted(values)
+        if not values:
+            return 0.0
+        position = (len(values) - 1) * q
+        low = int(position)
+        high = min(low + 1, len(values) - 1)
+        blend = position - low
+        return values[low] * (1.0 - blend) + values[high] * blend
+
+    features = []
+    for section in sections:
+        if not section:
+            features.extend([0.0] * 5)
+            continue
+        xs = [point[0] for point in section]
+        zs = [point[1] for point in section]
+        features.extend((quantile(xs, 0.05), quantile(xs, 0.50),
+                         quantile(xs, 0.95), quantile(zs, 0.05),
+                         quantile(zs, 0.95)))
+    return features
+
+
 def capture_scene(scene: str, case_id: str, output_directory: str) -> Dict[str, object]:
-    """Open one approved rig and capture every uniquely named deform joint."""
-    cmds.file(new=True, force=True)
-    cmds.file(scene, open=True, force=True, ignoreVersion=True, prompt=False)
+    """Capture every uniquely named deform joint from a file or current scene.
+
+    Pass an empty ``scene`` to capture the active Maya scene without opening,
+    saving, or otherwise modifying it.  This is used when an artist marks the
+    current joint placement as the approved production reference.
+    """
+    if scene:
+        cmds.file(new=True, force=True)
+        cmds.file(scene, open=True, force=True, ignoreVersion=True, prompt=False)
+        source_scene = scene
+    else:
+        source_scene = cmds.file(query=True, sceneName=True) or "<unsaved>"
     mesh = _largest_body_mesh()
     root = _studio_root()
-    bounds = cmds.exactWorldBoundingBox(mesh)
+    visible_shapes = cmds.listRelatives(
+        mesh, shapes=True, noIntermediate=True, type="mesh", fullPath=True
+    ) or []
+    if not visible_shapes:
+        raise RuntimeError("Approved body has no evaluated polygon shape: {}".format(mesh))
+    bounds = cmds.exactWorldBoundingBox(visible_shapes)
     height = max(float(bounds[4] - bounds[1]), 1.0e-8)
     origin = (
         (float(bounds[0]) + float(bounds[3])) * 0.5,
@@ -157,13 +215,16 @@ def capture_scene(scene: str, case_id: str, output_directory: str) -> Dict[str, 
     data = {
         "schema_version": SCHEMA_VERSION,
         "case_id": case_id,
-        "source_scene": str(Path(scene)).replace("\\", "/"),
+        "source_scene": str(Path(source_scene)).replace("\\", "/"),
         "mesh": {
             "node": mesh,
             "height": height,
             "width_over_height": width / height,
             "depth_over_height": depth / height,
             "vertex_count": int(cmds.polyEvaluate(mesh, vertex=True) or 0),
+            "profile_schema": 1,
+            "profile_bins": 32,
+            "profile_features": _mesh_profile_features(mesh_points, bounds, height),
         },
         "skeleton": {
             "joint_count": len(points),
