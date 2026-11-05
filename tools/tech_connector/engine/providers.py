@@ -2140,7 +2140,8 @@ class TargetDiscoveryEditProvider:
             ),
             roots[0],
         )
-        if extras.get("dispatch_preview_only"):
+        read_only_guidance = route_decision.get("mutation_scope") == "read_only"
+        if extras.get("dispatch_preview_only") or read_only_guidance:
             from tech_connector.services.project_service import (
                 build_project_edit_target_prompt,
             )
@@ -2161,11 +2162,15 @@ class TargetDiscoveryEditProvider:
             )
             return EngineResult(
                 action="send_raw",
-                label="Grounded Project Edit",
+                label=("Grounded Code Guidance" if read_only_guidance else "Grounded Project Edit"),
                 text=model_prompt,
                 metadata={
                     "engine_path": self.name,
-                    "result_type": "project_edit_dispatch_preview",
+                    "result_type": (
+                        "read_only_code_guidance"
+                        if read_only_guidance
+                        else "project_edit_dispatch_preview"
+                    ),
                     "selected_target": active_path,
                     "discovery": {"selected_path": active_path} if active_path else {},
                     "route_decision": route_decision,

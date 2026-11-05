@@ -15,7 +15,10 @@ from time import perf_counter
 
 
 TOOLS_ROOT = Path(__file__).resolve().parents[2]
-TEST_ROOT = TOOLS_ROOT / "tech_connector" / "examples" / "tests"
+TEST_ROOTS = (
+    TOOLS_ROOT / "tech_connector" / "tests",
+    TOOLS_ROOT / "tech_connector" / "benchmarks" / "tests",
+)
 
 
 @dataclass(frozen=True)
@@ -31,48 +34,56 @@ LANES = (
         name="direct_ui",
         purpose="Prompt editing, streaming, autocomplete, model selection, and editor progress.",
         tests=(
-            "test_growing_prompt_edit.py",
-            "test_chat_stream_freeze_guard.py",
-            "test_chat_autocomplete_popup.py",
-            "test_model_selector_ui.py",
-            "test_editor_assist_progress.py",
+            "test_image_editor_document_workflow.py",
+            "test_editor_asset_navigation.py",
+            "test_sequence_editor_layout.py",
+            "test_image_editor_session.py",
+            "test_work_progress_context.py",
         ),
     ),
     DemoLane(
         name="pipeline_ui",
         purpose="Smart menus, source-aware search, graph intelligence, and safe Python materialization.",
         tests=(
-            "test_pipeline_tool_menu.py",
-            "test_pipeline_function_search_ranking.py",
-            "test_pipeline_graph_intelligence_service.py",
-            "test_pipeline_prompt_materialization.py",
-            "test_pipeline_python_paste_safety.py",
+            "test_pipeline_smart_menu_index.py",
+            "test_pipeline_library_discovery.py",
+            "test_pipeline_prompt_catalog_route.py",
+            "test_pipeline_external_editor.py",
+            "test_pipeline_workspace_runtime.py",
         ),
     ),
     DemoLane(
         name="prompt_runtime",
         purpose="Prompt progress, routing availability, fast previews, understanding, and index fast paths.",
         tests=(
-            "test_prompt_progress_service.py",
-            "test_prompt_dispatch_availability.py",
-            "test_prompt_execution_context_fast_preview.py",
-            "test_prompt_understanding_matrix.py",
-            "test_project_index_engine_fast_path.py",
+            "test_prompt_contract_semantics.py",
+            "test_prompt_clause_semantics.py",
+            "test_prompt_wording_pairs.py",
+            "test_maya_control_prompt_variants.py",
+            "test_model_source_transport.py",
         ),
     ),
     DemoLane(
         name="api_runtime",
         purpose="Headless parity, modular providers, model resolution, and API feature discovery.",
         tests=(
-            "test_headless_api.py",
-            "test_modular_provider_contracts.py",
-            "test_ollama_model_resolution.py",
-            "test_prompt_smoke_ollama.py",
+            "test_local_agent_reliability.py",
+            "test_packaging_smoke.py",
+            "test_garden_kingdom_api.py",
+            "test_dcc_host_python_api.py",
+            "test_official_api_name_index.py",
+            "test_project_library_service.py",
         ),
     ),
     DemoLane(
         name="live_model",
         purpose="Real local-model synthesis with first-token and total inference timing.",
+        tests=(),
+        live=True,
+    ),
+    DemoLane(
+        name="dcc_preflight",
+        purpose="Cross-DCC graph compilation plus live Maya, Blender, and Unreal bridge discovery.",
         tests=(),
         live=True,
     ),
@@ -92,8 +103,10 @@ def _selected_lanes(names: list[str], include_live: bool) -> list[DemoLane]:
         if unknown:
             raise ValueError(f"Unknown demo lane(s): {', '.join(unknown)}")
         selected = [lanes[name] for name in names]
-    if include_live and not any(lane.name == "live_model" for lane in selected):
-        selected.append(lanes["live_model"])
+    if include_live:
+        for lane in LANES:
+            if lane.live and lane not in selected:
+                selected.append(lane)
     return selected
 
 
@@ -111,8 +124,16 @@ def _environment() -> dict[str, str]:
     return environment
 
 
+def _resolve_test(name: str) -> Path | None:
+    matches = [root / name for root in TEST_ROOTS if (root / name).is_file()]
+    if len(matches) > 1:
+        raise RuntimeError(f"Demo readiness test name is ambiguous: {name}")
+    return matches[0] if matches else None
+
+
 def _run_lane(lane: DemoLane, run_root: Path) -> dict[str, object]:
-    missing = [name for name in lane.tests if not (TEST_ROOT / name).is_file()]
+    resolved = {name: _resolve_test(name) for name in lane.tests}
+    missing = [name for name, path in resolved.items() if path is None]
     if missing:
         return {
             "name": lane.name,
@@ -126,7 +147,7 @@ def _run_lane(lane: DemoLane, run_root: Path) -> dict[str, object]:
 
     lane_root = run_root / lane.name
     lane_root.mkdir(parents=True, exist_ok=True)
-    if lane.live:
+    if lane.name == "live_model":
         command = [
             sys.executable,
             str(TOOLS_ROOT / "tech_connector" / "scripts" / "prompt_smoke_ollama.py"),
@@ -144,8 +165,16 @@ def _run_lane(lane: DemoLane, run_root: Path) -> dict[str, object]:
                 "a QPushButton and QLabel. Connect the button's clicked signal "
                 "to a create_material method. The method must have a real body "
                 "that updates the label. Include imports, the class, construction "
-                "time signal hookup, and an if __name__ == '__main__' launch block."
+                "time signal hookup, and an if __name__ == '__main__' launch block. "
+                "Do not modify project files; return the example as read-only guidance."
             ),
+        ]
+    elif lane.name == "dcc_preflight":
+        command = [
+            sys.executable,
+            str(TOOLS_ROOT / "tech_connector" / "scripts" / "run_official_cross_dcc_ui_flow.py"),
+            "--output",
+            str(lane_root / "cross_dcc_report.json"),
         ]
     else:
         command = [
@@ -156,7 +185,7 @@ def _run_lane(lane: DemoLane, run_root: Path) -> dict[str, object]:
             "--durations=15",
             "--basetemp",
             str(lane_root / "pytest"),
-            *(str(TEST_ROOT / name) for name in lane.tests),
+            *(str(resolved[name]) for name in lane.tests),
         ]
     print(f"\n[{lane.name}] {lane.purpose}", flush=True)
     check_count = 1 if lane.live else len(lane.tests)
@@ -171,10 +200,17 @@ def _run_lane(lane: DemoLane, run_root: Path) -> dict[str, object]:
         check=False,
     )
     duration = perf_counter() - started
+    output_limit = 12_000
     if completed.stdout:
-        print(completed.stdout.rstrip(), flush=True)
+        stdout = completed.stdout.rstrip()
+        if len(stdout) > output_limit:
+            stdout = stdout[:6_000] + "\n[output truncated; full output is in report.json]\n" + stdout[-6_000:]
+        print(stdout, flush=True)
     if completed.stderr:
-        print(completed.stderr.rstrip(), file=sys.stderr, flush=True)
+        stderr = completed.stderr.rstrip()
+        if len(stderr) > output_limit:
+            stderr = stderr[:6_000] + "\n[output truncated; full output is in report.json]\n" + stderr[-6_000:]
+        print(stderr, file=sys.stderr, flush=True)
     status = "passed" if completed.returncode == 0 else "failed"
     print(f"[{lane.name}] {status} in {duration:.2f}s", flush=True)
     return {

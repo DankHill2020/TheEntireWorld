@@ -933,6 +933,15 @@ def _apply_prompt_parameters(
             re.search(r"\b(apply|freeze).{0,20}\btransform", lower)
         )
         lod_numbers = [int(value) for value in re.findall(r"\blod\s*(\d+)\b", lower)]
+        lod_word_counts = {
+            "one": 1, "two": 2, "three": 3, "four": 4,
+            "five": 5, "six": 6, "seven": 7, "eight": 8,
+        }
+        for value in re.findall(
+            r"\b(one|two|three|four|five|six|seven|eight)\s+lod(?:\s+levels?)?\b",
+            lower,
+        ):
+            lod_numbers.append(lod_word_counts[value])
         params["lod_count"] = max(lod_numbers, default=0)
         params["ensure_material_slots"] = bool(
             re.search(r"\b(material|material slot)", lower)
@@ -971,16 +980,34 @@ def _apply_prompt_parameters(
 
 
 def _host_clause(prompt: str, host: str) -> str:
-    """Return text from a named host until the next named package."""
-    mention = re.search(rf"\b{re.escape(host)}\b", prompt, re.IGNORECASE)
-    if not mention:
+    """Return the action clause for a host, ignoring route-list mentions."""
+    mentions = list(re.finditer(rf"\b{re.escape(host)}\b", prompt, re.IGNORECASE))
+    if not mentions:
         return ""
-    next_host = re.search(
+    host_pattern = (
         r"\b(?:blender|unreal|motionbuilder|motion\s+builder|substance\s+painter|"
-        r"maya|houdini|unity|3ds\s+max|tech\s+connector)\b",
-        prompt[mention.end():], re.IGNORECASE,
+        r"maya|houdini|unity|3ds\s+max|tech\s+connector)\b"
     )
-    return prompt[mention.end(): mention.end() + next_host.start()] if next_host else prompt[mention.end():]
+    candidates: list[tuple[int, int, str]] = []
+    action_pattern = re.compile(
+        r"\b(?:add|apply|bake|build|clean|create|export|generate|import|make|"
+        r"modify|process|rename|retarget|save|transfer|validate)\b",
+        re.IGNORECASE,
+    )
+    for mention in mentions:
+        remainder = prompt[mention.end():]
+        next_host = re.search(host_pattern, remainder, re.IGNORECASE)
+        clause = remainder[:next_host.start()] if next_host else remainder
+        prefix = prompt[max(0, mention.start() - 16):mention.start()]
+        contextual = bool(
+            re.search(r"\b(?:at|from|in|inside|into|using|within)\s*$", prefix, re.IGNORECASE)
+        )
+        action_count = len(action_pattern.findall(clause))
+        # A route preamble such as "Maya to Blender to Unreal" produces a
+        # tiny clause with no action. Prefer the later "in Blender ..." clause.
+        score = (100 if contextual else 0) + action_count * 20 + min(len(clause.strip()), 80)
+        candidates.append((score, mention.start(), clause))
+    return max(candidates, key=lambda item: (item[0], -item[1]))[2]
 
 
 def _maya_intermediate_mesh_move(
@@ -1785,7 +1812,11 @@ def compile_dynamic_pipeline(
         if (
             contract.operation == "pipeline.process_meshes_for_transfer"
             and re.search(r"\blods?\b", prompt, re.IGNORECASE)
-            and not re.search(r"\blod\s*\d+\b", prompt, re.IGNORECASE)
+            and not re.search(
+                r"(?:\blod\s*\d+\b|\b(?:one|two|three|four|five|six|seven|eight)\s+lod(?:\s+levels?)?\b)",
+                prompt,
+                re.IGNORECASE,
+            )
             and setting_for("lod_count") in (None, "", 0, "0", [], {})
         ):
             required_inputs.append({

@@ -16,6 +16,10 @@ C:\depot\tools\.venv\Scripts\python.exe `
   C:\depot\tools\tech_connector\scripts\run_live_demo_readiness.py
 ```
 
+The runner resolves each named check from the maintained `tech_connector/tests`
+and `tech_connector/benchmarks/tests` suites. A missing or ambiguous check is a
+gate failure rather than a silent skip.
+
 The runner:
 
 - runs independent feature lanes so one failure does not hide later failures
@@ -34,7 +38,7 @@ python tech_connector\scripts\run_live_demo_readiness.py --lane prompt_runtime
 python tech_connector\scripts\run_live_demo_readiness.py --lane api_runtime
 ```
 
-Include the real local-model prompt smoke:
+Include the real local-model prompt smoke and cross-DCC bridge preflight:
 
 ```powershell
 python tech_connector\scripts\run_live_demo_readiness.py --include-live
@@ -45,6 +49,11 @@ The `live_model` lane is not a mocked model-selection test. It invokes
 first-token time, inference time, total time, output assessment, and returns a
 failure exit code when the assessed output fails.
 
+The `dcc_preflight` lane compiles the canonical Maya-to-Blender-to-Unreal
+workflow and probes each bridge. Disconnected hosts are reported without
+pretending that live execution occurred; use the flow script's `--execute`
+option only when all three host applications are intentionally open.
+
 ## Readiness Lanes
 
 | Lane | Visible risk covered |
@@ -54,6 +63,7 @@ failure exit code when the assessed output fails.
 | `prompt_runtime` | Progress, routing, understanding, previews, exact-index fast paths |
 | `api_runtime` | Non-UI parity, modular providers, model selection, API discovery |
 | `live_model` | Forced real Ollama synthesis with first-token, inference, and total timing |
+| `dcc_preflight` | Canonical cross-DCC graph compilation and live bridge discovery |
 
 ## Pass Rules
 

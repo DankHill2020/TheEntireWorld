@@ -54,6 +54,23 @@ class PipelineCrossDccPromptVariantsTests(unittest.TestCase):
         self.assertEqual(len(imports), 1)
         self.assertEqual(imports[0].get("params", {}).get("skeleton_path"), path)
 
+    def test_host_route_preamble_does_not_hide_blender_processing(self) -> None:
+        flow = self._flow(
+            "Create a Maya to Blender to Unreal validation pipeline: in Maya "
+            "build a simple rigged animated proxy and export FBX to C:/tmp/source.fbx; "
+            "in Blender import it, clean mesh names, apply transforms, add a material "
+            "slot and one LOD, then export FBX to C:/tmp/processed.fbx; in Unreal "
+            "import it as skeletal content into /Game/Demo and validate the asset."
+        )
+
+        graph = flow.get("action_graph") or {}
+        stages = graph.get("stages") or []
+        self.assertTrue(flow.get("ok"), graph.get("capability_gaps"))
+        self.assertIn(
+            "pipeline.process_meshes_for_transfer",
+            [stage.get("operation") for stage in stages],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

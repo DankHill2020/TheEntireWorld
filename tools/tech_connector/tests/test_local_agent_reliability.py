@@ -142,6 +142,39 @@ def test_pipeline_lifecycle_events_share_action_execution_identity():
     assert pipeline_events[0]["plan_id"] == "telemetry_plan"
 
 
+def test_read_only_code_generation_does_not_enter_project_edit_workflow(tmp_path):
+    from reasoning_runtime.engine.request_context import RequestContext
+    from tech_connector.engine.providers import TargetDiscoveryEditProvider
+    from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
+
+    active = tmp_path / "widget.py"
+    active.write_text("from PySide6.QtWidgets import QWidget\n", encoding="utf-8")
+    prompt = (
+        "For reference only, provide complete runnable PySide6 code for a QWidget "
+        "with a QPushButton. Do not modify project files."
+    )
+    decision = classify_prompt_route(
+        prompt,
+        project_roots=[str(tmp_path)],
+        active_path=str(active),
+    )
+
+    result = TargetDiscoveryEditProvider().handle(
+        RequestContext(
+            text=prompt,
+            current_file_path=str(active),
+            project_roots=(str(tmp_path),),
+            extras={"prompt_route_decision": decision.to_dict()},
+        ),
+        lambda _event: None,
+    )
+
+    assert decision.mutation_scope == "read_only"
+    assert result.action == "send_raw"
+    assert result.label == "Grounded Code Guidance"
+    assert result.metadata["result_type"] == "read_only_code_guidance"
+
+
 def test_provider_neutral_permission_policy_uses_allow_ask_deny_and_roots(tmp_path):
     read_tool = ToolSpec(name="project.search", mutability="read_only", risk="low")
     mutation_tool = ToolSpec(

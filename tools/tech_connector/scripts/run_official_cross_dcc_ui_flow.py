@@ -28,7 +28,7 @@ PROMPT = (
     "Create a Maya to Blender to Unreal validation pipeline: in Maya build a uniquely named simple rigged "
     "animated proxy without replacing the current scene and export FBX to C:/tmp/tc_chain_maya.fbx; in Blender "
     "import it, preserve the armature and animation, clean mesh names, apply transforms, add a validation material "
-    "and LOD modifier, then export FBX to C:/tmp/tc_chain_blender.fbx; in Unreal import it as skeletal content into "
+    "and one LOD, then export FBX to C:/tmp/tc_chain_blender.fbx; in Unreal import it as skeletal content into "
     "/Game/AIStudio/Validation/Chain, save every imported asset, then prove the handoff with asset-registry readback."
 )
 
