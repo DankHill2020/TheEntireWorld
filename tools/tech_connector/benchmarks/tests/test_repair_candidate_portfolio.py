@@ -1,6 +1,7 @@
 import unittest
 
 from tech_connector.services.project_edit_workflow_runner_attempt_finalize import (
+    _bounded_repair_model_sequence,
     _repair_candidate_rank,
     _repair_portfolio_enabled,
     _retained_repair_alternatives,
@@ -12,6 +13,14 @@ from tech_connector.services.project_edit_workflow_runner_attempt_synthesize imp
 
 
 class RepairCandidatePortfolioTests(unittest.TestCase):
+    def test_first_pass_sequence_keeps_exactly_one_candidate(self):
+        self.assertEqual(
+            ["local-code"],
+            _bounded_repair_model_sequence(
+                ["local-code", "strong-code"], one_shot=True
+            ),
+        )
+
     def test_only_complex_production_behavior_uses_portfolio(self):
         base = dict(
             behavior_contract_count=6,

@@ -98,6 +98,7 @@ def run_worker(request_path: Path, result_path: Path) -> int:
     model = str(request["model"])
     timeout = int(request.get("llm_timeout") or 300)
     max_attempts = int(request.get("max_attempts") or 5)
+    raw_reasoning = bool(request.get("raw_reasoning", False))
     proof_model = str(request.get("proof_model") or "").strip()
     os.chdir(workspace)
 
@@ -115,6 +116,7 @@ def run_worker(request_path: Path, result_path: Path) -> int:
         enable_stage_trace(result_path.parent / "model_stages.jsonl")
 
     settings = dict(load_settings())
+    settings["project_edit_first_pass"] = raw_reasoning
     resource_overrides = _benchmark_resource_overrides(dict(os.environ))
     settings.update(resource_overrides)
     # Benchmarks must not inherit an unrelated saved UI manager selection.

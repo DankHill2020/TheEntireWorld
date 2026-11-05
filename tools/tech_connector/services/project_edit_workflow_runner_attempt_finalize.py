@@ -1677,7 +1677,10 @@ class _ProjectEditAttemptFinalizePhase:
                         self.repair_models.append(self.strong_model)
                 self.repair_models = _bounded_repair_model_sequence(
                     self.repair_models,
-                    one_shot=self.target_has_explicit_mechanical_fix,
+                    one_shot=(
+                        self.target_has_explicit_mechanical_fix
+                        or bool(self.settings.get("project_edit_first_pass", False))
+                    ),
                 )
                 self.repair_portfolio_enabled = _repair_portfolio_enabled(
                     behavior_contract_count=len(self.target_behavior_contracts),
