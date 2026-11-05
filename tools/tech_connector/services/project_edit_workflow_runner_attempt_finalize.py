@@ -37,6 +37,60 @@ def _bounded_repair_model_sequence(
     return unique_models[:2]
 
 
+def _repair_portfolio_enabled(
+    *,
+    behavior_contract_count: int,
+    model_count: int,
+    mechanical: bool,
+    verification: bool,
+    harness: bool,
+    annotation_only: bool,
+    documentation_only: bool,
+) -> bool:
+    """Use alternatives only for complex production behavior owners."""
+
+    return bool(
+        behavior_contract_count >= 4
+        and model_count >= 2
+        and not mechanical
+        and not verification
+        and not harness
+        and not annotation_only
+        and not documentation_only
+    )
+
+
+def _repair_candidate_rank(candidate: dict) -> tuple[int, int, int, int]:
+    """Rank accepted proposals only by observable contract evidence."""
+
+    return (
+        len(candidate.get("owned_errors") or []),
+        len(candidate.get("all_errors") or []),
+        len(candidate.get("missing_clause_ids") or []),
+        int(candidate.get("symbol_attempt") or 0),
+    )
+
+
+def _select_repair_candidate(candidates: list[dict]) -> dict:
+    """Return the strongest stable candidate from a bounded portfolio."""
+
+    if not candidates:
+        raise ValueError("Repair candidate portfolio is empty.")
+    return min(candidates, key=_repair_candidate_rank)
+
+
+def _retained_repair_alternatives(
+    candidates: list[dict], selected: dict,
+) -> list[dict]:
+    """Return source-only alternatives in their next-best proof order."""
+
+    return [
+        {key: value for key, value in candidate.items() if key != "files"}
+        for candidate in sorted(candidates, key=_repair_candidate_rank)
+        if candidate is not selected
+    ]
+
+
 def _salvage_focused_unused_local_regressions(
     proposed_files: list[tuple[str, str, str]],
     current_errors: list[str],
@@ -1625,6 +1679,16 @@ class _ProjectEditAttemptFinalizePhase:
                     self.repair_models,
                     one_shot=self.target_has_explicit_mechanical_fix,
                 )
+                self.repair_portfolio_enabled = _repair_portfolio_enabled(
+                    behavior_contract_count=len(self.target_behavior_contracts),
+                    model_count=len(self.repair_models),
+                    mechanical=self.target_has_explicit_mechanical_fix,
+                    verification=self.target_is_verification,
+                    harness=self.target_is_harness,
+                    annotation_only=self.target_annotation_only,
+                    documentation_only=self.target_documentation_only,
+                )
+                self.repair_candidates: list[dict] = []
                 self.manager_repair_model = ""
                 configured_manager = str(
                     self.settings.get("project_edit_manager_model") or ""
@@ -1678,6 +1742,21 @@ class _ProjectEditAttemptFinalizePhase:
                             "symbol_attempt": int(self.symbol_attempt),
                         },
                     )
+                    if self.repair_portfolio_enabled and self.repair_candidates:
+                        query_stage = _deps.replace(
+                            query_stage,
+                            user_prompt=str(query_stage.user_prompt or "")
+                            + "\n\nINDEPENDENT ALTERNATIVE CANDIDATE:\n"
+                            "Produce a distinct complete implementation from the same "
+                            "requirements. Re-derive the representation, progress/termination "
+                            "argument, failure states, and return paths. Do not imitate or discuss "
+                            "another candidate; return only this owner's source.",
+                            metadata={
+                                **dict(query_stage.metadata or {}),
+                                "repair_temperature": 0.15,
+                                "portfolio_alternative": True,
+                            },
+                        )
                     if self.target_documentation_only:
                         from tech_connector.services.helper_documentation_service import callable_documentation_targets, callable_documentation_repair_payload, callable_documentation_response_schema
                         documentation_targets = callable_documentation_targets(
@@ -2156,6 +2235,68 @@ class _ProjectEditAttemptFinalizePhase:
                         not self.splice_errors
                         and self.updated_files != self.repair_scope_files
                     ):
+                        if self.repair_portfolio_enabled:
+                            self.repair_candidates.append(
+                                {
+                                    "files": list(self.updated_files),
+                                    "replacement": str(self.replacement or ""),
+                                    "model": self.repair_model,
+                                    "symbol_attempt": self.symbol_attempt,
+                                    "owned_errors": list(
+                                        getattr(
+                                            self,
+                                            "proposed_owned_contract_errors",
+                                            [],
+                                        )
+                                    ),
+                                    "all_errors": list(
+                                        getattr(
+                                            self,
+                                            "proposed_contract_errors",
+                                            [],
+                                        )
+                                    ),
+                                    "missing_clause_ids": list(
+                                        self.timing.get(
+                                            "model_clause_plan_missing_ids", []
+                                        )
+                                    ),
+                                }
+                            )
+                            if self.symbol_attempt < len(self.repair_models):
+                                if self.status_callback:
+                                    self.status_callback(
+                                        f"Retained candidate {self.symbol_attempt} for "
+                                        f"{self.target['symbol']}; generating one bounded "
+                                        "independent alternative before runtime proof."
+                                    )
+                                continue
+                            self.selected_repair_candidate = (
+                                _select_repair_candidate(self.repair_candidates)
+                            )
+                            self.updated_files = list(
+                                self.selected_repair_candidate["files"]
+                            )
+                            self.replacement = str(
+                                self.selected_repair_candidate["replacement"]
+                            )
+                            self.repair_model = str(
+                                self.selected_repair_candidate["model"]
+                            )
+                            self.repair_candidate_alternates[self.target_key] = (
+                                _retained_repair_alternatives(
+                                    self.repair_candidates,
+                                    self.selected_repair_candidate,
+                                )
+                            )
+                            if self.status_callback:
+                                self.status_callback(
+                                    f"Selected candidate "
+                                    f"{self.selected_repair_candidate['symbol_attempt']}/"
+                                    f"{len(self.repair_candidates)} for "
+                                    f"{self.target['symbol']} using remaining verified "
+                                    "contract obligations."
+                                )
                         if self.target_is_harness:
                             self.harness_source = next(
                                 (
@@ -2270,6 +2411,40 @@ class _ProjectEditAttemptFinalizePhase:
                                 f"Changing repair strategy for {self.target['symbol']} after its single snapshot-approved attempt produced no valid change; an equivalent repair will not be repeated."
                             )
                         break
+                if self.repair_candidates and not self.target_repaired:
+                    self.selected_repair_candidate = _select_repair_candidate(
+                        self.repair_candidates
+                    )
+                    self.updated_files = list(self.selected_repair_candidate["files"])
+                    self.replacement = str(
+                        self.selected_repair_candidate["replacement"]
+                    )
+                    self.repair_model = str(self.selected_repair_candidate["model"])
+                    self.repair_candidate_alternates[self.target_key] = (
+                        _retained_repair_alternatives(
+                            self.repair_candidates,
+                            self.selected_repair_candidate,
+                        )
+                    )
+                    self.generated_files = self.updated_files
+                    self.repaired_any = True
+                    self.target_repaired = True
+                    self.pending_symbol_progress_check = (
+                        str(self.target["path"]),
+                        str(self.target["symbol"]),
+                        self.signature,
+                        self.repair_model,
+                    )
+                    self.stalled_callable_symbols.discard(
+                        (self.target["path"], self.target["symbol"])
+                    )
+                    if self.status_callback:
+                        self.status_callback(
+                            f"Selected retained candidate "
+                            f"{self.selected_repair_candidate['symbol_attempt']}/"
+                            f"{len(self.repair_candidates)} for {self.target['symbol']} "
+                            "after the alternative failed validation."
+                        )
                 if self.target_repaired:
                     if self.status_callback:
                         self.status_callback(

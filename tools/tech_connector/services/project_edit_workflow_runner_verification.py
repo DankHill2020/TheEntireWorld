@@ -2294,6 +2294,9 @@ class _ProjectEditVerificationPhase:
         self.pending_symbol_progress_check: (
             tuple[str, str, tuple[str, ...], str] | None
         ) = None
+        self.repair_candidate_alternates: dict[
+            tuple[str, str], list[dict[str, _deps.Any]]
+        ] = {}
         self.preview: _deps.ProjectEditApplyResult | None = None
         self.class_repair_attempts: dict[tuple[str, str], int] = {
             (str(row[0]), str(row[1])): int(row[2])

@@ -166,6 +166,32 @@ def _codec_validation_claim_disproved(
     return False
 
 
+def _promote_retained_repair_alternative(
+    generated_files: list[tuple[str, str, str]],
+    *,
+    path: str,
+    symbol: str,
+    alternatives: list[dict[str, _deps.Any]],
+) -> tuple[list[tuple[str, str, str]], dict[str, _deps.Any] | None]:
+    """Consume the next spliceable retained candidate, if one remains."""
+
+    while alternatives:
+        alternative = alternatives.pop(0)
+        updated_files, splice_errors = (
+            _deps.apply_project_edit_generated_symbol_repair(
+                generated_files,
+                path=path,
+                symbol=symbol,
+                replacement_response=str(alternative.get("replacement") or ""),
+                preserve_existing_parameter_annotations=True,
+                preserve_existing_return_annotation=True,
+            )
+        )
+        if not splice_errors and updated_files != generated_files:
+            return updated_files, alternative
+    return generated_files, None
+
+
 def _semantic_review_finding_is_contradicted_by_source(
     error: str,
     generated_files: list[tuple[str, str, str]],
@@ -1824,6 +1850,54 @@ class _ProjectEditAttemptSynthesizePhase:
                 self.generated_files
             )
             raise _WorkflowContinue()
+        if self.pending_symbol_progress_check is not None:
+            (
+                self.pending_path,
+                self.pending_symbol,
+                _prior_signature,
+                _pending_model,
+            ) = self.pending_symbol_progress_check
+            self.pending_key = (self.pending_path, self.pending_symbol)
+            self.pending_owner_errors = _deps._callable_failure_evidence(
+                self.validation_snapshot_errors,
+                self.pending_symbol,
+            )
+            self.pending_alternatives = self.repair_candidate_alternates.get(
+                self.pending_key, []
+            )
+            if not self.pending_owner_errors:
+                self.repair_candidate_alternates.pop(self.pending_key, None)
+            if self.pending_owner_errors and self.pending_alternatives:
+                self.alternative_files, self.pending_alternative = (
+                    _promote_retained_repair_alternative(
+                        self.generated_files,
+                        path=self.pending_path,
+                        symbol=self.pending_symbol,
+                        alternatives=self.pending_alternatives,
+                    )
+                )
+            else:
+                self.alternative_files = self.generated_files
+                self.pending_alternative = None
+            if self.pending_alternative is not None:
+                self.generated_files = self.alternative_files
+                self.candidate = _deps.build_project_edit_multi_file_candidate(
+                    self.generated_files
+                )
+                self.pending_symbol_progress_check = (
+                    self.pending_path,
+                    self.pending_symbol,
+                    _deps.project_edit_validation_failure_signature(self.errors),
+                    str(self.pending_alternative.get("model") or ""),
+                )
+                if self.status_callback:
+                    self.status_callback(
+                        f"Runtime proof rejected the selected candidate for "
+                        f"{self.pending_symbol}; promoting retained candidate "
+                        f"{self.pending_alternative.get('symbol_attempt')} without "
+                        "another model call."
+                    )
+                raise _WorkflowContinue()
         self.signature = _deps.project_edit_validation_failure_signature(self.errors)
         self.causal_changed_owner_key: tuple[str, str] | None = None
         if self.pending_symbol_progress_check is not None:
