@@ -90,6 +90,11 @@ from .canonical_geometry_service import (
     PORTABLE_DEFORMERS, CanonicalGeometryService, GeometryIngestReceipt, GeometryIssue,
     validate_canonical_geometry,
 )
+from .rig_asset_service import (
+    PORTABLE_CONSTRAINTS, PORTABLE_RIG_DEFORMERS, RIG_ASSET_SCHEMA, RIG_ASSET_TYPES,
+    RIG_MAPPING_MARKER_SCHEMA, RIG_RUNTIME_SCHEMA, RigAssetIssue, RigAssetService,
+    RigIngestReceipt, validate_rig_asset,
+)
 from .input_map_service import InputMapAudit, InputMapDiagnostic, audit_input_map
 from .build_profile_service import (
     BuildProfileDiagnostic, BuildProfilePlan, SUPPORTED_BUILD_CONFIGURATIONS,
@@ -477,4 +482,14 @@ __all__ = [
     "GeometryIngestReceipt",
     "GeometryIssue",
     "validate_canonical_geometry",
+    "PORTABLE_CONSTRAINTS",
+    "PORTABLE_RIG_DEFORMERS",
+    "RIG_ASSET_SCHEMA",
+    "RIG_ASSET_TYPES",
+    "RIG_MAPPING_MARKER_SCHEMA",
+    "RIG_RUNTIME_SCHEMA",
+    "RigAssetIssue",
+    "RigAssetService",
+    "RigIngestReceipt",
+    "validate_rig_asset",
 ]

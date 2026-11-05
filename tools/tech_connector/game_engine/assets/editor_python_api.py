@@ -40,12 +40,14 @@ from .character_asset_service import (
     validate_skin_binding_properties,
 )
 from .rig_asset_service import (
+    RIG_ASSET_TYPES, RigAssetService,
     automatic_chain_mapping,
     automatic_ik_chains,
     compile_rig_asset_payload,
     validate_control_rig_properties,
     validate_ik_retargeter_properties,
     validate_ik_rig_properties,
+    validate_rig_asset as validate_first_class_rig_asset,
 )
 from .mesh_lod_generation_service import CharacterMeshLodLevel, CharacterMeshLodRequest, generate_character_mesh_lods
 from .geometry_optimization_service import (
@@ -143,6 +145,7 @@ class TCEditorAPI:
         self.world_builds = WorldBuildService(self.project_root, self.database)
         self.ui_documents = UIDocumentAssetService(self.project_root, self.database)
         self.procedural = ProceduralGraphAssetService(self.project_root, self.database)
+        self.rig_assets = RigAssetService(self.project_root, self.database)
         self.level_authoring = LevelActorAuthoringService(self.project_root, self.database)
         self._procedural_simulations: dict[str, ProceduralSimulationSession] = {}
         self.gameplay_debug_sessions = default_graph_debug_session_manager()
@@ -1320,6 +1323,8 @@ class TCEditorAPI:
             return self.world.update(asset_id, values, replace=replace)
         if existing is not None and existing.asset_type == "tc.procedural_graph":
             return self.procedural.update(asset_id, values, replace=replace)
+        if existing is not None and existing.asset_type in RIG_ASSET_TYPES:
+            return self.rig_assets.update(asset_id, values, replace=replace)
         record, payload = self._authored_payload(asset_id)
         if record.asset_type in {"tc.material", "tc.material_instance"}:
             return self.materials.update_properties(asset_id, values, replace=replace)
@@ -1332,6 +1337,35 @@ class TCEditorAPI:
 
     def create_fabric_material(self, name: str, *, preset: str = "cotton", folder: str | Path = "Assets/Cloth"):
         return self.assets.create_asset("tc.fabric_material", name, folder=folder, properties=fabric_preset(preset))
+
+    def create_first_class_rig_asset(
+        self, type_id: str, name: str, *, properties: Mapping[str, Any] | None = None,
+        folder: str | Path = "Assets/Rigging",
+    ):
+        """Create an editable canonical rig/deformation asset with typed validation."""
+        return self.rig_assets.create(type_id, name, properties=properties, folder=folder)
+
+    def ingest_dcc_rig(
+        self, source_asset_id: str, document: Mapping[str, Any], *,
+        folder: str | Path = "Assets/Rigging/Converted",
+    ) -> dict[str, Any]:
+        """Convert a captured DCC rig graph without inventing controls or hierarchy."""
+        receipt = self.rig_assets.ingest_dcc_rig(source_asset_id, document, folder=folder)
+        return {
+            "source_asset_id": receipt.source_asset_id,
+            "rig_definition_asset_id": receipt.rig_definition_asset_id,
+            "asset_ids": list(receipt.asset_ids),
+            "match_mode": receipt.match_mode,
+            "warnings": list(receipt.warnings),
+        }
+
+    def first_class_rig_properties(self, asset_id: str) -> dict[str, Any]:
+        return self.rig_assets.properties(asset_id)
+
+    def update_first_class_rig_asset(
+        self, asset_id: str, values: Mapping[str, Any], *, replace: bool = False,
+    ) -> dict[str, Any]:
+        return self.rig_assets.update(asset_id, values, replace=replace)
 
     def create_control_rig(
         self, name: str, *, skeleton_id: str, graph: Mapping[str, Any] | None = None,
@@ -1390,6 +1424,10 @@ class TCEditorAPI:
 
     def validate_rig_asset(self, asset_id: str) -> list[dict[str, Any]]:
         record = self.database.asset(asset_id)
+        if record is not None and record.asset_type in RIG_ASSET_TYPES:
+            return [issue.to_dict() for issue in validate_first_class_rig_asset(
+                record.asset_type, self.rig_assets.properties(asset_id), self.database,
+            )]
         validators = {"tc.control_rig": validate_control_rig_properties, "tc.ik_rig": validate_ik_rig_properties,
                       "tc.ik_retargeter": validate_ik_retargeter_properties}
         if record is None or record.asset_type not in validators:
@@ -1398,6 +1436,8 @@ class TCEditorAPI:
 
     def cook_rig_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         record = self.database.asset(asset_id)
+        if record is not None and record.asset_type in RIG_ASSET_TYPES:
+            return self.rig_assets.cook(asset_id, platform=platform, quality=quality)
         if record is None or record.asset_type not in {"tc.control_rig", "tc.ik_rig", "tc.ik_retargeter"}:
             raise ValueError(f"Asset is not a Control Rig, IK Rig, or IK Retargeter: {asset_id}")
         kind = record.asset_type.removeprefix("tc.") + "_runtime"
@@ -1993,7 +2033,7 @@ class TCEditorAPI:
                 self.cook_physics(asset_id, platform=platform, quality=quality)
             elif record is not None and record.asset_type in {"tc.skeletal_mesh", "tc.skin_binding"}:
                 self.cook_character_asset(asset_id, platform=platform, quality=quality)
-            elif record is not None and record.asset_type in {"tc.control_rig", "tc.ik_rig", "tc.ik_retargeter"}:
+            elif record is not None and record.asset_type in {"tc.control_rig", "tc.ik_rig", "tc.ik_retargeter"} | RIG_ASSET_TYPES:
                 self.cook_rig_asset(asset_id, platform=platform, quality=quality)
             elif record is not None and record.asset_type == "tc.geometry_optimization_profile":
                 self.cook_geometry_optimization(asset_id, platform=platform, quality=quality)
@@ -2058,7 +2098,7 @@ class TCEditorAPI:
             "physics_operations": ["create_physics_asset", "auto_setup_physics_asset", "create_physics_constraint", "validate_physics", "cook_physics", "create_runtime_physics_joint", "edit_runtime_physics_joints", "remove_runtime_physics_joint", "generate_runtime_ragdoll", "build_physics_stress_scene"],
             "simulation_authoring_operations": ["create_runtime_soft_body", "create_ocean_surface", "sample_ocean_surface", "generate_ocean_patch", "add_ocean_wake"],
             "character_operations": ["create_skeleton", "create_skin_binding", "create_skeletal_mesh_asset", "assign_skin_binding", "generate_character_lods", "generate_mesh_lod_geometry", "update_character_asset", "validate_character_asset", "cook_character_asset"],
-            "rig_operations": ["create_control_rig", "create_ik_rig", "create_ik_retargeter", "auto_setup_ik_rig", "auto_map_ik_retargeter", "validate_rig_asset", "cook_rig_asset"],
+            "rig_operations": ["create_first_class_rig_asset", "ingest_dcc_rig", "first_class_rig_properties", "update_first_class_rig_asset", "create_control_rig", "create_ik_rig", "create_ik_retargeter", "auto_setup_ik_rig", "auto_map_ik_retargeter", "validate_rig_asset", "cook_rig_asset"],
             "geometry_optimization_operations": ["create_geometry_optimization_profile", "assign_geometry_optimization_profile", "plan_geometry_optimization", "validate_geometry_optimization", "cook_geometry_optimization", "generate_mesh_lod_geometry"],
             "groom_operations": ["create_groom", "create_groom_binding", "create_hair_material", "generate_groom_lods", "project_groom_binding", "validate_groom", "cook_groom"],
             "cloth_maps": list(CLOTH_MAPS),

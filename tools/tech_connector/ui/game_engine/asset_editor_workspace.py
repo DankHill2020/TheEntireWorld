@@ -65,6 +65,7 @@ from tech_connector.ui.game_engine.ui_document_editor import UIDocumentEditorWid
 from tech_connector.game_engine.assets.ui_document_asset_service import UIDocumentAssetService, validate_ui_document
 from tech_connector.game_engine.assets.source_asset_service import SOURCE_ASSET_TYPES, SourceAssetService
 from tech_connector.game_engine.assets.canonical_geometry_service import CANONICAL_GEOMETRY_TYPES, CanonicalGeometryService, validate_canonical_geometry
+from tech_connector.game_engine.assets.rig_asset_service import RIG_ASSET_TYPES, RigAssetService, validate_rig_asset
 
 
 EDITOR_PAGES: dict[str, tuple[str, ...]] = {
@@ -99,6 +100,16 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.mesh_lod_set": ("LOD Preview", "Levels", "Reduction", "Transitions", "Platform Overrides", "Validate & Bake"),
     "tc.instancer_set": ("Instance Preview", "Prototypes", "Transforms", "Attributes", "Culling", "Validate & Bake"),
     "tc.mesh_deformer_stack": ("Deformation Preview", "Stack", "Weights & Masks", "Source Compatibility", "Bake Policy", "Validate & Bake"),
+    "tc.rig_definition": ("Rig Overview", "Hierarchy", "Controls", "Modules", "Custom Channels", "Evaluation", "Source Compatibility", "Validate & Bake"),
+    "tc.rig_mapping": ("Mapping Overview", "Body Roles", "Face & Custom Roles", "Unmapped Nodes", "Validation"),
+    "tc.rig_module": ("Module Preview", "Nodes", "Inputs & Outputs", "Settings", "Validation"),
+    "tc.control_shape_library": ("Shape Preview", "Shapes", "CV Editor", "Colors & Display", "Validation"),
+    "tc.constraint_graph": ("Constraint Graph", "Constraints", "Spaces & Offsets", "Evaluation", "Validate & Bake"),
+    "tc.deformer_graph": ("Deformation Preview", "Deformer Graph", "Order", "Weights & Drivers", "Source Compatibility", "Validate & Bake"),
+    "tc.corrective_shape_set": ("Corrective Preview", "Shapes", "Pose Drivers", "In-Betweens & Masks", "Validate & Bake"),
+    "tc.pose_library": ("Pose Preview", "Poses", "Blend & Mirror", "Tags & Thumbnails", "Validation"),
+    "tc.rig_test_pose_set": ("Test Runner", "Test Poses", "Expected Results", "Report"),
+    "tc.rig_calibration_profile": ("Calibration Preview", "Neutral Pose", "Measurements", "Axes & Mirroring", "Validation"),
     "tc.skeleton": ("Hierarchy", "Sockets", "Retarget Pose", "Validation"),
     "tc.skin_binding": ("Weights", "Deformers", "Transfer", "Export"),
     "tc.cloth": ("Setup & Paint", "Fabric Regions", "Seams", "Collision", "Simulation LODs", "Validate & Bake"),
@@ -1405,7 +1416,7 @@ class DedicatedAssetEditor(QWidget):
 
     def _update_actions(self, record) -> None:
         self.save_button.setEnabled(self._mode in {"authored", "import"})
-        compilable = record.asset_type in GRAPH_ASSET_TYPES | {"tc.effect_system", "tc.animation_clip", "tc.prefab", "tc.gameplay_class", "tc.procedural_graph"} | WORLD_ASSET_TYPES
+        compilable = record.asset_type in GRAPH_ASSET_TYPES | {"tc.effect_system", "tc.animation_clip", "tc.prefab", "tc.gameplay_class", "tc.procedural_graph"} | WORLD_ASSET_TYPES | RIG_ASSET_TYPES
         self.compile_button.setEnabled(self._mode == "authored" and compilable)
         source = str(record.metadata.get("import_source") or "")
         self.reimport_button.setEnabled(bool(source and Path(source).is_file()))
@@ -1462,6 +1473,12 @@ class DedicatedAssetEditor(QWidget):
                 item.message for item in validate_canonical_geometry(record.asset_type, candidate, self.database)
                 if item.severity == "error" and item.message not in specialized_issues
             )
+        if record is not None and record.asset_type in RIG_ASSET_TYPES:
+            candidate = self._collect_editor_values()
+            specialized_issues.extend(
+                item.message for item in validate_rig_asset(record.asset_type, candidate, self.database)
+                if item.severity == "error" and item.message not in specialized_issues
+            )
         if specialized_issues:
             self.diagnostics.setText("\n".join(f"[ERROR] {message}" for message in specialized_issues))
             self.statusMessage.emit("Save blocked • Fix the asset editor validation errors first.")
@@ -1483,6 +1500,8 @@ class DedicatedAssetEditor(QWidget):
             ]
         elif record.asset_type in CANONICAL_GEOMETRY_TYPES:
             cross_issues = [item.message for item in validate_canonical_geometry(record.asset_type, values, self.database) if item.severity == "error"]
+        elif record.asset_type in RIG_ASSET_TYPES:
+            cross_issues = [item.message for item in validate_rig_asset(record.asset_type, values, self.database) if item.severity == "error"]
         if cross_issues:
             self.diagnostics.setText("\n".join(f"[ERROR] {message}" for message in cross_issues))
             self.statusMessage.emit("Save blocked • Fix the cross-page asset validation errors first.")
@@ -1510,6 +1529,9 @@ class DedicatedAssetEditor(QWidget):
             updated = self.database.asset(record.asset_id)
         elif self._mode == "authored" and record.asset_type in CANONICAL_GEOMETRY_TYPES:
             CanonicalGeometryService(self.project_root, self.database).update(record.asset_id, values, replace=True)
+            updated = self.database.asset(record.asset_id)
+        elif self._mode == "authored" and record.asset_type in RIG_ASSET_TYPES:
+            RigAssetService(self.project_root, self.database).update(record.asset_id, values, replace=True)
             updated = self.database.asset(record.asset_id)
         elif self._mode == "authored":
             payload = json.loads(record.source_path.read_text(encoding="utf-8"))
@@ -1575,7 +1597,7 @@ class DedicatedAssetEditor(QWidget):
         self._specialized_dirty = False
         self._update_session_actions()
         self.validate(silent=True)
-        if compile_after and updated.asset_type in GRAPH_ASSET_TYPES | {"tc.effect_system", "tc.animation_clip", "tc.prefab", "tc.gameplay_class", "tc.procedural_graph"} | WORLD_ASSET_TYPES:
+        if compile_after and updated.asset_type in GRAPH_ASSET_TYPES | {"tc.effect_system", "tc.animation_clip", "tc.prefab", "tc.gameplay_class", "tc.procedural_graph"} | WORLD_ASSET_TYPES | RIG_ASSET_TYPES:
             self.compile(auto_save=False, silent=True)
         return True
 
@@ -1587,6 +1609,16 @@ class DedicatedAssetEditor(QWidget):
         if auto_save and self._specialized_dirty and not self.save(compile_after=False):
             return False
         record = self.database.asset(self.asset_id)
+        if record is not None and record.asset_type in RIG_ASSET_TYPES:
+            try:
+                artifact = RigAssetService(self.project_root, self.database).cook(record.asset_id)
+            except Exception as exc:
+                self._show_error(str(exc))
+                return False
+            self.diagnostics.setText(f"BUILT • Rig runtime • {artifact.path.name}")
+            self.workflow_guide.set_state("RUNTIME READY", "#79d7a5")
+            self.statusMessage.emit(f"Built {record.source_path.name}: rig runtime data is ready.")
+            return True
         if record is not None and record.asset_type in {"tc.material", "tc.material_instance"}:
             try:
                 if record.asset_type == "tc.material":
@@ -1679,6 +1711,11 @@ class DedicatedAssetEditor(QWidget):
         if record is not None and record.asset_type == "tc.gameplay_class":
             specialized_issues.extend(
                 item.message for item in GameplayClassService(self.project_root, self.database).validate(self.asset_id)
+                if item.severity == "error"
+            )
+        if record is not None and record.asset_type in RIG_ASSET_TYPES:
+            specialized_issues.extend(
+                item.message for item in RigAssetService(self.project_root, self.database).validate(self.asset_id)
                 if item.severity == "error"
             )
         for _key, widget in self._specialized_widgets:

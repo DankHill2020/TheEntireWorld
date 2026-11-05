@@ -29,7 +29,7 @@ Inspect the selected level, game rules, input, character components and build ta
 
 ## Complete installed asset inventory
 
-The following inventory was generated from the actual asset registry and editor tab definitions on 2026-11-05. It covers all 80 registered types, each with an intentional tab journey and the shared workflow guide. **Maturity is the registry declaration**, not proof of runtime or external-conversion parity. Listed tabs describe the editor shell; individual pages may be specialized controls, properties or guidance-only surfaces. Check each editor's validation and output, and consult [conversion coverage](CONVERSION.md#exported-engine-asset-batches) separately.
+The following inventory was generated from the actual asset registry and editor tab definitions on 2026-11-05. It covers all 90 registered types, each with an intentional tab journey and the shared workflow guide. **Maturity is the registry declaration**, not proof of runtime or external-conversion parity. Listed tabs describe the editor shell; individual pages may be specialized controls, properties or guidance-only surfaces. Check each editor's validation and output, and consult [conversion coverage](CONVERSION.md#exported-engine-asset-batches) separately.
 
 ### Source and interchange
 
@@ -50,6 +50,16 @@ These types preserve the managed source file separately from canonical and runti
 - **Blend Space** (`tc.blend_space`). Registry maturity: `runtime_ready`. Creatable; no generic file-import flag. Editor tabs: Blend Space, Samples, Axes, Preview, Diagnostics.
 - **Cloth** (`tc.cloth`). Registry maturity: `experimental`. Creatable; file import flagged. Editor tabs: Setup & Paint, Fabric Regions, Seams, Collision, Simulation LODs, Validate & Bake.
 - **Control Rig** (`tc.control_rig`). Registry maturity: `experimental`. Creatable; file import flagged. Editor tabs: Structure, Rig Graph, Controls, Hierarchy, Variables, Rig LOD, Debugger, Validate & Bake.
+- **Rig Definition** (`tc.rig_definition`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Rig Overview, Hierarchy, Controls, Modules, Custom Channels, Evaluation, Source Compatibility, Validate & Bake.
+- **Rig Mapping** (`tc.rig_mapping`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Mapping Overview, Body Roles, Face & Custom Roles, Unmapped Nodes, Validation.
+- **Rig Module** (`tc.rig_module`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Module Preview, Nodes, Inputs & Outputs, Settings, Validation.
+- **Control Shape Library** (`tc.control_shape_library`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Shape Preview, Shapes, CV Editor, Colors & Display, Validation.
+- **Constraint Graph** (`tc.constraint_graph`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Constraint Graph, Constraints, Spaces & Offsets, Evaluation, Validate & Bake.
+- **Deformer Graph** (`tc.deformer_graph`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Deformation Preview, Deformer Graph, Order, Weights & Drivers, Source Compatibility, Validate & Bake.
+- **Corrective Shape Set** (`tc.corrective_shape_set`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Corrective Preview, Shapes, Pose Drivers, In-Betweens & Masks, Validate & Bake.
+- **Pose Library** (`tc.pose_library`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Pose Preview, Poses, Blend & Mirror, Tags & Thumbnails, Validation.
+- **Rig Test Pose Set** (`tc.rig_test_pose_set`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Test Runner, Test Poses, Expected Results, Report.
+- **Rig Calibration Profile** (`tc.rig_calibration_profile`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Calibration Preview, Neutral Pose, Measurements, Axes & Mirroring, Validation.
 - **Fabric Material** (`tc.fabric_material`). Registry maturity: `experimental`. Creatable; no generic file-import flag. Editor tabs: Fabric Properties, Drape Preview, Usage.
 - **Groom** (`tc.groom`). Registry maturity: `experimental`. Creatable; file import flagged. Editor tabs: Groups, Guides & LODs, Viewport, Cards & Meshes, Materials, Physics, Interpolation, Diagnostics, Platform Overrides, Import & Rebuild.
 - **Groom Binding** (`tc.groom_binding`). Registry maturity: `experimental`. Creatable; no generic file-import flag. Editor tabs: Binding Setup, Root Projection, Preview, Validation.

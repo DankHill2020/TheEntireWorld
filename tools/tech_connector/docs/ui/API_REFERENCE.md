@@ -37,6 +37,23 @@ points or bridge-callable operations. Host pages separately show registered
 planner and bridge operations; a registered operation is not proof of a live
 connection or successful asset edit.
 
+## First-class rig asset API
+
+Rig conversion is available through the same project-scoped editor API used by the UI. `ingest_dcc_rig(...)` recognizes the TC rig-mapping marker when present and otherwise preserves the captured hierarchy, controls, connections, evaluation order, source-owned nodes, and explicit bake fallbacks through auto-detection. It never generates an artificial FK hierarchy merely because a mapping is absent.
+
+```python
+receipt = api.kingdom.editor_call(
+    "ingest_dcc_rig",
+    source_asset_id=scene_asset_id,
+    document=captured_rig_document,
+)
+rig_id = receipt["rig_definition_asset_id"]
+issues = api.kingdom.editor_call("validate_rig_asset", asset_id=rig_id)
+artifact = api.kingdom.editor_call("cook_rig_asset", asset_id=rig_id)
+```
+
+The declared rig operations also include `create_first_class_rig_asset`, `first_class_rig_properties`, and `update_first_class_rig_asset`, alongside the existing Control Rig, IK Rig, and IK Retargeter API. Use `api.kingdom.editor_capabilities()["rig_operations"]` as the runtime source of truth.
+
 ```python
 from tech_connector.api import create_api
 

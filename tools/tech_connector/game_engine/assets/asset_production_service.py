@@ -403,6 +403,20 @@ class AssetProductionService:
                     "kind": "canonical_geometry", "path": self._project_relative(geometry_artifact.path),
                     "content_hash": geometry_artifact.content_hash,
                 })
+            if record.asset_type in {
+                "tc.rig_definition", "tc.rig_mapping", "tc.rig_module", "tc.control_shape_library",
+                "tc.constraint_graph", "tc.deformer_graph", "tc.corrective_shape_set", "tc.pose_library",
+                "tc.rig_test_pose_set", "tc.rig_calibration_profile",
+            }:
+                from .rig_asset_service import RigAssetService
+
+                rig_artifact = RigAssetService(self.project_root, self.database).cook(
+                    record.asset_id, platform=str(platform), quality=str(quality),
+                )
+                derived_outputs.append({
+                    "kind": "rig_authoring", "path": self._project_relative(rig_artifact.path),
+                    "content_hash": rig_artifact.content_hash,
+                })
             records.append({
                 "asset_id": record.asset_id,
                 "type_id": record.asset_type,
