@@ -80,6 +80,16 @@ from .asset_type_registry import (
     BUILTIN_ASSET_TYPE_REGISTRY,
     builtin_asset_type_registry,
 )
+from .source_asset_service import (
+    INGESTIBLE_SOURCE_TYPES, SOURCE_ASSET_SCHEMA, SOURCE_ASSET_TYPES,
+    SOURCE_MANIFEST_SCHEMA, SourceAssetIssue, SourceAssetService, SourceIngestReceipt,
+    infer_source_provider, infer_source_type,
+)
+from .canonical_geometry_service import (
+    CANONICAL_GEOMETRY_RUNTIME_SCHEMA, CANONICAL_GEOMETRY_SCHEMA, CANONICAL_GEOMETRY_TYPES,
+    PORTABLE_DEFORMERS, CanonicalGeometryService, GeometryIngestReceipt, GeometryIssue,
+    validate_canonical_geometry,
+)
 from .input_map_service import InputMapAudit, InputMapDiagnostic, audit_input_map
 from .build_profile_service import (
     BuildProfileDiagnostic, BuildProfilePlan, SUPPORTED_BUILD_CONFIGURATIONS,
@@ -450,4 +460,21 @@ __all__ = [
     "sound_cue_defaults",
     "validate_audio_asset",
     "validate_effect_properties",
+    "INGESTIBLE_SOURCE_TYPES",
+    "SOURCE_ASSET_SCHEMA",
+    "SOURCE_ASSET_TYPES",
+    "SOURCE_MANIFEST_SCHEMA",
+    "SourceAssetIssue",
+    "SourceAssetService",
+    "SourceIngestReceipt",
+    "infer_source_provider",
+    "infer_source_type",
+    "CANONICAL_GEOMETRY_RUNTIME_SCHEMA",
+    "CANONICAL_GEOMETRY_SCHEMA",
+    "CANONICAL_GEOMETRY_TYPES",
+    "PORTABLE_DEFORMERS",
+    "CanonicalGeometryService",
+    "GeometryIngestReceipt",
+    "GeometryIssue",
+    "validate_canonical_geometry",
 ]

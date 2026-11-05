@@ -376,6 +376,33 @@ class AssetProductionService:
                     "kind": "ui_layout_preview", "path": self._project_relative(ui_artifact.path),
                     "content_hash": ui_artifact.content_hash,
                 })
+            if record.asset_type in {
+                "tc.dcc_scene", "tc.dcc_reference", "tc.usd_stage", "tc.geometry_cache",
+                "tc.volume_cache", "tc.dependency_manifest",
+            }:
+                from .source_asset_service import SourceAssetService
+
+                source_artifact = SourceAssetService(self.project_root, self.database).cook_manifest(
+                    record.asset_id, platform=str(platform), quality=str(quality),
+                )
+                derived_outputs.append({
+                    "kind": "source_manifest", "path": self._project_relative(source_artifact.path),
+                    "content_hash": source_artifact.content_hash,
+                })
+            if record.asset_type in {
+                "tc.editable_mesh", "tc.curve", "tc.nurbs_surface", "tc.morph_target_set",
+                "tc.vertex_attribute_set", "tc.uv_layout", "tc.mesh_lod_set", "tc.instancer_set",
+                "tc.mesh_deformer_stack",
+            }:
+                from .canonical_geometry_service import CanonicalGeometryService
+
+                geometry_artifact = CanonicalGeometryService(self.project_root, self.database).cook(
+                    record.asset_id, platform=str(platform), quality=str(quality),
+                )
+                derived_outputs.append({
+                    "kind": "canonical_geometry", "path": self._project_relative(geometry_artifact.path),
+                    "content_hash": geometry_artifact.content_hash,
+                })
             records.append({
                 "asset_id": record.asset_id,
                 "type_id": record.asset_type,

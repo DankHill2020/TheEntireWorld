@@ -252,6 +252,23 @@ class AssetOperationsService:
             raise ValueError(f"No registered importer recognizes '{source.suffix}'.")
         if not descriptor.importable:
             raise ValueError(f"{descriptor.display_name} does not support source import.")
+        from .source_asset_service import INGESTIBLE_SOURCE_TYPES
+        if descriptor.type_id in INGESTIBLE_SOURCE_TYPES:
+            from .source_asset_service import SourceAssetService
+
+            try:
+                source_receipt = SourceAssetService(self.project_root, self.database).ingest(
+                    source, type_id=descriptor.type_id, folder=folder,
+                    properties=importer_settings, conflict_policy=conflict_policy,
+                    cancellation_event=cancellation_event, progress_callback=progress_callback,
+                )
+            except InterruptedError as exc:
+                raise AssetImportCancelled(str(exc)) from exc
+            return AssetOperationReceipt(
+                "ingest_source", source_receipt.asset_id, source_receipt.type_id,
+                source_receipt.source_path, source_receipt.wrapper_path, (),
+                f"Ingested {source.name} as {descriptor.display_name} with managed provenance.",
+            )
         validate_fbx_import(source, descriptor.type_id)
         resolved_importer_settings = merge_import_settings(descriptor.type_id, importer_settings)
         destination = self._project_destination(folder, source.name)

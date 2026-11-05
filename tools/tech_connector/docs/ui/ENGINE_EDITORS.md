@@ -8,7 +8,7 @@ Open **Tools > The Garden (World Editor)**, choose **Engine Tools** or **All Too
 
 ![Actual populated asset browser with sample assets and project actions](../assets/ui/15-populated-assets.png)
 
-The dedicated editor has **Properties**, **Save**, **Undo**, **Redo**, **Compile**, **Reimport**, **Validate**, **References**, **Locate in Assets** and **Preview**, where applicable. Review validation results and dependency references before compiling or saving. Some controls may be disabled for unsupported/imported states. Saving authoring data does not prove the player or a foreign-engine converter consumes it.
+Every dedicated editor begins with a compact **purpose, workflow, result, readiness, and runtime-update guide**. Each tab also states the immediate task and what success looks like. The common actions are **Save Asset**, **Undo**, **Redo**, **Build Runtime**, **Reimport Source**, **Validate**, **Dependencies**, **Locate in Assets**, and **Open Preview**, where applicable. Hover an action or property for its meaning. The workflow status changes between **Valid**, **Unsaved**, **Needs Attention**, and **Blocked**; validation messages explain the corrective action rather than failing silently. Some controls are disabled when an operation does not apply to the asset's ownership or runtime support. Saving authoring data does not by itself prove the player or a foreign-engine converter consumes it.
 
 ## Scene and player work
 
@@ -29,7 +29,18 @@ Inspect the selected level, game rules, input, character components and build ta
 
 ## Complete installed asset inventory
 
-The following inventory was generated from the actual asset registry and editor tab definitions on 2026-11-02. It covers all 65 registered types. **Maturity is the registry declaration**, not proof of runtime or external-conversion parity. Listed tabs describe the editor shell; individual pages may be specialized controls, properties or guidance-only surfaces. Types without explicit tab definitions use Overview/Properties/Dependencies. Check each editor's validation and output, and consult [conversion coverage](CONVERSION.md#exported-engine-asset-batches) separately.
+The following inventory was generated from the actual asset registry and editor tab definitions on 2026-11-05. It covers all 80 registered types, each with an intentional tab journey and the shared workflow guide. **Maturity is the registry declaration**, not proof of runtime or external-conversion parity. Listed tabs describe the editor shell; individual pages may be specialized controls, properties or guidance-only surfaces. Check each editor's validation and output, and consult [conversion coverage](CONVERSION.md#exported-engine-asset-batches) separately.
+
+### Source and interchange
+
+- **DCC Scene** (`tc.dcc_scene`). Registry maturity: `authoring_preview`. Creatable; native Maya, Blender, Houdini, 3ds Max and Cinema 4D scene import flagged. Editor tabs: Source & Provenance, Scene Contents, References, Conversion, Derived Assets, Validation.
+- **DCC Reference** (`tc.dcc_reference`). Registry maturity: `authoring_preview`. Creatable. Editor tabs: Reference, Namespace & Variants, Overrides, Validation.
+- **USD Stage** (`tc.usd_stage`). Registry maturity: `authoring_preview`. Creatable; explicit file import flagged. Editor tabs: Stage, Layers & Payloads, Variants, Conversion, Derived Assets, Validation.
+- **Geometry Cache** (`tc.geometry_cache`). Registry maturity: `authoring_preview`. Creatable; explicit Alembic/MDD/PC2-style cache import flagged. Editor tabs: Cache Preview, Timing, Topology & Materials, Streaming, Derived Assets, Validation.
+- **Volume / VDB Cache** (`tc.volume_cache`). Registry maturity: `authoring_preview`. Creatable; VDB/NanoVDB import flagged. Editor tabs: Volume Preview, Grids, Timing, Streaming, Derived Assets, Validation.
+- **Dependency Manifest** (`tc.dependency_manifest`). Registry maturity: `authoring_preview`. Creatable. Editor tabs: Roots, Dependency Closure, Pinned Versions, Validation.
+
+These types preserve the managed source file separately from canonical and runtime derivatives. Normal Content Browser import routes them through source ownership: project-contained managed copy, SHA-256 provenance, stable wrapper, references, change detection/refresh and deterministic source-manifest cook. Ambiguous interchange such as FBX remains a mesh import unless the caller explicitly selects a source-scene/cache type.
 
 ### Animation
 
@@ -71,7 +82,7 @@ The following inventory was generated from the actual asset registry and editor 
 
 ### Gameplay
 
-- **Behavior Script** (`tc.behavior`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Overview, Properties, Dependencies.
+- **Behavior Script** (`tc.behavior`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Behavior Graph, Variables, Events, Debugger, Validation.
 - **Character Definition** (`tc.character_definition`). Registry maturity: `runtime_ready`. Creatable; no generic file-import flag. Editor tabs: Character, Component Setup, Movement, Animation, Input & Camera, Abilities & Attributes, Networking, Validation.
 - **Component Archetype** (`tc.component_archetype`). Registry maturity: `runtime_ready`. Creatable; no generic file-import flag. Editor tabs: Component Hierarchy, Exposed Properties, Inheritance, Replication, Preview, Validation.
 - **Data Asset** (`tc.data`). Registry maturity: `runtime_ready`. Creatable; file import flagged. Editor tabs: Values, Schema, Bundles & Tags, Usage, Validation.
@@ -86,17 +97,26 @@ The following inventory was generated from the actual asset registry and editor 
 
 ### Geometry
 
+- **Editable Mesh** (`tc.editable_mesh`). Registry maturity: `authoring_preview`. Creatable; DCC document import supported. Editor tabs: Modeling Viewport, Topology, Selection, Normals, Materials, Attributes, History, Validate & Bake.
+- **Curve / Spline** (`tc.curve`). Registry maturity: `authoring_preview`. Creatable; DCC document import supported. Editor tabs: Curve Viewport, Control Points, Knots & Degree, Shape, Uses, Validate & Bake.
+- **NURBS Surface** (`tc.nurbs_surface`). Registry maturity: `authoring_preview`. Creatable; DCC document import supported. Editor tabs: Surface Viewport, Control Hull, Knots & Degree, Trims, Tessellation, Validate & Bake.
+- **Morph Target Set** (`tc.morph_target_set`). Registry maturity: `authoring_preview`. Creatable; DCC document import supported. Editor tabs: Morph Preview, Targets, Correctives, Masks, LOD Availability, Validate & Bake.
+- **Vertex Attribute Set** (`tc.vertex_attribute_set`). Registry maturity: `authoring_preview`. Creatable; DCC document import supported. Editor tabs: Attribute Spreadsheet, Domains, Visualization, Transfer, Validate & Bake.
+- **UV Layout** (`tc.uv_layout`). Registry maturity: `authoring_preview`. Creatable; DCC document import supported. Editor tabs: UV Viewport, UV Sets, Seams & Islands, Packing, Distortion, Validate & Bake.
+- **Mesh LOD Set** (`tc.mesh_lod_set`). Registry maturity: `authoring_preview`. Creatable. Editor tabs: LOD Preview, Levels, Reduction, Transitions, Platform Overrides, Validate & Bake.
+- **Instancer / Scatter Set** (`tc.instancer_set`). Registry maturity: `authoring_preview`. Creatable; DCC document import supported. Editor tabs: Instance Preview, Prototypes, Transforms, Attributes, Culling, Validate & Bake.
+- **Mesh Deformer Stack** (`tc.mesh_deformer_stack`). Registry maturity: `authoring_preview`. Creatable; DCC document import supported. Editor tabs: Deformation Preview, Stack, Weights & Masks, Source Compatibility, Bake Policy, Validate & Bake.
 - **Geometry Optimization Profile** (`tc.geometry_optimization_profile`). Registry maturity: `authoring_preview`. Creatable; no generic file-import flag. Editor tabs: Pipeline, Material Baking, Skinning, Visibility & Culling, Selection Sets, Reports, Batch & Distributed.
 - **Skeletal Mesh** (`tc.skeletal_mesh`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Viewport, Skeleton, Skin, Morphs, LODs & Bone LODs, Materials, Import.
 - **Static Mesh** (`tc.static_mesh`). Registry maturity: `authoring_preview`. Not directly creatable; file import flagged. Editor tabs: Viewport, Geometry, LODs, Materials, Collision, Import.
 
 ### Media
 
-- **Video** (`tc.video`). Registry maturity: `authoring_preview`. Not directly creatable; file import flagged. Editor tabs: Overview, Properties, Dependencies.
+- **Video** (`tc.video`). Registry maturity: `authoring_preview`. Not directly creatable; file import flagged. Editor tabs: Preview, Timeline, Tracks, Encoding, Streaming, Usage, Validation.
 
 ### Physics
 
-- **Collision Geometry** (`tc.collision`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Overview, Properties, Dependencies.
+- **Collision Geometry** (`tc.collision`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Collision Preview, Shapes, Materials, Queries, Validate & Cook.
 - **Physical Material** (`tc.physical_material`). Registry maturity: `authoring_preview`. Creatable; no generic file-import flag. Editor tabs: Surface Response, Collision Preview, Usage.
 - **Physics Asset / Ragdoll** (`tc.physics_asset`). Registry maturity: `experimental`. Creatable; no generic file-import flag. Editor tabs: Bodies & Constraints, Collision, Physical Animation, Profiles, Validate & Cook.
 - **Physics Constraint** (`tc.physics_constraint`). Registry maturity: `experimental`. Creatable; no generic file-import flag. Editor tabs: Constraint Setup, Limits & Drives, Breakability, Validate & Cook.
@@ -110,7 +130,7 @@ The following inventory was generated from the actual asset registry and editor 
 ### Rendering
 
 - **Hair Material** (`tc.hair_material`). Registry maturity: `experimental`. Creatable; no generic file-import flag. Editor tabs: Fiber Properties, Strand Preview, Card Preview, Usage.
-- **Image Project** (`tc.image_project`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Overview, Properties, Dependencies.
+- **Image Project** (`tc.image_project`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Canvas, Layers, Adjustments, Color Management, Export.
 - **Material** (`tc.material`). Registry maturity: `runtime_ready`. Creatable; file import flagged. Editor tabs: Preview, Material Graph, Parameters, Compile, Usage.
 - **Material Instance** (`tc.material_instance`). Registry maturity: `runtime_ready`. Creatable; no generic file-import flag. Editor tabs: Preview, Parent & Overrides, Permutation Cost.
 - **Shader Graph** (`tc.shader_graph`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Preview, Shader Graph, Generated Code, Compile Targets, Errors.
@@ -118,7 +138,7 @@ The following inventory was generated from the actual asset registry and editor 
 
 ### UI
 
-- **Font** (`tc.font`). Registry maturity: `authoring_preview`. Not directly creatable; file import flagged. Editor tabs: Overview, Properties, Dependencies.
+- **Font** (`tc.font`). Registry maturity: `authoring_preview`. Not directly creatable; file import flagged. Editor tabs: Glyph Preview, Font Faces, Character Sets, Atlas, Fallbacks, Validate & Cook.
 - **UI Document** (`tc.ui_document`). Registry maturity: `authoring_preview`. Creatable; no generic file-import flag. Editor tabs: Layout & Hierarchy, Validation.
 
 ### World
@@ -127,7 +147,7 @@ The following inventory was generated from the actual asset registry and editor 
 - **Data Layer** (`tc.data_layer`). Registry maturity: `authoring_preview`. Creatable; no generic file-import flag. Editor tabs: Layer Contents, Hierarchy, Runtime State, Outliner, Validation.
 - **Foliage Type** (`tc.foliage_type`). Registry maturity: `authoring_preview`. Creatable; no generic file-import flag. Editor tabs: Placement, Terrain Rules, Instance LODs, Collision & Navigation, Wind, Validation.
 - **HLOD Layer** (`tc.hlod_layer`). Registry maturity: `authoring_preview`. Creatable; no generic file-import flag. Editor tabs: Clustering, Proxy Generation, Material Baking, Transitions, Build Report.
-- **Level** (`tc.level`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Overview, Properties, Dependencies.
+- **Level** (`tc.level`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Level Viewport, World Outliner, Details, Lighting, Navigation, Play & Validate.
 - **Lighting Scenario** (`tc.lighting_scenario`). Registry maturity: `authoring_preview`. Creatable; no generic file-import flag. Editor tabs: Lighting Preview, Environment, Lightmaps, Reflections, Build, Diagnostics.
 - **Navigation Mesh** (`tc.navigation_mesh`). Registry maturity: `authoring_preview`. Creatable; no generic file-import flag. Editor tabs: Navigation Preview, Agents, Areas & Costs, Links, Build, Runtime Debug.
 - **Prefab** (`tc.prefab`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Prefab Viewport, Hierarchy, Components, Exposed Properties, Overrides.

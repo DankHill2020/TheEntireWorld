@@ -63,9 +63,18 @@ from tech_connector.ui.game_engine.sequence_editor import (
 from tech_connector.ui.game_engine.world_asset_editors import NavigationToolsEditorWidget, WorldAssetAuthoringWidget
 from tech_connector.ui.game_engine.ui_document_editor import UIDocumentEditorWidget
 from tech_connector.game_engine.assets.ui_document_asset_service import UIDocumentAssetService, validate_ui_document
+from tech_connector.game_engine.assets.source_asset_service import SOURCE_ASSET_TYPES, SourceAssetService
+from tech_connector.game_engine.assets.canonical_geometry_service import CANONICAL_GEOMETRY_TYPES, CanonicalGeometryService, validate_canonical_geometry
 
 
 EDITOR_PAGES: dict[str, tuple[str, ...]] = {
+    "tc.level": ("Level Viewport", "World Outliner", "Details", "Lighting", "Navigation", "Play & Validate"),
+    "tc.dcc_scene": ("Source & Provenance", "Scene Contents", "References", "Conversion", "Derived Assets", "Validation"),
+    "tc.dcc_reference": ("Reference", "Namespace & Variants", "Overrides", "Validation"),
+    "tc.usd_stage": ("Stage", "Layers & Payloads", "Variants", "Conversion", "Derived Assets", "Validation"),
+    "tc.geometry_cache": ("Cache Preview", "Timing", "Topology & Materials", "Streaming", "Derived Assets", "Validation"),
+    "tc.volume_cache": ("Volume Preview", "Grids", "Timing", "Streaming", "Derived Assets", "Validation"),
+    "tc.dependency_manifest": ("Roots", "Dependency Closure", "Pinned Versions", "Validation"),
     "tc.ui_document": ("Layout & Hierarchy", "Validation"),
     "tc.procedural_graph": ("Graph", "Parameters", "Geometry Preview", "Cook & Cache", "Runtime Generation", "Interchange", "Diagnostics"),
     "tc.terrain": ("Sculpt", "Paint", "Layers", "Erosion", "LODs & Collision", "Build & Validate"),
@@ -81,6 +90,15 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.static_mesh": ("Viewport", "Geometry", "LODs", "Materials", "Collision", "Import"),
     "tc.skeletal_mesh": ("Viewport", "Skeleton", "Skin", "Morphs", "LODs & Bone LODs", "Materials", "Import"),
     "tc.geometry_optimization_profile": ("Pipeline", "Material Baking", "Skinning", "Visibility & Culling", "Selection Sets", "Reports", "Batch & Distributed"),
+    "tc.editable_mesh": ("Modeling Viewport", "Topology", "Selection", "Normals", "Materials", "Attributes", "History", "Validate & Bake"),
+    "tc.curve": ("Curve Viewport", "Control Points", "Knots & Degree", "Shape", "Uses", "Validate & Bake"),
+    "tc.nurbs_surface": ("Surface Viewport", "Control Hull", "Knots & Degree", "Trims", "Tessellation", "Validate & Bake"),
+    "tc.morph_target_set": ("Morph Preview", "Targets", "Correctives", "Masks", "LOD Availability", "Validate & Bake"),
+    "tc.vertex_attribute_set": ("Attribute Spreadsheet", "Domains", "Visualization", "Transfer", "Validate & Bake"),
+    "tc.uv_layout": ("UV Viewport", "UV Sets", "Seams & Islands", "Packing", "Distortion", "Validate & Bake"),
+    "tc.mesh_lod_set": ("LOD Preview", "Levels", "Reduction", "Transitions", "Platform Overrides", "Validate & Bake"),
+    "tc.instancer_set": ("Instance Preview", "Prototypes", "Transforms", "Attributes", "Culling", "Validate & Bake"),
+    "tc.mesh_deformer_stack": ("Deformation Preview", "Stack", "Weights & Masks", "Source Compatibility", "Bake Policy", "Validate & Bake"),
     "tc.skeleton": ("Hierarchy", "Sockets", "Retarget Pose", "Validation"),
     "tc.skin_binding": ("Weights", "Deformers", "Transfer", "Export"),
     "tc.cloth": ("Setup & Paint", "Fabric Regions", "Seams", "Collision", "Simulation LODs", "Validate & Bake"),
@@ -105,6 +123,7 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.effect_system": ("Viewport", "System Timeline", "Emitter Stack", "Modules", "Scalability", "Profiler"),
     "tc.simulation_profile": ("Viewport", "Solver Graph", "Domains", "Fields", "Cache", "Profiler"),
     "tc.physical_material": ("Surface Response", "Collision Preview", "Usage"),
+    "tc.collision": ("Collision Preview", "Shapes", "Materials", "Queries", "Validate & Cook"),
     "tc.physics_scene": ("World Physics", "Gravity & Fields", "Collision Layers", "Solver", "Profiler"),
     "tc.vehicle_rig": ("Vehicle Preview", "Wheel Setup", "Suspension", "Steering & Drive", "Tire Response", "Runtime Debug"),
     "tc.audio_clip": ("Waveform", "Playback", "Loop & Trim", "Compression", "Spatial Preview"),
@@ -114,6 +133,7 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.audio_reverb": ("Reverb", "Impulse Response", "Frequency Response", "Preview"),
     "tc.input_map": ("Actions", "Contexts", "Bindings", "Live Input Debug"),
     "tc.gameplay_graph": ("Components", "Event Graph", "Variables", "Debug"),
+    "tc.behavior": ("Behavior Graph", "Variables", "Events", "Debugger", "Validation"),
     "tc.gameplay_class": ("Class Definition", "Components", "Event Graph", "Debugger", "Validation"),
     "tc.data_schema": ("Fields", "Inheritance", "Defaults & Constraints", "Usage", "Validation"),
     "tc.struct": ("Fields", "Inheritance", "Defaults & Constraints", "Usage", "Validation"),
@@ -125,6 +145,9 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.game_ruleset": ("Game Setup", "Player & Spawn", "Input", "Physics", "Validation"),
     "tc.build_profile": ("Target", "Included Levels", "Quality", "Validation", "Package Output"),
     "tc.prefab": ("Prefab Viewport", "Hierarchy", "Components", "Exposed Properties", "Overrides"),
+    "tc.font": ("Glyph Preview", "Font Faces", "Character Sets", "Atlas", "Fallbacks", "Validate & Cook"),
+    "tc.image_project": ("Canvas", "Layers", "Adjustments", "Color Management", "Export"),
+    "tc.video": ("Preview", "Timeline", "Tracks", "Encoding", "Streaming", "Usage", "Validation"),
 }
 
 
@@ -147,6 +170,152 @@ ASSET_EDITOR_TABLE_STYLE = (
     "background:#10212e; color:#e7f6ff; border:1px solid #4b7794;"
     "selection-background-color:#1d587a; selection-color:#ffffff; }"
 )
+
+
+_FAMILY_WORKFLOWS: dict[str, tuple[str, str, str]] = {
+    "Source": (
+        "Inspect a live or imported source scene without treating it as a finished game asset.",
+        "Inspect source and provenance  →  choose what to convert  →  validate dependencies  →  create TC assets",
+        "Converted TC assets can be edited, cooked, and used during Play; the source reference remains traceable.",
+    ),
+    "World": (
+        "Author world content that is shared by the editor viewport and the playable level.",
+        "Place or shape content  →  tune rules and settings  →  validate  →  build and preview",
+        "Saving updates the shared level data; building creates the runtime-ready representation.",
+    ),
+    "Geometry": (
+        "Create, inspect, and prepare geometry for rendering, collision, deformation, and runtime use.",
+        "Inspect the shape  →  edit geometry and attributes  →  validate  →  bake the required output",
+        "The authored asset stays editable; baked outputs are optimized for the selected runtime use.",
+    ),
+    "Animation": (
+        "Author motion, rigs, deformation, cloth, and character relationships.",
+        "Confirm hierarchy and bindings  →  edit  →  preview motion  →  validate and bake",
+        "Validation protects hierarchy and binding integrity before runtime animation data is produced.",
+    ),
+    "Rendering": (
+        "Control how surfaces and images appear across preview and runtime targets.",
+        "Author inputs  →  preview the result  →  inspect cost and errors  →  compile",
+        "Compilation produces target-specific runtime data while preserving the editable source graph or settings.",
+    ),
+    "FX": (
+        "Build and tune real-time effects or simulations with explicit performance budgets.",
+        "Assemble the effect  →  preview or simulate  →  profile  →  validate and bake",
+        "Scalability and budget settings determine what is retained on each runtime quality tier.",
+    ),
+    "Physics": (
+        "Define collision, constraints, materials, solvers, and physical behavior.",
+        "Set up bodies and rules  →  simulate  →  fix validation issues  →  cook",
+        "Cooked physics data is used at runtime; authoring previews should match those same rules.",
+    ),
+    "Audio": (
+        "Prepare sound, spatial behavior, routing, and mixes for the game.",
+        "Choose or edit sources  →  listen in context  →  tune routing and limits  →  validate",
+        "Runtime playback uses the saved trim, compression, spatialization, concurrency, and mix settings.",
+    ),
+    "Gameplay": (
+        "Define reusable game behavior, data, input, and component composition.",
+        "Define data and components  →  connect behavior  →  debug  →  validate and compile",
+        "Compiled gameplay assets can be instanced in levels and inspected during Play.",
+    ),
+    "Cinematics": (
+        "Arrange cameras, animation, audio, effects, and events on a shared timeline.",
+        "Bind scene objects  →  edit tracks and curves  →  preview timing  →  render or export",
+        "Bindings stay editable; render and export settings determine the final cinematic output.",
+    ),
+    "UI": (
+        "Build interfaces and media that can be previewed with the same data used at runtime.",
+        "Create structure  →  edit layout and behavior  →  validate accessibility and data  →  preview",
+        "Saved UI assets are loaded directly by the runtime UI system.",
+    ),
+    "Build": (
+        "Choose what ships, for which target, and at what quality.",
+        "Choose target and levels  →  set quality  →  validate dependencies  →  package",
+        "Packaging uses a dependency-closed manifest so missing or source-only content is reported before release.",
+    ),
+    "Project": (
+        "Set project-wide defaults used by authoring tools, Play, and packaged builds.",
+        "Review each settings group  →  validate paths and defaults  →  save  →  restart only when requested",
+        "Changes apply project-wide; the status area explains whether hot reload or restart is required.",
+    ),
+    "Media": (
+        "Prepare time-based media for reliable preview and runtime playback.",
+        "Inspect the source  →  set playback and encoding  →  preview  →  validate",
+        "Runtime playback uses the saved stream, timing, and platform encoding settings.",
+    ),
+}
+
+
+class AssetWorkflowGuide(QFrame):
+    """Compact, consistent orientation shown by every dedicated asset editor."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("assetWorkflowGuide")
+        self.setStyleSheet(
+            "QFrame#assetWorkflowGuide { background:#0d1923; border:1px solid #29465e; border-radius:5px; }"
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 7, 10, 7)
+        layout.setSpacing(3)
+        top = QHBoxLayout()
+        self.purpose_label = QLabel("Open an asset to see its workflow.")
+        self.purpose_label.setObjectName("assetWorkflowPurpose")
+        self.purpose_label.setWordWrap(True)
+        self.purpose_label.setStyleSheet("color:#dcecf6; font-weight:600;")
+        top.addWidget(self.purpose_label, 1)
+        self.state_label = QLabel("WAITING")
+        self.state_label.setObjectName("assetWorkflowState")
+        self.state_label.setStyleSheet(
+            "background:#172635; color:#91cff5; border:1px solid #35536a; border-radius:7px; padding:2px 7px; font-size:9px; font-weight:700;"
+        )
+        top.addWidget(self.state_label, 0, Qt.AlignTop)
+        layout.addLayout(top)
+        self.steps_label = QLabel("")
+        self.steps_label.setObjectName("assetWorkflowSteps")
+        self.steps_label.setWordWrap(True)
+        self.steps_label.setStyleSheet("color:#8fd6ff;")
+        layout.addWidget(self.steps_label)
+        self.outcome_label = QLabel("")
+        self.outcome_label.setObjectName("assetWorkflowOutcome")
+        self.outcome_label.setWordWrap(True)
+        self.outcome_label.setStyleSheet("color:#8fa7b8; font-size:10px;")
+        layout.addWidget(self.outcome_label)
+
+    def load_asset(self, descriptor, mode: str) -> None:
+        purpose, steps, outcome = _FAMILY_WORKFLOWS.get(
+            descriptor.family,
+            (
+                f"Edit and prepare this {descriptor.display_name} for use by the project.",
+                "Edit  →  validate  →  save  →  preview or build",
+                "The status area reports blockers and explains when runtime data is ready.",
+            ),
+        )
+        mode_note = {
+            "import": " Imported source: change import settings, then use Reimport Source.",
+            "readonly": " This source is read-only; create or convert a TC asset to make editable changes.",
+        }.get(mode, "")
+        self.purpose_label.setText(f"{purpose}{mode_note}")
+        self.steps_label.setText(f"WORKFLOW  {steps}")
+        maturity = str(descriptor.maturity).replace("_", " ").title()
+        self.outcome_label.setText(
+            f"RESULT  {outcome}  •  Readiness: {maturity}  •  Runtime update: "
+            f"{str(descriptor.hot_reload_class).replace('_', ' ')}"
+        )
+        self.set_state("READY", "#79d7a5")
+
+    def set_state(self, text: str, color: str = "#91cff5") -> None:
+        self.state_label.setText(str(text).upper())
+        self.state_label.setStyleSheet(
+            f"background:#172635; color:{color}; border:1px solid {color}; border-radius:7px; "
+            "padding:2px 7px; font-size:9px; font-weight:700;"
+        )
+
+    def clear(self) -> None:
+        self.purpose_label.setText("Open an asset to see what it does and the safest way to work with it.")
+        self.steps_label.setText("WORKFLOW  Open from Assets  →  follow the editor steps  →  validate  →  preview")
+        self.outcome_label.setText("Each asset type opens with task-specific pages and actionable validation.")
+        self.set_state("WAITING")
 
 
 class DedicatedAssetEditor(QWidget):
@@ -230,6 +399,9 @@ class DedicatedAssetEditor(QWidget):
         self.path_label.setTextInteractionFlags(Qt.TextSelectableByMouse)
         root.addWidget(self.path_label)
 
+        self.workflow_guide = AssetWorkflowGuide(self)
+        root.addWidget(self.workflow_guide)
+
         splitter = QSplitter(Qt.Horizontal, self)
         self.properties = QTreeWidget(splitter)
         self.properties.setHeaderLabels(["Property", "Value"])
@@ -294,6 +466,7 @@ class DedicatedAssetEditor(QWidget):
         self._build_type_pages(record, descriptor)
         self._applying_snapshot = False
         self._update_actions(record)
+        self.workflow_guide.load_asset(descriptor, self._mode)
         self._specialized_dirty = False
         self.validate(silent=True)
         recovered = self.session.begin(record.asset_id, record.content_hash, self._collect_editor_values())
@@ -355,6 +528,13 @@ class DedicatedAssetEditor(QWidget):
             heading = QLabel(name)
             heading.setStyleSheet("font-size:15px; font-weight:700; color:#e7f6ff;")
             layout.addWidget(heading)
+            page_help = QLabel(self._page_task_guidance(record.asset_type, descriptor.family, name, index, len(page_names)))
+            page_help.setObjectName("assetPageGuidance")
+            page_help.setWordWrap(True)
+            page_help.setStyleSheet(
+                "background:#0c1720; color:#9fc6dd; border-left:3px solid #3b83ad; padding:5px 8px;"
+            )
+            layout.addWidget(page_help)
             specialized = self._specialized_page(record, name, values)
             if specialized is not None:
                 layout.addWidget(specialized, 1)
@@ -365,6 +545,7 @@ class DedicatedAssetEditor(QWidget):
                 body.setStyleSheet("color:#9cb4c5; padding:8px;")
                 layout.addWidget(body, 1)
             self.pages.addTab(page, name)
+            self.pages.setTabToolTip(index, page_help.text())
         self.pages.setCurrentIndex(0)
 
     def _current_asset_values(self, record) -> dict[str, Any]:
@@ -879,6 +1060,7 @@ class DedicatedAssetEditor(QWidget):
                 if widget is not sender and isinstance(widget, (NavigationToolsEditorWidget, WorldAssetAuthoringWidget)):
                     widget.load_settings(navigation_values)
         self._specialized_dirty = True
+        self.workflow_guide.set_state("UNSAVED", "#f3cf62")
         self.diagnostics.setText("UNSAVED • Specialized editor values changed. Save to update the asset and invalidate its cook.")
         self._edit_capture_timer.start()
 
@@ -1193,6 +1375,34 @@ class DedicatedAssetEditor(QWidget):
             f"Referencers: {metrics['referencers']}\n\nEdit common values in the property panel. Advanced controls remain grouped on this page."
         )
 
+    @staticmethod
+    def _page_task_guidance(type_id: str, family: str, page: str, index: int, count: int) -> str:
+        """Explain the immediate task and completion signal for every editor page."""
+        normalized = page.casefold()
+        if any(word in normalized for word in ("viewport", "preview", "waveform", "drape")):
+            task = "Inspect the result here. Select an item to expose its controls; use Preview for full contextual playback."
+        elif any(word in normalized for word in ("validation", "validate", "diagnostic", "error", "report")):
+            task = "Run Validate, follow each actionable message, and continue only when no blocking errors remain."
+        elif any(word in normalized for word in ("compile", "build", "bake", "cook", "package", "export", "render")):
+            task = "Choose the intended output and target, validate dependencies, then build. The status area names the produced artifact or blocker."
+        elif any(word in normalized for word in ("usage", "uses", "reference", "dependency", "binding")):
+            task = "Review what this asset uses and what uses it. Missing links block save or runtime output instead of failing silently."
+        elif any(word in normalized for word in ("debug", "profiler", "meter", "cost", "scalability")):
+            task = "Preview a representative case, inspect live cost or state, then tune the highlighted limits before shipping."
+        elif any(word in normalized for word in ("import", "source", "provenance", "conversion", "derived")):
+            task = "Confirm the source and ownership first. Reimport updates source-backed data; conversion creates editable TC assets."
+        elif any(word in normalized for word in ("hierarchy", "structure", "components", "contents", "outliner")):
+            task = "Select an item to edit it. Parent/child order controls inheritance, evaluation, or scene ownership."
+        elif any(word in normalized for word in ("graph", "state machine", "solver", "modules", "stack", "dsp")):
+            task = "Add and connect only the operations you need, then use the adjacent preview/debug page to verify evaluation."
+        elif any(word in normalized for word in ("timeline", "curve", "events", "tracks", "sequence")):
+            task = "Select a track or channel, edit timing and values, then play through the affected range to verify the result."
+        elif any(word in normalized for word in ("platform", "lod", "compression", "streaming", "quality")):
+            task = "Start from the shared default, add overrides only where needed, then preview the target tier and validate budgets."
+        else:
+            task = "Edit the controls on this page. Hover a field for meaning; validation reports incomplete or incompatible values."
+        return f"STEP {index + 1} OF {count}  •  {task}"
+
     def _update_actions(self, record) -> None:
         self.save_button.setEnabled(self._mode in {"authored", "import"})
         compilable = record.asset_type in GRAPH_ASSET_TYPES | {"tc.effect_system", "tc.animation_clip", "tc.prefab", "tc.gameplay_class", "tc.procedural_graph"} | WORLD_ASSET_TYPES
@@ -1201,6 +1411,18 @@ class DedicatedAssetEditor(QWidget):
         self.reimport_button.setEnabled(bool(source and Path(source).is_file()))
         for button in (self.validate_button, self.references_button, self.locate_button, self.preview_button):
             button.setEnabled(True)
+        self.save_button.setText("Save Asset")
+        self.save_button.setToolTip("Save authored changes (Ctrl+S). Validation errors block unsafe saves.")
+        self.compile_button.setText("Build Runtime")
+        self.compile_button.setToolTip("Compile, bake, or cook this asset into runtime-ready data.")
+        self.reimport_button.setText("Reimport Source")
+        self.reimport_button.setToolTip("Read the linked source file again while preserving this asset's import settings.")
+        self.validate_button.setText("Validate")
+        self.validate_button.setToolTip("Check this asset and its required links. Messages explain how to fix blockers.")
+        self.references_button.setText("Dependencies")
+        self.references_button.setToolTip("Show assets this uses and assets that use it.")
+        self.preview_button.setText("Open Preview")
+        self.preview_button.setToolTip("Open the contextual preview using the saved asset data.")
 
     def save(self, _checked: bool = False, *, compile_after: bool = True) -> bool:
         record = self.database.asset(self.asset_id)
@@ -1229,6 +1451,17 @@ class DedicatedAssetEditor(QWidget):
                 item.message for item in cross_validator(candidate)
                 if item.severity == "error" and item.message not in specialized_issues
             )
+        if record is not None and record.asset_type in SOURCE_ASSET_TYPES:
+            specialized_issues.extend(
+                item.message for item in SourceAssetService(self.project_root, self.database).validate(record.asset_id)
+                if item.severity == "error" and item.message not in specialized_issues
+            )
+        if record is not None and record.asset_type in CANONICAL_GEOMETRY_TYPES:
+            candidate = self._collect_editor_values()
+            specialized_issues.extend(
+                item.message for item in validate_canonical_geometry(record.asset_type, candidate, self.database)
+                if item.severity == "error" and item.message not in specialized_issues
+            )
         if specialized_issues:
             self.diagnostics.setText("\n".join(f"[ERROR] {message}" for message in specialized_issues))
             self.statusMessage.emit("Save blocked • Fix the asset editor validation errors first.")
@@ -1243,6 +1476,13 @@ class DedicatedAssetEditor(QWidget):
             cross_issues = [item.message for item in validate_skeleton_properties(values) if item.severity == "error"]
         elif record.asset_type == "tc.skin_binding":
             cross_issues = [item.message for item in validate_skin_binding_properties(values) if item.severity == "error"]
+        elif record.asset_type in SOURCE_ASSET_TYPES:
+            cross_issues = [
+                item.message for item in SourceAssetService(self.project_root, self.database).validate(record.asset_id)
+                if item.severity == "error"
+            ]
+        elif record.asset_type in CANONICAL_GEOMETRY_TYPES:
+            cross_issues = [item.message for item in validate_canonical_geometry(record.asset_type, values, self.database) if item.severity == "error"]
         if cross_issues:
             self.diagnostics.setText("\n".join(f"[ERROR] {message}" for message in cross_issues))
             self.statusMessage.emit("Save blocked • Fix the cross-page asset validation errors first.")
@@ -1264,6 +1504,12 @@ class DedicatedAssetEditor(QWidget):
             updated = self.database.asset(record.asset_id)
         elif self._mode == "authored" and record.asset_type in {"tc.animation_clip", "tc.blend_space", "tc.animation_mask", "tc.animation_controller"}:
             AnimationAssetService(self.project_root, self.database).update(record.asset_id, values, replace=True)
+            updated = self.database.asset(record.asset_id)
+        elif self._mode == "authored" and record.asset_type in SOURCE_ASSET_TYPES:
+            SourceAssetService(self.project_root, self.database).update(record.asset_id, values, replace=True)
+            updated = self.database.asset(record.asset_id)
+        elif self._mode == "authored" and record.asset_type in CANONICAL_GEOMETRY_TYPES:
+            CanonicalGeometryService(self.project_root, self.database).update(record.asset_id, values, replace=True)
             updated = self.database.asset(record.asset_id)
         elif self._mode == "authored":
             payload = json.loads(record.source_path.read_text(encoding="utf-8"))
@@ -1446,6 +1692,10 @@ class DedicatedAssetEditor(QWidget):
         else:
             text = "Ready • identity, source, dependencies, and import provenance are valid."
         self.diagnostics.setText(text)
+        if report.valid and not specialized_issues:
+            self.workflow_guide.set_state("VALID", "#79d7a5")
+        else:
+            self.workflow_guide.set_state("NEEDS ATTENTION", "#ff8d8d")
         if not silent:
             QMessageBox.information(self, "Asset Validation", text)
         return report.valid and not specialized_issues
@@ -1476,6 +1726,7 @@ class DedicatedAssetEditor(QWidget):
         page.setWordWrap(True)
         page.setStyleSheet("color:#8197a8;")
         self.pages.addTab(page, "Welcome")
+        self.workflow_guide.clear()
         self.diagnostics.setText("Waiting for an asset.")
         for button in (
             self.save_button, self.undo_button, self.redo_button, self.compile_button,
@@ -1486,6 +1737,7 @@ class DedicatedAssetEditor(QWidget):
 
     def _show_error(self, message: str) -> None:
         self.diagnostics.setText(f"ERROR • {message}")
+        self.workflow_guide.set_state("BLOCKED", "#ff8d8d")
         QMessageBox.warning(self, "Asset Editor", str(message))
 
 
