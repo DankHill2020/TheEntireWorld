@@ -3227,6 +3227,16 @@ def _repair_standardized_local_quality_issues(
                 *unused_by_symbol.get(symbol, set()),
                 *unused_by_symbol.get(symbol.rsplit(".", 1)[-1], set()),
             }
+            # Diagnostics are a snapshot hint, not authority to break a newer
+            # candidate. Reconfirm against the exact final owner AST before
+            # removing an assignment; a later load makes the local live.
+            loaded_names = {
+                candidate.id
+                for candidate in ast.walk(function)
+                if isinstance(candidate, ast.Name)
+                and isinstance(candidate.ctx, ast.Load)
+            }
+            unused_names.difference_update(loaded_names)
             if unused_names:
                 class UnusedLocalTransformer(ast.NodeTransformer):
                     def visit_FunctionDef(
