@@ -9,6 +9,7 @@ import statistics
 from typing import Any
 
 from .models import BenchmarkReport
+from .blinding import completed_attempt
 from tech_connector.services.adaptive.reliability_control import classify_failure
 
 
@@ -59,21 +60,16 @@ def aggregate_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     :return: Sorted aggregate rows.
     """
 
-    grouped: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    grouped: dict[tuple[str, str, str], list[dict[str, Any]]] = defaultdict(list)
     for item in runs:
-        grouped[(str(item["agent"]), str(item["model"]))].append(item)
+        grouped[(
+            str(item["agent"]),
+            str(item["model"]),
+            str(item.get("evaluation_lane") or "standard"),
+        )].append(item)
     rows: list[dict[str, Any]] = []
-    for (agent, model), items in sorted(grouped.items()):
-        completed_items = [
-            item for item in items
-            if item.get("status") in {"ok", "preview_ok"}
-            and bool(item.get("eligible", True))
-            and int(item["score"]["assertions_passed"])
-            == int(item["score"]["assertions_total"])
-            and bool(item["score"]["changed_files"])
-            and not item["score"]["out_of_scope_files"]
-            and not item["score"].get("quality_issues")
-        ]
+    for (agent, model, lane), items in sorted(grouped.items()):
+        completed_items = [item for item in items if completed_attempt(item)]
         all_attempt_seconds = sum(max(0.0, float(item["wall_seconds"])) for item in items)
         eligible_items = [
             item
@@ -86,6 +82,8 @@ def aggregate_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         latencies = [float(item["wall_seconds"]) for item in eligible_items]
         input_tokens = [int(item.get("input_tokens") or 0) for item in eligible_items]
         output_tokens = [int(item.get("output_tokens") or 0) for item in eligible_items]
+        tool_calls = [int(item.get("tool_calls") or 0) for item in eligible_items]
+        command_calls = [int(item.get("command_calls") or 0) for item in eligible_items]
         known_model_calls = [_model_call_evidence(item) for item in eligible_items]
         total_minutes = sum(latencies) / 60.0
         failure_categories: dict[str, int] = defaultdict(int)
@@ -105,6 +103,10 @@ def aggregate_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
             {
                 "agent": agent,
                 "model": model,
+                "evaluation_lane": lane,
+                "evaluation_lanes": sorted(
+                    {str(item.get("evaluation_lane") or "standard") for item in items}
+                ),
                 "attempts": len(items),
                 "completed_attempts": len(completed_items),
                 "completion_rate": round(len(completed_items) / len(items), 4),
@@ -132,6 +134,20 @@ def aggregate_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "mean_output_tokens": (
                     round(statistics.fmean(output_tokens), 1) if output_tokens else 0.0
                 ),
+                "mean_tool_calls": (
+                    round(statistics.fmean(tool_calls), 2) if tool_calls else 0.0
+                ),
+                "mean_command_calls": (
+                    round(statistics.fmean(command_calls), 2) if command_calls else 0.0
+                ),
+                "human_intervention_rate": round(
+                    sum(
+                        bool(item.get("human_intervention_required", not completed_attempt(item)))
+                        for item in items
+                    )
+                    / len(items),
+                    4,
+                ),
                 "quality_points_per_minute": round(
                     sum(scores) / total_minutes if total_minutes else 0.0, 3
                 ),
@@ -144,6 +160,11 @@ def aggregate_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     1,
                 ) if eligible_items else 0.0,
                 "failure_categories": dict(sorted(failure_categories.items())),
+                "human_intervention_rate": round(
+                    sum(bool(item.get("human_intervention_required")) for item in items)
+                    / len(items),
+                    4,
+                ),
             }
         )
     return rows
@@ -169,15 +190,16 @@ def write_report(report: BenchmarkReport, output_dir: Path) -> tuple[Path, Path]
         f"Benchmark version: `{report.benchmark_version}`  ",
         f"Started: `{report.started_at}`  ",
         f"Finished: `{report.finished_at}`",
+        f"Blind protocol: `{report.blind_evaluation.get('protocol', 'disabled')}`",
         "",
         "## Aggregate results",
         "",
-        "| Agent | Model | Attempts | Completed | Completion | Completed/hour | Eligible | Model-backed | Ineligible | Perfect | Mean quality | Median time | P95 time | Input tokens | Output tokens | Quality/min | Patch lines |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Agent | Model | Lane | Attempts | Completed | Completion | Completed/hour | Eligible | Model-backed | Ineligible | Perfect | Mean quality | Median time | P95 time | Input tokens | Output tokens | Quality/min | Patch lines |",
+        "| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in report.summary:
         lines.append(
-            f"| {row['agent']} | {row['model']} | {row['attempts']} | "
+            f"| {row['agent']} | {row['model']} | {row['evaluation_lane']} | {row['attempts']} | "
             f"{row['completed_attempts']} | {row['completion_rate'] * 100:.1f}% | "
             f"{row['completed_tasks_per_hour']:.1f} | "
             f"{row['eligible_attempts']} | {row['model_backed_attempts']} | "
@@ -188,7 +210,7 @@ def write_report(report: BenchmarkReport, output_dir: Path) -> tuple[Path, Path]
             f"{row['quality_points_per_minute']:.1f} | {row['mean_patch_lines']:.1f} |"
         )
     failure_lines = [
-        f"- `{row['agent']}:{row['model']}`: "
+        f"- `{row['agent']}:{row['model']}:{row['evaluation_lane']}`: "
         + ", ".join(
             f"{name}={count}" for name, count in row["failure_categories"].items()
         )
@@ -197,6 +219,25 @@ def write_report(report: BenchmarkReport, output_dir: Path) -> tuple[Path, Path]
     ]
     if failure_lines:
         lines.extend(["", "### Failure categories", "", *failure_lines])
+    if report.paired_recovery:
+        lines.extend(
+            [
+                "",
+                "## Paired first-pass and repair-enabled results",
+                "",
+                "| Agent | Model | Pairs | First-pass complete | Full complete | First-pass failures | Recovered | Recovery | Mean score uplift |",
+                "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            ]
+        )
+        for row in report.paired_recovery:
+            lines.append(
+                f"| {row['agent']} | {row['model']} | {row['paired_attempts']} | "
+                f"{row['first_pass_completed']} | {row['standard_completed']} | "
+                f"{row['first_pass_failures']} | "
+                f"{row['recovered_after_first_pass_failure']} | "
+                f"{row['recovery_rate'] * 100:.1f}% | "
+                f"{row['mean_score_uplift']:.1f} |"
+            )
     lines.extend(
         [
             "",
@@ -239,8 +280,11 @@ def write_report(report: BenchmarkReport, output_dir: Path) -> tuple[Path, Path]
             "Completed requires adapter success, every hidden assertion, a scoped "
             "file change, and no deterministic quality issue. Its rate uses every "
             "attempt as the denominator. Completed/hour uses all serial attempt "
-            "time, including failed attempts. These synthetic cases do not measure "
-            "first-pass success or real-project throughput.",
+            "time, including failed attempts. When both evaluation lanes are requested, "
+            "fresh first-pass and repair-enabled attempts are paired by case, model, and "
+            "repetition. Recovery means repair-enabled uplift after a fresh first-pass "
+            "failure; it is not a resumed conversation. Candidate-blind judge packets "
+            "omit agent/model identity and keep the unblinding map separate.",
             "",
         ]
     )

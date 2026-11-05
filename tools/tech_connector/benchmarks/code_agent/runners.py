@@ -324,6 +324,7 @@ def run_codex(
     repetition: int,
     timeout_seconds: int,
     executable: str = "",
+    first_pass: bool = False,
 ) -> AgentRun:
     """Run Codex non-interactively and parse its JSONL event stream.
 
@@ -338,7 +339,14 @@ def run_codex(
         its own workspace-write sandbox and cannot be combined with --sandbox.
     """
 
-    command = _codex_command(model, case.prompt, executable)
+    prompt = case.prompt
+    if first_pass:
+        prompt += (
+            "\n\nFIRST-PASS EVALUATION CONSTRAINT: inspect the supplied files, make one "
+            "implementation pass, and stop after the first focused validation run. "
+            "Do not revise the patch after observing a test failure."
+        )
+    command = _codex_command(model, prompt, executable)
     environment = dict(os.environ)
     environment["NO_COLOR"] = "1"
     events: list[dict[str, Any]] = []
@@ -421,5 +429,6 @@ def run_codex(
             "event_count": len(events),
             "command": command[:-1],
             "infrastructure_errors": infrastructure_errors,
+            "first_pass_constraint": first_pass,
         },
     )

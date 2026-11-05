@@ -56,6 +56,31 @@ Run the complete matrix with three repetitions:
   --codex-model gpt-5.6-sol
 ```
 
+Run the candidate-blind first-pass/full comparison used for release decisions:
+
+```powershell
+.\.venv\Scripts\python.exe -m tech_connector.benchmarks.code_agent.cli `
+  --agent both `
+  --repeat 3 `
+  --comparison-grade `
+  --evaluation-lane both `
+  --codex-model default
+```
+
+Comparison-grade mode retains each fresh workspace, enables candidate blinding,
+and runs two lanes. `first_pass` gives Tech Connector one raw implementation
+attempt and constrains Codex to one implementation plus its first validation.
+`standard` uses each product's normal repair-enabled workflow. The report pairs
+fresh runs by case, model, and repetition, then reports first-pass completion,
+full completion, score uplift, and recovery after a first-pass failure. Recovery
+is a controlled fresh-run comparison, not a resumed conversation.
+
+Blind artifacts are written under `blind_evaluation`. `judge_packets` and
+`public_results.json` contain opaque candidate IDs, patches, hidden scores, and
+no agent/model identity. Keep `PRIVATE_UNBLINDING_MAP.json` away from reviewers
+until verdicts are locked. `--blind-seed` makes candidate IDs reproducible; treat
+that value as private because it can reproduce the identity mapping.
+
 Use `--tech-model` to choose a Tech Connector route. The default is the installed
 local `ollama:qwen2.5-coder:7b`. A cloud route such as `openai:gpt-5.6-sol`
 requires that provider to be connected in Tech Connector. Codex reuses its saved

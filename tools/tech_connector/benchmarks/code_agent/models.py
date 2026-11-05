@@ -115,6 +115,8 @@ class BenchmarkReport:
     environment: dict[str, Any]
     runs: list[dict[str, Any]]
     summary: list[dict[str, Any]]
+    paired_recovery: list[dict[str, Any]] = field(default_factory=list)
+    blind_evaluation: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Return a JSON-serializable representation.

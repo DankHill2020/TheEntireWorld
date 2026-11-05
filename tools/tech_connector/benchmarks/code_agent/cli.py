@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import secrets
 import shutil
 import subprocess
 import sys
@@ -15,13 +16,20 @@ import tempfile
 from typing import Any
 
 from .cases import benchmark_cases
+from .blinding import (
+    blind_candidate_id,
+    build_blind_packet,
+    completed_attempt,
+    paired_recovery_summary,
+    write_blind_artifacts,
+)
 from .models import BenchmarkReport
 from .reporting import aggregate_runs, write_report
 from .runners import run_codex, run_tech_connector
-from .scoring import materialize_case, score_attempt
+from .scoring import materialize_case, score_attempt, snapshot_workspace
 
 
-BENCHMARK_VERSION = "1.4.0"
+BENCHMARK_VERSION = "1.5.0"
 
 
 def _reset_local_model(model: str) -> dict[str, Any]:
@@ -112,6 +120,7 @@ def _attempt_root(
     agent: str,
     model: str,
     repetition: int,
+    lane: str = "standard",
 ) -> Path:
     """Return the deterministic artifact directory for one attempt.
 
@@ -123,7 +132,15 @@ def _attempt_root(
     :return: Attempt artifact path.
     """
 
-    return output_dir / "attempts" / case_id / agent / _slug(model) / f"run_{repetition:02d}"
+    return (
+        output_dir
+        / "attempts"
+        / case_id
+        / agent
+        / _slug(model)
+        / lane
+        / f"run_{repetition:02d}"
+    )
 
 
 def run_benchmark(args: argparse.Namespace) -> BenchmarkReport:
@@ -141,69 +158,138 @@ def run_benchmark(args: argparse.Namespace) -> BenchmarkReport:
     codex_models = args.codex_model or ["default"]
     tech_proof_model = str(getattr(args, "tech_proof_model", "") or "")
     records: list[dict[str, Any]] = []
+    blind_packets: list[dict[str, Any]] = []
+    blind_results: list[dict[str, Any]] = []
+    private_mapping: list[dict[str, Any]] = []
+    blind_enabled = bool(getattr(args, "blind", False))
+    blind_secret = str(getattr(args, "blind_seed", "") or secrets.token_hex(32))
+    lane_mode = str(getattr(args, "evaluation_lane", "standard") or "standard")
+    if bool(getattr(args, "raw_reasoning", False)) and lane_mode == "standard":
+        lane_mode = "first_pass"
+    lanes = ["first_pass", "standard"] if lane_mode == "both" else [lane_mode]
 
     for case in cases:
         for agent in agents:
             models = [args.tech_model] if agent == "tech" else codex_models
             for model in models:
-                for repetition in range(1, args.repeat + 1):
-                    attempt_dir = _attempt_root(
-                        output_dir, case.case_id, agent, model, repetition
-                    )
-                    attempt_dir.mkdir(parents=True, exist_ok=False)
-                    workspace = attempt_dir / "workspace"
-                    before = materialize_case(case, workspace)
-                    print(
-                        f"[{case.case_id}] {agent}:{model} run {repetition}/{args.repeat}",
-                        flush=True,
-                    )
-                    cold_reset = (
-                        _reset_local_model(model)
-                        if bool(getattr(args, "cold_model", False)) and agent == "tech"
-                        else {"attempted": False, "reason": "not_requested"}
-                    )
-                    if agent == "tech":
-                        run = run_tech_connector(
-                            case,
-                            workspace,
-                            attempt_dir,
-                            model=model,
-                            manager_model=args.tech_manager_model,
-                            proof_model=tech_proof_model,
-                            repetition=repetition,
-                            timeout_seconds=args.tech_timeout,
-                            llm_timeout_seconds=args.llm_timeout,
-                            raw_reasoning=bool(getattr(args, "raw_reasoning", False)),
+                for lane in lanes:
+                    for repetition in range(1, args.repeat + 1):
+                        attempt_dir = _attempt_root(
+                            output_dir, case.case_id, agent, model, repetition, lane
                         )
-                    else:
-                        run = run_codex(
-                            case,
-                            workspace,
-                            attempt_dir,
-                            model=model,
-                            repetition=repetition,
-                            timeout_seconds=args.codex_timeout,
-                            executable=args.codex_executable,
+                        attempt_dir.mkdir(parents=True, exist_ok=False)
+                        workspace = attempt_dir / "workspace"
+                        before = materialize_case(case, workspace)
+                        print(
+                            f"[{case.case_id}] {agent}:{model} {lane} "
+                            f"run {repetition}/{args.repeat}",
+                            flush=True,
                         )
-                    run.metadata["process_isolated"] = True
-                    run.metadata["fresh_workspace"] = True
-                    run.metadata["cold_model_reset"] = cold_reset
-                    score = score_attempt(case, run, workspace, attempt_dir, before)
-                    record = {**run.to_dict(), "score": score.to_dict()}
-                    records.append(record)
-                    (attempt_dir / "attempt.json").write_text(
-                        json.dumps(record, indent=2, default=str), encoding="utf-8"
-                    )
-                    print(
-                        f"  status={run.status} score={score.total_points:.1f} "
-                        f"assertions={score.assertions_passed}/{score.assertions_total} "
-                        f"time={run.wall_seconds:.2f}s",
-                        flush=True,
-                    )
-                    if not args.keep_workspaces:
-                        shutil.rmtree(workspace, ignore_errors=True)
+                        cold_reset = (
+                            _reset_local_model(model)
+                            if bool(getattr(args, "cold_model", False)) and agent == "tech"
+                            else {"attempted": False, "reason": "not_requested"}
+                        )
+                        first_pass = lane == "first_pass"
+                        if agent == "tech":
+                            run = run_tech_connector(
+                                case,
+                                workspace,
+                                attempt_dir,
+                                model=model,
+                                manager_model=args.tech_manager_model,
+                                proof_model=tech_proof_model,
+                                repetition=repetition,
+                                timeout_seconds=args.tech_timeout,
+                                llm_timeout_seconds=args.llm_timeout,
+                                raw_reasoning=first_pass,
+                            )
+                        else:
+                            run = run_codex(
+                                case,
+                                workspace,
+                                attempt_dir,
+                                model=model,
+                                repetition=repetition,
+                                timeout_seconds=args.codex_timeout,
+                                executable=args.codex_executable,
+                                first_pass=first_pass,
+                            )
+                        run.metadata["process_isolated"] = True
+                        run.metadata["fresh_workspace"] = True
+                        run.metadata["cold_model_reset"] = cold_reset
+                        run.metadata["evaluation_lane"] = lane
+                        score = score_attempt(case, run, workspace, attempt_dir, before)
+                        after = snapshot_workspace(workspace)
+                        candidate_id = blind_candidate_id(
+                            blind_secret,
+                            case_id=case.case_id,
+                            agent=run.agent,
+                            model=run.model,
+                            repetition=repetition,
+                            lane=lane,
+                        )
+                        record = {
+                            **run.to_dict(),
+                            "score": score.to_dict(),
+                            "evaluation_lane": lane,
+                            "blind_candidate_id": candidate_id,
+                        }
+                        record["human_intervention_required"] = not completed_attempt(record)
+                        records.append(record)
+                        blind_packets.append(
+                            build_blind_packet(
+                                candidate_id=candidate_id,
+                                case_id=case.case_id,
+                                category=case.category,
+                                allowed_paths=case.allowed_paths,
+                                before=before,
+                                after=after,
+                                lane=lane,
+                            )
+                        )
+                        blind_results.append(
+                            {
+                                "candidate_id": candidate_id,
+                                "score": score.to_dict(),
+                                "completed": completed_attempt(record),
+                            }
+                        )
+                        private_mapping.append(
+                            {
+                                "candidate_id": candidate_id,
+                                "agent": run.agent,
+                                "model": run.model,
+                                "case_id": case.case_id,
+                                "repetition": repetition,
+                                "evaluation_lane": lane,
+                            }
+                        )
+                        (attempt_dir / "attempt.json").write_text(
+                            json.dumps(record, indent=2, default=str), encoding="utf-8"
+                        )
+                        print(
+                            f"  candidate={candidate_id} status={run.status} "
+                            f"score={score.total_points:.1f} "
+                            f"assertions={score.assertions_passed}/{score.assertions_total} "
+                            f"time={run.wall_seconds:.2f}s",
+                            flush=True,
+                        )
+                        if not args.keep_workspaces:
+                            shutil.rmtree(workspace, ignore_errors=True)
 
     finished = datetime.now(timezone.utc)
+    blind_evaluation = (
+        write_blind_artifacts(
+            output_dir,
+            packets=blind_packets,
+            results=blind_results,
+            private_mapping=private_mapping,
+            secret=blind_secret,
+        )
+        if blind_enabled
+        else {"enabled": False, "protocol": "disabled"}
+    )
     return BenchmarkReport(
         benchmark_version=BENCHMARK_VERSION,
         started_at=started.isoformat(),
@@ -234,10 +320,13 @@ def run_benchmark(args: argparse.Namespace) -> BenchmarkReport:
                 else "uncontrolled"
             ),
             "comparison_grade": bool(getattr(args, "comparison_grade", False)),
-            "raw_reasoning": bool(getattr(args, "raw_reasoning", False)),
+            "evaluation_lanes": lanes,
+            "raw_reasoning": lanes == ["first_pass"],
         },
         runs=records,
         summary=aggregate_runs(records),
+        paired_recovery=paired_recovery_summary(records),
+        blind_evaluation=blind_evaluation,
     )
 
 
@@ -292,6 +381,22 @@ def build_parser() -> argparse.ArgumentParser:
         help="Require both agents, at least three repeats, and retained workspaces.",
     )
     parser.add_argument(
+        "--evaluation-lane",
+        choices=("standard", "first_pass", "both"),
+        default="standard",
+        help="Run repair-enabled, constrained first-pass, or paired fresh attempts.",
+    )
+    parser.add_argument(
+        "--blind",
+        action="store_true",
+        help="Write identity-free judge packets and a separate private unblinding map.",
+    )
+    parser.add_argument(
+        "--blind-seed",
+        default="",
+        help="Optional reproducibility secret for opaque candidate IDs; never shared with judges.",
+    )
+    parser.add_argument(
         "--raw-reasoning",
         action="store_true",
         help=(
@@ -318,6 +423,9 @@ def main() -> int:
         if args.repeat < 3:
             parser.error("--comparison-grade requires --repeat 3 or greater")
         args.keep_workspaces = True
+        args.blind = True
+        if args.evaluation_lane == "standard":
+            args.evaluation_lane = "both"
     try:
         report = run_benchmark(args)
     except ValueError as exc:
