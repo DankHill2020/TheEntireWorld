@@ -8,6 +8,102 @@ from typing import Any, Callable
 from tech_connector.services.project_edit_agent_part_01 import ProjectEditPromptStage
 
 
+def _structured_return_baseline(source: str, callable_name: str) -> list[dict[str, Any]]:
+    """Extract bounded structured return evidence without exposing a rejected body."""
+
+    import ast
+
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, TypeError, ValueError):
+        return []
+    leaf_name = str(callable_name or "").rsplit(".", 1)[-1]
+    owner = next(
+        (
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == leaf_name
+        ),
+        None,
+    )
+    if owner is None:
+        return []
+    paths: list[dict[str, Any]] = []
+
+    def visit(statements: list[ast.stmt], guards: list[str]) -> None:
+        for statement in statements:
+            if isinstance(statement, ast.Return) and isinstance(
+                statement.value, (ast.Dict, ast.List, ast.Tuple, ast.Set)
+            ):
+                paths.append(
+                    {
+                        "guards_may_be_defective": list(guards),
+                        "structured_return_expression": ast.unparse(statement.value),
+                    }
+                )
+            elif isinstance(statement, ast.If):
+                condition = ast.unparse(statement.test)
+                visit(statement.body, [*guards, condition])
+                visit(statement.orelse, [*guards, f"not ({condition})"])
+            elif isinstance(statement, (ast.For, ast.AsyncFor, ast.While)):
+                visit(statement.body, guards)
+                visit(statement.orelse, guards)
+            elif isinstance(statement, (ast.With, ast.AsyncWith)):
+                visit(statement.body, guards)
+            elif isinstance(statement, ast.Try):
+                visit(statement.body, guards)
+                for handler in statement.handlers:
+                    visit(handler.body, guards)
+                visit(statement.orelse, guards)
+                visit(statement.finalbody, guards)
+
+    visit(owner.body, [])
+    return paths[:12]
+
+
+def _forbidden_contract_inferences(
+    requirements: list[dict[str, Any]],
+) -> list[str]:
+    """Make high-risk negative implications explicit without adding behavior."""
+
+    texts = [
+        str(row.get("text") or "").strip()
+        for row in requirements
+        if isinstance(row, dict) and str(row.get("text") or "").strip()
+    ]
+    combined = " ".join(texts)
+    forbidden: list[str] = []
+    if (
+        re.search(r"\bNone\b[^.!?]{0,80}\bmissing\b|\bmissing\b[^.!?]{0,80}\bNone\b", combined, re.I)
+        and not re.search(
+            r"\b(?:reject|raise|throws?|exception|[A-Za-z_]\w*(?:Error|Exception))\b",
+            combined,
+            re.I,
+        )
+    ):
+        forbidden.append(
+            "Do not raise for None: the request defines None as a missing-result output state, not a rejection."
+        )
+    for text in texts:
+        match = re.search(
+            r"\b(?:mapping|dictionary|dict)\s+with\s+an?\s+explicit\s+"
+            r"[\"']?([A-Za-z_][A-Za-z0-9_]*)[\"']?\s+(?:field|key)\b",
+            text,
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            continue
+        discriminator = match.group(1)
+        forbidden.append(
+            f"Do not classify every mapping as this representation: require membership of the explicit {discriminator!r} key; a mapping without it, including an empty mapping, follows the other-values branch. A mapping type check alone is insufficient."
+        )
+        forbidden.append(
+            f"Do not coerce the supplied {discriminator!r} field value; preserve it exactly unless coercion is explicitly requested."
+        )
+    return list(dict.fromkeys(forbidden))
+
+
 def interpret_owner_clauses(workflow: Any, contract: dict[str, Any], query: Callable) -> None:
     """Attach advisory clause interpretations without replacing approved requirements.
 
@@ -124,13 +220,15 @@ def parse_owner_interpretation(response: str, clauses: list[dict[str,str]]) -> l
     except (ValueError,KeyError,TypeError):return []
 
 
-def contract_first_repair_stage(stage: Any) -> Any:
+def contract_first_repair_stage(stage: Any, *, enabled: bool = True) -> Any:
     """Generate a fully specified incomplete owner without anchoring on its rejected body.
 
     :param stage: Enforced repair stage with the original owner metadata retained.
     :return: Contract-first model evidence only for explicit complete-owner repairs.
     """
-    if os.environ.get('TECH_CONNECTOR_CONTRACT_FIRST_CODE')!='1' or stage.key!='function_repair':return stage
+    environment_override = os.environ.get("TECH_CONNECTOR_CONTRACT_FIRST_CODE")
+    if environment_override == "0" or not enabled or stage.key != "function_repair":
+        return stage
     from dataclasses import replace
     contract=(stage.metadata or {}).get('canonical_repair_contract') or {}
     if contract.get('owner_class') or str(contract.get('callable_name') or '').startswith('test_'):return stage
@@ -145,6 +243,28 @@ def contract_first_repair_stage(stage: Any) -> Any:
     owner_guidance = _algorithmic_repair_guidance([*[str(row.get('text') or '') for row in capsule['requirements']],*(contract.get('shared_input_validation_clauses') or [])])
     from tech_connector.services.requested_callable_signature_service import explicit_requested_signature
     requested_signature=explicit_requested_signature(str(contract.get('callable_name') or '').rsplit('.',1)[-1],[str(row.get('text') or '') for row in capsule['requirements']])
+    from tech_connector.services.behavior_counterexample_service import (
+        derive_counterexample_obligations,
+    )
+    branch_obligations = []
+    for row in capsule["requirements"]:
+        if not isinstance(row, dict):
+            continue
+        cases = derive_counterexample_obligations(str(row.get("text") or ""))
+        if cases:
+            branch_obligations.append(
+                {
+                    "requirement_id": str(row.get("id") or ""),
+                    "cases": cases,
+                }
+            )
+    structured_baseline = _structured_return_baseline(
+        str(contract.get("source") or ""),
+        str(contract.get("callable_name") or contract.get("symbol") or ""),
+    )
+    forbidden_inferences = _forbidden_contract_inferences(
+        list(capsule.get("requirements") or [])
+    )
     return replace(stage,system_prompt=(
         'Implement exactly the supplied Python function from its complete approved contract. '
         'Return one complete raw Python function only. Preserve the supplied public name, '
@@ -155,6 +275,19 @@ def contract_first_repair_stage(stage: Any) -> Any:
         'Nonblank excludes whitespace-only strings; preserving spelling does not allow blank names. '
         'If only None is missing with a named exception, reject None explicitly without rejecting '
         'other allowed falsey values. One output per input excludes the initial seed unless requested; '
+        'If a clause says None is missing but does not explicitly say reject, raise, or name an '
+        'exception, missing is an output state: do not invent an exception. Preserve the compatible '
+        'structured missing-result output from baseline evidence while replacing defective guards. '
+        'Existing structured return paths are compatibility evidence: preserve their field names '
+        'and literal values exactly unless an owner clause explicitly changes that field or literal. '
+        'Do not paraphrase error/status strings or substitute a semantically similar value. '
+        'When an input mapping is an envelope only when it contains an explicit discriminator key, '
+        'a mapping without that key is an ordinary value. Preserve supplied field values exactly '
+        'unless a clause explicitly requests coercion; defaults apply only when a field is absent. '
+        'Implement a total decision partition: handle each explicitly named sentinel first, then '
+        'each discriminator-qualified representation, then all remaining allowed values. End with '
+        'an unconditional return or exhaustive else branch whenever the contract returns a value; '
+        'no successful input path may fall through to implicit None. '
         'empty iteration has no per-item output even when initial state must be validated. '
         'Use only the verified imports, interfaces, module symbols, builtins and standard '
         'library. Put needed standard-library or verified collaborator imports INSIDE this function. Do not invent restrictions or APIs. No Markdown, class, module-level imports, examples '
@@ -168,6 +301,9 @@ def contract_first_repair_stage(stage: Any) -> Any:
             'advisory_repair_plan':contract.get('advisory_repair_plan') or {},
             'required_signature':requested_signature or contract.get('signature'),
             'owner_clauses':capsule.get('requirements'),
+            'request_grounded_branch_obligations':branch_obligations,
+            'forbidden_inferences': forbidden_inferences,
+            'existing_structured_return_paths': structured_baseline,
             'shared_input_validation_clauses':contract.get('shared_input_validation_clauses') or [],
             'rejected_source_findings':[str(error) for error in errors if str(error).startswith('Previous proposed source was rejected before application:')],
             'explicit_rejection_clarifications':clarifications,

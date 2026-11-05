@@ -37,6 +37,23 @@ def _bounded_repair_model_sequence(
     return unique_models[:2]
 
 
+def _repair_models_for_lane(
+    selected_model: str,
+    strong_model: str,
+    compact_model: str,
+    *,
+    first_pass: bool,
+) -> tuple[str, str]:
+    """Pin raw first-pass synthesis to the explicitly measured model."""
+
+    if not first_pass:
+        return strong_model, compact_model
+    pinned = str(selected_model or "").removeprefix("ollama:").strip()
+    if not pinned:
+        return strong_model, compact_model
+    return pinned, pinned
+
+
 def _repair_portfolio_enabled(
     *,
     behavior_contract_count: int,
@@ -1659,6 +1676,14 @@ class _ProjectEditAttemptFinalizePhase:
                     if len(self.manifest) > 1
                     else _deps._compact_callable_repair_model(self.selected_model)
                 )
+                self.strong_model, self.compact_model = _repair_models_for_lane(
+                    self.selected_model,
+                    self.strong_model,
+                    self.compact_model,
+                    first_pass=bool(
+                        self.settings.get("project_edit_first_pass", False)
+                    ),
+                )
                 if self.snapshot_owner_plan:
                     self.repair_models = [self.strong_model, self.strong_model]
                 elif self.target_is_verification:
@@ -1743,6 +1768,9 @@ class _ProjectEditAttemptFinalizePhase:
                         metadata={
                             **dict(query_stage.metadata or {}),
                             "symbol_attempt": int(self.symbol_attempt),
+                            "pin_selected_model": bool(
+                                self.settings.get("project_edit_first_pass", False)
+                            ),
                         },
                     )
                     if self.repair_portfolio_enabled and self.repair_candidates:

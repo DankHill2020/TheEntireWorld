@@ -2,11 +2,126 @@
 import copy,json,unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-from tech_connector.services.owner_clause_interpretation_service import interpret_owner_clauses,parse_owner_interpretation
+from tech_connector.services.owner_clause_interpretation_service import (
+    contract_first_repair_stage,
+    interpret_owner_clauses,
+    parse_owner_interpretation,
+)
 from tech_connector.services.helper_documentation_service import callable_documentation_repair_payload
+from tech_connector.services.project_edit_agent_service import ProjectEditPromptStage
 
 
 class OwnerClauseInterpretationTests(unittest.TestCase):
+    def test_unchanged_owner_uses_contract_first_generation_by_default(self):
+        contract = {
+            "callable_name": "normalize",
+            "symbol": "normalize",
+            "signature": "def normalize(value):",
+            "source": "def normalize(value):\n    return 'SECRET_DEFECT'\n",
+            "all_validation_errors": [
+                "executable implementation is unchanged from the original despite approved behavior requirements"
+            ],
+            "atomic_owner_capsule_payload": {
+                "requirements": [
+                    {
+                        "id": "R1",
+                        "text": "Only None is missing; preserve valid falsey values.",
+                    }
+                ]
+            },
+        }
+        stage = ProjectEditPromptStage(
+            key="function_repair",
+            label="Repair",
+            system_prompt="old",
+            user_prompt="old",
+            metadata={"canonical_repair_contract": contract},
+        )
+        updated = contract_first_repair_stage(stage)
+        payload = json.loads(updated.user_prompt)
+        self.assertTrue(updated.metadata["contract_first_owner"])
+        self.assertNotIn("SECRET_DEFECT", updated.user_prompt)
+        self.assertEqual(
+            {"explicit_none", "falsey_value"},
+            {
+                row["case"]
+                for row in payload["request_grounded_branch_obligations"][0]["cases"]
+            },
+        )
+        self.assertIs(stage, contract_first_repair_stage(stage, enabled=False))
+
+    def test_contract_first_retains_structured_output_compatibility_evidence(self):
+        contract = {
+            "callable_name": "normalize",
+            "symbol": "normalize",
+            "signature": "def normalize(value):",
+            "source": (
+                "def normalize(value):\n"
+                "    if not value:\n"
+                "        return {'ok': False, 'error': 'empty'}\n"
+                "    return {'ok': True, 'value': value}\n"
+            ),
+            "all_validation_errors": [
+                "executable implementation is unchanged from the original despite approved behavior requirements"
+            ],
+            "atomic_owner_capsule_payload": {
+                "requirements": [
+                    {"id": "R1", "text": "Only None is missing; falsey values succeed."}
+                ]
+            },
+        }
+        stage = ProjectEditPromptStage(
+            key="function_repair",
+            label="Repair",
+            system_prompt="old",
+            user_prompt="old",
+            metadata={"canonical_repair_contract": contract},
+        )
+
+        payload = json.loads(contract_first_repair_stage(stage).user_prompt)
+
+        self.assertEqual(2, len(payload["existing_structured_return_paths"]))
+        self.assertIn("'error': 'empty'", payload["existing_structured_return_paths"][0]["structured_return_expression"])
+        self.assertIn("guards_may_be_defective", payload["existing_structured_return_paths"][0])
+        self.assertIn("Do not paraphrase error/status strings", contract_first_repair_stage(stage).system_prompt)
+
+    def test_contract_first_forbids_discriminator_and_missing_state_inversions(self):
+        contract = {
+            "callable_name": "normalize",
+            "symbol": "normalize",
+            "signature": "def normalize(value):",
+            "source": "def normalize(value):\n    return {}\n",
+            "all_validation_errors": [
+                "executable implementation is unchanged from the original despite approved behavior requirements"
+            ],
+            "atomic_owner_capsule_payload": {
+                "requirements": [
+                    {
+                        "id": "R1",
+                        "text": "A mapping with an explicit 'kind' field is an envelope.",
+                    },
+                    {"id": "R2", "text": "Other values become successful results."},
+                    {"id": "R3", "text": "Only None is a missing result."},
+                ]
+            },
+        }
+        stage = ProjectEditPromptStage(
+            key="function_repair",
+            label="Repair",
+            system_prompt="old",
+            user_prompt="old",
+            metadata={"canonical_repair_contract": contract},
+        )
+
+        payload = json.loads(contract_first_repair_stage(stage).user_prompt)
+        guidance = " ".join(payload["forbidden_inferences"])
+
+        self.assertIn("Do not raise for None", guidance)
+        self.assertIn("explicit 'kind' key", guidance)
+        self.assertIn("empty mapping", guidance)
+        self.assertIn("type check alone is insufficient", guidance)
+        self.assertIn("Do not coerce", guidance)
+
     def test_rejects_changed_numbers_dropped_errors_and_duplicate_ids(self):
         clauses=[{'id':'R1','text':'Reject 0 with ValueError.'}]
         for rows in ([{'id':'R1','interpretation':'Reject 1 with ValueError.'}],

@@ -2813,6 +2813,37 @@ def _format_generated_long_statements(source: str) -> str:
             ])
             continue
         if (
+            isinstance(statement, ast.AnnAssign)
+            and isinstance(statement.target, ast.Name)
+            and isinstance(statement.value, ast.Dict)
+            and "#" not in line
+        ):
+            assignment_prefix = (
+                f"{indent_text}{statement.target.id}: "
+                f"{ast.unparse(statement.annotation)} = "
+            )
+            wrapped = _render_generated_dict(
+                statement.value,
+                prefix=assignment_prefix,
+                indent=len(indent_text),
+            )
+            if all(len(part) <= 100 for part in wrapped):
+                try:
+                    parsed_wrapped = ast.parse(
+                        "def _wrapper():\n"
+                        + "\n".join(
+                            "    " + part[len(indent_text):]
+                            for part in wrapped
+                        )
+                    ).body[0].body[0]
+                except SyntaxError:
+                    parsed_wrapped = None
+                if parsed_wrapped is not None and ast.dump(
+                    statement, include_attributes=False
+                ) == ast.dump(parsed_wrapped, include_attributes=False):
+                    formatted.extend(wrapped)
+                    continue
+        if (
             isinstance(statement, ast.Assign)
             and len(statement.targets) == 1
             and isinstance(statement.targets[0], ast.Name)

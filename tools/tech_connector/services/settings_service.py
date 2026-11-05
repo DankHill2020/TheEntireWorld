@@ -255,6 +255,7 @@ def load_settings(*, credential_store=None) -> dict:
         "router_local_code": "qwen3.5:4b",
         "router_local_plan": "qwen3.5:4b",
         "project_edit_manager_model": "",
+        "project_edit_contract_first_enabled": True,
         "router_local_deep": "qwen3.5:9b",
         "router_visual_media": "qwen3.5:4b",
         "router_fast_llm_model": "qwen3.5:4b",

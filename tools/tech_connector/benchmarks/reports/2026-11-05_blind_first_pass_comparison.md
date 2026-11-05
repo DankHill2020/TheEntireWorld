@@ -38,3 +38,29 @@ The result identifies a concrete next target: improve local exact-owner synthesi
 so a correctly extracted behavioral contract reliably becomes a materially
 different first candidate. The ordinary repair-enabled Tech Connector lane was
 not measured in this smoke test.
+
+## Contract-first follow-up
+
+After the initial comparison, the exact-owner path was changed to retain
+structured compatibility outputs without copying the rejected implementation,
+make high-risk negative implications explicit, preserve protocol literals, and
+use a total decision partition. First-pass evaluation now stops after one
+implementation and deterministic validation instead of spending additional model
+calls generating disposable proof code. The explicitly selected benchmark model
+is pinned for owner synthesis; adaptive local escalation remains available in the
+ordinary repair-enabled lane.
+
+The release validation used three new workspaces with the same held-out prompt,
+hidden evaluator, compiler ablation, and `qwen2.5-coder:14b` route:
+
+| Run | Status | Hidden assertions | Score | Wall time |
+| ---: | --- | ---: | ---: | ---: |
+| 1 | `preview_ok` | 12/12 | 100/100 | 54.78 s |
+| 2 | `preview_ok` | 12/12 | 100/100 | 54.15 s |
+| 3 | `preview_ok` | 12/12 | 100/100 | 55.72 s |
+
+Mean Tech Connector wall time was 54.88 seconds. On this task, first-pass
+correctness now matches the eligible Codex result (100/100) while remaining 7.39
+seconds slower than the single Codex measurement. This closes the measured
+correctness gap for the case; it does not establish parity across the full
+benchmark matrix.

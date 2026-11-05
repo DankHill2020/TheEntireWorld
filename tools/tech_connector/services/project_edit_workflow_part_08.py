@@ -426,7 +426,12 @@ def _query_stage(
 
         stage, repair_prompt_report = prepare_repair_stage(stage)
         from tech_connector.services.owner_clause_interpretation_service import contract_first_repair_stage
-        stage = contract_first_repair_stage(stage)
+        stage = contract_first_repair_stage(
+            stage,
+            enabled=bool(
+                settings.get("project_edit_contract_first_enabled", True)
+            ),
+        )
         from tech_connector.services.concise_owner_prompt_service import concise_contract_stage
         stage = concise_contract_stage(stage)
         from tech_connector.services.literal_function_repair_service import prepare_literal_function_repair
@@ -828,6 +833,7 @@ def _complex_local_repair_model(
     chosen = str(selected_model or "").removeprefix("ollama:").strip()
     if (
         stage.key != "function_repair"
+        or bool((stage.metadata or {}).get("pin_selected_model", False))
         or not bool(settings.get("local_quality_escalation_enabled", True))
         or not bool(settings.get("project_edit_deep_local_enabled", False))
         or chosen.casefold().startswith((

@@ -1435,6 +1435,12 @@ def _repair_requested_python_contract_surface(
             flags=re.IGNORECASE,
         ):
             return False
+        if re.search(
+            r"(?im)^\s*:return:\s*(?:the\s+)?(?:concrete\s+)?result\.?\s*$"
+            r"|\bresult\s+result\b",
+            docstring,
+        ):
+            return False
         parameters = [
             argument.arg
             for argument in (
@@ -1793,6 +1799,25 @@ def _repair_requested_python_contract_surface(
                             f"The ordered {humanize(identifier)} items that "
                             "satisfy the documented readiness or selection rule."
                         )
+                literal_mapping_keys = list(dict.fromkeys(
+                    str(key.value)
+                    for statement in callable_node.body
+                    for child in ast.walk(statement)
+                    if isinstance(child, ast.Return)
+                    and isinstance(child.value, ast.Dict)
+                    for key in child.value.keys
+                    if isinstance(key, ast.Constant)
+                    and isinstance(key.value, str)
+                ))
+                if literal_mapping_keys:
+                    formatted_keys = joined([
+                        f"``{key}``" for key in literal_mapping_keys
+                    ])
+                    return (
+                        "A new mapping containing the "
+                        f"{formatted_keys} fields produced by "
+                        f"{humanize(identifier)}."
+                    )
                 returned_names = [
                     child.value.id
                     for statement in callable_node.body
@@ -1926,6 +1951,15 @@ def _repair_requested_python_contract_surface(
                 and isinstance(child.value, ast.Subscript)
                 for child in ast.walk(callable_node)
             ) if callable_node is not None else False
+            literal_mapping_keys = list(dict.fromkeys(
+                str(key.value)
+                for child in ast.walk(callable_node)
+                if isinstance(child, ast.Return)
+                and isinstance(child.value, ast.Dict)
+                for key in child.value.keys
+                if isinstance(key, ast.Constant)
+                and isinstance(key.value, str)
+            )) if callable_node is not None else []
 
             leaf_identifier = identifier.rsplit(".", 1)[-1]
             if leaf_identifier == "__init__":
@@ -2000,6 +2034,13 @@ def _repair_requested_python_contract_surface(
                         if dependency
                         else " and applying the approved state transition."
                     )
+                )
+
+            if literal_mapping_keys:
+                return (
+                    f"Return a new mapping containing the "
+                    f"{joined([humanize(key) for key in literal_mapping_keys])} "
+                    f"fields required by {humanize(identifier)}."
                 )
 
             words = humanize(identifier).split()

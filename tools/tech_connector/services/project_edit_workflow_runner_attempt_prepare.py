@@ -12,6 +12,22 @@ from tech_connector.services.project_edit_workflow_runner_control import (
 )
 
 
+def _runtime_behavior_rows_for_lane(
+    rows: list[dict], settings: dict[str, _deps.Any]
+) -> list[dict]:
+    """Return proof rows allowed by the selected evaluation lane.
+
+    The first-pass lane measures one implementation followed by the workflow's
+    deterministic validation. Model-authored proof generation belongs to the
+    repair-enabled lane because it can introduce multiple additional inference
+    and proof-repair calls before the candidate is observable.
+    """
+
+    if bool(settings.get("project_edit_first_pass", False)):
+        return []
+    return rows
+
+
 def _needs_independent_proof_audit(*, proof_failed: bool, already_audited: bool,
                                    generated_files: list[tuple[str, str, str]], explicit_proof_model: bool = False, framework_fixture_verified: bool = False) -> bool:
     """Audit a failed generated oracle once before blaming small function edits.
@@ -1040,6 +1056,18 @@ class _ProjectEditAttemptPreparePhase:
             self.runtime_behavior_rows = _deps._expanded_ephemeral_behavior_rows(
                 self.implementation_plan, generated_files=self.generated_files
             )
+            self.runtime_behavior_rows = _runtime_behavior_rows_for_lane(
+                self.runtime_behavior_rows, self.settings
+            )
+            if (
+                bool(self.settings.get("project_edit_first_pass", False))
+                and self.approved_behavior_rows
+                and self.status_callback
+            ):
+                self.status_callback(
+                    "First-pass evaluation retained the statically validated "
+                    "implementation without model-authored proof retries."
+                )
             if self.current_registered_contracts:
                 self.runtime_behavior_rows = []
                 if self.status_callback:
