@@ -1671,6 +1671,13 @@ class _ProjectEditAttemptFinalizePhase:
                         )
                         if manager_escalation else self.repair_stage
                     )
+                    query_stage = _deps.replace(
+                        query_stage,
+                        metadata={
+                            **dict(query_stage.metadata or {}),
+                            "symbol_attempt": int(self.symbol_attempt),
+                        },
+                    )
                     if self.target_documentation_only:
                         from tech_connector.services.helper_documentation_service import callable_documentation_targets, callable_documentation_repair_payload, callable_documentation_response_schema
                         documentation_targets = callable_documentation_targets(

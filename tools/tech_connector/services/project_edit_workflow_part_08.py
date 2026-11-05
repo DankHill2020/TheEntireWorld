@@ -331,6 +331,14 @@ def _query_stage(
     model, deep_local_route = _complex_local_repair_model(
         stage, model, settings
     )
+    if deep_local_route:
+        stage = replace(
+            stage,
+            metadata={
+                **dict(stage.metadata or {}),
+                "deep_local_route": deep_local_route,
+            },
+        )
     if stage.key in {
         "class_repair", "class_set_repair", "function_repair",
         "final_requirement_review",
@@ -393,7 +401,9 @@ def _query_stage(
         account_cli_route = None
         manager_fallback_reason = "manager_not_connected"
         print(f"      Cloud manager unavailable; using local model {local_model}.")
-    stage_timeout = int(stage.timeout)
+    stage_timeout = _repair_stage_timeout(
+        stage, model, settings, timeout, explicit_cloud=explicit_cloud
+    )
     if account_cli_route is not None and account_cli_route.transport == "account":
         stage_timeout = max(stage_timeout, 120)
     call_timeout = min(int(timeout), stage_timeout)
@@ -549,14 +559,29 @@ def _query_stage(
                     _manager_local_fallback_model(selected_model, settings)
                     if manager_route_active and explicit_cloud else None
                 ),
-                no_progress_seconds=stage.no_progress_seconds,
+                no_progress_seconds=_repair_no_progress_seconds(
+                    stage,
+                    model,
+                    settings,
+                    call_timeout,
+                    explicit_cloud=explicit_cloud,
+                ),
                 max_wall_seconds=call_timeout,
                 queue_category="repair",
             )
         if stage_metadata.get('owner_checklist_ids'):
             from tech_connector.services.owner_checklist_service import unpack_owner_checklist
             response, clause_plan = unpack_owner_checklist(response, stage_metadata['owner_checklist_ids'])
-            stage = replace(stage, metadata={**stage.metadata, 'model_clause_plan': clause_plan})
+            missing_clause_ids = [
+                identifier
+                for identifier in stage_metadata['owner_checklist_ids']
+                if identifier not in clause_plan
+            ]
+            stage = replace(stage, metadata={
+                **stage.metadata,
+                'model_clause_plan': clause_plan,
+                'model_clause_plan_missing_ids': missing_clause_ids,
+            })
         if stage_metadata.get('final_source_envelope'):
             from tech_connector.services.code_source_envelope_service import unpack_code_source_envelope
             response = unpack_code_source_envelope(response)
@@ -714,6 +739,9 @@ def _query_stage(
         "tokens_per_second": inference_metrics.get("tokens_per_second", 0.0),
         "inference": inference_metrics,
         "repair_owner": repair_owner,
+        "model_clause_plan_missing_ids": stage_metadata.get(
+            "model_clause_plan_missing_ids", []
+        ),
         "failure_fingerprint": failure_fingerprint,
         "strategy_transition": (
             f"diversified_sampling_{repair_temperature:.1f}"
@@ -740,6 +768,56 @@ def _focused_repair_model(selected_model: str, attempt: int) -> str:
     return str(selected_model or "")
 
 
+def _repair_stage_timeout(
+    stage: ProjectEditPromptStage,
+    model: str,
+    settings: dict[str, Any],
+    caller_timeout: int,
+    *,
+    explicit_cloud: bool,
+) -> int:
+    """Give an intentionally larger local repair model time to emit source."""
+
+    stage_timeout = int(stage.timeout)
+    configured_deep_model = str(
+        settings.get("router_local_deep") or "qwen3.5:9b"
+    ).removeprefix("ollama:").casefold()
+    using_local_quality_model = bool(
+        not explicit_cloud
+        and stage.key in {"function_repair", "class_repair", "class_set_repair"}
+        and str(model).removeprefix("ollama:").casefold() == configured_deep_model
+    )
+    if not using_local_quality_model:
+        return stage_timeout
+    # The quality model is deliberately larger than the interactive coder. Do
+    # not turn a healthy, slowly ingesting local call into an empty repair merely
+    # because the smaller model's stage default was 90 seconds.
+    return max(stage_timeout, min(int(caller_timeout), 360))
+
+
+def _repair_no_progress_seconds(
+    stage: ProjectEditPromptStage,
+    model: str,
+    settings: dict[str, Any],
+    call_timeout: int,
+    *,
+    explicit_cloud: bool,
+) -> int:
+    """Allow a cold quality model to load without weakening fast-lane stalls."""
+
+    base = int(stage.no_progress_seconds)
+    configured_deep_model = str(
+        settings.get("router_local_deep") or "qwen3.5:9b"
+    ).removeprefix("ollama:").casefold()
+    if (
+        explicit_cloud
+        or stage.key not in {"function_repair", "class_repair", "class_set_repair"}
+        or str(model).removeprefix("ollama:").casefold() != configured_deep_model
+    ):
+        return base
+    return max(base, min(int(call_timeout), 180))
+
+
 def _complex_local_repair_model(
     stage: ProjectEditPromptStage,
     selected_model: str,
@@ -760,10 +838,21 @@ def _complex_local_repair_model(
         return chosen, ""
     contract = dict((stage.metadata or {}).get("canonical_repair_contract") or {})
     if str(contract.get("rejected_source_under_repair") or "").strip():
-        # Spend the deep call on the first complete implementation. A rejected
-        # proposal already supplies a narrow, source-grounded correction target;
-        # keeping subsequent correction on the fast selected coder bounds latency.
-        return chosen, ""
+        # Spend at most one additional deep call on a genuinely semantic
+        # interaction failure. Syntax, import, undefined-name, and later
+        # corrections remain on the fast selected coder to bound latency.
+        correction_evidence = " ".join(
+            str(error) for error in contract.get("all_validation_errors") or []
+        ).casefold()
+        semantic_markers = (
+            "selection", "selected_names", "accumulator", "sequential",
+            "single-pass", "single pass", "project order", "state transition",
+        )
+        symbol_attempt = int((stage.metadata or {}).get("symbol_attempt") or 0)
+        if symbol_attempt != 2 or not any(
+            marker in correction_evidence for marker in semantic_markers
+        ):
+            return chosen, ""
     capsule = dict(contract.get("atomic_owner_capsule_payload") or {})
     requirements = [
         item for item in capsule.get("requirements") or []
@@ -782,7 +871,10 @@ def _complex_local_repair_model(
     installed = {name.casefold() for name in installed_ollama_models()}
     if deep.casefold() not in installed:
         return chosen, ""
-    return deep, f"owner_requirements={len(requirements)}>=threshold={threshold}"
+    route_reason = f"owner_requirements={len(requirements)}>=threshold={threshold}"
+    if str(contract.get("rejected_source_under_repair") or "").strip():
+        route_reason += ";semantic_correction=2"
+    return deep, route_reason
 
 
 def _compact_callable_repair_model(selected_model: str) -> str:

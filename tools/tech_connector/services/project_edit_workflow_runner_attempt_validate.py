@@ -95,28 +95,18 @@ def _compact_local_class_repair_stage(stage: _deps.ProjectEditPromptStage) -> _d
         if reconstruct_state
         else owner_source
     )
-    bounded_journal_guidance = ""
-    if (
-        "sequence" in objective.casefold()
-        and "capacity" in objective.casefold()
-        and "since(" in objective.casefold()
-    ):
-        bounded_journal_guidance = (
-            "Bounded journal invariant: initialize a persistent next-ID counter at "
-            "1 and a separate retained-event container. On append, reserve the "
-            "counter value, increment it, store (ID, topic, deepcopy(payload)), "
-            "evict only the oldest retained record, and return the reserved ID. "
-            "Reserve and increment the counter unconditionally on every append "
-            "inside the lock, outside all eviction, capacity, topic, and filter "
-            "branches; never increment only when the container is full. "
-            "Never return len(events) as an ID or enumerate retained records "
-            "to reconstruct IDs. since compares stored IDs numerically, including "
-            "zero and already-evicted IDs; return tuple((ID, topic, "
-            "deepcopy(payload)), ...) for matching retained records. topic=None "
-            "means no filter; falsey non-None topics remain valid. clear empties "
-            "only retention, never the next-ID counter. Guard all state "
-            "transitions with one lock."
-        )
+    invariant_guidance = (
+        "Before writing code, derive a compact invariant ledger from the request: "
+        "for each piece of persistent state identify its meaning, initializer, "
+        "writer methods, reader methods, lifetime, ownership/copy boundary, and "
+        "synchronization boundary. Trace every public operation through that "
+        "ledger. Keep logically distinct state distinct (for example identity "
+        "versus retention, ordering versus membership, or current value versus "
+        "history). Apply validation before mutation, make multi-field transitions "
+        "atomic, preserve state on rejection, and do not reconstruct persistent "
+        "identity from container size or position. Treat None separately from "
+        "other falsey values unless the request equates them."
+    )
     prompt = "\n".join(
         [
             "Return only valid Python source for exactly these complete class declarations: "
@@ -128,7 +118,7 @@ def _compact_local_class_repair_stage(stage: _deps.ProjectEditPromptStage) -> _d
             "across writers and readers, not just one method.",
             "Use imports only when needed. No Markdown, diffs, ellipses, or explanation.",
             "Keep every physical source line at or below 100 characters, including docstring lines.",
-            bounded_journal_guidance,
+            invariant_guidance,
             "",
             "Original request:",
             objective,

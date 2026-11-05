@@ -190,6 +190,10 @@ def validate_repair_response(stage: Any, response: str) -> str:
             dependencies=list(canonical.get('verified_dependency_contracts') or [])
             source_errors.extend(discarded_delegate_result_errors(node,clauses,dependencies))
             source_errors.extend(missing_verified_delegate_errors(node,clauses,dependencies))
+            source_errors.extend(_sequential_accumulator_errors(node, clauses))
+            source_errors.extend(_single_pass_preconsumption_errors(node, clauses))
+            source_errors.extend(_exact_forbidden_separator_errors(node, clauses))
+            source_errors.extend(_explicit_return_fallthrough_errors(node, clauses))
         if source_errors:return 'generated callable contradicts the original source contract: '+' | '.join(error.replace('Independent reference','The proposed callable') for error in source_errors)
         traversal_errors=missing_leaf_return_errors(node,clauses)
         if traversal_errors:return "generated callable contradicts an explicit traversal contract: "+" | ".join(traversal_errors)
@@ -253,6 +257,188 @@ def validate_repair_response(stage: Any, response: str) -> str:
         except SyntaxError:
             pass
     return ""
+
+
+def _sequential_accumulator_errors(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    clauses: list[str],
+) -> list[str]:
+    """Reject per-item implementations that never advance requested state."""
+
+    text = " ".join(str(clause) for clause in clauses).casefold()
+    if not (
+        re.search(r"\b(?:sequentially|in order)\b", text)
+        and re.search(r"\bafter\s+(?:each|every)\b", text)
+    ):
+        return []
+    accumulator_names = {
+        match.group(1)
+        for match in re.finditer(
+            r"\b(?:update|advance|replace)\s+(?:the\s+)?([a-zA-Z_]\w*)\b",
+            text,
+        )
+    }
+    parameters = {
+        argument.arg
+        for argument in [
+            *node.args.posonlyargs,
+            *node.args.args,
+            *node.args.kwonlyargs,
+        ]
+    }
+    accumulator_names.intersection_update(parameters)
+    errors: list[str] = []
+    for accumulator in sorted(accumulator_names):
+        relevant_loops = [
+            loop
+            for loop in ast.walk(node)
+            if isinstance(loop, (ast.For, ast.AsyncFor))
+            and any(
+                isinstance(call, ast.Call)
+                and call.args
+                and isinstance(call.args[0], ast.Name)
+                and call.args[0].id == accumulator
+                for call in ast.walk(loop)
+            )
+        ]
+        if not relevant_loops:
+            continue
+        if any(
+            isinstance(candidate, ast.Name)
+            and isinstance(candidate.ctx, ast.Store)
+            and candidate.id == accumulator
+            for loop in relevant_loops
+            for candidate in ast.walk(loop)
+        ):
+            continue
+        errors.append(
+            f"Sequential per-item contract never updates accumulator `{accumulator}`; "
+            "assign the operation result back before emitting the per-item output."
+        )
+    return errors
+
+
+def _single_pass_preconsumption_errors(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    clauses: list[str],
+) -> list[str]:
+    """Reject repeated traversal of an explicitly single-pass input parameter."""
+
+    text = " ".join(str(clause) for clause in clauses).casefold()
+    if not re.search(r"\b(?:single[- ]pass|generator|consume\w*\s+\w+\s+once|go\w*\s+thru\s+once)\b", text):
+        return []
+    parameters = {
+        argument.arg
+        for argument in [
+            *node.args.posonlyargs,
+            *node.args.args,
+            *node.args.kwonlyargs,
+        ]
+    }
+    traversals = {name: 0 for name in parameters}
+    for candidate in ast.walk(node):
+        iterated: ast.AST | None = None
+        if isinstance(candidate, (ast.For, ast.AsyncFor, ast.comprehension)):
+            iterated = candidate.iter
+        elif (
+            isinstance(candidate, ast.Call)
+            and isinstance(candidate.func, ast.Name)
+            and candidate.func.id in {"iter", "list", "tuple", "set", "sorted"}
+            and candidate.args
+        ):
+            iterated = candidate.args[0]
+        if isinstance(iterated, ast.Name) and iterated.id in traversals:
+            traversals[iterated.id] += 1
+    return [
+        f"Explicit single-pass input `{name}` is traversed {count} times; consume "
+        "and validate each row inside one processing loop or materialize exactly once."
+        for name, count in sorted(traversals.items())
+        if count > 1
+    ]
+
+
+def _exact_forbidden_separator_errors(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    clauses: list[str],
+) -> list[str]:
+    """Require direct rejection when both path separators are explicitly unsafe."""
+
+    text = " ".join(str(clause) for clause in clauses).casefold()
+    if not (
+        re.search(r"\bnames?\b", text)
+        and "/" in text
+        and "backslash" in text
+        and re.search(r"\b(?:reject|invalid|containing|contain)\b", text)
+    ):
+        return []
+    for conditional in ast.walk(node):
+        if not isinstance(conditional, ast.If):
+            continue
+        if not any(
+            isinstance(candidate, ast.Raise)
+            for statement in conditional.body
+            for candidate in ast.walk(statement)
+        ):
+            continue
+        if any(
+            isinstance(candidate, ast.Call)
+            and isinstance(candidate.func, ast.Attribute)
+            and candidate.func.attr in {"replace", "translate"}
+            for candidate in ast.walk(conditional.test)
+        ):
+            return [
+                "Exact forbidden path-separator rejection is implemented through a "
+                "normalized proxy. Test both `/` and one `\\` directly on the stripped "
+                "name before any replacement or translation."
+            ]
+    return []
+
+
+def _suite_definitely_terminates(statements: list[ast.stmt]) -> bool:
+    """Conservatively recognize suites whose every reachable path returns or raises."""
+
+    for statement in statements:
+        if isinstance(statement, (ast.Return, ast.Raise)):
+            return True
+        if isinstance(statement, ast.If) and statement.orelse:
+            if _suite_definitely_terminates(statement.body) and _suite_definitely_terminates(
+                statement.orelse
+            ):
+                return True
+        match_type = getattr(ast, "Match", ())
+        match_as_type = getattr(ast, "MatchAs", ())
+        if match_type and isinstance(statement, match_type) and statement.cases:
+            has_catch_all = any(
+                isinstance(case.pattern, match_as_type) and case.pattern.name is None
+                for case in statement.cases
+            )
+            if has_catch_all and all(
+                _suite_definitely_terminates(case.body) for case in statement.cases
+            ):
+                return True
+    return False
+
+
+def _explicit_return_fallthrough_errors(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+    clauses: list[str],
+) -> list[str]:
+    """Reject implicit None when the source contract explicitly requires a value."""
+
+    text = " ".join(str(clause) for clause in clauses).casefold()
+    explicitly_returns_value = bool(
+        re.search(r"\breturn(?:s|ing)?\s+(?:a|an|the|its|new|empty|immutable|tuple|list|dict|mapping|value|result)\b", text)
+    )
+    if not explicitly_returns_value:
+        return []
+    if any(isinstance(candidate, (ast.Yield, ast.YieldFrom)) for candidate in ast.walk(node)):
+        return []
+    if _suite_definitely_terminates(node.body):
+        return []
+    return [
+        "The proposed callable can fall through to implicit None despite an explicit "
+        "return-value contract; every successful path must return the requested value."
+    ]
 
 
 def normalize_repair_response(stage: Any, response: str) -> tuple[str, bool]:
@@ -956,6 +1142,17 @@ def _algorithmic_repair_guidance(failures: list[str], *, include_documentation: 
     if pair_records and re.search(r'\b(?:sequential|in order|after each|after every)\b', text):
         guidance.append(
             '- Maintain one accumulator across pair records: call the approved operation with the current accumulator and both fields, assign its result back to the accumulator, and only then append any requested per-item output. Do not apply every record independently to the original seed.'
+        )
+    if (
+        re.search(r"\bnames?\b", text)
+        and "/" in text
+        and "backslash" in text
+        and re.search(r"\b(?:reject|invalid|containing|contain)\b", text)
+    ):
+        guidance.append(
+            '- When both path separators are forbidden, test `"/" in stripped_name` '
+            'and `"\\\\" in stripped_name` directly before normalization. Do not '
+            'replace one separator with another and then test a transformed proxy.'
         )
     if re.search(r'\bmapping\b', text) and re.search(r'\b(?:stock|input|source)\b', text):
         guidance.append(

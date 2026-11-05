@@ -1,0 +1,42 @@
+"""General composition checks use unfamiliar functions, not host-specific recipes."""
+import unittest,tempfile
+from pathlib import Path
+from tech_connector.services.workflow_service import (_output_matches_param,_requested_callable_names,_find_adapter_source_for_param,_infer_data_links,resolve_workflow_intent)
+
+class UnseenWorkflowReasoningTests(unittest.TestCase):
+ def test_declared_type_conflict_beats_matching_name(self):
+  for source,target in [('list','dict'),('str','int'),('ScanPacket','RenderPacket')]:
+   with self.subTest(source=source,target=target):
+    self.assertFalse(_output_matches_param({'name':'payload','annotation':source},{'name':'payload','annotation':target})[0])
+ def test_matching_custom_types_work_without_matching_names(self):
+  self.assertTrue(_output_matches_param({'name':'decoded','annotation':'ScanPacket'},{'name':'scan','annotation':'ScanPacket'})[0])
+ def test_qualified_names_do_not_turn_package_into_requested_function(self):
+  self.assertEqual(['plugin_tools.reader.load_scan','plugin_tools.writer.save_scan'],_requested_callable_names('Use plugin_tools.reader.load_scan then plugin_tools.writer.save_scan.'))
+ def test_no_invented_dict_keys_or_list_zero(self):
+  for annotation in ('dict','list'):
+   symbol={'name':'fetch_payload','params':[],'outputs':[{'name':'result','annotation':annotation}]}
+   self.assertIsNone(_find_adapter_source_for_param({'name':'mesh'},[symbol],'Use fetch_payload then publish_mesh',set())[2])
+ def test_explicit_extraction_preserves_user_index(self):
+  symbol={'name':'fetch_payload','params':[],'outputs':[{'name':'result','annotation':'list'}]}
+  adapter=_find_adapter_source_for_param({'name':'mesh'},[symbol],'Use fetch_payload()[3] as mesh.',set())[2]
+  self.assertEqual(3,adapter['_planner_literal_values']['index'])
+ def test_merely_mentioning_two_ports_does_not_connect_them(self):
+  steps=[{'symbol':{'outputs':[{'name':'vertices','annotation':'list'}]}},{'symbol':{'params':[{'name':'weights','annotation':'dict'}]}}]
+  self.assertEqual([],_infer_data_links(steps,'Review vertices and weights'))
+ def test_unseen_source_functions_compose_without_environment_recipes(self):
+  with tempfile.TemporaryDirectory() as folder:
+   root=Path(folder);pkg=root/'plugin_tools';pkg.mkdir();(pkg/'__init__.py').write_text('',encoding='utf-8')
+   (pkg/'reader.py').write_text('def load_scan() -> ScanPacket:\n    return decoded\n',encoding='utf-8')
+   (pkg/'writer.py').write_text('def save_scan(scan: ScanPacket) -> Receipt:\n    return receipt\n',encoding='utf-8')
+   plan=resolve_workflow_intent('Build a pipeline using plugin_tools.reader.load_scan then plugin_tools.writer.save_scan.',[str(root)])
+   self.assertTrue(plan['success'],plan)
+   self.assertEqual(['load_scan','save_scan'],[s['symbol']['name'] for s in plan['steps']])
+   self.assertTrue(any(link['to_input']=='scan' for link in plan['data_links']))
+ def test_same_named_functions_are_resolved_by_module(self):
+  with tempfile.TemporaryDirectory() as folder:
+   root=Path(folder);pkg=root/'plugin_tools';pkg.mkdir();(pkg/'__init__.py').write_text('',encoding='utf-8')
+   for module in ('writer','logger'):(pkg/(module+'.py')).write_text('def emit_record():\n    return True\n',encoding='utf-8')
+   plan=resolve_workflow_intent('Build a pipeline using plugin_tools.writer.emit_record.',[str(root)])
+   self.assertTrue(plan['success'],plan);self.assertEqual(1,len(plan['steps']));self.assertEqual('writer.py',Path(plan['steps'][0]['symbol']['file_path']).name)
+   ambiguous=resolve_workflow_intent('Build a pipeline using emit_record.',[str(root)])
+   self.assertFalse(ambiguous['success']);self.assertTrue(any('Ambiguous' in x for x in ambiguous['diagnostics']))

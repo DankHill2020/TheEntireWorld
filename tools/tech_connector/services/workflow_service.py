@@ -413,6 +413,15 @@ def _output_matches_param(output: dict[str, Any], param: dict[str, Any]) -> tupl
     param_name = str(param.get("name") or "")
     output_norm = _normalize_name(output_name)
     param_norm = _normalize_name(param_name)
+    out_annotation = _clean_annotation(output.get("annotation") or output.get("type"))
+    param_annotation = _clean_annotation(param.get("annotation") or param.get("type"))
+    unknown = {"", "Any", "any", "object"}
+    if (
+        out_annotation not in unknown
+        and param_annotation not in unknown
+        and _type_family(out_annotation) != _type_family(param_annotation)
+    ):
+        return False, "producer and consumer declare incompatible types"
     if output_norm and param_norm and (
         output_norm == param_norm
         or f"_{output_norm}_" in f"_{param_norm}_"
@@ -527,42 +536,58 @@ def _utility_symbol(kind: str, *, key: str = "", index: int = 0) -> dict[str, An
     return {}
 
 
+def _explicit_output_adapter(
+    symbol: dict[str, Any],
+    output: dict[str, Any],
+    param: dict[str, Any],
+    prompt: str,
+) -> dict[str, Any] | None:
+    """Extraction needs an explicit user-selected key/index, never a guessed one."""
+    name = str(symbol.get("name") or "")
+    if not name:
+        return None
+    family = _type_family(
+        output.get("annotation")
+        or output.get("type")
+        or output.get("python_type")
+    )
+    access = re.search(
+        r"(?<![\w])"
+        + re.escape(name)
+        + r"\([^()]*\)\s*\[\s*(?:(['\"])([^'\"]+)\1|(-?\d+))\s*\]",
+        prompt,
+    )
+    if not access:
+        return None
+    if family == "dict" and access.group(2) == str(param.get("name") or ""):
+        return _utility_symbol("dict_key", key=access.group(2))
+    if family == "list" and access.group(3) is not None:
+        return _utility_symbol("list_item", index=int(access.group(3)))
+    return None
+
+
 def _find_adapter_source_for_param(
     param: dict[str, Any],
     symbols: list[dict[str, Any]],
     prompt: str,
     used_names: set[str],
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None, dict[str, Any] | None, str]:
-    prompt_norm = _normalize_name(prompt)
-    param_name = str(param.get("name") or "")
-    param_norm = _normalize_name(param_name)
-    scored: list[tuple[float, dict[str, Any], dict[str, Any], dict[str, Any], str]] = []
+    matches = []
     for symbol in symbols:
-        name = str(symbol.get("name") or "")
-        if not name or name in used_names:
+        if str(symbol.get("name") or "") in used_names:
             continue
-        name_norm = _normalize_name(name)
         for output in _outputs(symbol):
-            family = _type_family(output.get("annotation") or output.get("type") or output.get("python_type"))
-            if family == "dict":
-                score = 35.0 + min(20.0, _score_symbol(symbol, prompt))
-                if param_norm and f"_{param_norm}_" in f"_{prompt_norm}_":
-                    score += 25.0
-                if name_norm and f"_{name_norm}_" in f"_{prompt_norm}_":
-                    score += 20.0
-                adapter = _utility_symbol("dict_key", key=param_name)
-                scored.append((score, symbol, output, adapter, "adapted dictionary output with Get Dict Key"))
-            elif family == "list":
-                score = 25.0 + min(20.0, _score_symbol(symbol, prompt))
-                if name_norm and f"_{name_norm}_" in f"_{prompt_norm}_":
-                    score += 20.0
-                adapter = _utility_symbol("list_item", index=0)
-                scored.append((score, symbol, output, adapter, "adapted list output with Get List Item"))
-    scored.sort(key=lambda item: (-item[0], str(item[1].get("file_path") or ""), int(item[1].get("lineno") or 0)))
-    if not scored:
-        return None, None, None, ""
-    _score, symbol, output, adapter, reason = scored[0]
-    return symbol, output, adapter, reason
+            adapter = _explicit_output_adapter(symbol, output, param, prompt)
+            if adapter:
+                matches.append(
+                    (
+                        symbol,
+                        output,
+                        adapter,
+                        "explicit user-selected output extraction",
+                    )
+                )
+    return matches[0] if len(matches) == 1 else (None, None, None, "")
 
 
 def _step_for_symbol(symbol: dict[str, Any], prompt: str, *, dependency_for: str = "", role: str = "") -> dict[str, Any]:
@@ -693,15 +718,13 @@ def _satisfy_required_dependencies(
             later_adapter_reason = ""
             for candidate_index, candidate_step in enumerate(steps[index + 1 :], start=index + 1):
                 for output in candidate_step.get("outputs") or candidate_step.get("symbol", {}).get("outputs") or []:
-                    family = _type_family(output.get("annotation") or output.get("type") or output.get("python_type"))
-                    if family == "dict":
+                    adapter = _explicit_output_adapter(
+                        candidate_step.get("symbol") or {}, output, param, prompt
+                    )
+                    if adapter:
                         later_adapter_index = candidate_index
-                        later_adapter = _utility_symbol("dict_key", key=param_name)
-                        later_adapter_reason = "adapted dictionary output with Get Dict Key"
-                    elif family == "list":
-                        later_adapter_index = candidate_index
-                        later_adapter = _utility_symbol("list_item", index=0)
-                        later_adapter_reason = "adapted list output with Get List Item"
+                        later_adapter = adapter
+                        later_adapter_reason = "explicit user-selected output extraction"
             if later_adapter_index is not None and later_adapter and reorders < max_reorders:
                 producer_step = steps.pop(later_adapter_index)
                 adapter_step = _step_for_symbol(
@@ -1007,21 +1030,44 @@ def _ordered_candidates(prompt: str, symbols: list[dict[str, Any]]) -> list[dict
 
 
 def _requested_callable_names(prompt: str) -> list[str]:
-    """Return code-like callable names explicitly requested by the user."""
-
+    """Keep qualified callable identity; package names are not function requests."""
     prompt = _prompt_without_scope_references(prompt)
-    names: list[str] = []
-    for match in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]+)\b", prompt or ""):
+    dotted = list(
+        re.finditer(
+            r"(?<![\w/])([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)+)(?![\w/])",
+            prompt,
+        )
+    )
+    file_suffixes = {"py", "fbx", "json", "png", "usd", "mb", "ma"}
+    names = [
+        match.group(1)
+        for match in dotted
+        if match.group(1).rsplit(".", 1)[-1].lower() not in file_suffixes
+    ]
+    for match in re.finditer(r"\b([A-Za-z_]\w*)\b", prompt):
+        if any(item.start() <= match.start() < item.end() for item in dotted):
+            continue
         name = match.group(1)
-        if re.match(r"\s*=", (prompt or "")[match.end() :]):
+        if not (
+            "_" in name or re.match(r"\s*\(", prompt[match.end() :])
+        ) or re.match(r"\s*=", prompt[match.end() :]):
             continue
         if name not in names:
             names.append(name)
-    for match in re.finditer(r"\b([A-Za-z_][A-Za-z0-9_]*)\s*\(", prompt or ""):
-        name = match.group(1)
-        if name not in names:
-            names.append(name)
-    return names
+    return list(dict.fromkeys(names))
+
+
+def _symbol_matches_request(symbol: dict[str, Any], requested: str) -> bool:
+    if "." not in requested:
+        return symbol.get("name") == requested
+    identities = {
+        str(symbol.get(key) or "")
+        for key in ("function_path", "callable", "qualified_name", "qualname")
+    }
+    if symbol.get("file_path"):
+        path = Path(str(symbol["file_path"])).with_suffix("")
+        identities.add(".".join((*path.parts, str(symbol.get("name") or ""))))
+    return any(identity == requested or identity.endswith("." + requested) for identity in identities)
 
 
 def _explicit_order(prompt: str, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1064,39 +1110,15 @@ def _infer_data_links(steps: list[dict[str, Any]], prompt: str) -> list[dict[str
                     if not param_norm:
                         continue
                     
-                    out_type = str(output.get("annotation") or output.get("type") or "").replace("typing.", "").strip()
-                    param_type = str(param.get("annotation") or param.get("type") or "").replace("typing.", "").strip()
-                    
-                    if output_norm == param_norm or f"_{output_norm}_" in f"_{param_norm}_" or f"_{param_norm}_" in f"_{output_norm}_":
+                    matched, reason = _output_matches_param(output, param)
+                    if matched:
                         links.append(
                             {
                                 "from_step": source_index,
                                 "from_output": output_name,
                                 "to_step": target_index,
                                 "to_input": param_name,
-                                "reason": "matched indexed output to parameter",
-                            }
-                        )
-                        break
-                    if f"_{output_norm}_" in f"_{prompt_norm}_" and f"_{param_norm}_" in f"_{prompt_norm}_":
-                        links.append(
-                            {
-                                "from_step": source_index,
-                                "from_output": output_name,
-                                "to_step": target_index,
-                                "to_input": param_name,
-                                "reason": "prompt mentioned both output and parameter",
-                            }
-                        )
-                        break
-                    if out_type and param_type and out_type == param_type and out_type.lower() not in {"str", "int", "float", "bool", "any", "none", "void", "object"}:
-                        links.append(
-                            {
-                                "from_step": source_index,
-                                "from_output": output_name,
-                                "to_step": target_index,
-                                "to_input": param_name,
-                                "reason": f"matched parameter type: {out_type}",
+                                "reason": reason,
                             }
                         )
                         break
@@ -1140,17 +1162,32 @@ def resolve_workflow_intent(prompt: str, project_roots: list[str]) -> dict[str, 
             "Explicit scope narrowed target candidates to "
             + ", ".join(str(path) for path in scope_paths[:3])
         )
-    candidates = _explicit_order(prompt, _ordered_candidates(prompt, target_symbols))
-
     requested_names = _requested_callable_names(prompt)
+    ambiguous_requests = []
     if requested_names:
-        requested_set = set(requested_names)
-        candidates = [
-            item for item in candidates
-            if str(item.get("name") or "") in requested_set
-        ]
-    resolved_names = {str(item.get("name") or "") for item in candidates}
-    missing_names = [name for name in requested_names if name not in resolved_names]
+        candidates = []
+        missing_names = []
+        for requested in requested_names:
+            matching = [
+                item
+                for item in target_symbols
+                if _symbol_matches_request(item, requested)
+            ]
+            if len(matching) != 1:
+                missing_names.append(requested)
+                if len(matching) > 1:
+                    ambiguous_requests.append(requested)
+                continue
+            if matching[0] not in candidates:
+                candidates.append(matching[0])
+        if ambiguous_requests:
+            diagnostics.append(
+                "Ambiguous callable names require a module-qualified choice: "
+                + ", ".join(ambiguous_requests)
+            )
+    else:
+        candidates = _explicit_order(prompt, _ordered_candidates(prompt, target_symbols))
+        missing_names = []
     if not candidates:
         gaps = [
             {
@@ -1260,9 +1297,11 @@ def resolve_workflow_intent(prompt: str, project_roots: list[str]) -> dict[str, 
             f"Resolved {applied_usage_values} argument value(s) from observed project call sites."
         )
     connected_steps = {link["from_step"] for link in data_links} | {link["to_step"] for link in data_links}
-    explicit_names = set(requested_names)
-    preserve_explicit_steps = bool(explicit_names) and all(
-        str(step.get("symbol", {}).get("name") or "") in explicit_names
+    preserve_explicit_steps = bool(requested_names) and all(
+        any(
+            _symbol_matches_request(step.get("symbol", {}), requested)
+            for requested in requested_names
+        )
         for step in steps
     )
     if data_links and len(steps) > 2 and not preserve_explicit_steps:
@@ -1280,7 +1319,20 @@ def resolve_workflow_intent(prompt: str, project_roots: list[str]) -> dict[str, 
     ]
 
     top_score = float(candidates[0].get("_intent_score") or 0.0)
-    confidence = min(1.0, (top_score / 24.0) + (0.2 if data_links else 0.0))
+    if requested_names:
+        # An exact unique callable identity is stronger evidence than fuzzy text
+        # relevance.  Score it from resolved request coverage so this works for
+        # previously unseen packages and vocabulary.
+        resolved_request_count = sum(
+            any(
+                _symbol_matches_request(candidate, requested)
+                for candidate in candidates
+            )
+            for requested in requested_names
+        )
+        confidence = resolved_request_count / len(requested_names)
+    else:
+        confidence = min(1.0, (top_score / 24.0) + (0.2 if data_links else 0.0))
     capability_gaps = [
         {
             "capability": name,
