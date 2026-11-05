@@ -657,6 +657,38 @@ class _ProjectEditAttemptSynthesizePhase:
                 self.semantic_ledger = _deps._semantic_requirement_ledger(
                     self.requirement_ledger, generated_files=self.generated_files
                 )
+                from tech_connector.services.behavior_counterexample_service import (
+                    requirement_counterexamples,
+                )
+                self.counterexample_rows = _deps._expanded_ephemeral_behavior_rows(
+                    self.implementation_plan,
+                    generated_files=self.generated_files,
+                )
+                self.counterexamples_by_requirement = requirement_counterexamples(
+                    self.counterexample_rows
+                )
+                self.semantic_ledger = [
+                    {
+                        **dict(row),
+                        **(
+                            {"counterexample_obligations": obligations}
+                            if (
+                                obligations := self.counterexamples_by_requirement.get(
+                                    str(
+                                        row.get("id")
+                                        or row.get("requirement_id")
+                                        or ""
+                                    )
+                                )
+                            )
+                            else {}
+                        ),
+                    }
+                    for row in self.semantic_ledger
+                ]
+                self.counterexample_critic_required = bool(
+                    self.counterexamples_by_requirement
+                )
                 self.local_single_file_runtime_proven = bool(
                     self.ephemeral_validation_path
                     and len(self.generated_files) == 1
@@ -687,7 +719,7 @@ class _ProjectEditAttemptSynthesizePhase:
                 )
                 if self.local_single_file_runtime_proven and (
                     not self.has_requested_verification_chunk
-                ):
+                ) and not self.counterexample_critic_required:
                     for self.row in self.semantic_ledger:
                         self.requirement_id = str(
                             self.row.get("id") or self.row.get("requirement_id") or ""
@@ -729,7 +761,7 @@ class _ProjectEditAttemptSynthesizePhase:
                     )
                     if self.status_callback:
                         self.status_callback(
-                            f"All currently materialized deterministic checks passed; {len(self.pending_semantic_ledger)} changed or unproven behavioral requirement(s) still require source-grounded review in {len(self.review_batches)} bounded batch(es) before this candidate can be called clean."
+                            f"All currently materialized deterministic checks passed; {len(self.pending_semantic_ledger)} changed or unproven behavioral requirement(s) still require independent source-grounded review in {len(self.review_batches)} bounded batch(es) before this candidate can be called clean."
                         )
                     for self.batch_index, self.review_batch in enumerate(
                         self.review_batches, start=1

@@ -255,6 +255,10 @@ def _preflight_behavior_capsule(
     errors.extend(missing_none_rejection_proofs(source, behavior_rows, generated_files))
     from tech_connector.services.proof_clause_intent_service import missing_explicit_rejection_proofs
     errors.extend(missing_explicit_rejection_proofs(source, behavior_rows, generated_files))
+    from tech_connector.services.behavior_counterexample_service import (
+        missing_counterexample_proofs,
+    )
+    errors.extend(missing_counterexample_proofs(source, behavior_rows))
     if not errors:
         from tech_connector.services.reference_fixture_preflight_service import reference_fixture_preflight
         errors.extend(reference_fixture_preflight(source, generated_files))

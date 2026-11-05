@@ -1614,6 +1614,9 @@ def _build_final_requirement_review_stage(
             "claiming either behavior is missing. Describe the branch that actually "
             "contradicts the requirement, not a generic missing-filter claim. "
             "Mechanical quality facts verify presence only: do not claim annotations or docstrings are absent when the supplied AST facts show them. A usefulness or correctness defect must cite actual wording or source behavior, not contradict a presence fact. "
+            "When a ledger row supplies counterexample_obligations, audit each "
+            "case independently. Accept it only when executable source and proof "
+            "evidence establish the stated invariant; never invent additional edge cases. "
             "JSON only."
         ),
         user_prompt=f"""Generated source owned by this review batch:
@@ -2403,7 +2406,11 @@ def _expanded_ephemeral_behavior_rows(
                 f"test_{owner_slug}_{len(owner_test_names) + 1:03d}"
             )
         row["test_name"] = owner_test_names[test_key]
-    return behavior_rows
+    from tech_connector.services.behavior_counterexample_service import (
+        attach_counterexample_obligations,
+    )
+
+    return attach_counterexample_obligations(behavior_rows)
 
 
 def _merge_ephemeral_harness_sources(sources: list[str]) -> str:
@@ -2597,6 +2604,8 @@ _SIMPLE_MODULE_FUNCTION_PROOF_PROMPT = (
     "Return Python source for one disposable unittest module. Exercise the generated "
     "module-level functions through their public APIs without copying their implementation. "
     "Use each supplied opaque test_name exactly once and prove only its bound contracts. "
+    "When a bound contract includes counterexample_obligations, exercise every listed "
+    "case with its own request-authorized fixture and direct assertion. "
     "Follow each exact bound requirement and assert its stated result immediately after "
     "the action. Derive literal expected values from valid fixtures and the approved "
     "request independently of production. "
@@ -2709,6 +2718,7 @@ def _build_ephemeral_behavior_harness_stage(**kwargs):
                             } for path, _original, source in kwargs['generated_files']],
                             'bound_requirements': [{key: row.get(key) for key in (
                                 'behavior_id', 'test_name', 'requirement_text', 'owner_execution',
+                                'counterexample_obligations',
                             )} for row in stage.metadata.get('behavior_rows', [])],
                         }, ensure_ascii=True))
         rows = stage.metadata.get('behavior_rows', [])
@@ -3083,6 +3093,7 @@ def _build_ephemeral_behavior_harness_stage_legacy(
     prompt_rows = (
         [{key: row.get(key) for key in (
             'behavior_id', 'test_name', 'requirement_text', 'owner_execution',
+            'counterexample_obligations',
         )} for row in behavior_rows]
         if simple_function_proof else _compact_ephemeral_behavior_rows_for_prompt(behavior_rows)
     )
@@ -3114,6 +3125,8 @@ def _build_ephemeral_behavior_harness_stage_legacy(
             "supplied relational behavior contracts through the generated "
             "package's public API. Do not reimplement production behavior in "
             "the test. Use deterministic fakes for clocks and external hosts. "
+            "For each supplied counterexample_obligation, build the smallest "
+            "request-authorized adversarial fixture and assert its invariant directly. "
             "Before writing any literal expected result, calculate it from the "
             "fixture and the approved request, independently of the generated "
             "implementation. For dependency graphs, a task is runnable only "
