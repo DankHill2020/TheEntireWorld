@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
+import re
 import sys
 import traceback
 from pathlib import Path
@@ -24,13 +26,20 @@ from tech_connector.services.workflow_codegen_service import (
 )
 
 
-PROMPT = (
+PROMPT_TEMPLATE = (
     "Create a Maya to Blender to Unreal validation pipeline: in Maya build a uniquely named simple rigged "
-    "animated proxy without replacing the current scene and export FBX to C:/tmp/tc_chain_maya.fbx; in Blender "
+    "animated proxy without replacing the current scene and export FBX to C:/tmp/tc_chain_maya_{run_id}.fbx; in Blender "
     "import it, preserve the armature and animation, clean mesh names, apply transforms, add a validation material "
-    "and one LOD, then export FBX to C:/tmp/tc_chain_blender.fbx; in Unreal import it as skeletal content into "
-    "/Game/AIStudio/Validation/Chain, save every imported asset, then prove the handoff with asset-registry readback."
+    "and one LOD, then export FBX to C:/tmp/tc_chain_blender_{run_id}.fbx; in Unreal import it as skeletal content into "
+    "/Game/AIStudio/Validation/Chain_{run_id}, save every imported asset, then prove the handoff with asset-registry readback."
 )
+
+
+def build_demo_prompt(run_id: str) -> str:
+    safe_run_id = re.sub(r"[^A-Za-z0-9_]", "_", str(run_id or "").strip()).strip("_")
+    if not safe_run_id:
+        raise ValueError("run_id must contain at least one letter or number")
+    return PROMPT_TEMPLATE.format(run_id=safe_run_id)
 
 
 class _WorkflowPlanView:
@@ -91,21 +100,29 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run the canonical Pipeline View cross-DCC prompt flow.")
     parser.add_argument("--execute", action="store_true", help="Execute only when Maya, Blender, and Unreal preflight succeeds.")
     parser.add_argument(
+        "--run-id",
+        default="",
+        help="Optional unique suffix for repeatable demo files and Unreal assets.",
+    )
+    parser.add_argument(
         "--output",
         default=str(temp_output_path("official_cross_dcc_ui_flow.json", subdir="reports")),
     )
     args = parser.parse_args()
 
-    report: dict[str, Any] = {"prompt": PROMPT}
+    run_id = args.run_id or datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S_%f")
+    prompt = build_demo_prompt(run_id)
+
+    report: dict[str, Any] = {"run_id": run_id, "prompt": prompt}
     total_started = perf_counter()
-    flow = resolve_pipeline_prompt_flow(PROMPT, [str(APP_ROOT)])
+    flow = resolve_pipeline_prompt_flow(prompt, [str(APP_ROOT)])
     report["flow"] = flow
     plan = dict(flow.get("workflow_plan") or {})
 
     code_started = perf_counter()
     code = generate_pipeline_code_from_graph(
         "official_cross_dcc_validation",
-        PROMPT,
+        prompt,
         plan.get("steps") or [],
         view=_WorkflowPlanView(plan),
     )

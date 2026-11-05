@@ -3,6 +3,7 @@
 import unittest
 
 from tech_connector.services.prompt.pipeline_prompt_flow_service import resolve_pipeline_prompt_flow
+from tech_connector.scripts.run_official_cross_dcc_ui_flow import build_demo_prompt
 
 
 class PipelineCrossDccPromptVariantsTests(unittest.TestCase):
@@ -70,6 +71,14 @@ class PipelineCrossDccPromptVariantsTests(unittest.TestCase):
             "pipeline.process_meshes_for_transfer",
             [stage.get("operation") for stage in stages],
         )
+
+    def test_official_demo_prompt_uses_run_specific_artifacts(self) -> None:
+        first = build_demo_prompt("run-one")
+        second = build_demo_prompt("run-two")
+
+        self.assertIn("tc_chain_blender_run_one.fbx", first)
+        self.assertIn("/Game/AIStudio/Validation/Chain_run_one", first)
+        self.assertNotEqual(first, second)
 
 
 if __name__ == "__main__":

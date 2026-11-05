@@ -48,6 +48,7 @@ LANES = (
             "test_pipeline_smart_menu_index.py",
             "test_pipeline_library_discovery.py",
             "test_pipeline_prompt_catalog_route.py",
+            "test_pipeline_cross_dcc_prompt_variants.py",
             "test_pipeline_external_editor.py",
             "test_pipeline_workspace_runtime.py",
         ),
