@@ -1531,6 +1531,12 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
     def cancel_active_query(self):
         for role in list(getattr(self, "_prompt_progress_observers", {}) or {}):
             self._stop_prompt_progress_observer(role)
+        for role in list(getattr(self, "_adaptive_execution_states_by_role", {}) or {}):
+            self._checkpoint_adaptive_goal_state(
+                role,
+                status="cancelled",
+                reason="The user cancelled the active model query.",
+            )
         if self.bridge.running:
             self.service.interrupt_mcphost()
         if hasattr(self, "mcphost_manager"):
@@ -2012,11 +2018,42 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             if hasattr(decision, "to_dict")
             else dict(decision or {})
         )
+        project_roots = self.project_roots() if hasattr(self, "project_roots") else ()
+        if bool((getattr(self, "settings", {}) or {}).get("adaptive_resume_enabled", True)):
+            try:
+                resumable = self._adaptive_checkpoint_store().find_resumable(text, project_roots)
+            except Exception:
+                resumable = None
+            if resumable is not None:
+                state, checkpoint = resumable
+                state.route = str(decision_data.get("route") or state.route)
+                state.provider = str(decision_data.get("provider") or state.provider)
+                state.host = str(decision_data.get("host") or state.host)
+                state.active_file = str(getattr(self, "current_file_path", "") or state.active_file)
+                state.project_roots = [str(item) for item in project_roots if item]
+                state.operation_memory = dict(
+                    getattr(self, "_active_operation_memory", None)
+                    or state.operation_memory
+                    or {}
+                )
+                state.artifacts["route_decision"] = decision_data
+                state.artifacts["resumed_from_checkpoint"] = {
+                    "request_id": state.request_id,
+                    "updated_at": str(checkpoint.get("updated_at") or ""),
+                    "prior_provider": str(checkpoint.get("provider") or ""),
+                }
+                self._adaptive_execution_states_by_role[role or "main"] = state
+                self._checkpoint_adaptive_goal_state(
+                    role,
+                    status="running",
+                    reason="Resumed an incomplete adaptive execution run.",
+                )
+                return state
         state = AdaptiveExecutionState.from_route_decision(
             text,
             decision_data,
             active_file=str(getattr(self, "current_file_path", "") or ""),
-            project_roots=self.project_roots() if hasattr(self, "project_roots") else (),
+            project_roots=project_roots,
             operation_memory=getattr(self, "_active_operation_memory", None),
         )
         execution_context = dict(
@@ -2066,10 +2103,50 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
         state.artifacts["route_decision"] = decision_data
         state.artifacts["prompt_execution_context"] = execution_context
         self._adaptive_execution_states_by_role[role or "main"] = state
+        self._checkpoint_adaptive_goal_state(
+            role,
+            status="running",
+            reason="Created an adaptive execution run.",
+        )
         return state
 
     def _adaptive_goal_state(self, role: str = "main"):
         return (getattr(self, "_adaptive_execution_states_by_role", {}) or {}).get(role or "main")
+
+    def _adaptive_checkpoint_store(self):
+        store = getattr(self, "_adaptive_execution_checkpoint_store", None)
+        if store is None:
+            from tech_connector.services.adaptive.checkpoint_store import AdaptiveExecutionCheckpointStore
+
+            store = AdaptiveExecutionCheckpointStore()
+            self._adaptive_execution_checkpoint_store = store
+        return store
+
+    def _checkpoint_adaptive_goal_state(
+        self,
+        role: str = "main",
+        *,
+        status: str = "running",
+        reason: str = "",
+        metadata: dict | None = None,
+    ):
+        state = self._adaptive_goal_state(role)
+        if state is None:
+            return None
+        try:
+            return self._adaptive_checkpoint_store().save(
+                state,
+                status=status,
+                reason=reason,
+                metadata={"role": role or "main", **dict(metadata or {})},
+            )
+        except Exception as exc:
+            self._log_ui_diagnostic(
+                "adaptive_checkpoint_failed",
+                request_id=str(getattr(state, "request_id", "") or ""),
+                error=str(exc),
+            )
+            return None
 
     def _build_adaptive_goal_prompt(self, state, goal: dict, *, task_role: str = "") -> str:
         """Build a compact prompt for one executable goal, not the full request graph."""
@@ -2297,6 +2374,10 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
         attempt = state.begin_goal_attempt(goal)
         state.artifacts["active_role"] = role
         state.artifacts["active_goal_attempt"] = attempt
+        self._checkpoint_adaptive_goal_state(
+            role,
+            reason=f"Started goal {str(goal.get('goal_id') or '')}, attempt {attempt}.",
+        )
         self._note_prompt_progress_event(
             f"Working on {str(goal.get('objective') or goal.get('label') or 'the next step')}",
             role,
@@ -2334,7 +2415,7 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             state.artifacts.pop("last_goal_validation_failures", None)
         elif quality_errors:
             state.artifacts["last_goal_validation_failures"] = quality_errors
-        state.commit_goal_result(
+        record = state.commit_goal_result(
             response_text,
             goal=goal,
             validated=valid,
@@ -2344,11 +2425,26 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                 "failures": quality_errors,
             },
         )
-        if valid and state.goal_execution_complete():
+        final_valid = bool(record.get("validated"))
+        answer_validation = dict((record.get("validation") or {}).get("answer_sufficiency") or {})
+        sufficiency_failures = [str(item) for item in answer_validation.get("failures") or []]
+        if not final_valid and sufficiency_failures:
+            state.artifacts["last_goal_validation_failures"] = sufficiency_failures
+        if final_valid and state.goal_execution_complete():
+            self._checkpoint_adaptive_goal_state(
+                role,
+                status="completed",
+                reason="All dependency-ready goals passed verification.",
+            )
             self._stop_prompt_progress_observer(role)
             self.set_live_process("Completed the requested work")
             return
-        if not valid and not state.goal_retry_available(str(goal.get("goal_id") or "")):
+        if not final_valid and not state.goal_retry_available(str(goal.get("goal_id") or "")):
+            self._checkpoint_adaptive_goal_state(
+                role,
+                status="blocked",
+                reason="The current goal exhausted its verified retry budget.",
+            )
             self._stop_prompt_progress_observer(role)
             self.append(
                 "\nASSISTANT [Error]:\n"
@@ -2356,6 +2452,15 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                 "The request was stopped instead of remaining stuck.\n"
             )
             return
+        self._checkpoint_adaptive_goal_state(
+            role,
+            status="running",
+            reason=(
+                f"Goal {str(goal.get('goal_id') or '')} passed verification."
+                if final_valid
+                else f"Goal {str(goal.get('goal_id') or '')} requires a verified retry."
+            ),
+        )
         QTimer.singleShot(0, lambda r=role: self._send_next_adaptive_goal(r))
 
     def _send_next_adaptive_goal(self, role: str = "main") -> None:
@@ -2364,9 +2469,19 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             return
         goal = state.next_executable_goal()
         if goal is None:
+            status = "completed" if state.goal_execution_complete() else "blocked"
+            self._checkpoint_adaptive_goal_state(
+                role,
+                status=status,
+                reason="No additional dependency-ready goal is available.",
+            )
             self._stop_prompt_progress_observer(role)
             return
-        state.begin_goal_attempt(goal)
+        attempt = state.begin_goal_attempt(goal)
+        self._checkpoint_adaptive_goal_state(
+            role,
+            reason=f"Started goal {str(goal.get('goal_id') or '')}, attempt {attempt}.",
+        )
         prompt = self._build_adaptive_goal_prompt(state, goal, task_role=state.host or "")
         objective = str(goal.get("objective") or goal.get("label") or "the next step")
         self.set_live_process(f"Working on {objective}")
@@ -2393,9 +2508,20 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             )
             metadata["goal_id"] = str(goal.get("goal_id") or "")
             metadata["goal_attempt"] = int(state.goal_attempts.get(str(goal.get("goal_id") or ""), 1))
+            state.artifacts["active_model"] = str(model or "")
+            self._checkpoint_adaptive_goal_state(
+                role,
+                reason=f"Dispatched goal {str(goal.get('goal_id') or '')} to the selected model.",
+                metadata={"model": str(model or "")},
+            )
             self.store_request_metadata(role, metadata)
             self._mark_response_started(role)
         except Exception as exc:
+            self._checkpoint_adaptive_goal_state(
+                role,
+                status="failed",
+                reason=f"The next goal could not be dispatched: {exc}",
+            )
             self._append_runtime_error("The next goal could not be started", exc)
             self._stop_prompt_progress_observer(role)
 

@@ -725,7 +725,12 @@ class ActionExecutionEngine:
         graph = normalize_action_graph(plan)
         execution_id = f"exec_{uuid.uuid4().hex[:10]}"
         plan_id = graph.get("plan_id") or f"plan_{uuid.uuid4().hex[:10]}"
-        self._executions[execution_id] = {"execution_id": execution_id, "plan_id": plan_id, "events": []}
+        self._executions[execution_id] = {
+            "execution_id": execution_id,
+            "plan_id": plan_id,
+            "events": [],
+            "cancellation_token": context.cancellation_token,
+        }
         self._emit(context, ActionEvent("plan_validating", execution_id, plan_id, summary="Validating action plan"))
         validation = self.validate_plan(graph)
         if not validation["valid"]:
@@ -842,6 +847,29 @@ class ActionExecutionEngine:
             )
             return supervised.to_dict()
         action["input"] = action["args"]
+        previous_pipeline_publisher = execution_context.services.get("_pipeline_event_publisher")
+        previous_execution_id = execution_context.policy.get("execution_id")
+        previous_plan_id = execution_context.policy.get("plan_id")
+        if execution_id and plan_id:
+            execution_context.policy["execution_id"] = execution_id
+            execution_context.policy["plan_id"] = plan_id
+            def publish_pipeline_event(payload: dict[str, Any]) -> None:
+                kind = str(payload.get("event") or "event")
+                self._emit(
+                    execution_context,
+                    ActionEvent(
+                        f"dcc_pipeline_{kind}",
+                        execution_id,
+                        plan_id,
+                        action["id"],
+                        action["type"],
+                        kind,
+                        str(payload.get("message") or f"DCC pipeline {kind}"),
+                        dict(payload),
+                    ),
+                )
+
+            execution_context.services["_pipeline_event_publisher"] = publish_pipeline_event
         if execution_id and plan_id:
             self._emit(execution_context, ActionEvent("action_started", execution_id, plan_id, action["id"], action["type"], "running", f"Running {action['type']}"))
         max_retries = self._max_retries(action, handler, execution_context)
@@ -957,6 +985,18 @@ class ActionExecutionEngine:
             event_type = "action_completed" if result.get("ok") else "action_failed"
             status = "completed" if result.get("ok") else "failed"
             self._emit(execution_context, ActionEvent(event_type, execution_id, plan_id, action["id"], action["type"], status, f"{action['type']} {status}", result))
+        if previous_pipeline_publisher is None:
+            execution_context.services.pop("_pipeline_event_publisher", None)
+        else:
+            execution_context.services["_pipeline_event_publisher"] = previous_pipeline_publisher
+        if previous_execution_id is None:
+            execution_context.policy.pop("execution_id", None)
+        else:
+            execution_context.policy["execution_id"] = previous_execution_id
+        if previous_plan_id is None:
+            execution_context.policy.pop("plan_id", None)
+        else:
+            execution_context.policy["plan_id"] = previous_plan_id
         return result
 
     def _run_supervised_attempt(
@@ -1395,17 +1435,23 @@ class ActionExecutionEngine:
             patched["execution_model_tier"] = str(repair["model_tier"])
         return patched
 
-    def cancel_execution(self, execution_id: str) -> bool:
+    def cancel_execution(self, execution_id: str, reason: str = "Cancelled by user") -> bool:
         record = self._executions.get(execution_id)
         if not record:
             return False
         record["cancel_requested"] = True
+        token = record.get("cancellation_token")
+        if token is not None and hasattr(token, "cancel"):
+            token.cancel(reason)
         return True
 
     def get_execution_status(self, execution_id: str) -> dict[str, Any]:
         record = self._executions.get(execution_id) or {}
+        if not record:
+            return {"execution_id": execution_id, "status": "unknown", "events": []}
         report = record.get("report") or {}
-        return {"execution_id": execution_id, "status": report.get("status", "unknown"), "events": record.get("events", [])}
+        status = report.get("status", "cancelling" if record.get("cancel_requested") else "running")
+        return {"execution_id": execution_id, "status": status, "events": record.get("events", [])}
 
     def get_execution_report(self, execution_id: str) -> dict[str, Any]:
         return (self._executions.get(execution_id) or {}).get("report") or {}
@@ -2106,8 +2152,10 @@ def _handle_execute_dcc(
                     300.0 if host == "maya" and operation == "animation.fbx_to_engine" else 120.0,
                 )),
                 cancel_token=context.cancellation_token,
+                telemetry_sink=context.service("_pipeline_event_publisher"),
                 retry_attempts=retry_attempts,
                 retry_safe=not mutates_project,
+                execution_id=str(context.policy.get("execution_id") or ""),
             )
         except Exception as exc:
             return {
