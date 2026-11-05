@@ -2159,6 +2159,18 @@ class MainWindowChatCapabilityMixin:
                         as_mcphost_model(AI_MODELS["plan"]),
                         self.settings,
                     )
+                    adaptive_state = self._adaptive_goal_state("main")
+                    recommendation = dict(
+                        getattr(adaptive_state, "artifacts", {}).get(
+                            "model_route_recommendation"
+                        )
+                        or {}
+                    )
+                    if (
+                        recommendation.get("model")
+                        and not recommendation.get("requires_approval")
+                    ):
+                        active_model = str(recommendation["model"])
                     request_metadata = self.build_request_metadata(
                         text,
                         prepared_text,

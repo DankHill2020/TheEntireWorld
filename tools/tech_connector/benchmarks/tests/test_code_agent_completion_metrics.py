@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from tech_connector.benchmarks.code_agent.cli import build_parser
 from tech_connector.benchmarks.code_agent.reporting import aggregate_runs
 from tech_connector.services.project_edit_tool_loop_service import (
     _explicit_numeric_requirement_gaps,
@@ -50,6 +51,20 @@ class CompletionMetricsTests(unittest.TestCase):
         self.assertEqual(row["completed_attempts"], 1)
         self.assertEqual(row["completion_rate"], 0.25)
         self.assertEqual(row["completed_tasks_per_hour"], 15.0)
+        self.assertEqual(row["failure_categories"]["repair_ownership"], 1)
+        self.assertEqual(row["failure_categories"]["execution"], 1)
+        self.assertEqual(row["failure_categories"]["quality"], 1)
+
+    def test_comparison_parser_exposes_cold_and_repeated_modes(self):
+        args = build_parser().parse_args([
+            "--agent", "both",
+            "--repeat", "3",
+            "--comparison-grade",
+            "--cold-model",
+        ])
+        self.assertTrue(args.comparison_grade)
+        self.assertTrue(args.cold_model)
+        self.assertEqual(args.repeat, 3)
 
     def test_fast_preview_rejects_missing_inclusive_frame_and_bool_rules(self):
         changes = [{

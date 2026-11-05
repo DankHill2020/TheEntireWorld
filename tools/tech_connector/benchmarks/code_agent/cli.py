@@ -21,7 +21,35 @@ from .runners import run_codex, run_tech_connector
 from .scoring import materialize_case, score_attempt
 
 
-BENCHMARK_VERSION = "1.3.0"
+BENCHMARK_VERSION = "1.4.0"
+
+
+def _reset_local_model(model: str) -> dict[str, Any]:
+    """Unload one Ollama model so an explicit cold run is measurable."""
+
+    if not str(model).startswith("ollama:"):
+        return {"attempted": False, "reason": "not_an_ollama_model"}
+    executable = shutil.which("ollama")
+    if not executable:
+        return {"attempted": False, "reason": "ollama_not_found"}
+    resolved = str(model).split(":", 1)[1]
+    try:
+        completed = subprocess.run(
+            [executable, "stop", resolved],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            **({"creationflags": int(getattr(subprocess, "CREATE_NO_WINDOW", 0))} if os.name == "nt" else {}),
+        )
+        return {
+            "attempted": True,
+            "ok": completed.returncode == 0,
+            "model": resolved,
+            "exit_code": completed.returncode,
+            "message": (completed.stdout or completed.stderr).strip()[-500:],
+        }
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {"attempted": True, "ok": False, "model": resolved, "message": str(exc)}
 
 
 def _slug(value: str) -> str:
@@ -129,6 +157,11 @@ def run_benchmark(args: argparse.Namespace) -> BenchmarkReport:
                         f"[{case.case_id}] {agent}:{model} run {repetition}/{args.repeat}",
                         flush=True,
                     )
+                    cold_reset = (
+                        _reset_local_model(model)
+                        if bool(getattr(args, "cold_model", False)) and agent == "tech"
+                        else {"attempted": False, "reason": "not_requested"}
+                    )
                     if agent == "tech":
                         run = run_tech_connector(
                             case,
@@ -151,6 +184,9 @@ def run_benchmark(args: argparse.Namespace) -> BenchmarkReport:
                             timeout_seconds=args.codex_timeout,
                             executable=args.codex_executable,
                         )
+                    run.metadata["process_isolated"] = True
+                    run.metadata["fresh_workspace"] = True
+                    run.metadata["cold_model_reset"] = cold_reset
                     score = score_attempt(case, run, workspace, attempt_dir, before)
                     record = {**run.to_dict(), "score": score.to_dict()}
                     records.append(record)
@@ -188,6 +224,15 @@ def run_benchmark(args: argparse.Namespace) -> BenchmarkReport:
             "repetitions": args.repeat,
             "tech_proof_model": tech_proof_model,
             "single_body_proofs": os.environ.get('TECH_CONNECTOR_SINGLE_BODY_PROOFS') == '1',
+            "process_isolated_attempts": True,
+            "fresh_workspace_per_attempt": True,
+            "cold_model_requested": bool(getattr(args, "cold_model", False)),
+            "model_server_cache": (
+                "explicitly_unloaded_before_local_attempt"
+                if bool(getattr(args, "cold_model", False))
+                else "uncontrolled"
+            ),
+            "comparison_grade": bool(getattr(args, "comparison_grade", False)),
         },
         runs=records,
         summary=aggregate_runs(records),
@@ -234,6 +279,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--llm-timeout", type=int, default=300)
     parser.add_argument("--output-dir", type=Path, default=default_output)
     parser.add_argument("--keep-workspaces", action="store_true")
+    parser.add_argument(
+        "--cold-model",
+        action="store_true",
+        help="Unload the selected Ollama model before each local attempt.",
+    )
+    parser.add_argument(
+        "--comparison-grade",
+        action="store_true",
+        help="Require both agents, at least three repeats, and retained workspaces.",
+    )
     return parser
 
 
@@ -247,6 +302,12 @@ def main() -> int:
     args = parser.parse_args()
     if args.repeat < 1:
         parser.error("--repeat must be at least one")
+    if args.comparison_grade:
+        if args.agent != "both":
+            parser.error("--comparison-grade requires --agent both")
+        if args.repeat < 3:
+            parser.error("--comparison-grade requires --repeat 3 or greater")
+        args.keep_workspaces = True
     try:
         report = run_benchmark(args)
     except ValueError as exc:

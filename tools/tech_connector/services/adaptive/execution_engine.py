@@ -12,6 +12,7 @@ from typing import Any, Iterable, Mapping
 
 from tech_connector.services.adaptive.model_budget import choose_adaptive_model_budget
 from tech_connector.services.adaptive.prompt_assembler import AdaptivePromptAssembler, PromptAssemblyResult
+from tech_connector.services.adaptive.reliability_control import record_attempt, trace_event
 from tech_connector.services.adaptive.stage_scheduler import AdaptiveStageScheduler, SchedulerResult
 from tech_connector.services.capability_function_loop_service import CapabilityFunctionLoop, FunctionCallSpec
 
@@ -58,6 +59,12 @@ class AdaptiveExecutionEngine:
         goal: Mapping[str, Any] | Any | None = None,
     ) -> AdaptiveExecutionPreparation:
         """Prepare the next goal, falling back to legacy request assembly."""
+        trace_event(
+            state,
+            stage_type,
+            "started",
+            model=str(selected_model or ""),
+        )
         scheduler_result = self.scheduler.run(state, shadow_mode=False)
         current_goal = _as_goal_dict(goal) if goal is not None else self.next_executable_goal(state)
         is_complete = current_goal is None and bool(self.goal_graph(state))
@@ -88,6 +95,21 @@ class AdaptiveExecutionEngine:
                 evidence=getattr(state, "evidence", None),
             )
 
+        trace_event(
+            state,
+            stage_type,
+            "prepared",
+            provider=str(
+                (state.artifacts.get("model_route_recommendation") or {}).get("provider")
+                or state.provider
+            ),
+            model=str(model_budget.get("model_name") or ""),
+            details={
+                "goal_id": str((current_goal or {}).get("goal_id") or ""),
+                "input_tokens": assembly.input_tokens,
+                "capsule_fingerprint": str(assembly.capsule.get("fingerprint") or ""),
+            },
+        )
         return AdaptiveExecutionPreparation(
             scheduler_result=scheduler_result,
             prompt_assembly=assembly,
@@ -158,6 +180,35 @@ class AdaptiveExecutionEngine:
             "validated": final_valid,
             "validation": merged_validation,
         }
+        validation_errors = [
+            str(item)
+            for item in (
+                merged_validation.get("errors")
+                or merged_validation.get("failures")
+                or adequacy.failures
+                or []
+            )
+        ]
+        route = dict(state.artifacts.get("model_route_recommendation") or {})
+        attempt_decision = record_attempt(
+            state,
+            stage="goal_validation",
+            provider=str(route.get("provider") or state.provider),
+            model=str(route.get("model") or ""),
+            strategy=str(merged_validation.get("strategy") or "goal_result"),
+            candidate_fingerprint=str(
+                merged_validation.get("candidate_fingerprint")
+                or merged_validation.get("source_hash")
+                or ""
+            ),
+            errors=() if final_valid else validation_errors,
+            validation={
+                "goal_id": goal_id,
+                "sufficient": adequacy.sufficient,
+                "externally_valid": externally_valid,
+            },
+        )
+        record["retry_decision"] = attempt_decision
         self.goal_outputs(state)[goal_id] = record
         state.artifacts.setdefault("answer_validation_history", []).append(adequacy.to_dict())
         if final_valid:

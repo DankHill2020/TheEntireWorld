@@ -245,6 +245,9 @@ def _probe_host_callables(
         return {"host": host, "ready": True, "status": "not_required", "callables": []}
     try:
         bridge = bridge_factory(host)
+        from tech_connector.game_engine.integration.dcc_bridge_setup import (
+            execute_with_bridge_recovery,
+        )
         source = _callable_probe_source(
             names,
             [str(value) for value in getattr(bridge, "SYS_PATHS", ()) if str(value)],
@@ -253,14 +256,22 @@ def _probe_host_callables(
             previous_port = getattr(bridge, "_forced_port", None)
             setattr(bridge, "_forced_port", int(port))
             try:
-                response = bridge.execute_python(
-                    source, timeout=timeout_seconds, reset_globals=True,
+                response = execute_with_bridge_recovery(
+                    lambda: bridge.execute_python(
+                        source, timeout=timeout_seconds, reset_globals=True,
+                    ),
+                    lambda: bridge.find_port(),
+                    safe_to_retry=True,
                 )
             finally:
                 setattr(bridge, "_forced_port", previous_port)
         else:
-            response = bridge.execute_on_port(
-                source, port=port, timeout=timeout_seconds,
+            response = execute_with_bridge_recovery(
+                lambda: bridge.execute_on_port(
+                    source, port=port, timeout=timeout_seconds,
+                ),
+                lambda: bridge.find_port(),
+                safe_to_retry=True,
             )
     except Exception as exc:
         return {

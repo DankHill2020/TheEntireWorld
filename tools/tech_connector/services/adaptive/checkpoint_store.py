@@ -12,6 +12,7 @@ from typing import Any, Iterable
 
 from tech_connector.models.constants import APP_DIR
 from tech_connector.services.adaptive.execution_state import AdaptiveExecutionState
+from tech_connector.services.adaptive.reliability_control import model_provider
 
 
 CHECKPOINT_SCHEMA = "tech_connector.adaptive_execution_checkpoint.v1"
@@ -68,6 +69,34 @@ class AdaptiveExecutionCheckpointStore:
         normalized_status = str(status or "running").strip().casefold()
         self.root.mkdir(parents=True, exist_ok=True)
         destination = self.path_for(state.request_id)
+        previous_history: list[dict[str, str]] = []
+        if destination.is_file():
+            try:
+                previous_payload = json.loads(destination.read_text(encoding="utf-8"))
+                previous_history = [
+                    dict(item) for item in previous_payload.get("provider_history") or []
+                ]
+            except (OSError, TypeError, ValueError, json.JSONDecodeError):
+                previous_history = []
+        checkpoint_model = str(
+                (state.artifacts.get("model_budget") or {}).get("model_name")
+                or (
+                    ""
+                    if (state.artifacts.get("model_route_recommendation") or {}).get(
+                        "requires_approval"
+                    )
+                    else (state.artifacts.get("model_route_recommendation") or {}).get(
+                        "model"
+                    )
+                )
+                or ""
+            )
+        provider_record = {
+            "provider": model_provider(checkpoint_model, default=str(state.provider)),
+            "model": checkpoint_model,
+        }
+        if not previous_history or previous_history[-1] != provider_record:
+            previous_history.append(provider_record)
         payload = {
             "schema": CHECKPOINT_SCHEMA,
             "request_id": state.request_id,
@@ -77,8 +106,12 @@ class AdaptiveExecutionCheckpointStore:
             "updated_at": _utc_now(),
             "fingerprint": checkpoint_fingerprint(state.original_prompt, state.project_roots),
             "provider": state.provider,
+            "provider_history": previous_history[-16:],
             "route": state.route,
             "metadata": dict(metadata or {}),
+            "context_capsule": dict(state.artifacts.get("context_capsule") or {}),
+            "reliability": dict(state.artifacts.get("reliability") or {}),
+            "execution_trace": dict(state.artifacts.get("execution_trace") or {}),
             "state": state.to_dict(),
         }
         temporary = destination.with_suffix(f".json.tmp.{os.getpid()}")

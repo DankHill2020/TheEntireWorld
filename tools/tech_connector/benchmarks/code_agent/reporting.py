@@ -9,6 +9,7 @@ import statistics
 from typing import Any
 
 from .models import BenchmarkReport
+from tech_connector.services.adaptive.reliability_control import classify_failure
 
 
 def _model_call_evidence(item: dict[str, Any]) -> int | None:
@@ -87,6 +88,19 @@ def aggregate_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         output_tokens = [int(item.get("output_tokens") or 0) for item in eligible_items]
         known_model_calls = [_model_call_evidence(item) for item in eligible_items]
         total_minutes = sum(latencies) / 60.0
+        failure_categories: dict[str, int] = defaultdict(int)
+        for item in items:
+            if item in completed_items:
+                continue
+            score = dict(item.get("score") or {})
+            category = classify_failure([
+                item.get("status") or "",
+                item.get("error") or "",
+                item.get("ineligibility_reason") or "",
+                score.get("evaluator_output") or "",
+                *(score.get("quality_issues") or []),
+            ])
+            failure_categories[category] += 1
         rows.append(
             {
                 "agent": agent,
@@ -129,6 +143,7 @@ def aggregate_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     ),
                     1,
                 ) if eligible_items else 0.0,
+                "failure_categories": dict(sorted(failure_categories.items())),
             }
         )
     return rows
@@ -172,6 +187,16 @@ def write_report(report: BenchmarkReport, output_dir: Path) -> tuple[Path, Path]
             f"{row['mean_input_tokens']:.0f} | {row['mean_output_tokens']:.0f} | "
             f"{row['quality_points_per_minute']:.1f} | {row['mean_patch_lines']:.1f} |"
         )
+    failure_lines = [
+        f"- `{row['agent']}:{row['model']}`: "
+        + ", ".join(
+            f"{name}={count}" for name, count in row["failure_categories"].items()
+        )
+        for row in report.summary
+        if row.get("failure_categories")
+    ]
+    if failure_lines:
+        lines.extend(["", "### Failure categories", "", *failure_lines])
     lines.extend(
         [
             "",

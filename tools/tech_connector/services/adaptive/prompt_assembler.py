@@ -9,6 +9,7 @@ outputs from completed dependencies.
 """
 
 from dataclasses import dataclass, field
+import json
 from typing import Any, Iterable, Mapping
 
 from tech_connector.services.context_contribution_service import (
@@ -17,6 +18,7 @@ from tech_connector.services.context_contribution_service import (
     estimate_tokens,
     normalize_facts,
 )
+from tech_connector.services.adaptive.reliability_control import build_context_capsule
 
 
 @dataclass
@@ -31,6 +33,7 @@ class PromptAssemblyResult:
     functional_outputs: dict[str, Any] = field(default_factory=dict)
     goal_id: str = ""
     goal: dict[str, Any] = field(default_factory=dict)
+    capsule: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -44,6 +47,7 @@ class PromptAssemblyResult:
             "functional_outputs": dict(self.functional_outputs),
             "goal_id": self.goal_id,
             "goal": dict(self.goal),
+            "capsule": dict(self.capsule),
         }
 
 
@@ -184,6 +188,7 @@ class AdaptivePromptAssembler:
             functional_outputs=functional_outputs,
             goal_id=str((goal or {}).get("goal_id") or (goal or {}).get("id") or ""),
             goal=dict(goal or {}),
+            capsule=dict((getattr(state, "artifacts", {}) or {}).get("context_capsule") or {}),
         )
         if hasattr(state, "artifacts"):
             key = "goal_prompt_assembly" if goal else "prompt_assembly"
@@ -215,13 +220,17 @@ class AdaptivePromptAssembler:
         if dependencies:
             lines.append("Dependencies: " + ", ".join(dependencies))
 
-        bounded_outputs = _bounded_mapping(previous_outputs or {}, keys=dependencies or None, max_chars=5000)
-        if bounded_outputs:
-            lines.extend(["", "COMPLETED DEPENDENCY OUTPUTS", bounded_outputs])
-
-        evidence_text = _bounded_evidence(evidence, max_chars=5000)
-        if evidence_text:
-            lines.extend(["", "RELEVANT EVIDENCE", evidence_text])
+        capsule = build_context_capsule(
+            state,
+            goal=goal,
+            previous_outputs=previous_outputs,
+            evidence=evidence,
+        )
+        lines.extend([
+            "",
+            "CONTEXT CAPSULE",
+            json.dumps(capsule, sort_keys=True, ensure_ascii=True, default=str),
+        ])
 
         intent = dict(getattr(state, "intent_frame", {}) or {})
         contract = dict(getattr(state, "execution_contract", {}) or {})
@@ -230,8 +239,8 @@ class AdaptivePromptAssembler:
             "",
             "ANSWER CONTRACT",
             f"Requested deliverable: {contract.get('deliverable') or intent.get('object_type') or 'direct answer'}",
-            f"Requested scope: {intent.get('requested_scope') or contract.get('scope') or 'use the narrowest resolved scope'}",
-            f"Resolved target: {goal.get('target') or contract.get('target') or active_file or '(unresolved)'}",
+            f"Requested scope: {capsule.get('scope') or intent.get('requested_scope') or contract.get('scope') or 'use the narrowest resolved scope'}",
+            f"Resolved target: {capsule.get('target') or goal.get('target') or contract.get('target') or active_file or '(unresolved)'}",
             "Do not include results from other files when the request is scoped to one file.",
             "Do not treat retrieval matches as completion until they satisfy the target, scope, deliverable, and success condition.",
             "",

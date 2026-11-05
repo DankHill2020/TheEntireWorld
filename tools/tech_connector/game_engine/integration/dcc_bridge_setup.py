@@ -32,6 +32,40 @@ class DCCSetupResult:
     restart_required: bool = False
 
 
+def execute_with_bridge_recovery(
+    operation: Any,
+    reconnect: Any,
+    *,
+    safe_to_retry: bool,
+    attempts: int = 2,
+    event_sink: Any = None,
+) -> Any:
+    """Retry a bridge operation only when replay is explicitly safe.
+
+    Mutating operations must supply an idempotent operation or set
+    ``safe_to_retry=False`` so an uncertain response is never replayed.
+    """
+
+    maximum_attempts = max(1, min(int(attempts), 3))
+    for attempt in range(1, maximum_attempts + 1):
+        try:
+            return operation()
+        except (ConnectionError, TimeoutError, OSError) as exc:
+            if callable(event_sink):
+                event_sink({
+                    "event": "bridge_attempt_failed",
+                    "attempt": attempt,
+                    "safe_to_retry": bool(safe_to_retry),
+                    "error": str(exc),
+                })
+            if not safe_to_retry or attempt >= maximum_attempts:
+                raise
+            reconnect()
+            if callable(event_sink):
+                event_sink({"event": "bridge_reconnected", "attempt": attempt})
+    raise RuntimeError("bridge recovery exhausted without a result")
+
+
 def install_blender_startup_bridge(all_versions=True) -> DCCSetupResult:
     try:
         root = blender_user_root()
@@ -251,8 +285,12 @@ def _roaming_app_data_dir() -> Path:
     return Path.home() / "AppData" / "Roaming"
 
 
-def auto_reconnect_dcc_bridges(bridge_factories: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Preflight check across all 2D and 3D DCC bridges, auto-reconnecting active sockets."""
+def auto_reconnect_dcc_bridges(
+    bridge_factories: dict[str, Any] | None = None,
+    *,
+    attempts: int = 2,
+) -> dict[str, Any]:
+    """Probe DCC bridges and retry safe connection discovery before mutation."""
     results = {}
     if bridge_factories is None:
         from tech_connector.bridges.blender.blender_bridge import BlenderBridge
@@ -273,22 +311,57 @@ def auto_reconnect_dcc_bridges(bridge_factories: dict[str, Any] | None = None) -
             "unity": UnityBridge, "photoshop": PhotoshopBridge, "gimp": GimpBridge,
         }
 
+    maximum_attempts = max(1, min(int(attempts), 3))
     for name, bridge_cls in bridge_factories.items():
         try:
             b = bridge_cls()
-            port = b.find_port()
+            port = None
+            errors: list[str] = []
+            used_attempts = 0
+            for attempt in range(1, maximum_attempts + 1):
+                used_attempts = attempt
+                try:
+                    port = b.find_port()
+                except Exception as exc:
+                    errors.append(str(exc))
+                    port = None
+                if port is not None:
+                    break
+                reconnect = getattr(b, "reconnect", None)
+                if callable(reconnect) and attempt < maximum_attempts:
+                    try:
+                        reconnect()
+                    except Exception as exc:
+                        errors.append(str(exc))
             if name == "unreal" and port is not None and callable(getattr(b, "health_check", None)):
                 health = dict(b.health_check(timeout=1.5) or {})
                 results[name] = {
                     "connected": bool(health.get("connected")),
                     "port": port,
+                    "attempts": used_attempts,
+                    "recovered": used_attempts > 1,
                     "identity_readback": bool(health.get("python_available")),
                     "project_name": health.get("project_name"),
                     "loaded_level": health.get("loaded_level"),
                 }
             else:
-                results[name] = {"connected": port is not None, "port": port}
+                results[name] = {
+                    "connected": port is not None,
+                    "port": port,
+                    "attempts": used_attempts,
+                    "recovered": port is not None and used_attempts > 1,
+                }
+            if errors:
+                results[name]["diagnostics"] = errors[-3:]
+            if port is None:
+                results[name]["failure_category"] = "bridge_unavailable"
         except Exception as exc:
-            results[name] = {"connected": False, "error": str(exc)}
+            results[name] = {
+                "connected": False,
+                "attempts": 0,
+                "recovered": False,
+                "failure_category": "bridge_initialization",
+                "error": str(exc),
+            }
 
     return results

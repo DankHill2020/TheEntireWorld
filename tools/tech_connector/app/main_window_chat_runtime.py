@@ -10,6 +10,7 @@ from tech_connector.path_bootstrap import ensure_tools_root_on_path
 ensure_tools_root_on_path(__file__)
 
 import json
+import hashlib
 import re
 import time
 from types import SimpleNamespace
@@ -2162,7 +2163,45 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             or goal.get("success")
             or "Return a concrete result that directly satisfies this goal."
         ).strip()
-        dependencies = state.dependency_outputs(goal)
+        from tech_connector.services.adaptive.reliability_control import (
+            build_context_capsule,
+            trace_event,
+        )
+
+        validation_failures = list(
+            state.artifacts.get("last_goal_validation_failures") or []
+        )
+        reliability = state.artifacts.setdefault("reliability", {})
+        reliability["open_failures"] = validation_failures
+        capsule = build_context_capsule(
+            state,
+            goal=goal,
+            previous_outputs=state.dependency_outputs(goal),
+            evidence=getattr(state, "evidence", ()),
+        )
+        from tech_connector.services.adaptive.reliability_control import (
+            recommend_model_route,
+        )
+
+        selected_model = (
+            self.selected_mcphost_model()
+            if hasattr(self, "selected_mcphost_model")
+            else str((getattr(self, "settings", {}) or {}).get("model") or "")
+        )
+        state.artifacts["model_route_recommendation"] = recommend_model_route(
+            state,
+            selected_model=selected_model,
+            settings=getattr(self, "settings", {}),
+        )
+        trace_event(
+            state,
+            "prompt_assembly",
+            "prepared",
+            details={
+                "goal_id": goal_id,
+                "capsule_fingerprint": capsule["fingerprint"],
+            },
+        )
         lines = [
             "CURRENT EXECUTABLE GOAL",
             f"Goal ID: {goal_id}",
@@ -2171,26 +2210,10 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             "",
             "ORIGINAL USER OUTCOME",
             str(state.original_prompt or "").strip(),
+            "",
+            "CONTEXT CAPSULE",
+            json.dumps(capsule, sort_keys=True, ensure_ascii=True, default=str),
         ]
-        if state.active_file:
-            lines.extend(["", "RESOLVED ACTIVE FILE", state.active_file])
-        if dependencies:
-            lines.extend(["", "COMPLETED DEPENDENCY OUTPUTS"])
-            for dependency_id, record in dependencies.items():
-                result = record.get("result") if isinstance(record, dict) else record
-                text = str(result or "").strip()
-                if text:
-                    lines.append(f"[{dependency_id}]\n{text[:5000]}")
-        relevant_evidence = list(getattr(state, "evidence", []) or [])[-8:]
-        if relevant_evidence:
-            lines.extend(["", "RELEVANT EVIDENCE"])
-            for item in relevant_evidence:
-                data = item.to_dict() if hasattr(item, "to_dict") else item
-                if isinstance(data, dict):
-                    lines.append(f"- {data.get('source') or data.get('kind') or 'evidence'}: {data.get('summary') or data}")
-                else:
-                    lines.append(f"- {data}")
-        validation_failures = list(state.artifacts.get("last_goal_validation_failures") or [])
         if validation_failures:
             lines.extend(["", "FAILURES FROM THE PREVIOUS ATTEMPT"])
             lines.extend(f"- {item}" for item in validation_failures[:12])
@@ -2423,6 +2446,24 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                 "kind": "project_edit_quality" if project_edit_preview is not None else "response_presence",
                 "valid": valid,
                 "failures": quality_errors,
+            },
+        )
+        from tech_connector.services.adaptive.reliability_control import record_attempt
+
+        route = dict(state.artifacts.get("model_route_recommendation") or {})
+        record["retry_decision"] = record_attempt(
+            state,
+            stage="goal_validation",
+            provider=str(route.get("provider") or state.provider),
+            model=str(route.get("model") or ""),
+            strategy="project_edit_preview" if project_edit_preview is not None else "response",
+            candidate_fingerprint=hashlib.sha256(
+                str(response_text or "").encode("utf-8")
+            ).hexdigest(),
+            errors=() if valid else quality_errors or ["response failed validation"],
+            validation={
+                "goal_id": str(goal.get("goal_id") or ""),
+                "valid": valid,
             },
         )
         final_valid = bool(record.get("validated"))
