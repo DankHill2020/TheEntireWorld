@@ -3760,6 +3760,19 @@ class MainWindowUiMixin:
         QTimer.singleShot(150, self._restore_last_garden_level)
         return workspace
 
+    def _prewarm_the_garden_workspace_tab(self) -> bool:
+        """Construct Garden while the startup splash still owns the screen."""
+        if getattr(self, "_garden_workspace_tab", None) is not None:
+            return True
+        if self._find_workspace_tab("The Garden") is not None:
+            return True
+        workspace = self._build_the_garden_workspace_tab()
+        if workspace is None:
+            return False
+        workspace.hide()
+        self._garden_workspace_tab = workspace
+        return True
+
     def _build_garden_workspace_tab(self):
         """Compatibility alias for extensions written before the unified Garden editor."""
         return self._build_the_garden_workspace_tab()

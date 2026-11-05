@@ -64,8 +64,9 @@ class _Inspector:
 
 
 class _UnifiedWorkspace:
-    def __init__(self): self.contexts = []; self.garden_viewer = object()
+    def __init__(self): self.contexts = []; self.garden_viewer = object(); self.hidden = False
     def set_authoring_context(self, value): self.contexts.append(value); return value
+    def hide(self): self.hidden = True
 
 
 class _UnifiedOpenHarness(MainWindowUiMixin):
@@ -109,6 +110,16 @@ class KingdomViewportEditingTests(unittest.TestCase):
         self.assertEqual({call[0] for call in window.calls}, {"The Garden"})
         self.assertTrue(all(call[1] == "_garden_workspace_tab" for call in window.calls))
         self.assertEqual(original.contexts, ["all", "all", "all"])
+
+    def test_hidden_startup_prewarms_garden_without_activating_a_tab(self) -> None:
+        window = _UnifiedOpenHarness()
+        window._find_workspace_tab = lambda _title: None
+        self.assertTrue(window._prewarm_the_garden_workspace_tab())
+        workspace = window._garden_workspace_tab
+        self.assertTrue(workspace.hidden)
+        self.assertEqual(window.calls, [])
+        self.assertTrue(window._prewarm_the_garden_workspace_tab())
+        self.assertIs(window._garden_workspace_tab, workspace)
 
     def test_selection_and_modes_target_the_shared_garden_viewer(self) -> None:
         self.assertTrue(self.harness._select_kingdom_actor("actor-a", False))

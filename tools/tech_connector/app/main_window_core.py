@@ -587,6 +587,14 @@ class MainWindowCoreMixin:
         self._schedule_startup_step("project watcher startup", 8500 if preload else 26000, self.start_project_index_change_watcher_late)
         self._schedule_startup_step("project index status timer", 9000 if preload else 27000, self.start_project_index_status_timer)
         if preload:
+            # Garden owns a QMainWindow-sized editor surface with a GPU viewport,
+            # asset database, and many docks. Building it on the first visible
+            # click makes Windows briefly deactivate/repaint the parent window.
+            # Pay that one-time Qt construction cost behind the existing splash
+            # so opening Garden is only a tab attachment.
+            self._schedule_startup_step(
+                "Garden workspace prewarm", 5800, self._prewarm_the_garden_workspace_tab
+            )
             self._schedule_startup_step("hidden first-show polish", 9200, self._prepare_hidden_first_show)
             self._schedule_startup_step("hidden startup warmup complete", 9800, self._mark_startup_warmup_complete)
             self._schedule_startup_step("enable deferred background work", 13500, self._enable_startup_background_work)
