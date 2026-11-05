@@ -642,7 +642,7 @@ def export(output: Path, *, include_source_inventory: bool = False) -> None:
 <title>{html.escape(title)} | Tech Connector UI Guide</title>
 <meta name="description" content="Real Tech Connector UI screenshots and practical guidance for {html.escape(title.lower())}.">
 <link rel="stylesheet" href="guide.css">{script}</head><body>
-<header class="site-header"><nav class="site-menu" aria-label="Main website navigation"><a href="../index.html">Home</a><a href="../about.html">About</a><a href="../projects.html">Projects</a><a href="../tools.html" aria-current="page">Tools</a><a href="../services.html">Services</a><a href="../issues.html">Mission</a><a href="../merch.html">Merch</a><a href="../index.html#all-pages">All pages</a><a href="../contact.html">Contact</a><a href="../donate.html">Donate</a></nav></header>
+<header class="site-header"><nav class="site-menu" aria-label="Main website navigation"><a href="../index.html">Home</a><a href="../about.html">About</a><a href="../projects.html">Projects</a><a href="../tools.html" aria-current="page">Tools</a><a href="../services.html">Services</a><a href="../issues.html">Mission</a><a href="../merch.html">Merch</a><a href="../contact.html">Contact</a><a href="../donate.html">Donate</a></nav></header>
 <div class="layout"><aside class="sidebar"><a class="brand" href="../index.html" aria-label="Back to The Entire World home"><small>The Entire World</small>Tech Connector UI Guide</a>
 <nav aria-label="Guide pages">{''.join(nav)}</nav><a class="back" href="../tools.html">← Back to Tech Connector</a><a class="back" href="../index.html">⌂ The Entire World home</a></aside>
 <main class="main"><div class="eyebrow">Product documentation · Current desktop UI</div><article>{body}</article>
