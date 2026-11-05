@@ -1491,9 +1491,12 @@ class ThreeDMeshPainterViewportMixin01:
         toolbar_layout.addWidget(dcc_toolbar_tabs)
         toolbar_layout.addWidget(paint_toolbar_scroll)
 
-        lbl = QLabel(f"<b>{WHOLE_PICTURE_VIEWER_NAME}</b>")
+        # This surface is the unified Garden world editor.  Keep the legacy
+        # Ophanim constants for image-editor/session compatibility, but do not
+        # expose that product name in the Garden viewport chrome.
+        lbl = QLabel("<b>Garden</b>")
         set_ui_role(lbl, "sectionTitle")
-        lbl.setToolTip("Adaptive local and bridged DCC scene viewport.")
+        lbl.setToolTip("Garden local and bridged DCC scene viewport.")
         hdr.addWidget(lbl)
 
         reset_btn = QPushButton("Reset scene")

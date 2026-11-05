@@ -11,6 +11,7 @@ import unittest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QKeyEvent
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QTreeWidget, QTreeWidgetItem
 
 from tech_connector.app.main_window_ui import MainWindowUiMixin
@@ -208,6 +209,23 @@ class KingdomViewportEditingTests(unittest.TestCase):
             before = viewport._camera_eye
             viewport._pointer_navigation = "orbit"; viewport._fly_keys = {Qt.Key_W}; viewport._fly_tick()
             self.assertNotEqual(viewport._camera_eye, before)
+        finally:
+            viewport._fly_timer.stop(); viewport.close()
+
+    def test_gpu_e_shortcut_recovers_from_stale_orbit_and_selects_rotate(self) -> None:
+        viewport = ThreeDGpuViewport()
+        actions = []
+        viewport.editor_action_requested.connect(actions.append)
+        try:
+            # A lost QQuickWidget mouse release used to leave this cached state
+            # behind, causing E to fly upward forever instead of choosing the
+            # Maya-style rotate tool.
+            viewport._pointer_navigation = "orbit"
+            viewport._pointer_button = Qt.NoButton
+            viewport.keyPressEvent(QKeyEvent(QKeyEvent.KeyPress, Qt.Key_E, Qt.NoModifier))
+            self.assertEqual(viewport._editor_mode, "rotate")
+            self.assertEqual(actions, ["rotate"])
+            self.assertFalse(viewport._fly_keys)
         finally:
             viewport._fly_timer.stop(); viewport.close()
 

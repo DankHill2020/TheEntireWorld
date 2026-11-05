@@ -2432,9 +2432,18 @@ class ThreeDGpuViewport(QQuickWidget):
         event.accept()
 
     def keyPressEvent(self, event) -> None:
-        if self._pointer_navigation == "orbit" and event.key() in {
-            Qt.Key_W, Qt.Key_A, Qt.Key_S, Qt.Key_D, Qt.Key_Q, Qt.Key_E,
-        }:
+        # Q/W/E/S are editor tool shortcuts whenever the camera gesture is no
+        # longer physically active.  QQuickWidget can occasionally miss the
+        # mouse release when focus moves to an overlay; relying only on the
+        # cached navigation string then made E continue flying the camera
+        # instead of selecting Rotate.
+        if (
+            self._pointer_navigation == "orbit"
+            and self._pointer_button == Qt.RightButton
+            and event.key() in {
+                Qt.Key_W, Qt.Key_A, Qt.Key_S, Qt.Key_D, Qt.Key_Q, Qt.Key_E,
+            }
+        ):
             self._fly_keys.add(event.key()); self._fly_fast = bool(event.modifiers() & Qt.ShiftModifier)
             if not self._fly_timer.isActive(): self._fly_timer.start()
             event.accept(); return
