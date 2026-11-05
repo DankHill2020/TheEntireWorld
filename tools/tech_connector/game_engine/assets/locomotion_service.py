@@ -24,7 +24,7 @@ class LocomotionIssue:
 _PRESETS: dict[str, dict[str, Any]] = {
     "third_person": {
         "movement_mode": "free_3d", "camera_mode": "third_person",
-        "camera": {"offset": [0.0, 3.2, -7.5], "look_height": 1.15, "follow_smoothing": 14.0},
+        "camera": {"offset": [0.0, 1.8, -4.2], "look_height": 1.15, "follow_smoothing": 14.0},
     },
     "first_person": {
         "movement_mode": "free_3d", "camera_mode": "first_person",
@@ -53,6 +53,7 @@ def locomotion_preset(preset: str = "third_person", *, movement_mode: str = "") 
         {"id": "walk_run", "blend_space": "grounded_speed_direction", "loop": True},
         {"id": "jump_start", "clip_slot": "jump_start", "loop": False},
         {"id": "airborne", "clip_slot": "jump_loop", "loop": True},
+        {"id": "fall", "clip_slot": "fall", "loop": True},
         {"id": "land", "clip_slot": "land", "loop": False},
         {"id": "crouch_idle", "clip_slot": "crouch_idle", "loop": True},
         {"id": "crouch_move", "clip_slot": "crouch_walk", "loop": True},
@@ -65,6 +66,10 @@ def locomotion_preset(preset: str = "third_person", *, movement_mode: str = "") 
         {"from": "idle", "to": "jump_start", "condition": "jump_triggered", "blend_seconds": 0.05},
         {"from": "walk_run", "to": "jump_start", "condition": "jump_triggered", "blend_seconds": 0.05},
         {"from": "jump_start", "to": "airborne", "condition": "vertical_speed <= 0 or state_time >= 0.18", "blend_seconds": 0.08},
+        {"from": "airborne", "to": "fall", "condition": "not is_grounded and vertical_speed < 0", "blend_seconds": 0.08},
+        {"from": "fall", "to": "land", "condition": "is_grounded", "blend_seconds": 0.08},
+        {"from": "idle", "to": "fall", "condition": "not is_grounded and not jump_triggered", "blend_seconds": 0.08},
+        {"from": "walk_run", "to": "fall", "condition": "not is_grounded and not jump_triggered", "blend_seconds": 0.08},
         {"from": "airborne", "to": "land", "condition": "is_grounded", "blend_seconds": 0.08},
         {"from": "land", "to": "idle", "condition": "speed <= 0.1 and state_time >= 0.12", "blend_seconds": 0.1},
         {"from": "land", "to": "walk_run", "condition": "speed > 0.1 and state_time >= 0.08", "blend_seconds": 0.1},
@@ -85,7 +90,7 @@ def locomotion_preset(preset: str = "third_person", *, movement_mode: str = "") 
         {"from": "crawl_idle", "to": "idle", "condition": "not is_crawling and not is_crouched", "blend_seconds": 0.24},
         {"from": "crawl_move", "to": "walk_run", "condition": "not is_crawling and not is_crouched", "blend_seconds": 0.24},
     ]
-    return {
+    result = {
         "schema": LOCOMOTION_CONTROLLER_SCHEMA,
         "preset": key,
         "movement": {
@@ -174,6 +179,11 @@ def locomotion_preset(preset: str = "third_person", *, movement_mode: str = "") 
             ],
         },
     }
+    for suffix, direction in (("forward_right",45),("right",90),("backward_right",135),("backward",180),("backward_left",-135),("left",-90),("forward_left",-45)):
+        slot = "run_" + suffix
+        result["animation_slots"][slot] = "builtin://locomotion/humanoid/" + slot
+        result["blend_spaces"][0]["samples"].append({"slot":slot,"speed":5.5,"direction":direction})
+    return result
 
 
 def validate_locomotion_controller(properties: Mapping[str, Any]) -> list[LocomotionIssue]:
@@ -207,6 +217,20 @@ def validate_locomotion_controller(properties: Mapping[str, Any]) -> list[Locomo
     states = {str(row.get("id") or "") for row in state_machine.get("states") or () if isinstance(row, Mapping)}
     if str(state_machine.get("entry_state") or "") not in states:
         issues.append(LocomotionIssue("error", "invalid_entry_state", "The locomotion state machine needs a valid entry state."))
+    blend_spaces = {str(row.get("id") or ""): row for row in values.get("blend_spaces") or () if isinstance(row, Mapping)}
+    for state in state_machine.get("states") or ():
+        if not isinstance(state, Mapping):
+            continue
+        slot = str(state.get("clip_slot") or "")
+        if slot and not str(slots.get(slot) or ""):
+            issues.append(LocomotionIssue("error", "unbound_state_clip", f"State {state.get('id')} uses unassigned animation slot: {slot}"))
+        blend = str(state.get("blend_space") or "")
+        if blend and blend not in blend_spaces:
+            issues.append(LocomotionIssue("error", "missing_blend_space", f"State {state.get('id')} uses unknown blend space: {blend}"))
+    for blend in blend_spaces.values():
+        for sample in blend.get("samples") or ():
+            if isinstance(sample, Mapping) and not str(slots.get(str(sample.get("slot") or "")) or ""):
+                issues.append(LocomotionIssue("error", "unbound_blend_sample", f"Blend space {blend.get('id')} uses an unassigned animation slot."))
     for transition in state_machine.get("transitions") or ():
         if not isinstance(transition, Mapping):
             continue

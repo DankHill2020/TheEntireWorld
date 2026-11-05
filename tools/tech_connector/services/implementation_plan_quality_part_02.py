@@ -13,6 +13,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Iterable, Mapping
+from tech_connector.services.file_scope_requirement_service import canonical_requirement_role
 
 
 _UI_ATTRIBUTE_SUFFIXES = (
@@ -1346,7 +1347,7 @@ def enrich_implementation_plan(
             and not module_has_runtime_contract
             and requirements
             and all(
-                str(requirement.get("semantic_role") or "behavior").casefold()
+                canonical_requirement_role(requirement)
                 in non_code_roles
                 for requirement in requirements
             )
@@ -1476,9 +1477,7 @@ def enrich_implementation_plan(
         task_eligible_requirement_ids = {
             requirement["id"]
             for requirement in requirements
-            if str(
-                requirement.get("semantic_role") or "behavior"
-            ).casefold() in {"behavior", "integration"}
+            if canonical_requirement_role(requirement) in {"behavior", "integration"}
         }
         chunk["method_tasks"] = []
         for method_name in chunk["declaration_contract"].get(
@@ -1523,9 +1522,7 @@ def enrich_implementation_plan(
                 owned_requirement_ids = [
                     requirement["id"]
                     for requirement in requirements
-                    if str(
-                        requirement.get("semantic_role") or "behavior"
-                    ).casefold()
+                    if canonical_requirement_role(requirement)
                     == "behavior"
                 ]
             task_mechanics = [
@@ -1835,9 +1832,7 @@ def enrich_implementation_plan(
             and str(proposal.get("method_name") or "")
         }
         local_requirement_roles = {
-            requirement["id"]: str(
-                requirement.get("semantic_role") or "behavior"
-            ).casefold()
+            requirement["id"]: canonical_requirement_role(requirement)
             for requirement in requirements
         }
         task_eligible_requirement_ids = {
@@ -1954,9 +1949,7 @@ def enrich_implementation_plan(
                 requirement_ids = [
                     requirement["id"]
                     for requirement in requirements
-                    if str(
-                        requirement.get("semantic_role") or "behavior"
-                    ).casefold()
+                    if canonical_requirement_role(requirement)
                     == "behavior"
                 ]
             if method_name in existing_tasks:
@@ -2609,7 +2602,19 @@ def enrich_implementation_plan(
                     final_signatures.append(text)
             declaration_contract["callable_signatures"] = final_signatures
             chunk["declaration_contract"] = declaration_contract
-    return plan
+    from .plan_requirement_role_normalization_service import normalize_plan_requirement_roles
+    return normalize_plan_requirement_roles(plan)
+
+
+def _contains_placeholder_mechanic(step: str) -> bool:
+    """Recognize unfinished plan language without rejecting Unreal path examples."""
+
+    return bool(re.search(
+        r"\b(?:as needed|todo|tbd|placeholder|implement later|"
+        r"fill in|your code here|not implemented)\b|(?<!/)\.\.\.",
+        step,
+        flags=re.IGNORECASE,
+    ))
 
 
 def validate_implementation_plan_completeness(
@@ -2768,9 +2773,7 @@ def validate_implementation_plan_completeness(
                 {},
             )
             requirement_text = str(requirement_row.get("text") or "")
-            semantic_role = str(
-                requirement_row.get("semantic_role") or "behavior"
-            ).casefold()
+            semantic_role = canonical_requirement_role(requirement_row)
             declaration_contract = (
                 owner_chunk.get("declaration_contract")
                 if isinstance(
@@ -2856,9 +2859,7 @@ def validate_implementation_plan_completeness(
                 or requirement.get("requirement_id")
                 or ""
             )
-            semantic_role = str(
-                requirement.get("semantic_role") or "behavior"
-            ).casefold()
+            semantic_role = canonical_requirement_role(requirement)
             if semantic_role in {
                 "constant",
                 "entry_point",
@@ -2885,12 +2886,7 @@ def validate_implementation_plan_completeness(
             placeholder_steps = [
                 step
                 for step in steps
-                if re.search(
-                    r"\b(?:as needed|todo|tbd|placeholder|implement later|"
-                    r"fill in|your code here|not implemented)\b|\.\.\.",
-                    step,
-                    flags=re.IGNORECASE,
-                )
+                if _contains_placeholder_mechanic(step)
             ]
             if placeholder_steps:
                 errors.append(

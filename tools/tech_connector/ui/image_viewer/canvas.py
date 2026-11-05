@@ -164,6 +164,8 @@ class ImageLayer:
         self.locked = False
         self.opacity = 1.0  # 0.0 to 1.0
         self.blend_mode = "Normal"  # Normal, Multiply, Screen, Overlay, Add, Subtract, Difference, Heatmap
+        self.smart_kind = "raster"  # raster, text, or linked_image
+        self.smart_data: dict[str, Any] = {}
         
         self.image = QImage(max(1, width), max(1, height), QImage.Format_ARGB32_Premultiplied)
         if fill_color is not None:
@@ -179,7 +181,7 @@ class ImageLayer:
         """Add non-destructive layer mask to layer."""
         w, h = self.image.width(), self.image.height()
         self.mask = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
-        self.mask.fill(Qt.white if fill_white else Qt.black)
+        self.mask.fill(Qt.white if fill_white else Qt.transparent)
         self.mask_enabled = True
         self.editing_mask = False
 
@@ -189,6 +191,8 @@ class ImageLayer:
         layer.locked = self.locked
         layer.opacity = self.opacity
         layer.blend_mode = self.blend_mode
+        layer.smart_kind = self.smart_kind
+        layer.smart_data = dict(self.smart_data)
         layer.image = self.image.copy()
         if self.mask is not None:
             layer.mask = self.mask.copy()
@@ -202,13 +206,23 @@ class ImageLayer:
         buffer.open(QIODevice.WriteOnly)
         self.image.save(buffer, "PNG")
         buffer.close()
+        mask_data = QByteArray()
+        if self.mask is not None:
+            mask_buffer = QBuffer(mask_data)
+            mask_buffer.open(QIODevice.WriteOnly)
+            self.mask.save(mask_buffer, "PNG")
+            mask_buffer.close()
         return {
             "name": self.name,
             "visible": self.visible,
             "locked": self.locked,
             "opacity": self.opacity,
             "blend_mode": self.blend_mode,
+            "smart_kind": self.smart_kind,
+            "smart_data": self.smart_data,
             "png_base64": base64.b64encode(bytes(data)).decode("ascii"),
+            "mask_png_base64": base64.b64encode(bytes(mask_data)).decode("ascii"),
+            "mask_enabled": self.mask_enabled,
         }
 
     @classmethod
@@ -221,10 +235,18 @@ class ImageLayer:
         except Exception:
             layer.opacity = 1.0
         layer.blend_mode = str(data.get("blend_mode") or "Normal")
+        kind = str(data.get("smart_kind") or "raster")
+        layer.smart_kind = kind if kind in {"raster", "text", "linked_image"} else "raster"
+        layer.smart_data = dict(data.get("smart_data") or {}) if isinstance(data.get("smart_data"), dict) else {}
         raw = base64.b64decode(str(data.get("png_base64") or ""))
         img = QImage()
         if raw and img.loadFromData(raw, "PNG"):
             layer.image = img.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+        mask_raw = base64.b64decode(str(data.get("mask_png_base64") or ""))
+        mask = QImage()
+        if mask_raw and mask.loadFromData(mask_raw, "PNG"):
+            layer.mask = mask.convertToFormat(QImage.Format_ARGB32_Premultiplied)
+        layer.mask_enabled = bool(data.get("mask_enabled", True))
         return layer
 
 
@@ -236,7 +258,7 @@ class LayerStack:
         self.height = max(1, height)
         self.layers: list[ImageLayer] = []
         self.active_index = 0
-        self.history: list[list[ImageLayer]] = []
+        self.history: list[tuple[list[ImageLayer], int, int, int]] = []
         self.history_index = -1
 
     def add_layer(self, layer: ImageLayer | None = None, name: str = "", fill_color: QColor | None = None) -> ImageLayer:
@@ -255,7 +277,7 @@ class LayerStack:
 
     def composite(self) -> QImage:
         result = QImage(self.width, self.height, QImage.Format_ARGB32_Premultiplied)
-        result.fill(QColor(15, 15, 20, 255))
+        result.fill(Qt.transparent)
         painter = QPainter(result)
         painter.setRenderHint(QPainter.Antialiasing)
 
@@ -297,7 +319,7 @@ class LayerStack:
         if bounds.isEmpty():
             return QImage(), QRectF()
         result = QImage(bounds.size(), QImage.Format_ARGB32_Premultiplied)
-        result.fill(QColor(15, 15, 20, 255))
+        result.fill(Qt.transparent)
         painter = QPainter(result)
         painter.setRenderHint(QPainter.Antialiasing)
         for layer in self.layers:
@@ -327,7 +349,7 @@ class LayerStack:
         return result, QRectF(bounds)
 
     def save_snapshot(self):
-        snapshot = [l.copy() for l in self.layers]
+        snapshot = ([l.copy() for l in self.layers], self.active_index, self.width, self.height)
         if self.history_index < len(self.history) - 1:
             self.history = self.history[: self.history_index + 1]
         self.history.append(snapshot)
@@ -338,16 +360,20 @@ class LayerStack:
     def undo(self) -> bool:
         if self.history_index > 0:
             self.history_index -= 1
-            self.layers = [l.copy() for l in self.history[self.history_index]]
-            self.active_index = min(self.active_index, max(0, len(self.layers) - 1))
+            layers, active_index, width, height = self.history[self.history_index]
+            self.layers = [l.copy() for l in layers]
+            self.active_index = active_index
+            self.width, self.height = width, height
             return True
         return False
 
     def redo(self) -> bool:
         if self.history_index < len(self.history) - 1:
             self.history_index += 1
-            self.layers = [l.copy() for l in self.history[self.history_index]]
-            self.active_index = min(self.active_index, max(0, len(self.layers) - 1))
+            layers, active_index, width, height = self.history[self.history_index]
+            self.layers = [l.copy() for l in layers]
+            self.active_index = active_index
+            self.width, self.height = width, height
             return True
         return False
 
@@ -584,11 +610,21 @@ class ImageViewerGraphicsView(QGraphicsView):
         # Selection overlay item
         self.selection_item = QGraphicsPathItem()
         pen = QPen(QColor(22, 242, 106), 1.5, Qt.DashLine)
+        self.selection_item.setPen(pen)
+        self.selection_item.setBrush(Qt.NoBrush)
+        self.selection_item.setZValue(50)
+        self.scene.addItem(self.selection_item)
         self.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         self.setViewportUpdateMode(QGraphicsView.FullViewportUpdate)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.setBackgroundBrush(QBrush(QColor(10, 14, 20)))
+        checker = QPixmap(16, 16)
+        checker.fill(QColor(48, 52, 58))
+        checker_painter = QPainter(checker)
+        checker_painter.fillRect(0, 0, 8, 8, QColor(70, 74, 80))
+        checker_painter.fillRect(8, 8, 8, 8, QColor(70, 74, 80))
+        checker_painter.end()
+        self.setBackgroundBrush(QBrush(checker))
 
         self.zoom_level = 1.0
         self.is_panning = False
@@ -1885,7 +1921,15 @@ class ImageViewerGraphicsView(QGraphicsView):
                     self._draw_last_point = QPointF(scene_pos)
                     self._stroke_has_live_updates = True
                 self.selection_item.setPath(QPainterPath())
-            else:
+            elif curr is not None and getattr(curr, "active_tool", "") in {"rect_select", "ellipse_select"}:
+                preview = QPainterPath()
+                rect = QRectF(self.draw_start, scene_pos).normalized()
+                if curr.active_tool == "ellipse_select":
+                    preview.addEllipse(rect)
+                else:
+                    preview.addRect(rect)
+                self.selection_item.setPath(preview)
+            elif curr is not None and getattr(curr, "active_tool", "") == "lasso_select":
                 self.selection_item.setPath(self.current_path)
 
         super().mouseMoveEvent(event)

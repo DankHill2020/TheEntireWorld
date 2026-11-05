@@ -4,6 +4,7 @@ import sys
 import logging
 tools_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 sys.path.append(tools_dir)
+from motionbuilder_tools.io import save_fbx_checked
 
 
 def export_animation(motionbuilder_file, export_path, namespace, start_frame, end_frame, nodes=None):
@@ -80,11 +81,12 @@ def export_animation(motionbuilder_file, export_path, namespace, start_frame, en
                 save_options.SetTakeSelect(index, True)
             else:
                 save_options.SetTakeSelect(index, False)
-        fb.FBApplication().FileSave(export_path, save_options)
+        saved_path = save_fbx_checked(export_path, save_options, sdk_module=fb)
 
     except Exception as e:
         logging.error(f"Export failed: {e}", exc_info=True)
-    return export_path
+        raise
+    return str(saved_path)
 
 
 def list_joints_by_namespace(namespace):

@@ -19,6 +19,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--end-frame", type=int, required=True)
     parser.add_argument("--rig-namespace", default="CharacterRig")
     parser.add_argument("--solved-namespace", default="RetargetSolved")
+    parser.add_argument("--mapping-profile", type=Path)
     parser.add_argument("--report-json", type=Path)
     parser.add_argument("--overwrite", action="store_true")
     args = parser.parse_args(argv)
@@ -41,6 +42,7 @@ def main(argv: list[str] | None = None) -> int:
             start_frame=args.start_frame, end_frame=args.end_frame,
             rig_namespace=args.rig_namespace,
             solved_namespace=args.solved_namespace,
+            mapping_profile=args.mapping_profile,
             overwrite=args.overwrite,
         )
         evidence["maya_version"] = cmds.about(version=True)

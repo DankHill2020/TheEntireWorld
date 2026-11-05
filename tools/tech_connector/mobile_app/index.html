@@ -5,15 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, user-scalable=yes">
   <meta name="theme-color" content="#020304">
   <title>Tech Connector Remote</title>
-  <link rel="manifest" href="/manifest.webmanifest">
-  <link rel="stylesheet" href="/app.css">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./app.css">
 </head>
 <body>
 
   <!-- Animated Splash Screen Video Intro -->
   <div class="splash-screen" id="splashScreen">
     <div class="splash-card">
-      <video id="splashVideo" src="/tech_connector_logo.mp4" autoplay muted playsinline poster="/tech_connector_logo.png"></video>
+      <img id="splashVideo" src="./tech_connector_logo.png" alt="">
       <div class="splash-title">TECH CONNECTOR</div>
       <div class="splash-sub">MOBILE REMOTE SURFACE</div>
       <div class="splash-loader"></div>
@@ -21,139 +21,83 @@
   </div>
 
   <section class="pair-screen" id="pairScreen" aria-label="Pair Tech Connector Remote">
-    <div class="pair-card glass-panel">
-      <div class="pair-card-top">
+    <div class="pair-shell">
+      <div class="pair-ambient pair-ambient-a"></div>
+      <div class="pair-ambient pair-ambient-b"></div>
+      <header class="pair-brandbar">
         <div class="brand-badge">
-          <video class="brand-logo-video" src="/tech_connector_logo.mp4" autoplay loop muted playsinline poster="/tech_connector_logo.png"></video>
+          <img class="brand-logo-mark" src="./tech_connector_logo.png" alt="Tech Connector">
           <div class="brand-text">
-            <div class="pair-kicker">TECH CONNECTOR REMOTE</div>
-            <h1 data-i18n="workstation_pair">Workstation Pair</h1>
+            <div class="pair-kicker">TECH CONNECTOR</div>
+            <strong>Remote</strong>
           </div>
         </div>
-        <!-- Language Selector Dropdown -->
-        <select class="lang-select" data-action="change-lang" title="Select Language">
-          <option value="en">🌐 English</option>
-          <option value="es">🌐 Español</option>
-          <option value="fr">🌐 Français</option>
-          <option value="de">🌐 Deutsch</option>
-          <option value="zh">🌐 中文</option>
-          <option value="ja">🌐 日本語</option>
-          <option value="ko">🌐 한국어</option>
-          <option value="pt">🌐 Português</option>
-          <option value="it">🌐 Italiano</option>
-          <option value="ru">🌐 Русский</option>
-          <option value="ar">🌐 العربية</option>
-          <option value="hi">🌐 हिन्दी</option>
-          <option value="nl">🌐 Nederlands</option>
-          <option value="tr">🌐 Türkçe</option>
-          <option value="pl">🌐 Polski</option>
+        <select class="lang-select compact-select" data-action="change-lang" title="Select language" aria-label="Select language">
+          <option value="en">EN</option><option value="es">ES</option><option value="fr">FR</option>
+          <option value="de">DE</option><option value="zh">中文</option><option value="ja">日本語</option>
+          <option value="ko">한국어</option><option value="pt">PT</option><option value="it">IT</option>
         </select>
-      </div>
-      <p class="muted" data-i18n="pair_description">Pair your mobile device with your desktop workstation to control pipelines, build graphs, and stream live app viewports.</p>
+      </header>
 
-      <!-- Pairing Method Tabs -->
-      <div class="pair-tabs">
-        <button class="pair-tab active" data-action="switch-pair-tab" data-tab="qr" data-i18n="tab_qr">📸 QR Scanner</button>
-        <button class="pair-tab" data-action="switch-pair-tab" data-tab="autodetect" data-i18n="tab_autodetect">🔍 Auto-Detect LAN</button>
-        <button class="pair-tab" data-action="switch-pair-tab" data-tab="manual" data-i18n="tab_manual">🔑 Token / Link</button>
-        <button class="pair-tab" data-action="switch-pair-tab" data-tab="2fa" data-i18n="tab_2fa">🛡️ 2FA Security</button>
-        <button class="pair-tab" data-action="switch-pair-tab" data-tab="remote-reg" data-i18n="tab_remote_reg">📧 Email / 📱 SMS</button>
-      </div>
+      <div class="pair-card glass-panel">
+        <div class="pair-hero">
+          <span class="eyebrow"><span class="live-dot"></span><span id="connectionModeLabel">Secure connection</span></span>
+          <h1 data-i18n="workstation_pair">Connect your workstation</h1>
+          <p class="pair-lede" data-i18n="pair_description">Scan once to control pipelines, monitor jobs, and use your desktop tools from this device.</p>
+        </div>
 
-      <!-- Tab Content: QR Camera Scanner -->
-      <div class="pair-tab-content" id="tabQR">
-        <button class="pair-button primary-btn" data-action="start-pairing" data-i18n="scan_qr_btn">Scan Workstation QR Code</button>
-        <div class="pair-scanner" id="pairScanner" hidden>
-          <div class="viewfinder-container">
-            <video id="qrVideo" playsinline muted hidden></video>
-            <div class="viewfinder-target">
-              <div class="scan-line"></div>
+        <div class="pair-progress" id="pairProgress" data-state="ready" aria-live="polite">
+          <span class="progress-step active" data-pair-step="discover"><i>1</i> Discover</span>
+          <span class="progress-line"></span>
+          <span class="progress-step" data-pair-step="verify"><i>2</i> Verify</span>
+          <span class="progress-line"></span>
+          <span class="progress-step" data-pair-step="connect"><i>3</i> Connect</span>
+        </div>
+
+        <div class="pair-tabs" role="tablist" aria-label="Connection method">
+          <button class="pair-tab active" role="tab" aria-selected="true" data-action="switch-pair-tab" data-tab="qr">Scan QR</button>
+          <button class="pair-tab" role="tab" aria-selected="false" data-action="switch-pair-tab" data-tab="autodetect">Nearby</button>
+          <button class="pair-tab" role="tab" aria-selected="false" data-action="switch-pair-tab" data-tab="manual">Enter link</button>
+        </div>
+
+        <div class="pair-tab-content" id="tabQR" role="tabpanel">
+          <button class="pair-button primary-btn" data-action="start-pairing">
+            <span class="button-icon" aria-hidden="true">⌗</span>
+            <span><b>Scan workstation code</b><small>Fastest · one-time authenticated link</small></span>
+            <span class="button-arrow">→</span>
+          </button>
+          <div class="pair-scanner" id="pairScanner" hidden>
+            <div class="viewfinder-container">
+              <video id="qrVideo" playsinline muted hidden></video>
+              <div class="viewfinder-target"><span></span><span></span><span></span><span></span><div class="scan-line"></div></div>
             </div>
+            <p class="pair-status" id="pairHelp">Point your camera at the QR code shown by Tech Connector on your workstation.</p>
           </div>
-          <p class="muted small" id="pairHelp" data-i18n="point_camera_help">Point your camera at the QR code shown in Tech Connector on your workstation.</p>
+          <div class="pair-tip"><span>⌘</span><p>On desktop, open <b>Tools → Mobile Second Screen</b> to show the pairing code.</p></div>
         </div>
-      </div>
 
-      <!-- Tab Content: LAN Auto-Detect -->
-      <div class="pair-tab-content" id="tabAutoDetect" hidden>
-        <p class="muted small" data-i18n="lan_scan_help">Scan your local network for running Tech Connector workstations.</p>
-        <button class="pair-button" data-action="auto-detect-lan" data-i18n="auto_detect_btn">⚡ Auto-Detect Workstation</button>
-        <div id="lanDetectStatus" class="mono muted small top-space"></div>
-      </div>
+        <div class="pair-tab-content" id="tabAutoDetect" role="tabpanel" hidden>
+          <div class="nearby-illustration" aria-hidden="true"><span class="device-ring ring-1"></span><span class="device-ring ring-2"></span><span class="desktop-glyph">▰</span></div>
+          <h2>Find a nearby workstation</h2>
+          <p class="muted">Both devices must be on the same private network. You’ll still verify the workstation before connecting.</p>
+          <button class="pair-button secondary-btn" data-action="auto-detect-lan">Search this network</button>
+          <div id="lanDetectStatus" class="pair-status" aria-live="polite"></div>
+          <div id="nearbyDevices" class="nearby-devices"></div>
+        </div>
 
-      
-      
-      <!-- Remote Email / Phone Registration & 2FA Panel -->
-      <div id="tabRemoteReg" class="pair-tab-content" hidden>
-        <p class="muted small" data-i18n="remote_reg_desc">Register your Email or Phone number to pair remotely when away from your workstation.</p>
-        
-        <div class="inspector-form">
-          <div class="inspector-field">
-            <label data-i18n="email_label">Email Address</label>
-            <input type="email" id="remoteEmailInput" placeholder="artist@studio.com">
+        <div class="pair-tab-content" id="tabManual" role="tabpanel" hidden>
+          <label class="field-label" for="pairUrlInput">Pairing link or access token</label>
+          <div class="pair-input-row">
+            <input id="pairUrlInput" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste the link from your workstation">
+            <button data-action="save-pair-url" class="primary-btn">Connect</button>
           </div>
-          <div class="inspector-field">
-            <label data-i18n="phone_label">Phone Number (SMS)</label>
-            <input type="tel" id="remotePhoneInput" placeholder="+1 (555) 019-2834">
-          </div>
-          <div class="inspector-field">
-            <label data-i18n="auth_method_label">Delivery Method</label>
-            <select id="remoteAuthMethod">
-              <option value="email">📧 Email OTP</option>
-              <option value="phone">📱 SMS OTP</option>
-            </select>
-          </div>
-          <button data-action="send-remote-2fa" class="pair-button primary-btn" data-i18n="send_remote_otp_btn">Send Remote 2FA Security Code</button>
+          <p class="muted small">Only connect to a workstation you recognize. Pairing links expire after five minutes and work once.</p>
         </div>
 
-        <div id="remoteRegStatus" class="mono muted small top-space center-text"></div>
+        <div class="pair-error" id="pairError" hidden role="alert"></div>
+        <div class="trust-strip"><span class="shield-mark">✓</span><span><b>Private by design</b><small>Credentials stay on this device. Pairing codes expire and cannot be reused.</small></span></div>
       </div>
-
-      <!-- 2FA Security Challenge Panel -->
-      <div id="twoFactorPanel" class="pair-tab-content 2fa-panel" hidden>
-        <div class="security-badge">
-          <span class="shield-icon">🛡️</span>
-          <div>
-            <h3 data-i18n="two_factor_title">Two-Factor Authentication</h3>
-            <p class="muted small" data-i18n="two_factor_help">Enter the 6-digit security code displayed on your workstation.</p>
-          </div>
-        </div>
-
-        <div class="otp-inputs-row">
-          <input type="text" maxlength="1" class="otp-digit" data-otp-index="0" inputmode="numeric">
-          <input type="text" maxlength="1" class="otp-digit" data-otp-index="1" inputmode="numeric">
-          <input type="text" maxlength="1" class="otp-digit" data-otp-index="2" inputmode="numeric">
-          <span class="otp-separator">-</span>
-          <input type="text" maxlength="1" class="otp-digit" data-otp-index="3" inputmode="numeric">
-          <input type="text" maxlength="1" class="otp-digit" data-otp-index="4" inputmode="numeric">
-          <input type="text" maxlength="1" class="otp-digit" data-otp-index="5" inputmode="numeric">
-        </div>
-
-        <div id="twoFactorStatus" class="mono muted small top-space center-text"></div>
-
-        <div class="toolbar top-space">
-          <button data-action="verify-2fa" class="pair-button primary-btn" data-i18n="verify_2fa_btn">Verify 2FA Code</button>
-          <button data-action="request-2fa-pin" class="pair-button" data-i18n="resend_2fa_btn">Request New Code on PC</button>
-        </div>
-      </div>
-
-      <!-- Tab Content: Manual Token / Link -->
-      <div class="pair-tab-content" id="tabManual" hidden>
-        <p class="muted small" data-i18n="manual_link_help">Paste the full connection link or token from Tech Connector menu.</p>
-        <div class="toolbar">
-          <input id="pairUrlInput" placeholder="http://192.168.x.x:8765/?token=...">
-          <button data-action="save-pair-url" class="primary-btn" data-i18n="connect_btn">Connect</button>
-        </div>
-      </div>
-    
-        <div class="security-settings-box top-space">
-          <label class="opt-out-row">
-            <input type="checkbox" id="require2FAForRemoteRunToggle" checked data-action="toggle-2fa-setting">
-            <b>🔒 Require 2FA code before running pipelines remotely</b>
-          </label>
-          <div class="muted small">Uncheck to opt out of 2FA for 1-click remote execution.</div>
-        </div>
-
+      <p class="pair-footer">Your workstation stays in control · <button class="text-button" data-action="switch-pair-tab" data-tab="manual">Connection help</button></p>
     </div>
   </section>
 
@@ -161,7 +105,7 @@
     <main class="stage" id="stage">
       <header class="glass-header">
         <div class="header-brand">
-          <video class="header-logo-video" src="/tech_connector_logo.mp4" autoplay loop muted playsinline poster="/tech_connector_logo.png"></video>
+          <img class="header-logo-video" src="./tech_connector_logo.png" alt="">
           <div>
             <h1>Tech Connector Remote</h1>
             <div class="muted small" data-i18n="header_subtitle">Mobile Control Surface & Live Stream</div>
@@ -173,6 +117,7 @@
           <span class="pill" id="model">Model</span>
         </div>
         <nav class="toolbar push">
+          <button data-action="return-companion" class="advanced-back">← Companion</button>
           <select class="lang-select small-btn" data-action="change-lang" title="Select Language">
             <option value="en">🌐 EN</option>
             <option value="es">🌐 ES</option>
@@ -198,6 +143,155 @@
           <button data-action="refresh" data-i18n="refresh_btn">Refresh</button>
         </nav>
       </header>
+
+      <section class="companion-shell" id="companionShell" aria-label="Tech Connector mobile companion">
+        <header class="companion-topbar">
+          <div class="companion-brand">
+            <img src="./tech_connector_logo.png" alt="">
+            <div><span>TECH CONNECTOR</span><strong>Companion</strong></div>
+          </div>
+          <button class="connection-chip" id="companionConnection" data-action="refresh" aria-label="Refresh connection status">
+            <i></i><span>Connecting</span>
+          </button>
+        </header>
+
+        <div class="companion-view active" data-companion-view="home">
+          <div class="companion-heading">
+            <div><span class="section-kicker">WORKSTATION</span><h2 id="companionGreeting">Your studio, in reach.</h2></div>
+            <button class="icon-button" data-action="refresh" aria-label="Refresh">↻</button>
+          </div>
+
+          <article class="workstation-card">
+            <div class="workstation-card-top">
+              <div class="workstation-icon">▰</div>
+              <div class="workstation-name"><strong id="companionWorkstation">Workstation</strong><span id="companionConnectionDetail">Checking secure connection…</span></div>
+              <span class="secure-badge">SECURE</span>
+            </div>
+            <div class="workstation-context">
+              <div><span>PROJECT</span><strong id="companionProject">No project open</strong></div>
+              <div><span>ACTIVE TOOL</span><strong id="companionTool">Tech Connector</strong></div>
+            </div>
+          </article>
+
+          <div class="metric-grid">
+            <button data-action="companion-nav" data-view="jobs"><strong id="companionActiveCount">0</strong><span>Active jobs</span></button>
+            <button data-action="companion-nav" data-view="inbox"><strong id="companionAttentionCount">0</strong><span>Need attention</span></button>
+            <button data-action="companion-nav" data-view="control"><strong id="companionPipelineCount">0</strong><span>Pipelines</span></button>
+          </div>
+
+          <article class="companion-card current-work-card">
+            <div class="card-heading"><div><span class="section-kicker">NOW RUNNING</span><h3>Current work</h3></div><button class="text-button" data-action="companion-nav" data-view="jobs">View all</button></div>
+            <div id="companionCurrentJob" class="companion-empty"><span class="empty-orbit">✓</span><strong>All caught up</strong><small>No jobs are running right now.</small></div>
+          </article>
+
+          <section class="quick-actions">
+            <div class="card-heading"><h3>Quick actions</h3></div>
+            <div class="quick-action-grid">
+              <button data-action="companion-nav" data-view="library"><span class="quick-icon cyan">⌕</span><b>Project Library</b><small>Browse & batch files</small></button>
+              <button data-action="companion-nav" data-view="control"><span class="quick-icon purple">✦</span><b>Send prompt</b><small>Ask your desktop</small></button>
+              <button data-action="companion-nav" data-view="control" data-focus="pipelines"><span class="quick-icon cyan">▶</span><b>Run pipeline</b><small>Start saved work</small></button>
+              <button data-action="companion-open-remote"><span class="quick-icon green">▣</span><b>Remote view</b><small>Control the screen</small></button>
+              <button data-action="companion-nav" data-view="inbox"><span class="quick-icon amber">◇</span><b>Review inbox</b><small>Approvals & alerts</small></button>
+            </div>
+          </section>
+
+          <article class="companion-card recent-card">
+            <div class="card-heading"><h3>Recent activity</h3><button class="text-button" data-action="companion-nav" data-view="inbox">Open inbox</button></div>
+            <div id="companionRecentEvents" class="companion-list"></div>
+          </article>
+        </div>
+
+        <div class="companion-view" data-companion-view="library" hidden>
+          <div class="companion-heading"><div><span class="section-kicker">PROJECT FILES</span><h2>Library</h2><p>Browse approved workstation projects and prepare batch runs.</p></div><button class="icon-button" data-action="load-project-library">↻</button></div>
+          <article class="library-toolbar companion-card">
+            <div class="library-root-row">
+              <select id="libraryRootSelect" aria-label="Project root"></select>
+              <button data-action="refresh-library-index" title="Refresh changed files">Refresh index</button>
+              <button data-action="rebuild-library-index" title="Rebuild the complete approved index">Full rebuild</button>
+            </div>
+            <div class="library-search-row">
+              <input id="librarySearchInput" type="search" placeholder="Search files, folders, or types" autocomplete="off">
+              <button class="companion-primary" data-action="search-project-library">Search</button>
+            </div>
+            <div class="library-filters" id="libraryFilters">
+              <button class="active" data-action="filter-project-library" data-kind="all">All</button>
+              <button data-action="filter-project-library" data-kind="scenes">Scenes</button>
+              <button data-action="filter-project-library" data-kind="textures">Textures</button>
+              <button data-action="filter-project-library" data-kind="other">Other</button>
+            </div>
+            <div id="libraryIndexStatus" class="inline-status" aria-live="polite">Loading approved project roots…</div>
+          </article>
+
+          <div class="library-breadcrumb" id="libraryBreadcrumb"></div>
+          <div id="projectLibraryList" class="companion-list library-list"></div>
+
+          <article class="batch-builder companion-card" id="batchBuilder" hidden>
+            <div class="card-heading"><div><span class="section-kicker">BATCH BUILDER</span><h3><span id="batchSelectionCount">0</span> files selected</h3></div><button class="text-button" data-action="clear-library-selection">Clear</button></div>
+            <label class="field-label" for="libraryPipelineSelect">Compatible pipeline</label>
+            <select id="libraryPipelineSelect"><option value="">Choose a saved pipeline</option></select>
+            <button class="companion-primary" data-action="preflight-project-batch">Review batch <span>→</span></button>
+          </article>
+
+          <article class="batch-preflight companion-card" id="batchPreflight" hidden>
+            <div class="card-heading"><div><span class="section-kicker">DRY RUN</span><h3>Batch preflight</h3></div><button class="text-button" data-action="close-batch-preflight">Close</button></div>
+            <div id="batchPreflightContent"></div>
+            <button class="companion-primary" id="saveBatchPlanButton" data-action="save-project-batch-plan" hidden>Save batch for desktop approval <span>→</span></button>
+          </article>
+        </div>
+
+        <div class="companion-view" data-companion-view="jobs" hidden>
+          <div class="companion-heading"><div><span class="section-kicker">ACTIVITY</span><h2>Jobs</h2><p>Follow work without staying at your desk.</p></div><button class="icon-button" data-action="refresh">↻</button></div>
+          <div class="segmented-control" id="companionJobFilter">
+            <button class="active" data-action="filter-companion-jobs" data-filter="all">All</button>
+            <button data-action="filter-companion-jobs" data-filter="active">Active</button>
+            <button data-action="filter-companion-jobs" data-filter="finished">Finished</button>
+          </div>
+          <div id="companionJobs" class="companion-list job-list"></div>
+        </div>
+
+        <div class="companion-view" data-companion-view="control" hidden>
+          <div class="companion-heading"><div><span class="section-kicker">WORKSTATION</span><h2>Control</h2><p>Send direction or launch familiar workflows.</p></div></div>
+          <article class="companion-card prompt-card">
+            <label for="companionPrompt"><span class="section-kicker">SEND A PROMPT</span></label>
+            <textarea id="companionPrompt" rows="4" placeholder="What should Tech Connector do?"></textarea>
+            <button class="companion-primary" data-action="send-companion-prompt">Send to workstation <span>→</span></button>
+            <p id="companionPromptStatus" class="inline-status" aria-live="polite"></p>
+          </article>
+          <div class="card-heading pipeline-heading"><div><span class="section-kicker">SAVED WORK</span><h3>Pipelines</h3></div><button class="text-button" data-action="refresh">Refresh</button></div>
+          <div id="companionPipelines" class="companion-list pipeline-list"></div>
+          <button class="advanced-tools-button" data-action="toggle-advanced-tools"><span>⌘</span><span><b>Advanced remote tools</b><small>Screen control, graph editor, image tools, and integrations</small></span><i>→</i></button>
+        </div>
+
+        <div class="companion-view" data-companion-view="inbox" hidden>
+          <div class="companion-heading"><div><span class="section-kicker">UPDATES</span><h2>Inbox</h2><p>Approvals, warnings, completions, and failures.</p></div><button class="icon-button" data-action="mark-inbox-read">✓</button></div>
+          <div id="companionInbox" class="companion-list inbox-list"></div>
+        </div>
+
+        <div class="companion-view" data-companion-view="devices" hidden>
+          <div class="companion-heading"><div><span class="section-kicker">SECURITY</span><h2>Devices</h2><p>Manage trusted workstation access.</p></div></div>
+          <article class="device-card companion-card">
+            <div class="device-hero"><span>▰</span><div><strong id="deviceWorkstationName">Workstation</strong><small id="deviceLastSeen">Connected now</small></div><i class="device-live-dot"></i></div>
+            <dl>
+              <div><dt>Connection</dt><dd id="deviceConnectionType">Secure relay</dd></div>
+              <div><dt>Access</dt><dd>Encrypted & authenticated</dd></div>
+              <div><dt>Paired</dt><dd id="devicePairedDate">This device</dd></div>
+            </dl>
+            <button class="device-danger" data-action="unpair-device">Remove this workstation</button>
+          </article>
+          <article class="security-note"><span>✓</span><div><b>Your workstation stays in control</b><p>Remote requests are authenticated. Pairing links work once, and you can revoke this phone at any time.</p></div></article>
+          <div class="card-heading"><h3>Trusted workstations</h3></div>
+          <div id="trustedWorkstations" class="companion-list"></div>
+        </div>
+
+        <nav class="companion-bottom-nav" aria-label="Mobile navigation">
+          <button class="active" data-action="companion-nav" data-view="home"><span>⌂</span><b>Home</b></button>
+          <button data-action="companion-nav" data-view="library"><span>⌕</span><b>Library</b></button>
+          <button data-action="companion-nav" data-view="jobs"><span>◎</span><b>Jobs</b><i id="jobsNavBadge" hidden>0</i></button>
+          <button class="control-nav" data-action="companion-nav" data-view="control"><span>✦</span><b>Control</b></button>
+          <button data-action="companion-nav" data-view="inbox"><span>◇</span><b>Inbox</b><i id="inboxNavBadge" hidden>0</i></button>
+          <button data-action="companion-nav" data-view="devices"><span>▰</span><b>Devices</b></button>
+        </nav>
+      </section>
 
       <section class="install-grid">
         <div class="panel install-card" data-menu="install">
@@ -590,7 +684,10 @@
     <button data-action="zoom-out">Zoom Out</button>
   </nav>
 
-  <script src="/app.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"
+          integrity="sha384-b5Ya4Bq3qCyz39m2ISh+4DxjAIljdeFwK/BsXLuj9gugaNwAcj/ia15fxNZL9Nlx"
+          crossorigin="anonymous" defer></script>
+  <script src="./app.js" defer></script>
 
   <!-- Remote Execution 2FA Security Challenge Modal -->
   <div id="remoteRun2FAModal" class="modal-backdrop" hidden>

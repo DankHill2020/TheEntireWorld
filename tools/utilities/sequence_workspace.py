@@ -19,6 +19,20 @@ SEQUENCE_WORKSPACE_SCHEMA = "tech_connector.sequence_workspace.v1"
 DEFAULT_ROW_COLOR = "#5f8fb8"
 
 
+def get_shot_name_from_path(export_path: str) -> str:
+    """Extract a shot token from an export filename."""
+    parts = os.path.basename(str(export_path)).split("_")
+    for index, part in enumerate(parts):
+        if "shot" not in part.lower():
+            continue
+        if any(character.isdigit() for character in part):
+            return part
+        if index + 1 < len(parts) and any(character.isdigit() for character in parts[index + 1]):
+            return f"{part}_{parts[index + 1]}"
+        return part
+    return "Unknown_Shot"
+
+
 def new_document(
     *, host: str = "", export_directory: str = "", fps: float = 24.0,
 ) -> dict[str, Any]:

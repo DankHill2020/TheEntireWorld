@@ -282,26 +282,35 @@ def _compact_candidate(plan: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _default_model_query(system: str, user: str) -> str | None:
-    from tech_connector.services.llm_router_service import generate_llm_response
+def _default_model_query(system: str, user: str, *, compact: bool = False) -> str | None:
+    from tech_connector.services.llm_router_service import generate_llm_response, current_llm_provider_route
     from tech_connector.services.ollama_service import semantic_intent_model
 
+    route = current_llm_provider_route()
+    cloud = bool(route and route.cloud_active)
     return generate_llm_response(
-        model=semantic_intent_model(),
+        model=route.model if compact and route else semantic_intent_model(),
+        provider_route=route if compact and route else None,
         prompt=user,
-        system=system,
-        response_format=_verdict_schema(),
+        system=("Compare every explicit requested outcome, order, parameter and constraint against the candidate steps. Registered project callables are project functions, not claims about public host APIs. Do not invent missing implementation details. Return JSON only with match true or false and one short reason; match false if any requested behavior is absent or contradicted." if compact else system),
+        response_format=_match_only_schema() if compact else _verdict_schema(),
         options={
+            **({"reasoning_effort": "low"} if cloud else {}),
             "temperature": 0.0,
             "num_ctx": 4096,
-            "num_predict": 640,
+            "num_predict": 128 if compact else 640,
             "top_k": 1,
             "top_p": 0.1,
             "repeat_penalty": 1.0,
         },
-        timeout=10,
+        timeout=60 if cloud else 30,
         queue_category="validation",
     )
+
+
+def query_bounded_pipeline_alignment(system: str, user: str) -> str | None:
+    """Keep the pipeline acceptance verdict small; source contracts own API existence."""
+    return _default_model_query(system, user, compact=True)
 
 
 def _default_fallback_model_query(system: str, user: str) -> str | None:

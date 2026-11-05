@@ -977,13 +977,14 @@ class PromptDispatchService:
         handler = self.handlers.get(execution_route)
         if not handler:
             result = EngineResult(
-                action="error",
-                label="Prompt Dispatcher",
-                text=f"No handler registered for execution route: {execution_route or '<missing>'}",
+                action="clarify",
+                label="Request",
+                text="I couldn't determine the requested action. Please restate what you want me to do.",
                 metadata={
                     "engine_path": "prompt_dispatch",
                     "result_type": "dispatch_error",
                     "route_decision": decision,
+                    "dispatch_error": f"No handler registered for execution route: {execution_route or '<missing>'}",
                 },
             )
             self._record_metric(decision, result, started)
@@ -1168,6 +1169,10 @@ class PromptDispatchService:
         return "\n".join(lines)
 
     def _missing_capabilities(self, requires: set[str], decision: dict, context: RequestContext) -> set[str]:
+        if decision.get("route") == "pipeline_graph":
+            # Registered operation contracts can compose a graph even while
+            # the separate project text index is still warming up.
+            requires = set(requires) - {CAP_PROJECT_INDEX}
         missing: set[str] = set()
         if CAP_ACTIVE_PROJECT in requires and not context.project_roots:
             missing.add(CAP_ACTIVE_PROJECT)

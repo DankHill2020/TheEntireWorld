@@ -19,6 +19,21 @@ def _unique_roots(paths) -> list[str]:
     return roots
 
 
+def non_overlapping_roots(paths) -> list[str]:
+    """Keep each folder once, including when another root already contains it."""
+    roots: list[str] = []
+    for normalized in _unique_roots(paths):
+        candidate = Path(normalized)
+        if any(candidate == Path(root) or Path(root) in candidate.parents for root in roots):
+            continue
+        roots = [
+            root for root in roots
+            if candidate not in Path(root).parents
+        ]
+        roots.append(normalized)
+    return roots
+
+
 def all_roots(settings: dict) -> list[str]:
     active_proj = settings.get("active_project", "")
     ext_tools = settings.get("external_tools_dir", "") or str(EXTERNAL_TOOLS_DIR)
@@ -85,7 +100,7 @@ def project_roots(settings: dict) -> list[str]:
     prompts and pipelines can always resolve the product's own APIs.
     """
     active = normalize_project_path(settings.get("active_project", ""))
-    return _unique_roots(
+    return non_overlapping_roots(
         [active, *settings.get("extra_dirs", []), TOOLS_ROOT]
     )
 

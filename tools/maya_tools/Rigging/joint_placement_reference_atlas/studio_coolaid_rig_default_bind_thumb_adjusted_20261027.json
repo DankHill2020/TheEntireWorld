@@ -6180,6 +6180,7 @@
   },
   "source_scene": "P:/double_smooth/03_production/assets/chars/coolaid/Coolaid_rig.mb",
   "topology": {
+    "connectivity_sha256": "29366ced28ded114b73a6dff1e6449795349d9b7f4617a04736f5eafd86b8020",
     "face_count": 28872,
     "joint_vertices": {
       "adams_apple1": [

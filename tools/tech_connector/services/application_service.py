@@ -122,6 +122,7 @@ class ApplicationService:
         self.output_cleaner = output_cleaner if output_cleaner is not None else MCPHostOutputCleaner()
         self.command_service = ApplicationCommandService(self)
         self.remote_mobile_server = None
+        self.remote_mobile_relay = None
 
         self.index_worker = None
         self.current_session: List[Dict[str, Any]] = []
@@ -315,12 +316,21 @@ class ApplicationService:
 
         if self.remote_mobile_server is not None and self.remote_mobile_server.is_running:
             return self.remote_mobile_server.base_url
-        host = host or self.settings.get("remote_mobile_host", "127.0.0.1")
+        requested_host = str(host or "").strip()
+        configured_host = str(self.settings.get("remote_mobile_host", "0.0.0.0") or "").strip()
+        if not requested_host and configured_host.lower() in {"127.0.0.1", "localhost", "::1"}:
+            # Older installs saved a loopback-only default. That address can only
+            # be opened by the desktop itself, so it is never useful for a phone.
+            configured_host = "0.0.0.0"
+            self.settings["remote_mobile_host"] = configured_host
+            self.save_settings()
+        host = requested_host or configured_host or "0.0.0.0"
         port = int(port if port is not None else self.settings.get("remote_mobile_port", 8765))
         self.remote_mobile_server = RemoteMobileServer(
             self.command_service,
             host=host,
             port=port,
+            public_mobile_apk_url=str(self.settings.get("remote_mobile_apk_url") or "").strip(),
         )
         return self.remote_mobile_server.start()
 
@@ -329,12 +339,43 @@ class ApplicationService:
             return ""
         return getattr(self.remote_mobile_server, "pairing_qr_url", "")
 
+    def start_remote_mobile_relay(self) -> str:
+        if not bool(self.settings.get("remote_mobile_relay_enabled", True)):
+            return ""
+        relay_url = str(self.settings.get("remote_mobile_relay_url") or "").strip()
+        if relay_url.rstrip("/").lower() in {
+            "https://relay.theentireworld.net",
+            "https://theentireworld.net",
+        }:
+            relay_url = "https://theentireworld.net/v1/mobile-relay/index.php"
+            self.settings["remote_mobile_relay_url"] = relay_url
+            self.save_settings()
+        if not relay_url:
+            return ""
+        from tech_connector.services.remote_mobile_relay_client import RemoteMobileRelayClient
+
+        if self.remote_mobile_relay is None:
+            self.remote_mobile_relay = RemoteMobileRelayClient(self, base_url=relay_url)
+        pairing_url = self.remote_mobile_relay.start()
+        if self.remote_mobile_server is not None:
+            self.remote_mobile_server.pairing_target_url = pairing_url
+        return pairing_url
+
     def remote_mobile_download_qr_url(self) -> str:
         if self.remote_mobile_server is None:
             return ""
         return getattr(self.remote_mobile_server, "download_qr_url", "")
 
+    def remote_mobile_apk_url(self) -> str:
+        if self.remote_mobile_server is not None:
+            value = str(getattr(self.remote_mobile_server, "download_apk_url", "") or "").strip()
+            if value:
+                return value
+        return str(self.settings.get("remote_mobile_apk_url") or "").strip()
+
     def stop_remote_mobile_server(self) -> None:
+        if self.remote_mobile_relay is not None:
+            self.remote_mobile_relay.stop()
         if self.remote_mobile_server is not None:
             self.remote_mobile_server.stop()
 
@@ -461,7 +502,7 @@ class ApplicationService:
             except Exception as e:
                 raise ValueError("index_worker_cls must be provided") from e
 
-        self.index_worker = self._index_worker_cls(self.all_roots())
+        self.index_worker = self._index_worker_cls(self.project_roots())
         return self.index_worker
 
     def read_file(self, path: str) -> Tuple[bool, str]:

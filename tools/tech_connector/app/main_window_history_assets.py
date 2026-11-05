@@ -109,6 +109,7 @@ except Exception:
 
 class MainWindowHistoryAssetsMixin:
     def show_first_run(self):
+        previous_roots = tuple(self.project_roots())
         dlg = FirstRunDialog(self.settings, self)
         if dlg.exec():
             self.service.reload_settings()
@@ -120,8 +121,15 @@ class MainWindowHistoryAssetsMixin:
             except Exception as exc:
                 self.append(f"\n[DCC Setup] First-time installer launch failed: {exc}\n")
             self.refresh_project_tree_fast()
-            if self.settings.get("auto_index_on_first_run") and not project_index_db_path().exists():
-                self.build_index()
+            self.update_project_header(check_vcs=False)
+            scope_changed = tuple(self.project_roots()) != previous_roots
+            first_index = self.settings.get("auto_index_on_first_run") and not project_index_db_path().exists()
+            if scope_changed or first_index:
+                worker = getattr(self, "index_worker", None)
+                if worker and worker.isRunning():
+                    self._project_scope_reindex_pending = True
+                else:
+                    QTimer.singleShot(50, self.build_index)
 
     def install_components(self):
         try:
@@ -430,6 +438,11 @@ class MainWindowHistoryAssetsMixin:
             self.index_progress.setValue(1 if ok else 0)
 
         self.append(f"\n[Knowledge] {msg}\n")
+
+        if getattr(self, "_project_scope_reindex_pending", False):
+            self._project_scope_reindex_pending = False
+            QTimer.singleShot(500, self.build_index)
+            return
 
         if phase == KnowledgeBuildPhase.BOOTSTRAP_SYMBOLS:
             if ok:

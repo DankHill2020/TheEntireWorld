@@ -83,6 +83,7 @@ class RequestEngine:
         self.progress = progress or (lambda _event: None)
         self.activity = activity or (lambda _event: None)
         self.providers = list(providers or default_providers())
+        self.settings = dict(settings or {})
         self._prompt_provider_route = prompt_provider_route
         if runtime_kernel is None:
             from reasoning_runtime import ReasoningKernel
@@ -394,14 +395,27 @@ class RequestEngine:
             r"(function|method|class)\s+([A-Za-z_][A-Za-z0-9_]*)(?![\w.])\s*(?:\(\s*\))?",
             context.text or "", re.IGNORECASE,
         )
-        if not match or not context.project_roots:
+        plain_match = None if match else re.search(
+            r"^\s*(?:find|locate|show)\s+(?:the\s+)?"
+            r"([A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]+)\b",
+            context.text or "", re.IGNORECASE,
+        )
+        if not match and not plain_match:
+            from tech_connector.services.project_search_service import _requested_function_name
+            explicit_name = _requested_function_name(context.text)
+            if explicit_name:
+                plain_match = re.match(r"(.*)", explicit_name)
+        if (not match and not plain_match) or not context.project_roots:
             return None
         frame = analyze_request_frame(context.text)
         if frame.wants_mutation or frame.wants_execution:
             return None
         from tech_connector.services.symbol_lookup_service import find_symbols
 
-        kind, name = match.group(1).lower(), match.group(2)
+        kind = match.group(1).lower() if match else "function"
+        name = match.group(2) if match else plain_match.group(1)
+        if name.casefold() in {"that", "which", "where", "whose", "for", "to", "used"}:
+            return None
         hits = []
         seen = set()
         for root in context.project_roots:
@@ -415,15 +429,40 @@ class RequestEngine:
                 path = Path(hit.path)
                 if path.suffix.lower() != ".py" or not path.is_file():
                     continue
-                key = (str(path).casefold(), hit.qualname, hit.start_line)
+                key = (str(path).casefold(), hit.name.casefold(), hit.start_line)
                 if key in seen:
                     continue
                 seen.add(key)
                 hits.append(hit)
         if not hits:
+            from tech_connector.services.live_named_symbol_service import live_named_symbol_hits
+            hits = live_named_symbol_hits(name, context.project_roots, kind=kind)
+        if not hits:
+            # The symbol index can lag a saved source edit. Search live source
+            # for this exact name before interpreting words such as "imported"
+            # as a host or import-graph request.
+            from tech_connector.services.project_search_service import (
+                _answer_function_location_question,
+            )
+            answer = _answer_function_location_question(
+                context.text,
+                active_path=context.current_file_path,
+                project_roots=context.project_roots,
+            )
+            if answer and f"def {name}(" in answer:
+                return EngineResult(
+                    action="answer", label="Verified Project Function",
+                    text=answer,
+                    metadata={
+                        "engine_path": "project_search",
+                        "result_type": "named_symbol_live_source_fallback",
+                        "symbol": name,
+                        "deep_search_candidate": False,
+                    },
+                )
             return EngineResult(
                 action="clarify", label="Exact Symbol Not Verified",
-                text=f"I could not verify `{name}` in the current project index. Refresh the index or give me its file path; I won't substitute a loosely related function.",
+                text=f"I could not verify `{name}` in the current project source. Give me its file path or refresh the index.",
                 metadata={"result_type": "named_symbol_unverified", "symbol": name},
             )
         verified = []
@@ -437,7 +476,7 @@ class RequestEngine:
                 ]
                 if nodes:
                     node = min(nodes, key=lambda item: abs(item.lineno - hit.start_line))
-                    verified.append((hit, node.lineno))
+                    verified.append((hit, node))
             except (OSError, SyntaxError, UnicodeError):
                 continue
         if not verified:
@@ -446,22 +485,58 @@ class RequestEngine:
                 text=f"The index mentions `{name}`, but I could not verify its definition in the current source. Refresh the project index before using this result.",
                 metadata={"result_type": "named_symbol_stale", "symbol": name},
             )
+        unique_verified = {}
+        for hit, node in verified:
+            key = (str(Path(hit.path).resolve()).casefold(), hit.name.casefold(), node.lineno)
+            unique_verified.setdefault(key, (hit, node))
+        verified = list(unique_verified.values())
+        if len(verified) > 1:
+            module_scoped = [pair for pair in verified if re.search(r"(?<![\w])" + re.escape(Path(pair[0].path).stem) + r"(?![\w])", context.text or "", re.IGNORECASE)]
+            if module_scoped:
+                verified = module_scoped
+        if len(verified) > 1:
+            domain = next(
+                (
+                    host for host in (
+                        "blender", "maya", "unreal", "motionbuilder",
+                        "substance_painter", "houdini", "max"
+                    )
+                    if re.search(rf"\b{re.escape(host)}\b", context.text or "", re.IGNORECASE)
+                ),
+                "",
+            )
+            if domain:
+                scoped = [
+                    pair for pair in verified
+                    if f"{domain}_tools" in str(pair[0].path).lower()
+                ]
+                if scoped:
+                    verified = scoped
         if len(verified) > 1:
             choices = "\n".join(
-                f"- `{hit.qualname}` in `{hit.path}:{line}`"
-                for hit, line in verified[:8]
+                f"- `{hit.qualname}` in `{hit.path}:{node.lineno}`"
+                for hit, node in verified[:8]
             )
             return EngineResult(
                 action="clarify", label="Multiple Symbol Matches",
                 text=f"I found multiple definitions of `{name}`. Which one do you mean?\n{choices}",
                 metadata={"result_type": "named_symbol_ambiguous", "symbol": name},
             )
-        hit, line = verified[0]
+        hit, node = verified[0]
+        line = node.lineno
+        signature = ""
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+            signature = f"{prefix} {node.name}({ast.unparse(node.args)})"
+            if node.returns is not None:
+                signature += f" -> {ast.unparse(node.returns)}"
         from tech_connector.services.conversation_workspace_service import file_entity_payload
 
         return EngineResult(
             action="answer", label="Exact Symbol Lookup",
-            text=f"Found `{hit.qualname}` in `{hit.path}:{line}`. This was verified against the current source file.",
+            text=(f"Found `{hit.qualname}` in `{hit.path}:{line}`. "
+                  + (f"Signature: `{signature}`. " if signature else "")
+                  + "This was verified against the current source file."),
             metadata={
                 "engine_path": "exact_symbol_lookup",
                 "result_type": "named_symbol_direct",
@@ -1253,12 +1328,24 @@ class RequestEngine:
             from tech_connector.services.settings_service import load_settings, save_settings
             settings = load_settings()
             settings["atlassian_site_url"] = site
-            settings["atlassian_project_key"] = proj
+            settings["jira_project_key"] = proj
             save_settings(settings)
         except Exception:
             pass
 
-        msg = f"✅ Atlassian Connection Auto-Configured!\n\n• Site URL: {site}\n• Default Project Key: {proj}\n\nYour Atlassian workspace is ready! You can now create tasks and docs using @jira.{proj} or @confluence.DOCS in any prompt!"
+        connected = bool(
+            self.settings.get("atlassian_email")
+            and self.settings.get("atlassian_api_token")
+        )
+        msg = (
+            f"Jira project detected: {proj}\n"
+            f"Site: {site}\n\n"
+            + (
+                "Jira is configured and ready."
+                if connected
+                else "I opened Jira sign-in settings to finish the connection securely."
+            )
+        )
         self.emit("atlassian", f"Auto-configured Atlassian Site URL: {site}")
         return EngineResult(
             action="answer",
@@ -1268,6 +1355,48 @@ class RequestEngine:
                 "result_type": "atlassian_autoconfigured",
                 "site_url": site,
                 "project_key": proj,
+                "atlassian_prefill": {
+                    "atlassian_site_url": site,
+                    "jira_project_key": proj,
+                },
+                "open_connected_account": "" if connected else "atlassian",
+            },
+        )
+
+    def _fast_atlassian_setup_request(self, context: RequestContext) -> EngineResult | None:
+        """Open secure Jira account setup for an explicit chat setup request."""
+
+        text = str(context.text or "").strip()
+        if not re.search(r"@?jira\b", text, re.IGNORECASE) or not re.search(
+            r"\b(?:set\s*up|setup|connect|configure|log\s*in|login|sign\s*in)\b",
+            text,
+            re.IGNORECASE,
+        ):
+            return None
+        if "atlassian.net" in text.casefold():
+            return self._fast_atlassian_url_setup(context)
+
+        try:
+            from tech_connector.services.connected_account_service import connected_account_status
+
+            status = connected_account_status(self.settings, "atlassian")
+        except Exception:
+            status = {"connected": False, "missing_fields": ["Jira sign-in"]}
+        connected = bool(status.get("connected"))
+        missing = [str(value) for value in status.get("missing_fields") or []]
+        return EngineResult(
+            action="answer",
+            label="Jira Setup",
+            text=(
+                "Jira is already connected and ready."
+                if connected
+                else "I opened Jira sign-in settings. Enter your Atlassian account details there; credentials are never requested in chat."
+            ),
+            metadata={
+                "engine_path": "atlassian_setup",
+                "result_type": "atlassian_setup_dialog",
+                "open_connected_account": "" if connected else "atlassian",
+                "missing_fields": missing,
             },
         )
 
@@ -1777,6 +1906,48 @@ class RequestEngine:
                         "route_decision": supplied_route,
                     },
                 )
+        # Explicit repository ingestion already has a complete source contract.
+        # Do not reinterpret its URL as a missing DCC callable during generic
+        # model preparation. Execution still goes through normal approval.
+        if re.search(r"\b(?:ingest|import|install)\b", context.text, re.IGNORECASE) and re.search(
+            r"https?://github\.com/[^\s/]+/[^\s/]+", context.text, re.IGNORECASE
+        ):
+            from tech_connector.services.action_planner_service import plan_prompt_to_action_graph
+            ingest_plan = plan_prompt_to_action_graph(context.text, list(context.project_roots or []))
+            if ingest_plan.get("intent") == "github_ingest":
+                ingest_route = {
+                    "route": "action_graph", "provider": "action_graph",
+                    "execution_route": "engine.action_graph", "model_tier": "none_deterministic",
+                    "mutation_scope": "external_mutation", "requires_confirmation": True,
+                    "reasons": ["Explicit GitHub repository ingestion uses the official ingest planner."],
+                }
+                return self._dispatch_preclassified(ingest_route, context)
+        # Graph construction has a deterministic route and its own bounded
+        # semantic check. Running generic request preparation first can spend
+        # a full local-model turn and misread "existing functions" as search.
+        from tech_connector.services.prompt.prompt_route_rules import (
+            _is_explicit_pipeline_build_request,
+        )
+        if _is_explicit_pipeline_build_request(context.text.lower()):
+            from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
+
+            pipeline_route = classify_prompt_route(
+                context.text,
+                project_roots=list(context.project_roots or []),
+                active_path=context.current_file_path,
+            ).to_dict()
+            if (
+                pipeline_route.get("route") == "pipeline_graph"
+                and not pipeline_route.get("capability_gaps")
+            ):
+                routed_context = replace(
+                    context,
+                    extras={
+                        **dict(context.extras or {}),
+                        "prompt_route_decision": pipeline_route,
+                    },
+                )
+                return self._dispatch_preclassified(pipeline_route, routed_context)
         # Exact symbol and high-confidence project lookups do not benefit from
         # constructing the full code-understanding packet first. Keeping these
         # deterministic fast paths ahead of runtime preparation avoids a large
@@ -1799,10 +1970,13 @@ class RequestEngine:
         fast_lookup = self._fast_semantic_project_lookup(context)
         if fast_lookup is not None:
             return fast_lookup
-        context, _runtime_result = self.runtime_preparation.prepare(context)
+        fast_atlassian_setup = self._fast_atlassian_setup_request(context)
+        if fast_atlassian_setup is not None:
+            return fast_atlassian_setup
         fast_atl = self._fast_atlassian_url_setup(context)
         if fast_atl is not None:
             return fast_atl
+        context, _runtime_result = self.runtime_preparation.prepare(context)
         fast_conf = self._fast_confluence_doc_sourcing(context)
         if fast_conf is not None:
             return fast_conf

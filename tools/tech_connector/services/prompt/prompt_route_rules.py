@@ -1455,6 +1455,10 @@ def _rank_route_candidates_with_fnn(
 
 
 def _looks_like_read_only_project_question(lower: str) -> bool:
+    # A scene-transfer command can mention a "file" or "path" without asking
+    # where source code lives. Keep imperative DCC work out of project search.
+    if re.match(r"\s*(?:take|export|import|remake|transfer|retarget|bake)\b", lower or ""):
+        return False
     if not re.search(
         r"\b(what|which|where|list|show|find|file|path|how many|arguments|args|required|dependencies|classes|functions|methods)\b",
         lower or "",
@@ -1477,7 +1481,7 @@ def _is_connection_status_question(lower: str) -> bool:
     text = lower or ""
     if re.search(r"\b(connect|connection|connected|status|health|up|online|available|running)\b", text) is None:
         return False
-    if re.search(r"\b(compile|create|make|add|edit|modify|run|execute|import|export|spawn|duplicate)\b", text):
+    if re.search(r"\b(compile|create|make|add|edit|modify|fix|repair|patch|refactor|optimize|run|execute|import|export|spawn|duplicate)\b", text):
         return False
     if re.search(r"\b(?:is|are|am)\b.*\b(?:up|online|available|running|connected)\b", text):
         return True
@@ -1660,13 +1664,21 @@ def _known_unreal_operation_from_text(text: str) -> dict[str, Any]:
 
 
 def _has_no_execute_guard(lower: str) -> bool:
+    """Distinguish a global no-action instruction from a code input contract."""
+    source_edit=bool(_explicit_source_file_references(lower) and re.search(
+        r'\b(?:fix|repair|patch|implement|refactor|update|edit|modify)\b',lower))
+    pattern=r"\b(?:do not|don't|dont|never)\s+(run|execute|call|launch|apply|change|modify|edit|write|save|mutate)\b"
+    for match in re.finditer(pattern,lower):
+        verb=match.group(1)
+        if not source_edit or verb in {'run','execute','call','launch','apply'}:return True
+        tail=re.split(r'[.;!?,]|\b(?:but|instead|however)\b',lower[match.end():],maxsplit=1)[0].strip()
+        if (not tail or re.search(r'\b(?:files?|code|source|project|repository|repo|disk|anything)\b',tail)
+                or re.match(r'^(?:it|this|that|any)(?:\s|$)',tail)
+                or _explicit_source_file_references(tail)):
+            return True
     return bool(
-        re.search(
-            r"\b(do not|don't|dont|never)\s+(run|execute|call|launch|apply|change|modify|edit|write|save)\b",
-            lower,
-        )
-        or re.search(r"\b(just|only)\s+(show|explain|preview|plan)\b", lower)
-        or re.search(r"\b(not an edit|no edit|no edits|not editing|don't mutate|dont mutate|do not mutate|no wait just explain|example only|explain the fix)\b", lower)
+        re.search(r"\b(just|only)\s+(show|explain|preview|plan)\b",lower)
+        or re.search(r"\b(not an edit|no edit|no edits|not editing|no wait just explain|example only|explain the fix)\b",lower)
     )
 
 
@@ -2317,6 +2329,9 @@ def _finalize_decision(decision: PromptRouteDecision, lower: str) -> PromptRoute
         }
         return decision
 
+    # Internal analyzers read a decision mapping and copy its top level when
+    # needed. Avoid dataclasses.asdict here: it deep-copies the large canonical
+    # execution context five times for every short prompt.
     try:
         from tech_connector.services.reasoning.engineering_reasoning_service import analyze_senior_prompt
 
@@ -2326,7 +2341,7 @@ def _finalize_decision(decision: PromptRouteDecision, lower: str) -> PromptRoute
             intent_category=decision.intent_category,
             host=decision.host,
             provider=decision.provider,
-            existing=decision.to_dict(),
+            existing=dict(vars(decision)),
         )
     except Exception:
         decision.senior_prompt_analysis = {}
@@ -2335,7 +2350,7 @@ def _finalize_decision(decision: PromptRouteDecision, lower: str) -> PromptRoute
 
         decision.domain_experts = select_domain_experts(
             decision.senior_prompt_analysis.get("primary_objective") or lower,
-            decision.to_dict(),
+            dict(vars(decision)),
         )
     except Exception:
         decision.domain_experts = []
@@ -2344,7 +2359,7 @@ def _finalize_decision(decision: PromptRouteDecision, lower: str) -> PromptRoute
 
         decision.capability_gap_plan = build_goal_gap_plan(
             decision.senior_prompt_analysis.get("primary_objective") or lower,
-            decision.to_dict(),
+            dict(vars(decision)),
         )
     except Exception:
         decision.capability_gap_plan = {}
@@ -2353,7 +2368,7 @@ def _finalize_decision(decision: PromptRouteDecision, lower: str) -> PromptRoute
 
         decision.reasoning_pipeline = build_reasoning_pipeline(
             decision.senior_prompt_analysis.get("primary_objective") or lower,
-            decision.to_dict(),
+            dict(vars(decision)),
         )
     except Exception:
         decision.reasoning_pipeline = {}
@@ -2362,7 +2377,7 @@ def _finalize_decision(decision: PromptRouteDecision, lower: str) -> PromptRoute
 
         decision.visible_progress = build_prompt_progress_plan(
             decision.senior_prompt_analysis.get("primary_objective") or lower,
-            decision.to_dict(),
+            dict(vars(decision)),
         )
     except Exception:
         decision.visible_progress = {}

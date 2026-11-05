@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import re
 import subprocess
@@ -109,6 +110,17 @@ def sensitive_artifacts(paths: list[Path]) -> list[str]:
                     failures.append(str(path))
         except OSError:
             failures.append(str(path))
+    return failures
+
+
+def copied_documentation_artifacts(paths: list[Path]) -> list[str]:
+    """Keep fetched third-party documentation out of source publications."""
+    marker = ("tech_connector", "data", "unreal_docs", "cache")
+    failures = []
+    for path in paths:
+        parts = tuple(part.casefold() for part in path.parts)
+        if any(parts[index:index + len(marker)] == marker for index in range(len(parts) - len(marker) + 1)):
+            failures.append(f"copied Unreal documentation cache is in publication candidates: {path}")
     return failures
 
 
@@ -309,6 +321,54 @@ def validate_github_root_surface(source_root: Path) -> list[str]:
     return failures
 
 
+def validate_production_icon_provenance(source_root: Path) -> list[str]:
+    """Require a reviewed rights record for every distributed integration icon."""
+    icon_dir = source_root / "tech_connector/assets/app_icons"
+    manifest_path = icon_dir / "PROVENANCE.json"
+    try:
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return [f"integration icon provenance is unavailable: {exc}"]
+    if not isinstance(manifest, dict) or manifest.get("schema_version") != 1:
+        return ["integration icon provenance has an unsupported schema"]
+    records = manifest.get("files")
+    if not isinstance(records, dict):
+        return ["integration icon provenance has no file records"]
+    icons = {
+        path.name: path for path in icon_dir.iterdir()
+        if path.is_file() and path.suffix.casefold() in {".svg", ".png", ".ico"}
+    }
+    failures = []
+    missing = sorted(set(icons) - set(records))
+    stale = sorted(set(records) - set(icons))
+    if missing:
+        failures.append("integration icons lack provenance records: " + ", ".join(missing[:8]))
+    if stale:
+        failures.append("integration icon provenance lists absent files: " + ", ".join(stale[:8]))
+    unverified = []
+    changed = []
+    for name, path in icons.items():
+        record = records.get(name)
+        if not isinstance(record, dict):
+            continue
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        if record.get("sha256") != digest:
+            changed.append(name)
+        if record.get("status") != "verified" or any(
+            not str(record.get(field) or "").strip()
+            for field in ("source_url", "license_or_permission", "reviewed_by", "reviewed_at")
+        ):
+            unverified.append(name)
+    if changed:
+        failures.append("integration icon hashes changed after review: " + ", ".join(sorted(changed)[:8]))
+    if unverified:
+        failures.append(
+            f"integration icon rights review incomplete for {len(unverified)} file(s): "
+            + ", ".join(sorted(unverified)[:8])
+        )
+    return failures
+
+
 def validate_production_legal_approval(source_root: Path) -> list[str]:
     """Prevent a production build while the checked-in notice is still a draft."""
     failures = []
@@ -503,12 +563,15 @@ def main() -> int:
     source_root = Path(args.source_root).resolve()
     failures = validate_legal_surface(source_root)
     failures.extend(validate_github_root_surface(source_root))
-    failures.extend(sensitive_artifacts(publication_candidates(source_root)))
+    candidates = publication_candidates(source_root)
+    failures.extend(sensitive_artifacts(candidates))
+    failures.extend(copied_documentation_artifacts(candidates))
     if args.signed_installer_candidate and not args.production:
         failures.append("--signed-installer-candidate requires --production")
     if args.production:
         if sys.version_info[:2] != (3, 14):
             failures.append("production release checks require CPython 3.14")
+        failures.extend(validate_production_icon_provenance(source_root))
         failures.extend(validate_production_configuration(source_root))
         failures.extend(validate_production_legal_approval(source_root))
         failures.extend(validate_production_source_access(source_root))

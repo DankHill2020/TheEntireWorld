@@ -20,7 +20,10 @@ PROOF = Path(os.environ["TC_BEVEL_ACTION_ROOT"]).resolve()
 PROJECT = Path(os.environ["TC_BEVEL_ACTION_PROJECT"]).resolve()
 MAYAPY = Path(r"C:\Program Files\Autodesk\Maya2023\bin\mayapy.exe")
 BLENDER = Path(r"C:\Program Files\Blender Foundation\Blender 5.1\blender.exe")
-UNREAL = Path(r"C:\Program Files\Epic Games\UE_5.7\Engine\Binaries\Win64\UnrealEditor-Cmd.exe")
+UNREAL = Path(os.environ.get(
+    "TC_BEVEL_ACTION_UNREAL_EXE",
+    r"C:\Program Files\Epic Games\UE_5.7\Engine\Binaries\Win64\UnrealEditor-Cmd.exe",
+))
 PORTS = {"maya": 17031, "blender": 17032, "unreal": 17033}
 
 
@@ -31,6 +34,16 @@ def _ready(port: int, process: subprocess.Popen, timeout: float) -> bool:
             connection.settimeout(0.2)
             if connection.connect_ex(("127.0.0.1", port)) == 0:
                 return True
+        time.sleep(0.1)
+    return False
+
+
+def _pump_ready(marker: Path, process: subprocess.Popen, timeout: float) -> bool:
+    """The listener may open while Unreal is still loading the commandlet script."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline and process.poll() is None:
+        if marker.is_file():
+            return True
         time.sleep(0.1)
     return False
 
@@ -65,6 +78,7 @@ def main() -> int:
     if content.exists() and any(content.iterdir()):
         raise FileExistsError(f"Refusing nonempty Unreal proof destination: {content}")
     PROOF.mkdir(parents=True, exist_ok=True)
+    cache_root = Path(os.environ.get("TC_BEVEL_ACTION_CACHE_ROOT", str(PROOF / "cache"))).resolve()
     maya_fbx = PROOF / "maya_source.fbx"
     blender_fbx = PROOF / "blender_edited.fbx"
     prompt = (
@@ -145,8 +159,8 @@ def main() -> int:
              f"-ExecutePythonScript={ROOT / 'tech_connector' / 'benchmarks' / 'live_unreal_commandlet_http_host.py'}",
              "-unattended", "-nop4", "-nosplash", "-nullrhi",
              "-ddc=InstalledNoZenLocalFallback",
-             f"-LocalDataCachePath={PROOF / 'cache' / 'DDC'}",
-             f"-ZenDataPath={PROOF / 'cache' / 'Zen'}"],
+             f"-LocalDataCachePath={cache_root / 'DDC'}",
+             f"-ZenDataPath={cache_root / 'Zen'}"],
             cwd=str(PROJECT.parent), env=env, stdout=unreal_log,
             stderr=subprocess.STDOUT, creationflags=flags,
         )
@@ -154,10 +168,15 @@ def main() -> int:
             report["hosts_ready"] = {
                 "maya": _ready(PORTS["maya"], maya, 35),
                 "blender": _ready(PORTS["blender"], blender, 30),
-                "unreal": _ready(PORTS["unreal"], unreal, 65),
+                "unreal": _ready(PORTS["unreal"], unreal, 90),
             }
             if not all(report["hosts_ready"].values()):
                 raise RuntimeError(f"A DCC host did not become ready: {report['hosts_ready']}")
+            report["unreal_pump_ready"] = _pump_ready(
+                PROOF / "unreal_pump_ready.txt", unreal, 60,
+            )
+            if not report["unreal_pump_ready"]:
+                raise RuntimeError("Unreal HTTP listener opened but commandlet pump did not start")
             execution = ActionExecutionEngine().execute_plan(
                 plan, ExecutionContext(approved=True, policy={
                     "original_prompt": prompt,

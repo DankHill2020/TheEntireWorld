@@ -24,16 +24,24 @@ def import_fbx(filepath: str, merge: bool = True) -> dict[str, Any]:
     return {"ok": True, "filepath": str(path), "merge": bool(merge)}
 
 
-def export_fbx(filepath: str, selected_only: bool = False) -> dict[str, Any]:
-    sdk = _sdk()
+def save_fbx_checked(filepath: str, options: Any, *, sdk_module=None) -> Path:
+    """Save with caller-supplied MotionBuilder options and verify the file."""
+    sdk = sdk_module if sdk_module is not None else _sdk()
     path = Path(filepath).expanduser().resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
+    if not sdk.FBApplication().FileSave(str(path), options):
+        raise RuntimeError(f"MotionBuilder could not export {path}")
+    if not path.is_file() or path.stat().st_size <= 0:
+        raise RuntimeError(f"MotionBuilder reported FBX export success but no file exists: {path}")
+    return path
+
+
+def export_fbx(filepath: str, selected_only: bool = False) -> dict[str, Any]:
+    sdk = _sdk()
     options = sdk.FBFbxOptions(False)
     if hasattr(options, "SaveSelectedModelsOnly"):
         options.SaveSelectedModelsOnly = bool(selected_only)
-    ok = bool(sdk.FBApplication().FileSave(str(path), options))
-    if not ok:
-        raise RuntimeError(f"MotionBuilder could not export {path}")
+    path = save_fbx_checked(filepath, options, sdk_module=sdk)
     return {"ok": True, "filepath": str(path), "selected_only": bool(selected_only)}
 
 

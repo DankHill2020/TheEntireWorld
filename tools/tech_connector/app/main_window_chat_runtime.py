@@ -57,32 +57,6 @@ from PySide6.QtWidgets import (
 )
 
 
-def unreal_prompt_requires_project_selection(text: str, detected_host: str = "") -> bool:
-    """Return True only for project-backed Unreal work, not general Unreal discussion."""
-    value = str(text or "").strip()
-    lower = value.lower()
-    mentions_unreal = detected_host == "unreal" or bool(
-        re.search(r"\b(?:unreal|ue5|ue4|uproject)\b", lower)
-    )
-    if not mentions_unreal:
-        return False
-    if re.match(
-        r"^(?:what is|what are|why does|how does|can unreal|does unreal|explain|tell me about)\b",
-        lower,
-    ) and not re.search(
-        r"\b(?:in my project|for my project|via my tool|do it|make it|implement it|connect|launch|open)\b",
-        lower,
-    ):
-        return False
-    return bool(
-        re.search(
-            r"\b(?:connect|launch|open|run|execute|import|export|create|build|implement|"
-            r"make|add|modify|edit|wire|compile|save|spawn|duplicate|delete|inspect|scan|"
-            r"validate|test|blueprint|niagara|anim\s*bp|asset|level|sequencer|control\s*rig|"
-            r"metahuman|retarget|material|widget|replicat\w*|pie)\b",
-            lower,
-        )
-    )
 
 from tech_connector.models.constants import (
     ANSI_RE,
@@ -107,7 +81,10 @@ DEFAULT_CHAT_VISIBLE_MAX_CHARS = 120_000
 
 
 
-from .main_window_chat_capability_mixin import MainWindowChatCapabilityMixin
+from .main_window_chat_capability_mixin import (
+    MainWindowChatCapabilityMixin,
+    unreal_prompt_requires_project_selection,
+)
 
 
 class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
@@ -160,6 +137,8 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
         old_stage = self._background_status_stage_key(state.get("last_message") or "")
         new_stage = self._background_status_stage_key(new_message)
         now = time.time()
+        from tech_connector.services.prompt.work_progress_context_service import record_work_observation
+        record_work_observation(state, raw_message or message, now)
         state["last_event_at"] = now
         state["last_message"] = new_message
         state["last_raw_message"] = (raw_message or message or "").strip() or new_message
@@ -188,7 +167,10 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                 continue
             elapsed = int(now - float(state.get("started_at") or now))
             quiet = int(now - float(state.get("last_event_at") or now))
-            if quiet < PROMPT_PROGRESS_QUIET_SECONDS:
+            from tech_connector.services.prompt.work_progress_context_service import evidence_signature
+            finding_signature=evidence_signature(state)
+            new_findings=bool(finding_signature and finding_signature!=state.get('published_finding_signature'))
+            if quiet < PROMPT_PROGRESS_QUIET_SECONDS and not new_findings:
                 continue
             last_message = str(state.get("last_message") or "Working")
             label = str(state.get("label") or "request")
@@ -209,7 +191,12 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                 >= PROMPT_PROGRESS_CHAT_INTERVAL_SECONDS
             ):
                 stage_key = self._background_status_stage_key(last_message)
-                if human:
+                show_details = bool(
+                    self.show_activity_details_enabled()
+                    if hasattr(self, "show_activity_details_enabled")
+                    else False
+                )
+                if human and (show_details or new_findings) and (stage_key != state.get("last_human_stage") or new_findings):
                     state["last_chat_update_at"] = now
                     state["last_human_stage"] = stage_key
                     state["observer_notice_sent"] = True
@@ -233,41 +220,9 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                         or route_data.get("target_file")
                         or ""
                     ).strip()
-                    decision_terms = (
-                        "because",
-                        "rejected",
-                        "resolved",
-                        "recover",
-                        "escalat",
-                        "evidence",
-                        "approved",
-                        "skip",
-                        "failed",
-                        "invalid",
-                    )
-                    update_label = (
-                        "Current reasoning"
-                        if any(term in human.casefold() for term in decision_terms)
-                        else "Active step"
-                    )
-                    detail_lines = [
-                        f"{update_label}: {human.rstrip('.')}",
-                        f"Request: {label}",
-                    ]
-                    if model or provider:
-                        model_label = model or "selected model"
-                        if provider:
-                            model_label += f" via {provider}"
-                        detail_lines.append(f"Model: {model_label}")
-                    if target:
-                        detail_lines.append(f"Target: {target}")
-                    detail_lines.extend(
-                        [
-                            f"Stage elapsed: {stage_elapsed}s | Total elapsed: {elapsed}s",
-                            f"Last engine update: {quiet}s ago",
-                        ]
-                    )
-                    detail = "\n".join(detail_lines)
+                    from tech_connector.services.prompt.work_progress_context_service import render_work_context
+                    detail=render_work_context(state,now,current=human,model=model,provider=provider,target=target,details=show_details)
+                    state['published_finding_signature']=finding_signature
                     self.append(f"\nASSISTANT [Update]:\n{detail}\n")
 
     def _background_status_stage_key(self, message: str) -> str:
@@ -2913,9 +2868,9 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
 
     def _append_prompt_understanding(self, decision) -> None:
         """Expose the interpreted problem and plan before work begins."""
-        self._append_visible_prompt_progress(decision)
         if not self.show_activity_details_enabled():
             return
+        self._append_visible_prompt_progress(decision)
         try:
             from tech_connector.services.reasoning.engineering_reasoning_service import (
                 render_senior_prompt_analysis,

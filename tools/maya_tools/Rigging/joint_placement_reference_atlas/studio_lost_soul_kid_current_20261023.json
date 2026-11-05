@@ -193,6 +193,11 @@
     "template_joint_count": 280
   },
   "source_scene": "C:/Users/Aaron/Documents/maya/projects/default/scenes/Lost_Soul_Kid_rig.ma",
+  "topology": {
+    "connectivity_sha256": "06d4384b9b95bf95d42a0cd07ff4c1e54e4bf21ca1ca98ec48c87f3b0f58bc5a",
+    "face_count": 29092,
+    "vertex_count": 29094
+  },
   "thresholds": {
     "max_anchor_error": 0.035,
     "max_bone_length_error": 0.1,

@@ -238,6 +238,8 @@ def verify_external_tool_for_pipeline(
 
     repo_dir = Path(repo_dir)
     symbols = list(symbols if symbols is not None else list_ingested_tools(repo_dir))
+    from tech_connector.services.external_symbol_grounding_service import grounded_external_symbols
+    symbols, rejected_symbols = grounded_external_symbols(repo_dir, symbols)
     readme_path, readme_text = _first_readme(repo_dir)
     manifests = _manifest_texts(repo_dir)
     manifest_blob = "\n".join(item["text"] for item in manifests)
@@ -296,12 +298,16 @@ def verify_external_tool_for_pipeline(
             "score": score,
             "verification": {
                 "callable": True,
+                "source_verified": True,
+                "import_tested": False,
+                "execution_tested": False,
                 "readme_mentions": list(dict.fromkeys(readme_mentions))[:3],
                 "manifest_mentions": list(dict.fromkeys(manifest_mentions))[:3],
                 "code_mentions": sorted(goal_tokens & symbol_tokens)[:8],
                 "risk_notes": risk_notes,
             },
             "pipeline_use": {
+                "requires_runtime_verification": True,
                 "node_name": name,
                 "entry_point": f"{module_name}.{name}" if module_name else name,
                 "source": "external_tools",
@@ -326,6 +332,9 @@ def verify_external_tool_for_pipeline(
     return {
         "ok": bool(candidates),
         "status": "verified_candidates" if candidates else "no_pipeline_callable_found",
+        "verification_level": "static_source",
+        "execution_ready": False,
+        "rejected_symbols": rejected_symbols,
         "repo_dir": str(repo_dir),
         "repo": repo_info or {},
         "readme_path": str(readme_path) if readme_path else "",

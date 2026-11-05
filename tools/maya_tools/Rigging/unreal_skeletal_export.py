@@ -10,20 +10,8 @@ import maya.cmds as cmds
 import maya.mel as mel
 
 from maya_tools.Rigging import create_rig
-
-
-def sanitize_rig_name(value: str) -> str:
-    name = re.sub(r"[^A-Za-z0-9_]+", "_", str(value or "").strip())
-    name = re.sub(r"_+", "_", name).strip("_")
-    for prefix in ("SKM_", "SK_", "PHYS_"):
-        if name.upper().startswith(prefix):
-            name = name[len(prefix):]
-            break
-    if not name:
-        raise ValueError("Rig name is required.")
-    if name[0].isdigit():
-        name = "Rig_" + name
-    return name
+from maya_tools.Animation.anim_export.fbx_export_core import export_fbx_with_settings
+from utilities.rig_naming import sanitize_rig_name
 
 
 def _mesh_transforms(values: list[str] | tuple[str, ...] | None = None) -> list[str]:
@@ -147,27 +135,27 @@ def export_skeletal_fbx(
     os.makedirs(output_directory, exist_ok=True)
     fbx_path = os.path.join(output_directory, f"{mesh_asset_name}.fbx").replace("\\", "/")
 
-    if not cmds.pluginInfo("fbxmaya", query=True, loaded=True):
-        cmds.loadPlugin("fbxmaya")
     previous_selection = cmds.ls(selection=True, long=True) or []
     try:
         cmds.select(clear=True)
         cmds.select(pose["meshes"] + roots, replace=True, noExpand=True)
-        mel.eval("FBXResetExport;")
-        mel.eval("FBXExportSmoothingGroups -v true;")
-        mel.eval("FBXExportSkins -v true;")
-        mel.eval("FBXExportShapes -v true;")
-        mel.eval("FBXExportConstraints -v false;")
-        mel.eval("FBXExportInputConnections -v false;")
-        mel.eval("FBXExportAnimationOnly -v false;")
-        mel.eval('FBXExportUpAxis "y";')
-        mel.eval('FBXExport -f "{}" -s;'.format(fbx_path.replace('"', '\\"')))
+        export_fbx_with_settings(
+            fbx_path,
+            settings=(
+                "FBXExportSmoothingGroups -v true;",
+                "FBXExportSkins -v true;",
+                "FBXExportShapes -v true;",
+                "FBXExportConstraints -v false;",
+                "FBXExportInputConnections -v false;",
+                "FBXExportAnimationOnly -v false;",
+                'FBXExportUpAxis "y";',
+            ),
+            cmds_module=cmds, mel_module=mel,
+        )
     finally:
         cmds.select(clear=True)
         if previous_selection:
             cmds.select(previous_selection, replace=True, noExpand=True)
-    if not os.path.isfile(fbx_path):
-        raise RuntimeError(f"Maya reported FBX export success but no file exists: {fbx_path}")
     return {
         **pose,
         "rig_name": name,

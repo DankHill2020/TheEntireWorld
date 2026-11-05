@@ -98,6 +98,24 @@ def _param_names(symbol: dict[str, Any]) -> list[str]:
     return [p.get("name", "") for p in symbol.get("params", []) or [] if p.get("name") and not p.get("name", "").startswith("*")]
 
 
+def _param_specs(step: dict[str, Any]) -> list[dict[str, Any]]:
+    symbol = step.get("symbol") or {}
+    return [
+        param for param in (step.get("params") or symbol.get("params") or [])
+        if isinstance(param, dict)
+        and param.get("name")
+        and not str(param.get("name")).startswith("*")
+    ]
+
+
+def _param_has_default(param: dict[str, Any]) -> bool:
+    """Distinguish an omitted default from an explicit default of ``None``."""
+
+    if "has_default" in param:
+        return bool(param.get("has_default"))
+    return "default" in param
+
+
 def _clean_type(value: Any) -> str:
     text = "" if value is None else str(value).strip()
     return text.replace("typing.", "")
@@ -391,13 +409,15 @@ def generate_pipeline_code_from_graph(name: str, goal: str, steps: list[dict[str
     function_params = []
     step_param_names = {}
     for idx, step in enumerate(ordered_steps, start=1):
-        symbol = step.get("symbol") or {}
         linked_inputs = {target_input for (target_step, target_input), _src in link_map.items() if target_step == idx}
         literal_values = step.get("literal_values") or {}
-        for param_name in _param_names(symbol):
+        for param in _param_specs(step):
+            param_name = str(param.get("name") or "")
             if param_name in linked_inputs:
                 continue
-            if param_name in literal_values and str(literal_values.get(param_name, "")) != "":
+            if param_name in literal_values:
+                continue
+            if _param_has_default(param):
                 continue
             arg_name = f"step{idx}_{param_name}"
             step_param_names[(idx, param_name)] = arg_name
@@ -475,12 +495,15 @@ def generate_pipeline_code_from_graph(name: str, goal: str, steps: list[dict[str
         ]
         if pipeline_context_checks:
             lines += [
-                f"    _tc_context_checks = {pipeline_context_checks!r}",
+                f"    _tc_context_checks = {{row['step']: row for row in {pipeline_context_checks!r}}}",
                 "    _tc_resolved_context = {}",
                 "    if require_live_preflight:",
                 "        from tech_connector.game_engine.integration.pipeline_operation_runtime_service import resolve_pipeline_context_params",
-                "        for _tc_check in _tc_context_checks:",
-                "            _tc_resolved_context[_tc_check['step']] = resolve_pipeline_context_params(",
+                "        # Only stage 1 can be checked before execution. Later stages may",
+                "        # depend on imports or edits that create their scene context.",
+                "        if 1 in _tc_context_checks:",
+                "            _tc_check = _tc_context_checks[1]",
+                "            _tc_resolved_context[1] = resolve_pipeline_context_params(",
                 "                _tc_check['params'], host=_tc_check['host'],",
                 "                session_port=_tc_session_ports.get(_tc_check['host']),",
                 "                timeout_seconds=operation_timeout_seconds,",
@@ -494,7 +517,9 @@ def generate_pipeline_code_from_graph(name: str, goal: str, steps: list[dict[str
 
     for idx, step in enumerate(ordered_steps, start=1):
         symbol = step.get("symbol") or {}
-        params = _param_names(symbol)
+        param_specs = _param_specs(step)
+        params = [str(param.get("name") or "") for param in param_specs]
+        params_by_name = {str(param.get("name") or ""): param for param in param_specs}
         output_names = _output_names(symbol)
         literal_values = step.get("literal_values") or {}
         utility_kind = symbol.get("utility_kind")
@@ -513,8 +538,13 @@ def generate_pipeline_code_from_graph(name: str, goal: str, steps: list[dict[str
             if linked:
                 source_step, source_output = linked
                 expr = _output_expr(source_step, source_output)
-            elif param_name in literal_values and str(literal_values.get(param_name, "")) != "":
+            elif param_name in literal_values:
                 expr = _pipeline_literal_expr(literal_values.get(param_name), action_steps)
+            elif _param_has_default(params_by_name[param_name]):
+                # Leave untouched optional arguments out of the invocation so
+                # Python applies the callable's real default. In particular,
+                # never replace a string default such as "origin" with None.
+                continue
             else:
                 expr = step_param_names.get((idx, param_name), f"step{idx}_{param_name}")
             call_args_by_name[param_name] = expr
@@ -603,8 +633,16 @@ def generate_pipeline_code_from_graph(name: str, goal: str, steps: list[dict[str
                 "        from tech_connector.game_engine.integration.pipeline_operation_runtime_service import execute_pipeline_operation",
                 f"        _operation_params = {{{', '.join(f'{name!r}: {expr}' for name, expr in call_args_by_name.items())}}}",
                 *(
-                    [f"        _operation_params.update(_tc_resolved_context.get({idx}, {{}}))"]
-                    if pipeline_context_checks else []
+                    [
+                        f"        if require_live_preflight and {idx} in _tc_context_checks and {idx} not in _tc_resolved_context:",
+                        f"            _tc_check = _tc_context_checks[{idx}]",
+                        f"            _tc_resolved_context[{idx}] = resolve_pipeline_context_params(",
+                        "                _tc_check['params'], host=_tc_check['host'],",
+                        "                session_port=_tc_session_ports.get(_tc_check['host']),",
+                        "                timeout_seconds=operation_timeout_seconds,",
+                        "            )",
+                        f"        _operation_params.update(_tc_resolved_context.get({idx}, {{}}))",
+                    ] if pipeline_context_checks else []
                 ),
                 f"        step{idx}_result = execute_pipeline_operation(",
                 f"            {host_name!r}, {operation_name!r}, {callable_path!r}, _operation_params,",

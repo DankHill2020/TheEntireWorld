@@ -62,7 +62,8 @@ def extract_explicit_operation_mentions(
             candidate = str(name or "").casefold()
             if "." not in candidate:
                 continue
-            position = lower.find(candidate)
+            match = re.search(r"(?<![\w.])" + re.escape(candidate) + r"(?!\w|\.\w)", lower)
+            position = match.start() if match else -1
             if position >= 0:
                 found.append((position, name))
         if found:
@@ -123,7 +124,7 @@ def extract_explicit_operation_mentions(
         if token not in known_names
         and token not in matched_tokens
         and token.rsplit(".", 1)[-1] not in ignored_suffixes
-        and (named_list_cue or token in quoted)
+        and (named_list_cue or token in quoted or re.search(r"\b(?:using|use|call|reuse|invoke|run|via)\s+(?:(?:our|the|existing|internal|official|project|function|method|callable)\s+){0,5}" + re.escape(token) + r"(?!\w)", lower))
     )
     return resolved, unresolved
 
@@ -229,7 +230,9 @@ def infer_pipeline_subject(prompt: str) -> str:
         r"\brigged\b(?!\s+(?:animations?|anim|clips?)\b)", lower,
     ):
         return "skeletal_mesh"
-    if re.search(r"\b(animation|animate|animated|anim|mocap|root motion|retarget|take|keyframed?)\b", lower):
+    if re.search(r"\b(animation|animate|animated|anim|mocap|root motion|retarget|keyframed?)\b", lower) or re.search(
+        r"\b(?:walk|run|idle|jump|motion)\s+takes?\b", lower
+    ):
         return "animation"
     if re.search(r"\b(texture|textures|material maps?)\b", lower):
         return "textures"
@@ -384,6 +387,11 @@ def compile_delegated_painter_pipeline(prompt: str) -> dict[str, Any] | None:
 def _score_contract(contract: OperationContract, prompt: str, subject: str) -> tuple[int, str]:
     lower = str(prompt or "").lower()
     score = 0
+    # An explicitly named project callable is stronger evidence than a
+    # similarly worded operation label (for example, a generated bridge
+    # exporter versus the project's own FBX exporter).
+    if contract.callable and contract.callable.casefold() in lower:
+        score += 100
     if contract.executable:
         score += 100
     if subject in contract.subjects:
@@ -399,6 +407,16 @@ def _score_contract(contract: OperationContract, prompt: str, subject: str) -> t
     if contract.provider == "registered_operation":
         score += 4
     return score, contract.key
+
+
+def _requests_blender_control_rig(prompt: str) -> bool:
+    """Require a rig-building request, not the generic phrase build a pipeline."""
+    return bool(re.search(
+        r"\b(?:remake|rebuild|build|create|make)(?:\s+(?:a|an|the|our|official|editable|blender|imported|control)){0,5}\s+rig\b|"
+        r"\b(?:remake|rebuild|build|create|make)(?:\s+(?:a|the|our|editable|rig)){0,4}\s+controls?\s+(?:on|for)\b|"
+        r"(?<![\w.])(?:blender_tools\.Rigging\.rigging_host_adapter\.|rigging\.)build_control_rig_from_import\b",
+        str(prompt or ""), re.IGNORECASE,
+    ))
 
 
 def _requested_post_import_contracts(
@@ -429,6 +447,9 @@ def _requested_post_import_contracts(
     prompt_tokens = {token for token in lower.split() if len(token) > 3}
     rows = []
     for contract in operation_contracts(host=host, role="post_import", subject=subject):
+        if (contract.operation == "rigging.build_control_rig_from_import"
+                and not _requests_blender_control_rig(prompt)):
+            continue
         if contract.operation == "unreal.create_blendspace" and not re.search(
             r"\bblend\s*space\b|\bbs_[a-z0-9_]+\b", lower
         ):
@@ -710,8 +731,8 @@ def infer_dcc_export_scope(prompt: str, *, host: str, subject: str) -> dict[str,
     ))
     explicit_selected_only = bool(re.search(
         r"\b(?:only\s+)?(?:the\s+)?selected\s+"
-        r"(?:(?:prop|static|source|scene|game|high|low|asset)\s+){0,2}"
-        r"(?:objects?|items?|mesh(?:es)?|models?|props?|assets?)\b|"
+        r"(?:(?:prop|static|source|scene|game|high|low|asset|animated|skinned|skeletal|maya|blender|imported)\s+){0,2}"
+        r"(?:objects?|items?|mesh(?:es)?|models?|props?|assets?|characters?|rigs?|skeletons?|armatures?)\b|"
         r"\bexport\s+(?:only\s+)?(?:the\s+)?selection\b",
         lower,
     ))
@@ -722,6 +743,9 @@ def infer_dcc_export_scope(prompt: str, *, host: str, subject: str) -> dict[str,
     if explicit_scene:
         scope = "scene_contents"
         label = "Whole scene contents"
+    elif explicit_selected_only and rig_intent:
+        scope = "rig_contents"
+        label = "Selected rig, skinned meshes, and skeleton influences"
     elif explicit_selected_only:
         scope = "current_selection"
         label = "Current selection only"
@@ -740,6 +764,7 @@ def infer_dcc_export_scope(prompt: str, *, host: str, subject: str) -> dict[str,
         "scope": scope,
         "subject": str(subject or "asset"),
         "label": label,
+        "require_selection": bool(explicit_selected_only and not explicit_scene),
     }
 
 
@@ -759,12 +784,21 @@ def _explicit_transfer_paths(prompt: str, format_name: str) -> list[str]:
     extension = {"fbx": "fbx", "usd": "usd[ac]?", "abc": "abc"}.get(format_name)
     if not extension:
         return []
-    pattern = rf"(?<![\w])([A-Za-z]:[\\/][^,\n;]+?\.{extension})\b"
-    return [match.replace("\\", "/").strip() for match in re.findall(pattern, prompt, re.IGNORECASE)]
+    # Quoted paths may contain spaces; unquoted paths end at whitespace. Do
+    # not consume prose between two quoted paths as if it were one filename.
+    pattern = (
+        rf'(?<![\w])(?:"([A-Za-z]:[\\/][^"\r\n]+?\.{extension})"|'
+        rf"'([A-Za-z]:[\\/][^'\r\n]+?\.{extension})'|"
+        rf"([A-Za-z]:[\\/][^\s,;\"'\r\n]+?\.{extension})\b)"
+    )
+    return [
+        next(part for part in match.groups() if part).replace("\\", "/").strip()
+        for match in re.finditer(pattern, prompt, re.IGNORECASE)
+    ]
 
 
 def _named_static_meshes(prompt: str) -> list[str]:
-    """Parse an exact 2–5 item named-mesh list without guessing asset identities."""
+    """Parse an exact 2â€“5 item named-mesh list without guessing asset identities."""
     match = re.search(
         r"\b(two|three|four|five|[2-5])\s+"
         r"(?:(?:distinct|different|separate)\s+)?"
@@ -845,7 +879,8 @@ def _unreal_path_params(prompt: str) -> tuple[str, str]:
     for path in package_paths:
         before = str(prompt or "").lower().split(path.lower(), 1)[0][-48:]
         leaf = path.rsplit("/", 1)[-1].lower()
-        if "skeleton" in before or leaf.startswith(("sk_", "skeleton_")):
+        if ("skeleton" in before or leaf.startswith(("sk_", "skeleton_"))
+                or leaf.endswith("_skeleton")):
             skeleton_path = path
             break
     destination_path = ""
@@ -920,9 +955,59 @@ def _apply_prompt_parameters(
             params["bevel_width"] = (
                 float(width_match.group(1)) if width_match else 0.02
             )
-            segments_match = re.search(r"\b(\d+)\s+segments?\b", lower)
+            segments_match = re.search(
+                r"\b(\d+|one|two|three|four|five|six|seven|eight)\s+segments?\b",
+                lower,
+            )
             if segments_match:
-                params["bevel_segments"] = int(segments_match.group(1))
+                value = segments_match.group(1)
+                word_counts = {
+                    "one": 1, "two": 2, "three": 3, "four": 4,
+                    "five": 5, "six": 6, "seven": 7, "eight": 8,
+                }
+                params["bevel_segments"] = (
+                    int(value) if value.isdigit() else word_counts[value]
+                )
+
+
+def _host_clause(prompt: str, host: str) -> str:
+    """Return text from a named host until the next named package."""
+    mention = re.search(rf"\b{re.escape(host)}\b", prompt, re.IGNORECASE)
+    if not mention:
+        return ""
+    next_host = re.search(
+        r"\b(?:blender|unreal|motionbuilder|motion\s+builder|substance\s+painter|"
+        r"maya|houdini|unity|3ds\s+max|tech\s+connector)\b",
+        prompt[mention.end():], re.IGNORECASE,
+    )
+    return prompt[mention.end(): mention.end() + next_host.start()] if next_host else prompt[mention.end():]
+
+
+def _maya_intermediate_mesh_move(
+    prompt: str, hosts: list[str],
+) -> tuple[bool, list[float] | None]:
+    """Recognize one bounded mesh translation in the intermediate Maya clause."""
+    if "maya" not in hosts[1:-1]:
+        return False, None
+    clause = _host_clause(prompt, "maya")
+    move_verbs = list(re.finditer(r"\b(?:move|translate|offset)\b", clause, re.IGNORECASE))
+    if not move_verbs:
+        return False, None
+    if len(move_verbs) != 1 or not re.search(
+        r"\b(?:move|translate|offset)\b.{0,70}\b(?:mesh(?:es)?|objects?|props?)\b",
+        clause, re.IGNORECASE,
+    ):
+        return True, None
+    match = re.search(
+        r"\b(?:move|translate|offset)\b.{0,100}?(?<![\w.-])(-?\d+(?:\.\d+)?)\s*"
+        r"(?:cm|units?)?\s*(?:in|along|on)\s+(?:the\s+)?([xyz])(?:[- ]axis)?\b",
+        clause, re.IGNORECASE,
+    )
+    if not match:
+        return True, None
+    vector = [0.0, 0.0, 0.0]
+    vector["xyz".index(match.group(2).lower())] = float(match.group(1))
+    return True, vector
 
 
 def _context_sensitive_parameter(name: str) -> bool:
@@ -1002,6 +1087,14 @@ def compile_dynamic_pipeline(
 
     selected: list[OperationContract] = []
     explicit_mentions, unresolved_function_names = extract_explicit_operation_mentions(prompt, hosts)
+    maya_move_requested, maya_move_vector = _maya_intermediate_mesh_move(prompt, hosts)
+    maya_clause = _host_clause(prompt, "maya") if "maya" in hosts[1:-1] else ""
+    unsupported_maya_edit = re.search(
+        r"\b(?:bevel(?:s|ed|ing)?|renam(?:e|ed|ing)|clean|process|bake|retarget|"
+        r"optimi[sz]e|lods?|material|collision|collider|edit|adjust|modify|"
+        r"scale|rotate|smooth|extrude|subdivide|unwrap|uvs?|delete)\b",
+        maya_clause, re.IGNORECASE,
+    )
     gaps: list[dict[str, Any]] = [
         {
             "kind": "unknown_requested_function",
@@ -1011,6 +1104,26 @@ def compile_dynamic_pipeline(
         }
         for name in unresolved_function_names
     ]
+    if maya_move_requested and maya_move_vector is None:
+        gaps.append({
+            "kind": "missing_requested_operation",
+            "host": "maya",
+            "role": "process",
+            "execution_blocked": True,
+            "message": (
+                "The Maya mesh move needs one imported mesh target, a numeric distance, "
+                "and an X, Y, or Z axis; no edit may be silently omitted."
+            ),
+        })
+    if unsupported_maya_edit:
+        gaps.append({
+            "kind": "missing_requested_operation", "host": "maya", "role": "process",
+            "execution_blocked": True,
+            "message": (
+                f"The Maya edit `{unsupported_maya_edit.group(0)}` has no verified "
+                "intermediate transfer operation; it cannot be omitted."
+            ),
+        })
     multi_asset_request = re.search(
         r"\b(?:two|three|four|five|[2-9]|multiple|several)\s+"
         r"(?:(?:distinct|different|separate)\s+)?"
@@ -1044,10 +1157,16 @@ def compile_dynamic_pipeline(
     executable_explicit_mentions = [
         row for row in explicit_mentions if row["contract"].executable
     ]
+    source_clause = _host_clause(prompt, hosts[0])
+    first_host_mention = re.search(rf"\b{re.escape(hosts[0])}\b", prompt, re.IGNORECASE)
+    if first_host_mention:
+        # Include source edits that precede the first host name, while keeping
+        # later target-host requests out of source preparation.
+        source_clause = prompt[:first_host_mention.end()] + source_clause
     prepare_requested = bool(
         re.search(
             r"\b(create|build|generate|make)\b.{0,48}\b(rig|rigged|proxy|fixture)\b",
-            str(prompt or "").lower(),
+            source_clause.lower(),
         )
     )
     if prepare_requested:
@@ -1147,7 +1266,7 @@ def compile_dynamic_pipeline(
         })
     if "blender" in hosts:
         # The registered transfer processor covers names, transforms, bevel,
-        # LODs, material slots, and collision—not arbitrary mesh editing. Never
+        # LODs, material slots, and collisionâ€”not arbitrary mesh editing. Never
         # compile an export chain that silently drops one of these edits.
         unverified_blender_edits = (
             ("UV generation", r"\b(?:generate|create|unwrap|edit|adjust)\b"
@@ -1185,7 +1304,16 @@ def compile_dynamic_pipeline(
                 "execution_blocked": True,
                 "message": "The transfer bevel is qualified for static meshes only; skinned-mesh export is unverified.",
             })
-    if process_requested and not maya_control_transfer:
+    # A prompt may put the edit verb before the first host name, as in
+    # "bevel the selected Blender prop, then export". That source clause was
+    # computed above and must not be confused with target-host edits.
+    if (process_requested and not maya_control_transfer
+            and hosts[0] != "maya"
+            and re.search(
+                r"\b(clean|process|bake|retarget|optimi[sz]e|rename|transforms?|"
+                r"collision|collider|lods?|material|bevel(?:s|ed|ing)?)\b",
+                source_clause, re.IGNORECASE,
+            )):
         source_processor = _select_contract(
             hosts[0], "process", format_name, subject, prompt
         )
@@ -1213,10 +1341,20 @@ def compile_dynamic_pipeline(
         selected.append(exporter)
 
     # A first-host import is a real stage, not an implicit scene state. This
-    # matters for prompts that start with an existing FBX in MotionBuilder.
+    # also applies when a prompt starts with an existing FBX in Maya or Blender.
     first_host_import = bool(
-        hosts[0] == "motionbuilder"
-        and re.search(r"\bimport\b.{0,140}\.fbx\b", prompt, re.IGNORECASE)
+        format_name == "fbx"
+        and hosts[0] in {"maya", "blender", "motionbuilder"}
+        and (
+            re.search(
+                rf"\bimport\b.{{0,320}}?\.fbx\b.{{0,60}}?\binto\s+{hosts[0]}\b",
+                prompt, re.IGNORECASE,
+            )
+            or re.search(
+                rf"\bin\s+{hosts[0]}\b.{{0,100}}?\bimport\b.{{0,320}}?\.fbx\b",
+                prompt, re.IGNORECASE,
+            )
+        )
     )
     if first_host_import:
         importer = _select_contract(hosts[0], "import", format_name, subject, prompt)
@@ -1227,7 +1365,7 @@ def compile_dynamic_pipeline(
                 "kind": "missing_requested_operation",
                 "host": hosts[0],
                 "role": "import",
-                "message": "The requested MotionBuilder FBX import is not registered.",
+                "message": f"The requested {hosts[0]} FBX import is not registered.",
             })
 
     for index, host in enumerate(hosts[1:], start=1):
@@ -1248,7 +1386,22 @@ def compile_dynamic_pipeline(
         selected.append(importer)
 
         is_final = index == len(hosts) - 1
-        if not is_final and process_requested:
+        if host == "maya" and not is_final and maya_move_vector is not None:
+            mover = registered_operation_contract("maya", "pipeline.translate_imported_meshes")
+            if mover and mover.executable:
+                selected.append(mover)
+            else:
+                gaps.append({
+                    "kind": "missing_requested_operation",
+                    "host": "maya", "role": "process", "execution_blocked": True,
+                    "message": "No verified Maya imported-mesh translation is registered.",
+                })
+        if (not is_final and process_requested and host != "maya"
+                and re.search(
+                    r"\b(clean|process|bake|retarget|optimi[sz]e|rename|transforms?|"
+                    r"collision|collider|lods?|material|bevel(?:s|ed|ing)?)\b",
+                    _host_clause(prompt, host), re.IGNORECASE,
+                )):
             processor = _select_contract(host, "process", format_name, subject, prompt)
             if processor:
                 selected.append(processor)
@@ -1321,6 +1474,36 @@ def compile_dynamic_pipeline(
         if subject == "animation"
         else []
     )
+    if (
+        hosts[-1] == "blender"
+        and format_name == "fbx"
+        and subject in {"animation", "skeletal_mesh"}
+        and _requests_blender_control_rig(prompt)
+    ):
+        clean_contract = registered_operation_contract(
+            "blender", "io.clean_imported_skeletal_fbx"
+        )
+        if clean_contract is None or not clean_contract.executable:
+            gaps.append({
+                "kind": "missing_requested_operation", "host": "blender",
+                "operation": "io.clean_imported_skeletal_fbx",
+                "execution_blocked": True,
+                "message": "The requested clean skeleton and mesh FBX handoff is unavailable.",
+            })
+        elif all(item.key != clean_contract.key for item in post_import):
+            post_import.append(clean_contract)
+        rig_contract = registered_operation_contract(
+            "blender", "rigging.build_control_rig_from_import"
+        )
+        if rig_contract is None or not rig_contract.executable:
+            gaps.append({
+                "kind": "missing_requested_operation", "host": "blender",
+                "operation": "rigging.build_control_rig_from_import",
+                "execution_blocked": True,
+                "message": "The requested Blender control-rig rebuild is unavailable.",
+            })
+        elif all(item.key != rig_contract.key for item in post_import):
+            post_import.append(rig_contract)
     unavailable_post_import = [
         contract for contract in post_import if not contract.executable
     ]
@@ -1438,11 +1621,15 @@ def compile_dynamic_pipeline(
         process_requested
         and not maya_control_transfer
         and not any(
+            gap.get("kind") == "missing_requested_operation"
+            and gap.get("role") == "process" for gap in gaps
+        )
+        and not any(
             contract.role in {"process", "operate", "post_import"}
             for contract in selected
         )
         and re.search(
-            r"\b(clean|process|retarget|optimi[sz]e|rename|lods?|"
+            r"\b(clean|process|retarget|optimi[sz]e|rename|bevel(?:s|ed|ing)?|lods?|"
             r"collision|collider)\b|\b(?:apply|freeze)\s+transforms?\b|"
             r"\bmaterial\s+slots?\b",
             str(prompt or "").lower(),
@@ -1554,6 +1741,8 @@ def compile_dynamic_pipeline(
             )
 
         params = dict(contract.optional)
+        if contract.host == "maya" and contract.operation == "pipeline.translate_imported_meshes":
+            params["translation"] = list(maya_move_vector or ())
         if contract.host == "maya" and contract.operation == "animation.fbx_to_engine":
             params.update(maya_transfer_params)
         if contract.host == "maya" and contract.operation == "animation.export" and subject in {"asset", "static_mesh"}:
@@ -1690,6 +1879,27 @@ def compile_dynamic_pipeline(
                         "question": f"What value should `{consumed}` use for {contract.label}?",
                     }
                 )
+
+        if (
+            contract.host == "maya"
+            and contract.operation == "animation.export"
+            and available.get("selection")
+            and not params.get("nodes")
+        ):
+            params["nodes"] = {
+                "from_action": available["selection"],
+                "result_path": "selection",
+            }
+            consumed_bindings["nodes"] = "selection"
+            data_edges.append({
+                "from": available["selection"], "output": "selection",
+                "to": action_id, "input": "nodes",
+            })
+            parameter_provenance.append({
+                "stage": action_id, "parameter": "nodes", "value": params["nodes"],
+                "source": "upstream_result_reference",
+                "resolution": "Export exactly the meshes selected by the verified Maya edit stage.",
+            })
 
         context_parameter = ""
         if contract.role == "export":
@@ -2036,6 +2246,14 @@ def compile_dynamic_pipeline(
                 parameter=required_parameter,
             )
 
+        stage_validation = list(contract.validation)
+        if (
+            contract.callable == "unreal_tools.asset_transfer_adapter.import_fbx_verified"
+            and subject == "skeletal_mesh"
+        ):
+            stage_validation.append(
+                "verify imported SkeletalMesh references an existing Skeleton asset"
+            )
         action = graph.add(
             "execute_dcc",
             {
@@ -2046,7 +2264,7 @@ def compile_dynamic_pipeline(
                 "operation_contract": contract.to_dict(),
                 "produces": stage_produces,
                 "consumes": list(contract.consumes),
-                "validation": list(contract.validation),
+                "validation": stage_validation,
                 "rollback": list(contract.rollback),
                 "asset_lane": lane_name,
             },
@@ -2075,7 +2293,7 @@ def compile_dynamic_pipeline(
                 "params": params,
                 "consumed_bindings": consumed_bindings,
                 "produces": stage_produces,
-                "validation": list(contract.validation),
+                "validation": stage_validation,
                 "rollback": list(contract.rollback),
                 "implementation_state": contract.implementation_state,
                 "asset_lane": lane_name,

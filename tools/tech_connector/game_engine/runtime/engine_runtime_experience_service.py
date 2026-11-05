@@ -119,7 +119,11 @@ def build_engine_runtime_experience_plan(
         "visible_controls": controls,
         "fallback_count": fallback_count,
         "blocked_count": blocked_count,
+        # This plan checks simulation features, not native rendering, input, audio,
+        # packaging, accessibility, or target-device validation.
         "ready": blocked_count == 0,
+        "production_ready": False,
+        "qualification": "Simulation preview only; native platform and device acceptance are required for release.",
         "summary": _summary(compiled.backend.backend_id, selected_quality, fallback_count, blocked_count),
         "compiled_ir": compiled,
     }
@@ -183,8 +187,8 @@ def _adaptive_controls(domains: list[str]) -> list[str]:
 
 def _summary(backend: str, quality: str, fallbacks: int, blockers: int) -> str:
     if blockers:
-        return f"{blockers} runtime feature(s) need attention before deployment."
+        return f"{blockers} simulation feature(s) need attention before preview."
     if fallbacks:
-        return f"Ready to preview accurately; {fallbacks} production optimization(s) are still using compatible alternatives."
-    return f"Ready to deploy using the {quality.replace('_', ' ')} quality profile."
+        return f"Simulation preview configured with {fallbacks} compatible alternative(s). Platform qualification is still required."
+    return f"Simulation preview configured with the {quality.replace('_', ' ')} quality profile. Platform qualification is still required."
 

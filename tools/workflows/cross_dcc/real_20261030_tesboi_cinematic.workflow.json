@@ -1,0 +1,388 @@
+{
+  "schema": "ai_studio.workflow.v1",
+  "source": "prompt_real_examples_20261030",
+  "naming": {
+    "function_suffix": "_git_ingest",
+    "original_function": "real_20261030_tesboi_cinematic"
+  },
+  "host": "cross_dcc",
+  "goal": "Build a pipeline in Unreal: create a cinematic sequence from C:/Users/Aaron/Documents/ChatGPT/TechConnect/real_pipeline_examples_20261030/sequence/TesBoi_Motion_Shot_Pipeline.json at /Game/TechConnector/Examples/Cinematics.",
+  "module": "workflows.cross_dcc.real_20261030_tesboi_cinematic",
+  "function": "real_20261030_tesboi_cinematic",
+  "function_path": "workflows.cross_dcc.real_20261030_tesboi_cinematic.real_20261030_tesboi_cinematic",
+  "selected_capabilities": [
+    {
+      "name": "stage_01_unreal_create_cinematic_sequence",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\unreal_tools\\sequence_importer.py",
+      "params": [
+        {
+          "name": "anim_dict_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "from_cmd",
+          "annotation": "bool",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "sequence_path",
+          "annotation": "str"
+        },
+        {
+          "name": "status",
+          "annotation": "Any"
+        },
+        {
+          "name": "ok",
+          "annotation": "Any"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "unreal",
+      "provider_id": "unreal",
+      "package": "",
+      "operation": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+      "module": "",
+      "start_line": 1627,
+      "source_kind": "callable_definition"
+    }
+  ],
+  "slots": {
+    "step1_anim_dict_path": "C:/Users/Aaron/Documents/ChatGPT/TechConnect/real_pipeline_examples_20261030/sequence/TesBoi_Motion_Shot_Pipeline.json",
+    "step1_destination_path": "/Game/TechConnector/Examples/Cinematics",
+    "step1_from_cmd": "False"
+  },
+  "links": [],
+  "validation": {
+    "imports_checked_by_test": true,
+    "scene_objects_checked_at_runtime": true
+  },
+  "prompt_graph_validated": true,
+  "nodes": [
+    {
+      "id": "step1",
+      "label": "stage_01_unreal_create_cinematic_sequence",
+      "name": "stage_01_unreal_create_cinematic_sequence",
+      "host": "unreal",
+      "package": "unreal",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+      "callable": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+      "params": [
+        {
+          "name": "anim_dict_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "from_cmd",
+          "annotation": "bool",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "sequence_path",
+          "annotation": "str"
+        },
+        {
+          "name": "status",
+          "annotation": "Any"
+        },
+        {
+          "name": "ok",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "anim_dict_path": "C:/Users/Aaron/Documents/ChatGPT/TechConnect/real_pipeline_examples_20261030/sequence/TesBoi_Motion_Shot_Pipeline.json",
+        "destination_path": "/Game/TechConnector/Examples/Cinematics",
+        "from_cmd": false
+      },
+      "literal_value_provenance": {
+        "anim_dict_path": "planned_value",
+        "destination_path": "planned_value",
+        "from_cmd": "planned_value"
+      },
+      "literal_value_details": {
+        "anim_dict_path": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "destination_path": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "from_cmd": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+        "host": "unreal",
+        "operation": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+        "label": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+        "callable": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+        "provider": "unreal_tools",
+        "role": "operate",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset"
+        ],
+        "consumes": [],
+        "produces": [],
+        "required": [
+          "anim_dict_path",
+          "destination_path",
+          "from_cmd"
+        ],
+        "optional": {},
+        "preconditions": [],
+        "validation": [],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\sequence_importer.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+          "module": "unreal_tools.sequence_importer",
+          "function": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\sequence_importer.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 1627
+          },
+          "docstring": "Creates a cinematic sequence in Unreal Engine from a JSON file.\n\n:param anim_dict_path: Path to the JSON file containing animation data, generated from maya export\n:param destination_path: Path to the directory where the cinematic sequence will be saved in Unreal Engine.\n:return: Path to the created sequence."
+        },
+        "executable": true
+      },
+      "x": 60,
+      "y": 60
+    }
+  ],
+  "steps": [
+    {
+      "step_index": 1,
+      "symbol": {
+        "name": "stage_01_unreal_create_cinematic_sequence",
+        "kind": "function",
+        "host": "unreal",
+        "provider_id": "unreal",
+        "pipeline_operation": "dcc_operation",
+        "operation": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+        "function_path": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+        "file_path": "C:\\depot\\tools\\unreal_tools\\sequence_importer.py",
+        "start_line": 1627,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "anim_dict_path",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "destination_path",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "from_cmd",
+            "annotation": "bool",
+            "required": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "sequence_path",
+            "annotation": "str"
+          },
+          {
+            "name": "status",
+            "annotation": "Any"
+          },
+          {
+            "name": "ok",
+            "annotation": "Any"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "anim_dict_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "from_cmd",
+          "annotation": "bool",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "sequence_path",
+          "annotation": "str"
+        },
+        {
+          "name": "status",
+          "annotation": "Any"
+        },
+        {
+          "name": "ok",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "anim_dict_path": "C:/Users/Aaron/Documents/ChatGPT/TechConnect/real_pipeline_examples_20261030/sequence/TesBoi_Motion_Shot_Pipeline.json",
+        "destination_path": "/Game/TechConnector/Examples/Cinematics",
+        "from_cmd": false
+      },
+      "literal_value_provenance": {
+        "anim_dict_path": "planned_value",
+        "destination_path": "planned_value",
+        "from_cmd": "planned_value"
+      },
+      "literal_value_details": {
+        "anim_dict_path": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "destination_path": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "from_cmd": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+        "host": "unreal",
+        "operation": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+        "label": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+        "callable": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+        "provider": "unreal_tools",
+        "role": "operate",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset"
+        ],
+        "consumes": [],
+        "produces": [],
+        "required": [
+          "anim_dict_path",
+          "destination_path",
+          "from_cmd"
+        ],
+        "optional": {},
+        "preconditions": [],
+        "validation": [],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\sequence_importer.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+          "module": "unreal_tools.sequence_importer",
+          "function": "unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\sequence_importer.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 1627
+          },
+          "docstring": "Creates a cinematic sequence in Unreal Engine from a JSON file.\n\n:param anim_dict_path: Path to the JSON file containing animation data, generated from maya export\n:param destination_path: Path to the directory where the cinematic sequence will be saved in Unreal Engine.\n:return: Path to the created sequence."
+        },
+        "executable": true
+      }
+    }
+  ],
+  "data_links": [],
+  "flow_links": [],
+  "real_source_file": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\real_pipeline_examples_20261030\\sequence\\TesBoi_Motion_Shot_Pipeline.json",
+  "real_source_sha256": "91175833bad1ad9bd9aae40a3b62e22c05ed2a9d905b60c0bf38ee7efe132c1f",
+  "prompt_flow_summary": {
+    "route": "pipeline_graph",
+    "timings_ms": {
+      "context_build_ms": 6.497,
+      "understanding_validation_ms": 0.034,
+      "route_classification_ms": 70.49,
+      "action_planning_ms": 2.18,
+      "workflow_materialization_ms": 20.384,
+      "total_ms": 100.073
+    },
+    "ui_materialization": {
+      "ok": true,
+      "node_count": 1,
+      "link_count": 0,
+      "execution_order": [
+        "stage_01_unreal_create_cinematic_sequence"
+      ]
+    },
+    "python_round_trip_node_count": 1
+  }
+}

@@ -1,0 +1,111 @@
+{
+  "schema": "tech_connector.engine_asset_batch.v1",
+  "provider": "unreal",
+  "sections": [
+    {
+      "domain": "characters",
+      "payload": {
+        "schema": "tech_connector.character_export.v1",
+        "coordinate_system": "tc",
+        "characters": [
+          {
+            "source_id": "hero",
+            "name": "Hero",
+            "bones": [
+              {
+                "name": "root",
+                "parent_index": -1,
+                "reference_pose": {
+                  "translation": [
+                    0,
+                    0,
+                    0
+                  ]
+                }
+              },
+              {
+                "name": "hips",
+                "parent_index": 0,
+                "reference_pose": {
+                  "translation": [
+                    0,
+                    1,
+                    0
+                  ]
+                }
+              }
+            ],
+            "vertices": [
+              [
+                0,
+                0,
+                0
+              ],
+              [
+                1,
+                0,
+                0
+              ],
+              [
+                0,
+                1,
+                0
+              ]
+            ],
+            "triangles": [
+              [
+                0,
+                1,
+                2
+              ]
+            ],
+            "vertex_weights": [
+              {
+                "vertex_index": 0,
+                "weights": {
+                  "root": 1
+                }
+              },
+              {
+                "vertex_index": 1,
+                "weights": {
+                  "root": 0.25,
+                  "hips": 0.75
+                }
+              },
+              {
+                "vertex_index": 2,
+                "weights": {
+                  "hips": 1
+                }
+              }
+            ],
+            "inverse_bind_matrices": {
+              "root": [
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1,
+                0,
+                0,
+                0,
+                0,
+                1
+              ]
+            },
+            "unknown_plugin": {
+              "custom": 7
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

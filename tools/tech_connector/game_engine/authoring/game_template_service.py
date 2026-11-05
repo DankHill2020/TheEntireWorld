@@ -241,12 +241,14 @@ class GameTemplateService:
                 "walk_backward": "tc_walk_backward", "walk_backward_left": "tc_walk_backward_left",
                 "walk_backward_right": "tc_walk_backward_right",
                 "strafe_left": "tc_walk_left", "strafe_right": "tc_walk_right", "run_forward": "tc_run",
-                "jump_start": "tc_jump", "jump_loop": "tc_jump", "land": "tc_land",
+                "jump_start": "tc_jump_start", "jump_loop": "tc_jump_loop", "land": "tc_land",
                 "start_forward": "tc_start_forward", "stop_forward": "tc_stop_forward",
                 "pivot_left": "tc_pivot_left", "pivot_right": "tc_pivot_right",
                 "crouch_idle": "tc_crouch_idle", "crouch_walk": "tc_crouch_walk",
                 "crawl_idle": "tc_crawl_idle", "crawl": "tc_crawl_walk", "fall": "tc_fall",
             })
+            for suffix in ("forward_right", "right", "backward_right", "backward", "backward_left", "left", "forward_left"):
+                locomotion_properties["animation_slots"]["run_" + suffix] = "tc_run_" + suffix
             locomotion = self.operations.create_asset(
                 "tc.animation_controller", f"AC_{safe_prefix}_Locomotion",
                 folder=root / "Animation" / "Locomotion",
@@ -678,7 +680,7 @@ def _player_entity(
     mesh_source = character.mesh_source_path if character is not None else "builtin:capsule"
     return {
         "name": "Player", "role": "player",
-        "transform": {"position": [0.0, 1.25, 0.0]},
+        "transform": {"position": [0.0, 0.04, 0.0]},
         "render": {
             "mesh": mesh_source, "skin_binding": STARTER_SKIN_RUNTIME_ID if character is not None else "",
             "material_asset_id": character.material_asset_id if character is not None else "",
@@ -687,7 +689,7 @@ def _player_entity(
             "presentation_variant": character.presentation_variant if character is not None else "proxy",
         },
         "rigid_body": {"mass": 80.0, "dynamic": True, "continuous_collision": True, "linear_damping": 0.08},
-        "collider": {"shape": "capsule", "radius": 0.45, "half_height": 0.9, "half_extents": [0.45, 0.9, 0.45], "layer": 4},
+        "collider": {"shape": "capsule", "radius": 0.35, "half_height": 0.55, "half_extents": [0.35, 0.9, 0.35], "center_offset": [0.0, 0.9, 0.0], "layer": 4},
         "character_controller": {
             "locomotion_controller_asset_id": str(locomotion_controller_id),
             "movement_mode": recipe.movement_mode, "camera_mode": recipe.camera_mode,
@@ -712,14 +714,15 @@ def _runtime_world(
         "top_down": [0.0, 13.0, -7.0],
     }[recipe.camera_mode]
     pixel = visual_style.casefold().startswith("pixel_")
+    native_motion_preview = pixel or quality.profile_id in {"high", "cinematic"}
     toon = visual_style.casefold() in {"toon", "vector_flat", "hand_painted", "low_poly", "retro_3d"}
     world = {
         "hud_text": f"{recipe.display_name} — WASD move, Space jump, hold C crouch, hold V crawl",
         "save_slot": f"{recipe.template_id}_{recipe.variant_id}_autosave",
         "locomotion_controller_asset_id": str(locomotion_controller_id),
         "rendering": {
-            "upscaler": "native" if pixel else "tc_temporal",
-            "quality": "native" if pixel else {
+            "upscaler": "native" if native_motion_preview else "tc_temporal",
+            "quality": "native" if native_motion_preview else {
                 "cinematic": "quality", "high": "quality", "balanced": "balanced",
                 "performance": "performance", "low_spec": "ultra_performance", "retro": "native",
             }[quality.profile_id],
@@ -782,18 +785,22 @@ def _runtime_world(
         "tick": [
             {"node_id": "player_move", "operation": "character.move", "arguments": [
                 "Player", 5.5, 30.0, 38.0, 0.35, recipe.movement_mode,
+                0.25 if recipe.movement_mode != "plane_2d" else 0.0, 0.25, 45.0,
             ]},
             {"node_id": "player_jump", "operation": "character.jump", "arguments": ["Player", 6.5, 0.1, 0.12]},
             {"node_id": "locomotion_animation", "operation": "animation.locomotion", "arguments": [
                 "Player", "tc_idle", "tc_walk", "tc_walk_forward_right", "tc_walk_right",
                 "tc_walk_backward_right", "tc_walk_backward", "tc_walk_backward_left", "tc_walk_left",
-                "tc_walk_forward_left", "tc_run", "tc_jump", "tc_land", 0.15, 3.4, 0.16,
+                "tc_walk_forward_left", "tc_run", "tc_jump_loop", "tc_land", 0.15, 2.4, 0.16,
                 "tc_crouch_idle", "tc_crouch_walk", "tc_crawl_idle", "tc_crawl_walk",
+                "tc_jump_start", "tc_fall",
+                "tc_run_forward_right", "tc_run_right", "tc_run_backward_right", "tc_run_backward",
+                "tc_run_backward_left", "tc_run_left", "tc_run_forward_left",
             ]},
             {"node_id": "camera_follow", "operation": "camera.follow", "arguments": [
                 "RuntimeCamera", "Player", *({
                     "first_person": [0.0, 0.7, 0.05], "side": [0.0, 2.2, -12.0],
-                    "fighting": [0.0, 2.4, -11.0], "third_person": [0.0, 3.2, -7.5],
+                    "fighting": [0.0, 2.4, -11.0], "third_person": [0.0, 1.8, -4.2],
                     "top_down": [0.0, 12.0, -6.0],
                 }[recipe.camera_mode]), 1.0, 5.0 if recipe.camera_mode == "first_person" else 0.0, 14.0,
             ]},

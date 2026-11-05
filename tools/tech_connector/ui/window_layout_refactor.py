@@ -14,6 +14,8 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QPushButton,
+    QScrollArea,
+    QSizePolicy,
     QToolButton,
     QVBoxLayout,
     QWidget,
@@ -60,6 +62,7 @@ def apply_main_window_layout_refinement(window) -> None:
     """Apply final UI polish after build_ui() has run."""
     _install_status_visibility_api(window)
     _install_system_status_toggle(window)
+    _keep_details_accessible(window)
     _move_project_actions_to_left_panel(window)
     _simplify_project_width_controls(window)
     _hide_advanced_top_controls(window)
@@ -71,15 +74,18 @@ def apply_main_window_layout_refinement(window) -> None:
 def _install_status_visibility_api(window) -> None:
     def set_system_status_visible(visible: bool):
         visible = bool(visible)
+        previous = bool(getattr(window, "settings", {}).get("show_system_status", False))
         try:
             window.settings["show_system_status"] = visible
-            window.service.save_settings(window.settings)
         except Exception:
             pass
 
         details = getattr(window, "bottom_status_details_widget", None)
         if details:
             details.setVisible(visible)
+            details_scroll = getattr(window, "bottom_status_details_scroll", None)
+            if details_scroll:
+                details_scroll.setVisible(visible)
         else:
             for card in getattr(window, "status_cards", {}).values():
                 try:
@@ -110,7 +116,30 @@ def _install_status_visibility_api(window) -> None:
             action.setChecked(visible)
             action.blockSignals(False)
 
+        if visible != previous:
+            schedule_save = getattr(window, "schedule_window_state_save", None)
+            if callable(schedule_save):
+                schedule_save()
+            else:
+                try:
+                    window.service.save_settings(window.settings)
+                except Exception:
+                    pass
+
     window.set_system_status_visible = set_system_status_visible
+
+    def toggle_system_status_panel():
+        # The bottom button may be below the screen on an older saved layout.
+        # Expose the same control through Window > Show / Hide System Status.
+        btn = getattr(window, "bottom_system_status_toggle_btn", None)
+        if btn is not None:
+            btn.setChecked(not btn.isChecked())
+        else:
+            set_system_status_visible(
+                not bool(getattr(window, "settings", {}).get("show_system_status", False))
+            )
+
+    window.toggle_system_status_panel = toggle_system_status_panel
 
 
 def _install_system_status_toggle(window) -> None:
@@ -161,6 +190,69 @@ def _install_system_status_toggle(window) -> None:
     window.system_status_header = header
     window.system_status_toggle_btn = btn
     bottom.layout().insertWidget(0, header)
+
+
+def _keep_details_accessible(window) -> None:
+    """Keep expanded status and pipeline details inside a compact window."""
+    workspace = getattr(window, "workspace_area_splitter", None)
+    if workspace is not None:
+        # QTabWidget takes the minimum height of its largest tab, including
+        # inactive tabs. That can force the composer and status bar below the
+        # screen even when details are hidden. The workspace takes the spare
+        # height; the prompt and its toggle must remain reachable.
+        workspace.setMinimumHeight(0)
+        workspace.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+
+    status = getattr(window, "bottom_system_status_widget", None)
+    details = getattr(window, "bottom_status_details_widget", None)
+    toggle = getattr(window, "bottom_system_status_toggle_btn", None)
+    if status is not None and details is not None and toggle is not None:
+        # The header's long labels otherwise push the Show details button off
+        # the right edge at common laptop and secondary-monitor widths.
+        descriptor = getattr(window, "bottom_system_status_detail", None)
+        if descriptor is not None:
+            descriptor.hide()
+        for name in ("prompt_context_label", "live_process_label"):
+            label = getattr(window, name, None)
+            if label is not None:
+                label.setMinimumWidth(0)
+                label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
+        toggle.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+
+        # Detail text can wrap, but its expansion must not grow the entire
+        # bottom bar past the available screen height.
+        for name in ("active_model_label", "model_requirement_label"):
+            label = getattr(window, name, None)
+            if label is not None:
+                label.setWordWrap(True)
+                label.setMinimumWidth(0)
+                label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        layout = status.layout()
+        position = layout.indexOf(details)
+        if position >= 0:
+            layout.removeWidget(details)
+            scroll = QScrollArea(status)
+            scroll.setObjectName("systemStatusDetailsScroll")
+            scroll.setWidgetResizable(True)
+            scroll.setFrameShape(QFrame.NoFrame)
+            scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+            scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+            scroll.setMinimumHeight(0)
+            scroll.setMaximumHeight(130)
+            scroll.setWidget(details)
+            layout.insertWidget(position, scroll)
+            window.bottom_status_details_scroll = scroll
+            toggle.toggled.connect(scroll.setVisible)
+            scroll.setVisible(toggle.isChecked())
+
+    graph = getattr(window, "wf_graph_splitter", None)
+    inspector = getattr(window, "wf_attribute_editor", None)
+    if graph is not None and inspector is not None:
+        # Saved splitter sizes from a wider monitor must not collapse the
+        # inspector when the graph is opened on a narrower display.
+        graph.setChildrenCollapsible(False)
+        inspector.setMinimumWidth(190)
+        inspector.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
 
 def _move_project_actions_to_left_panel(window) -> None:
     if getattr(window, "project_panel_extra_actions", None):

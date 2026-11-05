@@ -570,6 +570,8 @@ def answer_project_index_request(path, question, intent, status_callback=None, a
                 approved_plan_id = str(approved_plan).strip()
             if callable(status_callback):
                 status_callback("Running shared project-edit workflow")
+            import time
+            workflow_started=time.monotonic()
             workflow = run_multi_file_project_edit_workflow(
                 question,
                 project_root=project_root,
@@ -630,8 +632,8 @@ def answer_project_index_request(path, question, intent, status_callback=None, a
                 "production_readiness": readiness,
                 "generated_candidate": workflow.candidate,
             }
-            heading = "## Production Ready" if readiness.get("ready") else "## Not Production Ready"
-            sections = [heading, str(readiness.get("summary") or workflow.status)]
+            from tech_connector.services.prompt.project_edit_result_context_service import render_project_edit_result_context
+            sections = [render_project_edit_result_context(workflow,readiness,elapsed_seconds=time.monotonic()-workflow_started)]
             if workflow.errors:
                 sections.append(
                     "### Validation Findings\n\n"

@@ -52,6 +52,7 @@ def export_control_rig_skeleton(
     end_frame: int,
     rig_namespace: str = "CharacterRig",
     solved_namespace: str = "RetargetSolved",
+    mapping_profile: str | Path | None = None,
     overwrite: bool = False,
 ) -> dict:
     """Open a baked-control scene, export its clean deform skeleton, reopen-audit it.
@@ -66,6 +67,9 @@ def export_control_rig_skeleton(
         raise FileNotFoundError(f"Control-rig scene does not exist: {source_path}")
     if target_path == source_path:
         raise ValueError("Output FBX cannot alias the control-rig scene")
+    profile_path = Path(mapping_profile).expanduser().resolve() if mapping_profile else None
+    if profile_path == target_path:
+        raise ValueError("Output FBX cannot alias the HIK mapping profile")
     if target_path.exists() and not overwrite:
         raise FileExistsError(f"Refusing to overwrite FBX: {target_path}")
     start, end = int(start_frame), int(end_frame)
@@ -74,18 +78,30 @@ def export_control_rig_skeleton(
 
     import maya.cmds as cmds
     from maya_tools.Rigging.mocap import referenced_animation_scene as scene
+    from maya_tools.Rigging.mocap.fbx_to_control_rig import _require_compatible_maya_scene
 
+    _require_compatible_maya_scene(source_path, cmds.about(version=True))
     cmds.file(str(source_path), open=True, force=True, prompt=False)
     deform = scene._referenced_rig_joint_map(rig_namespace)
     solved = scene._source_joint_map(solved_namespace)
     joints = {name: node for name, node in deform.items() if name in solved}
-    if "origin" not in joints or len(joints) < 20:
+    from maya_tools.Rigging.mocap.hik_mapping import REQUIRED_BODY_SLOTS, load_profile
+
+    if len(joints) < len(REQUIRED_BODY_SLOTS):
         raise RuntimeError("Scene lacks a complete solved/deform skeleton pair")
+    if profile_path is not None:
+        profile = load_profile(str(profile_path))
+        required = {
+            scene._bare(profile[slot]["joint"])
+            for slot in REQUIRED_BODY_SLOTS
+            if (profile.get(slot) or {}).get("joint")
+        }
+        if len(required) != len(REQUIRED_BODY_SLOTS) or not required.issubset(joints):
+            raise RuntimeError("Scene lacks required mapped HIK deform joints")
     def parent_of(node):
         return (cmds.listRelatives(node, parent=True, fullPath=True) or [None])[0]
     order = _joint_order(joints, parent_of)
-    if order[0] != "origin":
-        raise ValueError("The export skeleton must have origin as its root")
+    root_name = order[0]
     namespace = "TechConnectorEngineExport"
     if cmds.namespace(exists=namespace):
         raise ValueError(f"Temporary export namespace already exists: {namespace}")
@@ -131,12 +147,12 @@ def export_control_rig_skeleton(
         if worst_clone_translation > 0.001 or worst_clone_rotation > 0.1:
             raise RuntimeError("Clean skeleton bake does not match the control-rig deform pose")
         export_fbx(str(target_path), start_frame=start, end_frame=end,
-                   nodes=[clones["origin"]])
+                   nodes=[clones[root_name]])
     finally:
         if constraints:
             cmds.delete(constraints)
-        if clones and cmds.objExists(clones.get("origin", "")):
-            cmds.delete(clones["origin"])
+        if clones and cmds.objExists(clones.get(root_name, "")):
+            cmds.delete(clones[root_name])
         if cmds.namespace(exists=namespace):
             cmds.namespace(removeNamespace=namespace)
 
@@ -171,6 +187,7 @@ def export_control_rig_skeleton(
         "output_bytes": target_path.stat().st_size,
         "frame_range": [start, end],
         "joint_count": len(imported),
+        "root_joint": root_name,
         "animation_curve_count": len(cmds.ls(type="animCurve") or []),
         "sample_frame_count": len(sample_frames),
         "worst_translation_error": worst_translation,

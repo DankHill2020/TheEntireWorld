@@ -1,0 +1,1586 @@
+{
+  "goal_achieved": true,
+  "whole_product_demo_ready": false,
+  "scope": "Six frozen two-module Python game-development prompts (three workflows with professional/informal wording), official Tech Connector local/cloud routes. No live DCC operations.",
+  "saved_unix": 1793826519.6005342,
+  "profiles": {
+    "local": {
+      "strict_completions": 6,
+      "cases": 6,
+      "hidden_checks_passed": 68,
+      "median_seconds": 65.62246200000001,
+      "min_seconds": 53.814177,
+      "max_seconds": 101.615695,
+      "sum_case_seconds": 434.9640710000001,
+      "attempts": [
+        {
+          "case": "game1104_clip_publish_informal",
+          "strict_pass": true,
+          "wall_seconds": 64.499463,
+          "checks": 10,
+          "generated_sources": {
+            "gameplay/clip_plan.py": "\"\"\"Clip plan operations for the gameplay package.\"\"\"\n\n\ndef build_clip(name: str, start: int, end: int, step: int = 1) -> dict:\n    \"\"\"Preserve name verbatim, use clip_frames for frames, and propagate its ValueError.\n\n    :param name: Str value consumed by build clip.\n    :param start: Int value consumed by build clip.\n    :param end: Int value consumed by build clip.\n    :param step: Int value consumed by build clip.\n    :return: Return the evaluated expression `{'name': name, 'frames': frames}`.\n    :raises ValueError: If supplied values violate the callable's validation\n    constraints.\n    \"\"\"\n    from gameplay.frames import clip_frames\n    try:\n        frames = tuple(clip_frames(start, end, step))\n        return {'name': name, 'frames': frames}\n    except ValueError as e:\n        raise ValueError(f'Error building clip {name}: {e}')\n",
+            "gameplay/frames.py": "\"\"\"Frames operations for the gameplay package.\"\"\"\n\n\ndef clip_frames(start: int, end: int, step: int = 1) -> tuple[int, ...]:\n    \"\"\"Preserve name verbatim, use clip_frames for frames, and propagate its ValueError.\n\n    :param start: Int value consumed by clip frames.\n    :param end: Int value consumed by clip frames.\n    :param step: Int value consumed by clip frames.\n    :return: The ordered clip frames items that satisfy the documented readiness or\n        selection rule.\n    :raises TypeError: If supplied values violate the callable's validation constraints.\n    :raises ValueError: If supplied values violate the callable's validation constraints.\n    \"\"\"\n    if not isinstance(start, int) or not isinstance(end, int) or (not isinstance(step, int)):\n        raise TypeError('start, end, and step must be integers')\n    if start > end:\n        raise ValueError('start cannot be greater than end for a forward range')\n    if step <= 0:\n        raise ValueError('step must be positive')\n    return tuple((start + n * step for n in range((end - start) // step + 1)))\n"
+          },
+          "evaluator_output": "{\"passed\": 10, \"total\": 10, \"failures\": []}",
+          "reported_input_tokens": 21037,
+          "reported_output_tokens": 2519,
+          "model": "qwen2.5-coder:7b",
+          "proof_model": "qwen2.5-coder:7b",
+          "provider_route": {
+            "provider": "ollama",
+            "model": "qwen2.5-coder:7b",
+            "cloud_active": false,
+            "transport": "local"
+          },
+          "captured_model_exchanges": 13,
+          "model_exchange_stages": [
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: artifact_chunk_plan - Assigning requirements to implementation chunks"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: owner_requirement_interpretation - Clarifying owner requirements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing clip_frames"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: owner_requirement_interpretation - Clarifying owner requirements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing build_clip"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_executable_reference - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_contract_review - Reviewing independent reference contract"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_executable_reference - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_contract_review - Reviewing independent reference contract"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing build_clip"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: final_requirement_review - Reviewing request-to-code completeness"
+            }
+          ],
+          "slowest_recorded_model_stages": [
+            {
+              "stage": "ephemeral_behavior_harness_shard",
+              "seconds": 10.672237699999997,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "focused_function_repair",
+              "seconds": 9.759559099999997,
+              "model": "qwen2.5-coder:7b",
+              "owner": "build_clip"
+            },
+            {
+              "stage": "ephemeral_behavior_harness_shard",
+              "seconds": 8.9939627,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "owner_requirement_interpretation",
+              "seconds": 5.478902399999999,
+              "model": "qwen2.5-coder:7b",
+              "owner": "clip_frames"
+            },
+            {
+              "stage": "owner_requirement_interpretation",
+              "seconds": 5.433041199999998,
+              "model": "qwen2.5-coder:7b",
+              "owner": "build_clip"
+            }
+          ],
+          "checker_sha256": "7433ee7fef7fac217d02d49c614236ca0c3c9b3e6e07a24ab0215bc22f92ea88",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_local\\attempts\\game1104_clip_publish_informal\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "game1104_clip_publish_professional",
+          "strict_pass": true,
+          "wall_seconds": 66.745461,
+          "checks": 10,
+          "generated_sources": {
+            "gameplay/clip_plan.py": "\"\"\"Clip plan operations for the gameplay package.\"\"\"\n\n\ndef build_clip(name: object, start: object, end: object, step: object = 1) -> dict[str, object]:\n    \"\"\"Preserve name verbatim, use clip_frames for frames, and propagate its ValueError.\n\n    :param name: Value forwarded to `isinstance` by build clip.\n    :param start: Value forwarded to `clip_frames` by build clip.\n    :param end: Value forwarded to `clip_frames` by build clip.\n    :param step: Value forwarded to `clip_frames` by build clip.\n    :return: Return the evaluated expression `{'name': name, 'frames': frames}`.\n    :raises TypeError: If supplied values violate the callable's validation constraints.\n    \"\"\"\n    from gameplay.frames import clip_frames\n    if not isinstance(name, str):\n        raise TypeError('name must be a string')\n    if not isinstance(start, int) or not isinstance(end, int) or (not isinstance(step, int)):\n        raise TypeError('start, end, and step must be integers')\n    frames = clip_frames(start, end, step)\n    return {'name': name, 'frames': frames}\n",
+            "gameplay/frames.py": "\"\"\"Frames operations for the gameplay package.\"\"\"\n\n\ndef clip_frames(start: int, end: int, step: int = 1) -> tuple:\n    \"\"\"Preserve name verbatim, use clip_frames for frames, and propagate its ValueError.\n\n    :param start: Int value consumed by clip frames.\n    :param end: Int value consumed by clip frames.\n    :param step: Int value consumed by clip frames.\n    :return: The result returned by `tuple` after its successful execution.\n    :raises TypeError: If supplied values violate the callable's validation constraints.\n    :raises ValueError: If supplied values violate the callable's validation constraints.\n    \"\"\"\n    if not isinstance(start, int) or not isinstance(end, int) or (not isinstance(step, int)):\n        raise TypeError('start, end, and step must be integers')\n    if start > end:\n        raise ValueError('start cannot be greater than end for a valid range')\n    if step <= 0:\n        raise ValueError('step must be positive')\n    sampled_frames = tuple((start + n * step for n in range((end - start) // step + 1)))\n    return sampled_frames\n"
+          },
+          "evaluator_output": "{\"passed\": 10, \"total\": 10, \"failures\": []}",
+          "reported_input_tokens": 17420,
+          "reported_output_tokens": 2628,
+          "model": "qwen2.5-coder:7b",
+          "proof_model": "qwen2.5-coder:7b",
+          "provider_route": {
+            "provider": "ollama",
+            "model": "qwen2.5-coder:7b",
+            "cloud_active": false,
+            "transport": "local"
+          },
+          "captured_model_exchanges": 12,
+          "model_exchange_stages": [
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: owner_requirement_interpretation - Clarifying owner requirements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing clip_frames"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: owner_requirement_interpretation - Clarifying owner requirements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing build_clip"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_executable_reference - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_contract_review - Reviewing independent reference contract"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_executable_reference - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_contract_review - Reviewing independent reference contract"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: final_requirement_review - Reviewing request-to-code completeness"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: final_requirement_review - Reviewing request-to-code completeness"
+            }
+          ],
+          "slowest_recorded_model_stages": [
+            {
+              "stage": "focused_function_repair",
+              "seconds": 11.121742,
+              "model": "qwen2.5-coder:7b",
+              "owner": "build_clip"
+            },
+            {
+              "stage": "final_requirement_review",
+              "seconds": 9.535530399999999,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "ephemeral_behavior_harness_shard",
+              "seconds": 9.210473700000001,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "ephemeral_behavior_harness_shard",
+              "seconds": 8.9035589,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "independent_executable_reference",
+              "seconds": 5.622703900000001,
+              "model": "qwen2.5-coder:7b",
+              "owner": "build_clip"
+            }
+          ],
+          "checker_sha256": "7433ee7fef7fac217d02d49c614236ca0c3c9b3e6e07a24ab0215bc22f92ea88",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_local\\attempts\\game1104_clip_publish_professional\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "game1104_inventory_transaction_informal",
+          "strict_pass": true,
+          "wall_seconds": 101.615695,
+          "checks": 12,
+          "generated_sources": {
+            "gameplay/loot.py": "\"\"\"Loot operations for the gameplay package.\"\"\"\nfrom typing import Dict\nfrom typing import Iterable\nfrom typing import Tuple\n\n\ndef fulfill_requests(stock: Dict[str, int], requests: Iterable[Tuple[str, int]]) -> Dict[str, int]:\n    \"\"\"Apply consume_stock in order to the running copy and return the final new dict.\n\n    :param stock: Dict[str, int] value consumed by fulfill requests.\n    :param requests: Iterable[tuple[str, int]] value consumed by fulfill requests.\n    :return: The result returned by `stock.copy` after its successful execution.\n    :raises ValueError: If supplied values violate the callable's validation\n    constraints.\n    \"\"\"\n    from gameplay.stock import consume_stock\n    if not requests:\n        return stock.copy()\n    new_stock = stock.copy()\n    for (item, amount) in requests:\n        try:\n            new_stock = consume_stock(new_stock, item, amount)\n        except ValueError as e:\n            raise ValueError(f'Failed to fulfill request for {item}: {e}') from None\n    return new_stock\n",
+            "gameplay/stock.py": "\"\"\"Stock operations for the gameplay package.\"\"\"\nfrom typing import Dict\n\n\ndef consume_stock(stock: Dict[str, int], item: str, amount: int) -> Dict[str, int]:\n    \"\"\"Return a new dict with the requested count subtracted, retaining zero-count entries and\n    every unrelated entry.\n\n    :param stock: Dict[str, int] value consumed by consume stock.\n    :param item: Caller-provided data carried by the record and preserved unless the\n        documented operation explicitly replaces it.\n    :param amount: Int value consumed by consume stock.\n    :return: The result returned by `stock.copy` after its successful execution.\n    :raises ValueError: If supplied values violate the callable's validation constraints.\n    \"\"\"\n    if amount <= 0:\n        raise ValueError('Amount must be a positive integer')\n    new_stock = stock.copy()\n    if item not in new_stock:\n        new_stock[item] = 0\n    if new_stock[item] < amount:\n        raise ValueError(\n            'Not enough stock for '\n            f'{item}'\n            ': available '\n            f'{new_stock[item]}'\n            ', requested '\n            f'{amount}'\n        )\n    new_stock[item] -= amount\n    return new_stock\n"
+          },
+          "evaluator_output": "{\"passed\": 12, \"total\": 12, \"failures\": []}",
+          "reported_input_tokens": 32526,
+          "reported_output_tokens": 4310,
+          "model": "qwen2.5-coder:7b",
+          "proof_model": "qwen2.5-coder:7b",
+          "provider_route": {
+            "provider": "ollama",
+            "model": "qwen2.5-coder:7b",
+            "cloud_active": false,
+            "transport": "local"
+          },
+          "captured_model_exchanges": 18,
+          "model_exchange_stages": [
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: artifact_chunk_plan - Assigning requirements to implementation chunks"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: owner_requirement_interpretation - Clarifying owner requirements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing consume_stock"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing consume_stock"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: owner_requirement_interpretation - Clarifying owner requirements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing fulfill_requests"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_executable_reference - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_repair - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_repair - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_contract_review - Reviewing independent reference contract"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_executable_reference - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_guard_repair - Correcting rejected reference statements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_contract_review - Reviewing independent reference contract"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing fulfill_requests"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: final_requirement_review - Reviewing request-to-code completeness"
+            }
+          ],
+          "slowest_recorded_model_stages": [
+            {
+              "stage": "ephemeral_behavior_harness_shard",
+              "seconds": 15.205883700000001,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "ephemeral_behavior_harness_shard",
+              "seconds": 15.126574599999998,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "owner_requirement_interpretation",
+              "seconds": 8.5840006,
+              "model": "qwen2.5-coder:7b",
+              "owner": "fulfill_requests"
+            },
+            {
+              "stage": "owner_requirement_interpretation",
+              "seconds": 8.477964,
+              "model": "qwen2.5-coder:7b",
+              "owner": "consume_stock"
+            },
+            {
+              "stage": "focused_function_repair",
+              "seconds": 6.5676292,
+              "model": "qwen2.5-coder:7b",
+              "owner": "fulfill_requests"
+            }
+          ],
+          "checker_sha256": "21950f0f7cc24df076d61b15f5fd5d9030c4fe0755f0d946bb713d49165a72b2",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_local\\attempts\\game1104_inventory_transaction_informal\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "game1104_inventory_transaction_professional",
+          "strict_pass": true,
+          "wall_seconds": 84.95274,
+          "checks": 12,
+          "generated_sources": {
+            "gameplay/loot.py": "\"\"\"Loot operations for the gameplay package.\"\"\"\nfrom typing import Dict\nfrom typing import Iterable\nfrom typing import Tuple\n\n\ndef fulfill_requests(stock: Dict[str, int], requests: Iterable[Tuple[str, int]]) -> Dict[str, int]:\n    \"\"\"Apply consume_stock in order to the running copy and return the final new dict.\n\n    :param stock: Dict[str, int] value consumed by fulfill requests.\n    :param requests: Iterable[tuple[str, int]] value consumed by fulfill requests.\n    :return: The result returned by `stock.copy` after its successful execution.\n    :raises ValueError: If supplied values violate the callable's validation constraints.\n    \"\"\"\n    from gameplay.stock import consume_stock\n    if not requests:\n        return stock.copy()\n    new_stock = stock.copy()\n    for (item, amount) in requests:\n        try:\n            new_stock = consume_stock(new_stock, item, amount)\n        except ValueError as e:\n            raise ValueError(f'Failed to fulfill request for {item}: {e}') from None\n    return new_stock\n",
+            "gameplay/stock.py": "\"\"\"Stock operations for the gameplay package.\"\"\"\n\n\ndef consume_stock(stock: dict[str, int], item: str, amount: int) -> dict[str, int]:\n    \"\"\"Return a new dict with the requested count subtracted, retaining zero-count entries and\n    every unrelated entry.\n\n    :param stock: Dict[str, int] value consumed by consume stock.\n    :param item: Caller-provided data carried by the record and preserved unless the\n        documented operation explicitly replaces it.\n    :param amount: Int value consumed by consume stock.\n    :return: The result returned by `stock.copy` after its successful execution.\n    :raises ValueError: If supplied values violate the callable's validation constraints.\n    \"\"\"\n    if amount <= 0:\n        raise ValueError('Amount must be a positive integer')\n    new_stock = stock.copy()\n    if item not in new_stock:\n        new_stock[item] = 0\n    if new_stock[item] < amount:\n        raise ValueError(\n            'Insufficient stock for '\n            f'{item}'\n            ': available '\n            f'{new_stock[item]}'\n            ', requested '\n            f'{amount}'\n        )\n    new_stock[item] -= amount\n    return new_stock\n"
+          },
+          "evaluator_output": "{\"passed\": 12, \"total\": 12, \"failures\": []}",
+          "reported_input_tokens": 25005,
+          "reported_output_tokens": 3524,
+          "model": "qwen2.5-coder:7b",
+          "proof_model": "qwen2.5-coder:7b",
+          "provider_route": {
+            "provider": "ollama",
+            "model": "qwen2.5-coder:7b",
+            "cloud_active": false,
+            "transport": "local"
+          },
+          "captured_model_exchanges": 16,
+          "model_exchange_stages": [
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: owner_requirement_interpretation - Clarifying owner requirements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing consume_stock"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing consume_stock"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: owner_requirement_interpretation - Clarifying owner requirements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing fulfill_requests"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_executable_reference - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_repair - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_repair - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_contract_review - Reviewing independent reference contract"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_executable_reference - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_guard_repair - Correcting rejected reference statements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_contract_review - Reviewing independent reference contract"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: final_requirement_review - Reviewing request-to-code completeness"
+            }
+          ],
+          "slowest_recorded_model_stages": [
+            {
+              "stage": "ephemeral_behavior_harness_shard",
+              "seconds": 15.6326058,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "ephemeral_behavior_harness_shard",
+              "seconds": 15.238214099999993,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "ephemeral_behavior_harness_shard",
+              "seconds": 7.070506600000002,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "focused_function_repair",
+              "seconds": 5.8667601000000005,
+              "model": "qwen2.5-coder:7b",
+              "owner": "fulfill_requests"
+            },
+            {
+              "stage": "owner_requirement_interpretation",
+              "seconds": 4.9601863999999996,
+              "model": "qwen2.5-coder:7b",
+              "owner": "fulfill_requests"
+            }
+          ],
+          "checker_sha256": "21950f0f7cc24df076d61b15f5fd5d9030c4fe0755f0d946bb713d49165a72b2",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_local\\attempts\\game1104_inventory_transaction_professional\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "game1104_world_grid_informal",
+          "strict_pass": true,
+          "wall_seconds": 53.814177,
+          "checks": 12,
+          "generated_sources": {
+            "gameplay/grid.py": "\"\"\"Grid operations for the gameplay package.\"\"\"\n\n\ndef cell_index(position: int, cell_size: int) -> int:\n    \"\"\"Calculate the index of the cell containing the given position.\n\n    :param position: The position within a grid, must be an integer.\n    :param cell_size: The size of each cell in the grid, must be a positive integer.\n    :return: The index of the cell that contains the specified position.\n    :raises TypeError: If either `position` or `cell_size` is not an integer.\n    :raises ValueError: If `cell_size` is less than or equal to zero.\n    \"\"\"\n    if not isinstance(position, int) or not isinstance(cell_size, int):\n        raise TypeError('Both position and cell_size must be integers.')\n    if cell_size <= 0:\n        raise ValueError('cell_size must be positive.')\n    return position // cell_size\n",
+            "gameplay/spawn_plan.py": "\"\"\"Spawn plan operations for the gameplay package.\"\"\"\n\n\ndef bucket_entities(rows: object, cell_size: object) -> dict[str, object]:\n    \"\"\"Return a dict mapping each occupied cell to a tuple of identifiers, retaining input\n    order within each cell and preserving duplicate identifiers.\n\n    :param rows: Validated rows consumed when bucket entities updates its documented result\n        or state.\n    :param cell_size: Value forwarded to `cell_index` by bucket entities.\n    :return: The concrete result returned by bucket entities.\n    :raises ValueError: If supplied values violate the callable's validation constraints.\n    \"\"\"\n    from gameplay.grid import cell_index\n    if not isinstance(cell_size, int) or cell_size <= 0:\n        raise ValueError('cell_size must be a positive integer')\n    if not rows:\n        return {}\n    bucketed = {}\n    for (identifier, position) in rows:\n        cell_index_value = cell_index(position, cell_size)\n        if cell_index_value not in bucketed:\n            bucketed[cell_index_value] = []\n        bucketed[cell_index_value].append(identifier)\n    return {cell: tuple(identifiers) for (cell, identifiers) in bucketed.items()}\n"
+          },
+          "evaluator_output": "{\"passed\": 12, \"total\": 12, \"failures\": []}",
+          "reported_input_tokens": 18853,
+          "reported_output_tokens": 2664,
+          "model": "qwen2.5-coder:7b",
+          "proof_model": "qwen2.5-coder:7b",
+          "provider_route": {
+            "provider": "ollama",
+            "model": "qwen2.5-coder:7b",
+            "cloud_active": false,
+            "transport": "local"
+          },
+          "captured_model_exchanges": 15,
+          "model_exchange_stages": [
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: artifact_chunk_plan - Assigning requirements to implementation chunks"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: artifact_chunk_plan - Assigning requirements to implementation chunks"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: owner_requirement_interpretation - Clarifying owner requirements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing cell_index"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: owner_requirement_interpretation - Clarifying owner requirements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing bucket_entities"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: callable_documentation - Repairing callable documentation"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_executable_reference - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_contract_review - Reviewing independent reference contract"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_executable_reference - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_guard_repair - Correcting rejected reference statements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_contract_review - Reviewing independent reference contract"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: final_requirement_review - Reviewing request-to-code completeness"
+            }
+          ],
+          "slowest_recorded_model_stages": [
+            {
+              "stage": "ephemeral_behavior_harness_shard",
+              "seconds": 7.249298400000001,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "owner_requirement_interpretation",
+              "seconds": 7.0764078,
+              "model": "qwen2.5-coder:7b",
+              "owner": "bucket_entities"
+            },
+            {
+              "stage": "final_requirement_review",
+              "seconds": 5.114218399999999,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "ephemeral_behavior_harness_shard",
+              "seconds": 4.839676699999998,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "owner_requirement_interpretation",
+              "seconds": 4.5672987,
+              "model": "qwen2.5-coder:7b",
+              "owner": "cell_index"
+            }
+          ],
+          "checker_sha256": "48f194172f2a488eabcd76b0cd80168031f53341efe868720c112abdc82d1bb0",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_local\\attempts\\game1104_world_grid_informal\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "game1104_world_grid_professional",
+          "strict_pass": true,
+          "wall_seconds": 63.336535,
+          "checks": 12,
+          "generated_sources": {
+            "gameplay/grid.py": "\"\"\"Grid operations for the gameplay package.\"\"\"\n\n\ndef cell_index(position: int, cell_size: int) -> int:\n    \"\"\"Calculate the index of the cell containing the given position.\n\n    :param position: The position within a grid, must be an integer.\n    :param cell_size: The size of each cell in the grid, must be a positive integer.\n    :return: The index of the cell that contains the specified position.\n    :raises TypeError: If either `position` or `cell_size` is not an integer.\n    :raises ValueError: If `cell_size` is less than or equal to zero.\n    \"\"\"\n    if not isinstance(position, int) or not isinstance(cell_size, int):\n        raise TypeError('Both position and cell_size must be integers.')\n    if cell_size <= 0:\n        raise ValueError('Cell size must be positive.')\n    return position // cell_size\n",
+            "gameplay/spawn_plan.py": "\"\"\"Spawn plan operations for the gameplay package.\"\"\"\n\n\ndef bucket_entities(rows: object, cell_size: object) -> dict[str, object]:\n    \"\"\"Return a dict mapping each occupied cell to a tuple of identifiers, retaining input\n    order within each cell and preserving duplicate identifiers.\n\n    :param rows: Validated rows consumed when bucket entities updates its documented result\n        or state.\n    :param cell_size: Value forwarded to `cell_index` by bucket entities.\n    :return: The result returned by bucket entities.\n    :raises ValueError: If supplied values violate the callable's validation constraints.\n    \"\"\"\n    from gameplay.grid import cell_index\n    if not isinstance(cell_size, int) or cell_size <= 0:\n        raise ValueError('cell_size must be a positive integer')\n    if not rows:\n        return {}\n    result = {}\n    for (identifier, position) in rows:\n        if not isinstance(identifier, str) or not isinstance(position, int):\n            continue\n        cell_index_value = cell_index(position, cell_size)\n        if cell_index_value not in result:\n            result[cell_index_value] = ()\n        result[cell_index_value] += (identifier,)\n    return result\n"
+          },
+          "evaluator_output": "{\"passed\": 12, \"total\": 12, \"failures\": []}",
+          "reported_input_tokens": 17425,
+          "reported_output_tokens": 2521,
+          "model": "qwen2.5-coder:7b",
+          "proof_model": "qwen2.5-coder:7b",
+          "provider_route": {
+            "provider": "ollama",
+            "model": "qwen2.5-coder:7b",
+            "cloud_active": false,
+            "transport": "local"
+          },
+          "captured_model_exchanges": 14,
+          "model_exchange_stages": [
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: artifact_chunk_plan - Assigning requirements to implementation chunks"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: owner_requirement_interpretation - Clarifying owner requirements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing cell_index"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: owner_requirement_interpretation - Clarifying owner requirements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: function_repair - Repairing bucket_entities"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: callable_documentation - Repairing callable documentation"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_executable_reference - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_contract_review - Reviewing independent reference contract"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_executable_reference - Writing an independent executable test reference"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_guard_repair - Correcting rejected reference statements"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: independent_reference_contract_review - Reviewing independent reference contract"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: fixture_probe_preparation - Compiling ordered behavior contracts into disposable runtime proof"
+            },
+            {
+              "model": "qwen2.5-coder:7b",
+              "stage": "Stage: final_requirement_review - Reviewing request-to-code completeness"
+            }
+          ],
+          "slowest_recorded_model_stages": [
+            {
+              "stage": "ephemeral_behavior_harness_shard",
+              "seconds": 12.496248899999998,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "final_requirement_review",
+              "seconds": 11.394097300000006,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "owner_requirement_interpretation",
+              "seconds": 6.246036500000001,
+              "model": "qwen2.5-coder:7b",
+              "owner": "bucket_entities"
+            },
+            {
+              "stage": "ephemeral_behavior_harness_shard",
+              "seconds": 5.172906900000001,
+              "model": "qwen2.5-coder:7b",
+              "owner": null
+            },
+            {
+              "stage": "focused_function_repair",
+              "seconds": 4.293789399999998,
+              "model": "qwen2.5-coder:7b",
+              "owner": "bucket_entities"
+            }
+          ],
+          "checker_sha256": "48f194172f2a488eabcd76b0cd80168031f53341efe868720c112abdc82d1bb0",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_local\\attempts\\game1104_world_grid_professional\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        }
+      ],
+      "config": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_local_config.json",
+      "flags": {
+        "TECH_CONNECTOR_DEV_LICENSE_BYPASS": "1",
+        "TECH_CONNECTOR_INTERPRET_OWNER_CLAUSES": "1",
+        "TECH_CONNECTOR_SINGLE_BODY_PROOFS": "1",
+        "TECH_CONNECTOR_EXECUTABLE_REFERENCES": "1",
+        "TECH_CONNECTOR_CONTRACT_FIRST_CODE": "1",
+        "TECH_CONNECTOR_OWNER_PROOF_SUITES": "0",
+        "TECH_CONNECTOR_BATCH_BODY_PROOFS": "0",
+        "TECH_CONNECTOR_FIXTURE_PROBE_PROOFS": "1",
+        "TECH_CONNECTOR_LITERAL_FUNCTION_EDITS": "0",
+        "TECH_CONNECTOR_NATIVE_REFERENCE_SOURCE": "1",
+        "TECH_CONNECTOR_PREPARE_SENTINEL_RULES": "1",
+        "TECH_CONNECTOR_SENTINEL_PREPARATION_MODEL": "ollama:qwen2.5-coder:7b",
+        "TECH_CONNECTOR_CONCISE_OWNER_PROMPT": "1",
+        "TECH_CONNECTOR_LINE_OWNER_EDITS": "0",
+        "TECH_CONNECTOR_COMPLETE_VALIDATION_REPAIR": "1",
+        "TECH_CONNECTOR_BENCH_TRACE_STAGES": "1",
+        "TECH_CONNECTOR_BENCH_DISABLE_SOLUTION_COMPILERS": "1",
+        "TECH_CONNECTOR_OWNER_CHECKLIST": "0",
+        "TECH_CONNECTOR_JSON_LITERAL_PROBES": "0",
+        "TECH_CONNECTOR_CALLABLE_FIXTURE_PROBES": "0",
+        "TECH_CONNECTOR_PROOF_BATCH_COVERAGE": "1",
+        "TECH_CONNECTOR_COHERENT_SHARED_STATE_REPAIR": "1",
+        "TECH_CONNECTOR_SINGLE_CLASS_PLAN_EVIDENCE": "1",
+        "TECH_CONNECTOR_CLASS_SURFACE_EVIDENCE": "1",
+        "TECH_CONNECTOR_RESIDENT_LOCAL_CONTEXT": "1",
+        "TECH_CONNECTOR_RAW_OWNER_SOURCE": "1",
+        "TECH_CONNECTOR_CODE_SOURCE_ENVELOPE": "0",
+        "TECH_CONNECTOR_REASONING_OWNER_CODE": "0",
+        "TECH_CONNECTOR_REFERENCE_VERDICT_ONLY": "1",
+        "TECH_CONNECTOR_FREEZE_REFERENCE_DEPENDENCIES": "1",
+        "TECH_CONNECTOR_ORDERED_REJECTION_PROBES": "1",
+        "TECH_CONNECTOR_CONTRACT_FIRST_CLASSES": "1",
+        "TECH_CONNECTOR_BENCH_CODE_DEPTH": "balanced",
+        "TECH_CONNECTOR_BENCH_OLLAMA_NUM_GPU": "99",
+        "TECH_CONNECTOR_EXPERIMENTAL_RECORD_TYPE_GUARD": "1",
+        "TECH_CONNECTOR_RUNTIME_OWNER_CONTEXT": "1",
+        "TECH_CONNECTOR_VERIFIED_DEPENDENCY_ECHO": "1",
+        "TECH_CONNECTOR_EXPERIMENTAL_MAPPING_SHAPE_GUARD": "1",
+        "TECH_CONNECTOR_REFERENCE_COUNTEREXAMPLE_REPAIR": "1",
+        "TECH_CONNECTOR_ADJUDICATED_REFERENCE_REPAIR": "1",
+        "TECH_CONNECTOR_ATOMIC_REJECTION_REQUIREMENTS": "1",
+        "TECH_CONNECTOR_FIXTURE_REFERENCE_INPUT_CONTEXT": "1",
+        "TECH_CONNECTOR_TARGETED_DELEGATION_EDITS": "1",
+        "TECH_CONNECTOR_DEPENDENCY_ORDERED_PROOFS": "1",
+        "TECH_CONNECTOR_PROTECT_FIXTURE_SCAFFOLD": "1",
+        "TECH_CONNECTOR_REFERENCE_DEFAULT_OUTCOMES": "1",
+        "TECH_CONNECTOR_NONVACUOUS_COPY_PROBES": "1",
+        "TECH_CONNECTOR_REUSE_DECLARATION_FIXTURES": "1"
+      }
+    },
+    "cloud": {
+      "strict_completions": 6,
+      "cases": 6,
+      "hidden_checks_passed": 68,
+      "median_seconds": 81.612882,
+      "min_seconds": 56.624777,
+      "max_seconds": 94.785663,
+      "sum_case_seconds": 471.39226900000006,
+      "attempts": [
+        {
+          "case": "game1104_clip_publish_informal",
+          "strict_pass": true,
+          "wall_seconds": 94.149491,
+          "checks": 10,
+          "generated_sources": {
+            "gameplay/clip_plan.py": "\"\"\"Clip plan operations for the gameplay package.\"\"\"\n\nfrom .frames import clip_frames\nfrom typing import Union\n\n\ndef build_clip(\n    name: str, start: int, end: int, step: int = 1\n) -> dict[str, Union[str, tuple[int, ...]]]:\n    \"\"\"Build a named clip plan using the shared frame sampler.\n\n    :param name: Clip name to preserve verbatim.\n    :param start: First frame, which may be negative.\n    :param end: Inclusive upper bound, at least start.\n    :param step: Positive sampling interval.\n    :return: A dictionary containing exactly name and sampled frames.\n    :raises ValueError: If the frame sampler rejects the range or step.\n    \"\"\"\n    return {\"name\": name, \"frames\": clip_frames(start, end, step)}\n",
+            "gameplay/frames.py": "\"\"\"Frames operations for the gameplay package.\"\"\"\n\n\ndef clip_frames(start: int, end: int, step: int = 1) -> tuple[int, ...]:\n    \"\"\"Sample frames from start through end at the requested interval.\n\n    :param start: First frame, which may be negative.\n    :param end: Inclusive upper bound, at least start.\n    :param step: Positive sampling interval.\n    :return: Sampled frames in ascending order as a tuple.\n    :raises ValueError: If end precedes start or step is nonpositive.\n    \"\"\"\n    if start > end:\n        raise ValueError(\"end must be at least start\")\n    if step <= 0:\n        raise ValueError(\"step must be positive\")\n    return tuple(range(start, end + 1, step))\n"
+          },
+          "evaluator_output": "{\"passed\": 10, \"total\": 10, \"failures\": []}",
+          "reported_input_tokens": 85774,
+          "reported_output_tokens": 1708,
+          "model": "openai:gpt-6.1-sol",
+          "proof_model": "openai:gpt-6.1-sol",
+          "provider_route": {
+            "provider": "openai",
+            "model": "gpt-6.1-sol",
+            "cloud_active": true,
+            "transport": "account"
+          },
+          "captured_model_exchanges": 1,
+          "model_exchange_stages": [
+            {
+              "model": "openai:gpt-6.1-sol",
+              "stage": "Stage: artifact_chunk_plan - Assigning requirements to implementation chunks"
+            }
+          ],
+          "slowest_recorded_model_stages": [
+            {
+              "stage": "codex_single_turn_preview",
+              "seconds": 74.91950999999999,
+              "model": "gpt-6.1-sol",
+              "owner": null
+            }
+          ],
+          "checker_sha256": "7433ee7fef7fac217d02d49c614236ca0c3c9b3e6e07a24ab0215bc22f92ea88",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_cloud\\attempts\\game1104_clip_publish_informal\\tech\\openai_gpt_6_1_sol\\run_01\\attempt.json"
+        },
+        {
+          "case": "game1104_clip_publish_professional",
+          "strict_pass": true,
+          "wall_seconds": 56.624777,
+          "checks": 10,
+          "generated_sources": {
+            "gameplay/clip_plan.py": "\"\"\"Clip plan operations for the gameplay package.\"\"\"\n\nfrom .frames import clip_frames\n\n\ndef build_clip(name: str, start: int, end: int, step: int = 1) -> dict[str, object]:\n    \"\"\"Build a named clip plan using the sampled frames.\n\n    :param name: Clip name to preserve verbatim.\n    :param start: First frame, which may be negative.\n    :param end: Inclusive upper bound, which must be at least start.\n    :param step: Positive interval between sampled frames.\n    :return: A dictionary containing exactly name and frames.\n    :raises ValueError: If clip_frames rejects the range or step.\n    \"\"\"\n    return {\"name\": name, \"frames\": clip_frames(start, end, step)}\n",
+            "gameplay/frames.py": "\"\"\"Frames operations for the gameplay package.\"\"\"\n\n\ndef clip_frames(start: int, end: int, step: int = 1) -> tuple[int, ...]:\n    \"\"\"Sample frames from start through end at the given positive step.\n\n    :param start: First frame, which may be negative.\n    :param end: Inclusive upper bound, which must be at least start.\n    :param step: Positive interval between sampled frames.\n    :return: Sampled frames as a tuple.\n    :raises ValueError: If end precedes start or step is nonpositive.\n    \"\"\"\n    if end < start:\n        raise ValueError(\"end must be at least start\")\n    if step <= 0:\n        raise ValueError(\"step must be positive\")\n    return tuple(range(start, end + 1, step))\n"
+          },
+          "evaluator_output": "{\"passed\": 10, \"total\": 10, \"failures\": []}",
+          "reported_input_tokens": 67049,
+          "reported_output_tokens": 1054,
+          "model": "openai:gpt-6.1-sol",
+          "proof_model": "openai:gpt-6.1-sol",
+          "provider_route": {
+            "provider": "openai",
+            "model": "gpt-6.1-sol",
+            "cloud_active": true,
+            "transport": "account"
+          },
+          "captured_model_exchanges": 0,
+          "model_exchange_stages": [],
+          "slowest_recorded_model_stages": [
+            {
+              "stage": "codex_single_turn_preview",
+              "seconds": 56.002300000000005,
+              "model": "gpt-6.1-sol",
+              "owner": null
+            }
+          ],
+          "checker_sha256": "7433ee7fef7fac217d02d49c614236ca0c3c9b3e6e07a24ab0215bc22f92ea88",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_cloud\\attempts\\game1104_clip_publish_professional\\tech\\openai_gpt_6_1_sol\\run_01\\attempt.json"
+        },
+        {
+          "case": "game1104_inventory_transaction_informal",
+          "strict_pass": true,
+          "wall_seconds": 94.785663,
+          "checks": 12,
+          "generated_sources": {
+            "gameplay/loot.py": "\"\"\"Loot operations for the gameplay package.\"\"\"\n\nfrom .stock import consume_stock\nfrom typing import Dict, Iterable, Mapping, Tuple\n\n\ndef fulfill_requests(\n    stock: Mapping[str, int], requests: Iterable[Tuple[str, int]]\n) -> Dict[str, int]:\n    \"\"\"Apply requests in order without modifying the original inventory.\n\n    :param stock: Item names mapped to nonnegative integer counts; never mutated.\n    :param requests: Ordered iterable of item and positive integer amount pairs.\n    :return: A fresh inventory dictionary after every request succeeds.\n    :raises ValueError: If any request has a nonpositive amount or insufficient stock.\n    \"\"\"\n    remaining = dict(stock)\n    for item, amount in requests:\n        remaining = consume_stock(remaining, item, amount)\n    return remaining\n",
+            "gameplay/stock.py": "\"\"\"Stock operations for the gameplay package.\"\"\"\n\nfrom typing import Dict, Mapping\n\n\ndef consume_stock(stock: Mapping[str, int], item: str, amount: int) -> Dict[str, int]:\n    \"\"\"Consume an item from a fresh inventory copy.\n\n    :param stock: Item names mapped to nonnegative integer counts; never mutated.\n    :param item: Item to consume; missing items have zero stock.\n    :param amount: Positive integer count to consume.\n    :return: A new dictionary retaining unrelated items and zero counts.\n    :raises ValueError: If amount is nonpositive or exceeds available stock.\n    \"\"\"\n    if amount <= 0:\n        raise ValueError(\"Amount must be positive\")\n    available = stock.get(item, 0)\n    if amount > available:\n        raise ValueError(\"Insufficient stock\")\n    remaining = dict(stock)\n    remaining[item] = available - amount\n    return remaining\n"
+          },
+          "evaluator_output": "{\"passed\": 12, \"total\": 12, \"failures\": []}",
+          "reported_input_tokens": 81269,
+          "reported_output_tokens": 1971,
+          "model": "openai:gpt-6.1-sol",
+          "proof_model": "openai:gpt-6.1-sol",
+          "provider_route": {
+            "provider": "openai",
+            "model": "gpt-6.1-sol",
+            "cloud_active": true,
+            "transport": "account"
+          },
+          "captured_model_exchanges": 1,
+          "model_exchange_stages": [
+            {
+              "model": "openai:gpt-6.1-sol",
+              "stage": "Stage: artifact_chunk_plan - Assigning requirements to implementation chunks"
+            }
+          ],
+          "slowest_recorded_model_stages": [
+            {
+              "stage": "codex_single_turn_preview",
+              "seconds": 71.3642,
+              "model": "gpt-6.1-sol",
+              "owner": null
+            }
+          ],
+          "checker_sha256": "21950f0f7cc24df076d61b15f5fd5d9030c4fe0755f0d946bb713d49165a72b2",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_cloud\\attempts\\game1104_inventory_transaction_informal\\tech\\openai_gpt_6_1_sol\\run_01\\attempt.json"
+        },
+        {
+          "case": "game1104_inventory_transaction_professional",
+          "strict_pass": true,
+          "wall_seconds": 62.606574,
+          "checks": 12,
+          "generated_sources": {
+            "gameplay/loot.py": "\"\"\"Loot operations for the gameplay package.\"\"\"\n\nfrom .stock import consume_stock\nfrom typing import Dict, Iterable, Mapping, Tuple\n\n\ndef fulfill_requests(\n    stock: Mapping[str, int], requests: Iterable[Tuple[str, int]]\n) -> Dict[str, int]:\n    \"\"\"Fulfill ordered requests without changing the original inventory.\n\n    :param stock: Item names mapped to nonnegative integer counts.\n    :param requests: Ordered item and integer amount pairs, consumed once.\n    :return: A fresh dictionary after applying every request in order.\n    :raises ValueError: If any request is nonpositive or exceeds remaining stock.\n    \"\"\"\n    result = dict(stock)\n    for item, amount in requests:\n        result = consume_stock(result, item, amount)\n    return result\n",
+            "gameplay/stock.py": "\"\"\"Stock operations for the gameplay package.\"\"\"\n\nfrom typing import Dict, Mapping\n\n\ndef consume_stock(stock: Mapping[str, int], item: str, amount: int) -> Dict[str, int]:\n    \"\"\"Consume a positive amount from a fresh inventory copy.\n\n    :param stock: Item names mapped to nonnegative integer counts.\n    :param item: Item to consume; missing items have zero stock.\n    :param amount: Positive integer count to consume.\n    :return: A new dictionary retaining zero counts and unrelated entries.\n    :raises ValueError: If amount is nonpositive or exceeds available stock.\n    \"\"\"\n    if amount <= 0:\n        raise ValueError(\"Amount must be positive\")\n    available = stock.get(item, 0)\n    if amount > available:\n        raise ValueError(\"Insufficient stock\")\n    result = dict(stock)\n    result[item] = available - amount\n    return result\n"
+          },
+          "evaluator_output": "{\"passed\": 12, \"total\": 12, \"failures\": []}",
+          "reported_input_tokens": 89242,
+          "reported_output_tokens": 1883,
+          "model": "openai:gpt-6.1-sol",
+          "proof_model": "openai:gpt-6.1-sol",
+          "provider_route": {
+            "provider": "openai",
+            "model": "gpt-6.1-sol",
+            "cloud_active": true,
+            "transport": "account"
+          },
+          "captured_model_exchanges": 0,
+          "model_exchange_stages": [],
+          "slowest_recorded_model_stages": [
+            {
+              "stage": "codex_single_turn_preview",
+              "seconds": 62.0324,
+              "model": "gpt-6.1-sol",
+              "owner": null
+            }
+          ],
+          "checker_sha256": "21950f0f7cc24df076d61b15f5fd5d9030c4fe0755f0d946bb713d49165a72b2",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_cloud\\attempts\\game1104_inventory_transaction_professional\\tech\\openai_gpt_6_1_sol\\run_01\\attempt.json"
+        },
+        {
+          "case": "game1104_world_grid_informal",
+          "strict_pass": true,
+          "wall_seconds": 82.948654,
+          "checks": 12,
+          "generated_sources": {
+            "gameplay/grid.py": "\"\"\"Grid operations for the gameplay package.\"\"\"\n\n\ndef cell_index(position: int, cell_size: int) -> int:\n    \"\"\"Return the floor-division grid cell containing an integer position.\n\n    :param position: Integer world position, which may be negative.\n    :param cell_size: Positive integer cell width.\n    :return: Cell index containing the position.\n    :raises ValueError: If cell_size is zero or negative.\n    \"\"\"\n    if cell_size <= 0:\n        raise ValueError(\"cell_size must be positive\")\n    return position // cell_size\n",
+            "gameplay/spawn_plan.py": "\"\"\"Spawn plan operations for the gameplay package.\"\"\"\n\nfrom .grid import cell_index\nfrom typing import Dict, Iterable, List, Tuple, TypeVar\n\n\nIdentifier = TypeVar(\"Identifier\")\n\n\ndef bucket_entities(\n    rows: Iterable[Tuple[Identifier, int]], cell_size: int\n) -> Dict[int, Tuple[Identifier, ...]]:\n    \"\"\"Group identifiers by grid cell, retaining row order and duplicates.\n\n    :param rows: Ordered iterable of identifier and integer position pairs.\n    :param cell_size: Positive integer cell width, required even for empty rows.\n    :return: Occupied cells mapped to tuples of identifiers in input order.\n    :raises ValueError: If cell_size is zero or negative.\n    \"\"\"\n    if cell_size <= 0:\n        raise ValueError(\"cell_size must be positive\")\n    buckets: Dict[int, List[Identifier]] = {}\n    for identifier, position in rows:\n        cell = cell_index(position, cell_size)\n        buckets.setdefault(cell, []).append(identifier)\n    return {cell: tuple(identifiers) for cell, identifiers in buckets.items()}\n"
+          },
+          "evaluator_output": "{\"passed\": 12, \"total\": 12, \"failures\": []}",
+          "reported_input_tokens": 99252,
+          "reported_output_tokens": 1630,
+          "model": "openai:gpt-6.1-sol",
+          "proof_model": "openai:gpt-6.1-sol",
+          "provider_route": {
+            "provider": "openai",
+            "model": "gpt-6.1-sol",
+            "cloud_active": true,
+            "transport": "account"
+          },
+          "captured_model_exchanges": 1,
+          "model_exchange_stages": [
+            {
+              "model": "openai:gpt-6.1-sol",
+              "stage": "Stage: artifact_chunk_plan - Assigning requirements to implementation chunks"
+            }
+          ],
+          "slowest_recorded_model_stages": [
+            {
+              "stage": "codex_single_turn_preview",
+              "seconds": 67.02766,
+              "model": "gpt-6.1-sol",
+              "owner": null
+            }
+          ],
+          "checker_sha256": "48f194172f2a488eabcd76b0cd80168031f53341efe868720c112abdc82d1bb0",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_cloud\\attempts\\game1104_world_grid_informal\\tech\\openai_gpt_6_1_sol\\run_01\\attempt.json"
+        },
+        {
+          "case": "game1104_world_grid_professional",
+          "strict_pass": true,
+          "wall_seconds": 80.27711,
+          "checks": 12,
+          "generated_sources": {
+            "gameplay/grid.py": "\"\"\"Grid operations for the gameplay package.\"\"\"\n\n\ndef cell_index(position: int, cell_size: int) -> int:\n    \"\"\"Return the cell containing an integer position using floor division.\n\n    :param position: Integer world position, including negative positions.\n    :param cell_size: Positive integer width of each cell.\n    :return: The cell index containing the position.\n    :raises ValueError: If cell_size is not positive.\n    \"\"\"\n    if cell_size <= 0:\n        raise ValueError(\"cell_size must be positive\")\n    return position // cell_size\n",
+            "gameplay/spawn_plan.py": "\"\"\"Spawn plan operations for the gameplay package.\"\"\"\n\nfrom .grid import cell_index\nfrom typing import Dict, Iterable, List, Tuple, TypeVar\n\n\nIdentifier = TypeVar(\"Identifier\")\n\n\ndef bucket_entities(\n    rows: Iterable[Tuple[Identifier, int]], cell_size: int\n) -> Dict[int, Tuple[Identifier, ...]]:\n    \"\"\"Group identifiers by cell, preserving their order and duplicates.\n\n    :param rows: Ordered iterable of identifier and integer position pairs.\n    :param cell_size: Positive integer width of each cell.\n    :return: Occupied cell indices mapped to tuples of identifiers.\n    :raises ValueError: If cell_size is not positive, even when rows is empty.\n    \"\"\"\n    cell_index(0, cell_size)\n    buckets: Dict[int, List[Identifier]] = {}\n    for identifier, position in rows:\n        cell = cell_index(position, cell_size)\n        buckets.setdefault(cell, []).append(identifier)\n    return {cell: tuple(identifiers) for cell, identifiers in buckets.items()}\n"
+          },
+          "evaluator_output": "{\"passed\": 12, \"total\": 12, \"failures\": []}",
+          "reported_input_tokens": 84103,
+          "reported_output_tokens": 1020,
+          "model": "openai:gpt-6.1-sol",
+          "proof_model": "openai:gpt-6.1-sol",
+          "provider_route": {
+            "provider": "openai",
+            "model": "gpt-6.1-sol",
+            "cloud_active": true,
+            "transport": "account"
+          },
+          "captured_model_exchanges": 1,
+          "model_exchange_stages": [
+            {
+              "model": "openai:gpt-6.1-sol",
+              "stage": "Stage: artifact_chunk_plan - Assigning requirements to implementation chunks"
+            }
+          ],
+          "slowest_recorded_model_stages": [
+            {
+              "stage": "codex_single_turn_preview",
+              "seconds": 57.4339,
+              "model": "gpt-6.1-sol",
+              "owner": null
+            }
+          ],
+          "checker_sha256": "48f194172f2a488eabcd76b0cd80168031f53341efe868720c112abdc82d1bb0",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_cloud\\attempts\\game1104_world_grid_professional\\tech\\openai_gpt_6_1_sol\\run_01\\attempt.json"
+        }
+      ],
+      "config": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration12\\expanded1104_singlemodelquality30_repeat1_cloud_config.json",
+      "flags": {
+        "TECH_CONNECTOR_DEV_LICENSE_BYPASS": "1",
+        "TECH_CONNECTOR_INTERPRET_OWNER_CLAUSES": "1",
+        "TECH_CONNECTOR_SINGLE_BODY_PROOFS": "1",
+        "TECH_CONNECTOR_EXECUTABLE_REFERENCES": "1",
+        "TECH_CONNECTOR_CONTRACT_FIRST_CODE": "1",
+        "TECH_CONNECTOR_OWNER_PROOF_SUITES": "0",
+        "TECH_CONNECTOR_BATCH_BODY_PROOFS": "0",
+        "TECH_CONNECTOR_FIXTURE_PROBE_PROOFS": "1",
+        "TECH_CONNECTOR_LITERAL_FUNCTION_EDITS": "0",
+        "TECH_CONNECTOR_NATIVE_REFERENCE_SOURCE": "1",
+        "TECH_CONNECTOR_PREPARE_SENTINEL_RULES": "1",
+        "TECH_CONNECTOR_SENTINEL_PREPARATION_MODEL": "openai:gpt-6.1-sol",
+        "TECH_CONNECTOR_CONCISE_OWNER_PROMPT": "1",
+        "TECH_CONNECTOR_LINE_OWNER_EDITS": "0",
+        "TECH_CONNECTOR_COMPLETE_VALIDATION_REPAIR": "1",
+        "TECH_CONNECTOR_BENCH_TRACE_STAGES": "1",
+        "TECH_CONNECTOR_BENCH_DISABLE_SOLUTION_COMPILERS": "1",
+        "TECH_CONNECTOR_OWNER_CHECKLIST": "0",
+        "TECH_CONNECTOR_JSON_LITERAL_PROBES": "0",
+        "TECH_CONNECTOR_CALLABLE_FIXTURE_PROBES": "0",
+        "TECH_CONNECTOR_PROOF_BATCH_COVERAGE": "1",
+        "TECH_CONNECTOR_COHERENT_SHARED_STATE_REPAIR": "1",
+        "TECH_CONNECTOR_SINGLE_CLASS_PLAN_EVIDENCE": "1",
+        "TECH_CONNECTOR_CLASS_SURFACE_EVIDENCE": "1",
+        "TECH_CONNECTOR_RESIDENT_LOCAL_CONTEXT": "1",
+        "TECH_CONNECTOR_RAW_OWNER_SOURCE": "1",
+        "TECH_CONNECTOR_CODE_SOURCE_ENVELOPE": "0",
+        "TECH_CONNECTOR_REASONING_OWNER_CODE": "0",
+        "TECH_CONNECTOR_REFERENCE_VERDICT_ONLY": "1",
+        "TECH_CONNECTOR_FREEZE_REFERENCE_DEPENDENCIES": "1",
+        "TECH_CONNECTOR_ORDERED_REJECTION_PROBES": "1",
+        "TECH_CONNECTOR_CONTRACT_FIRST_CLASSES": "1",
+        "TECH_CONNECTOR_BENCH_CODE_DEPTH": "fast",
+        "TECH_CONNECTOR_EXPERIMENTAL_RECORD_TYPE_GUARD": "1",
+        "TECH_CONNECTOR_RUNTIME_OWNER_CONTEXT": "1",
+        "TECH_CONNECTOR_VERIFIED_DEPENDENCY_ECHO": "1",
+        "TECH_CONNECTOR_EXPERIMENTAL_MAPPING_SHAPE_GUARD": "1",
+        "TECH_CONNECTOR_REFERENCE_COUNTEREXAMPLE_REPAIR": "1",
+        "TECH_CONNECTOR_ADJUDICATED_REFERENCE_REPAIR": "1",
+        "TECH_CONNECTOR_ATOMIC_REJECTION_REQUIREMENTS": "1",
+        "TECH_CONNECTOR_FIXTURE_REFERENCE_INPUT_CONTEXT": "1",
+        "TECH_CONNECTOR_TARGETED_DELEGATION_EDITS": "1",
+        "TECH_CONNECTOR_DEPENDENCY_ORDERED_PROOFS": "1",
+        "TECH_CONNECTOR_PROTECT_FIXTURE_SCAFFOLD": "1",
+        "TECH_CONNECTOR_REFERENCE_DEFAULT_OUTCOMES": "1",
+        "TECH_CONNECTOR_NONVACUOUS_COPY_PROBES": "1",
+        "TECH_CONNECTOR_REUSE_DECLARATION_FIXTURES": "1"
+      }
+    }
+  },
+  "exact_prompts": {
+    "game1104_clip_publish_informal": "hey can you fix this game pipeline thing? Fix animation sampling and its publish plan across gameplay/frames.py and gameplay/clip_plan.py. In frames.py implement clip_frames(start, end, step=1): inputs are integers; return a tuple sampling start+n*step while the sampled frame is at most end. Signed start/end frames are allowed. Reject reversed ranges or nonpositive step with ValueError. In clip_plan.py implement build_clip(name, start, end, step=1): return a dict with exactly name and frames keys. Preserve name verbatim, use clip_frames for frames, and propagate its ValueError. Do not duplicate sampling in the caller. Modify only those two files. Add useful type hints and public docstrings with :param and :return: fields. please keep the other stuff working",
+    "game1104_clip_publish_professional": "Fix animation sampling and its publish plan across gameplay/frames.py and gameplay/clip_plan.py. In frames.py implement clip_frames(start, end, step=1): inputs are integers; return a tuple sampling start+n*step while the sampled frame is at most end. Signed start/end frames are allowed. Reject reversed ranges or nonpositive step with ValueError. In clip_plan.py implement build_clip(name, start, end, step=1): return a dict with exactly name and frames keys. Preserve name verbatim, use clip_frames for frames, and propagate its ValueError. Do not duplicate sampling in the caller. Modify only those two files. Add useful type hints and public docstrings with :param and :return: fields.",
+    "game1104_inventory_transaction_informal": "hey can you fix this game pipeline thing? Fix inventory consumption and batch fulfillment across gameplay/stock.py and gameplay/loot.py. In stock.py implement consume_stock(stock, item, amount): stock maps item names to nonnegative integer counts and amount is an integer. Reject nonpositive amount or insufficient stock with ValueError; missing items have zero stock. Return a new dict with the requested count subtracted, retaining zero-count entries and every unrelated entry. Never mutate stock. In loot.py implement fulfill_requests(stock, requests): requests is an ordered iterable of (item, amount) pairs. Apply consume_stock in order to the running copy and return the final new dict. Use that helper for each request. On any rejection raise ValueError and leave the original stock unchanged. Empty requests must return a fresh dict copy. Consume generator requests once. Modify only those two files. Add useful type hints and public docstrings with :param and :return: fields. please keep the other stuff working",
+    "game1104_inventory_transaction_professional": "Fix inventory consumption and batch fulfillment across gameplay/stock.py and gameplay/loot.py. In stock.py implement consume_stock(stock, item, amount): stock maps item names to nonnegative integer counts and amount is an integer. Reject nonpositive amount or insufficient stock with ValueError; missing items have zero stock. Return a new dict with the requested count subtracted, retaining zero-count entries and every unrelated entry. Never mutate stock. In loot.py implement fulfill_requests(stock, requests): requests is an ordered iterable of (item, amount) pairs. Apply consume_stock in order to the running copy and return the final new dict. Use that helper for each request. On any rejection raise ValueError and leave the original stock unchanged. Empty requests must return a fresh dict copy. Consume generator requests once. Modify only those two files. Add useful type hints and public docstrings with :param and :return: fields.",
+    "game1104_world_grid_informal": "hey can you fix this game pipeline thing? Fix world-grid lookup and entity grouping across gameplay/grid.py and gameplay/spawn_plan.py. In grid.py implement cell_index(position, cell_size): inputs are integers; cell_size must be positive, otherwise raise ValueError. Return the floor-division cell index position // cell_size, including negative positions. In spawn_plan.py implement bucket_entities(rows, cell_size): rows is an ordered iterable of (identifier, position) pairs. Return a dict mapping each occupied cell to a tuple of identifiers, retaining input order within each cell and preserving duplicate identifiers. Use cell_index for each row. Validate cell_size even for empty rows. Consume generator rows once, do not mutate input rows, and return {} for empty rows with valid size. Modify only those two files. Add useful type hints and public docstrings with :param and :return: fields. please keep the other stuff working",
+    "game1104_world_grid_professional": "Fix world-grid lookup and entity grouping across gameplay/grid.py and gameplay/spawn_plan.py. In grid.py implement cell_index(position, cell_size): inputs are integers; cell_size must be positive, otherwise raise ValueError. Return the floor-division cell index position // cell_size, including negative positions. In spawn_plan.py implement bucket_entities(rows, cell_size): rows is an ordered iterable of (identifier, position) pairs. Return a dict mapping each occupied cell to a tuple of identifiers, retaining input order within each cell and preserving duplicate identifiers. Use cell_index for each row. Validate cell_size even for empty rows. Consume generator rows once, do not mutate input rows, and return {} for empty rows with valid size. Modify only those two files. Add useful type hints and public docstrings with :param and :return: fields."
+  },
+  "source_sha256": {
+    "services\\action_execution_engine.py": "69372680789a1f8048ec222086f55a9c09c16036d027e50b6180a3f983bb38a3",
+    "services\\action_planner_service.py": "82250adab0523fc93cb539e9a1b3e3aaf2b4199b00d13c1c8ea8c91e8ae9d11b",
+    "services\\adjudicated_reference_repair_service.py": "74213b9652106889a3f0b1ab7bdf73a77b7313de2b626cade8fcdd7e4d5bfd3e",
+    "services\\after_effects_motion_service.py": "59caf3f5d25628df90b783fd9a1c7b75766b5f5a9f0514e00bdbf59e385b2a3f",
+    "services\\ai_project_intelligence.py": "1a16446ad2046222a9a1154d6ef50aef2fecf5f9b62a4d874e549c81b85ca0e9",
+    "services\\ai_work_memory_service.py": "86c94893847f2a168b85f552f93d0b22beb946e3de437ad3ba5340cf59b8950e",
+    "services\\api_catalog_service.py": "16e2fd60a2c17808232db0eb794a4ca91704e77c3603045ee145f2061d57410f",
+    "services\\api_feature_registry_service.py": "aa8083c67a3b95299283ff11207f8a6a4ef9e3fa4cc1909ce56d94a6f4d3dfa9",
+    "services\\application_command_service.py": "e30853f0fc694f79d362b0fce3f7dc9d52d3fc0f69a395570b246de3ba35be19",
+    "services\\application_service.py": "5a43ceb8fea90e1f94bfc3185029368675e38cffdf18f441ac54ae05e4396fbe",
+    "services\\app_context_service.py": "548d1e9b70927f6d5e35f04a38d7b7f78355556080735e005dcc5ef58b644683",
+    "services\\art_intelligence_service.py": "ca25eff85f0d9fd42a85e93bc4b59aa60200f49911a7a72d95bb890cc49861ed",
+    "services\\asset_lineage_service.py": "353c9d3689c62945cbabdc253cde9c164a001dc91cd28e40b68751c1864dcf3e",
+    "services\\asset_mention_service.py": "622bf21e323c9822865aab1ac9319ab6e7a6e439439051103a2e2eef1d2308d8",
+    "services\\asset_provenance_ledger_service.py": "b846924930254b6f4aff6e78edc908dd31ac3e64fed3697ce11839d2b04a2458",
+    "services\\atlassian_service.py": "1a087cba7f379933e8c66dce11594b80d114b3604576933949cb4b06a361ec51",
+    "services\\atomic_rejection_requirement_service.py": "6a696dca59667944d303dfc0583f64a19b6fe1ca4007f5b440080b1f0f569fac",
+    "services\\authenticated_provider_service.py": "d1a5baaa4bc022d982f0d041fc3f99e58538c4619c79fbd7b389bbbb61ab3f94",
+    "services\\autonomous_knowledge_retrieval_engine.py": "9c5c836a44ad7995d4c608d91d89aa08824458ff5b0082f26c9829544919498a",
+    "services\\batch_body_proof_service.py": "bde072629ef767f4488111585015b7bc0d2caeed31f40d3211f5ea55250b11d7",
+    "services\\callable_probe_proof_service.py": "a54fb798bca9dfb8ab4135f74df7853db4b75ed9545c745c6a9d9376a28d2061",
+    "services\\camera_perspective_grid_service.py": "2b234afae3297258cf1cd778138a8264aeaa937c0c31c15ec646040d1889db38",
+    "services\\capability_acquisition_coordinator.py": "b8d86334b2d4e0681a1d29034780ffea9c4b5be6610c40beae73517641e3d653",
+    "services\\capability_acquisition_service.py": "cfb181e8cce82d8e2f0a606fc94e5eeb98439439af1f3761fc0d2b9cc80a020f",
+    "services\\capability_availability_service.py": "7cdf4d9395a25da8582f59134bc615ee73109523109a1f9b0bd05389938df31f",
+    "services\\capability_function_loop_service.py": "9d8d9255208ffe265ef07b747872444f82a7bce47f367424eb7bf366e0ca078f",
+    "services\\capability_gap_resolution_service.py": "89fd09947e97904ac9f01397630b4c879af65004fc021a07297eb7c3b5b8dae3",
+    "services\\capability_implementation_provider.py": "1814a6eff73ca0e01166567bcad4651f2e6dc4305806c148bd03f1b5a3009a82",
+    "services\\capability_planner_service.py": "3db9f0d9d276141aa44aee22b5d99bf62259df22d9c576dd52951c1b71f7001c",
+    "services\\capability_registry.py": "b0f729d7f8653c0812ba3e1335632e39141b717c429c85063e25b99635a95281",
+    "services\\capability_registry_storage.py": "0c5c9cabf5b0b422cfa130a2a723f040374950186d11627f2f86e3e4c51e3d13",
+    "services\\capability_resolution_service.py": "8d44c5a7adceafc5545775854fcded14218b8a2c8f84365d17b577d73057f678",
+    "services\\capability_service.py": "007c4c0b1f24e272c4bd606c7c1cddb780b3f867d2906025be37e464a6b7f4a9",
+    "services\\change_history_service.py": "69134a3b23465056530f56b99c12c448c214d4378ca7ede946c696884b1fbe95",
+    "services\\chat_continuation_service.py": "20d6159719678e567659c0370c6c5685123afc9a93f0aa47eb5313ff3a800b9e",
+    "services\\chat_report_service.py": "209b70c904415266d9ac2412919a33312061b3ee2cbddc07128bfb13b5d8ee41",
+    "services\\choice_provider_service.py": "fa090455b3494624495a4cb4f4437fa82ad118a831d0675cdfd55f504faf9846",
+    "services\\clarification_service.py": "fe566af90dbfacf66bb8f8674a74098f73b173639c631570638132b87aba403e",
+    "services\\class_plan_evidence_service.py": "0f867e3f254607c67359d16a183c636ccaa05ff4a2f1c1fbfd9bb186573b5c1e",
+    "services\\class_surface_evidence_service.py": "bdef8ba5f469e725a97d8256a6b77f0495faa3b4433bff1c056ffabb9e901e44",
+    "services\\clickup_service.py": "3014eaad42190f98f39479acb3839fbadd75198cec5898f65d0dfcc58a755857",
+    "services\\closure_capture_service.py": "a7f6f1a55e0d3f6e6f5fca4469aa4e39f48e1ab9521179fa950d1673d73a24f9",
+    "services\\cloud_timeout_snapshot_service.py": "4404c94a483e6edb2ee362b305f0906657e424b0c37d0dff2fc982ef7d6f2c2f",
+    "services\\codex_proof_repair_service.py": "3f37d283fa9677b2cd9eac8d99953aebcb8b88d45714c003a71f91f8bef678fd",
+    "services\\code_intelligence_service.py": "c926f4ba9f4dd0ffb10601f429a1dcf9e1ef92796f9911c47beeb95dd5fd637e",
+    "services\\code_operation_service.py": "c3d882d047823dbff1c20f2c724d384088f989f82d3c533cea51ead5cc98bbf7",
+    "services\\code_prompt_profile_service.py": "102dc22f7b0c686e68a8b4c57120ab8ee1f3c9ee66a4b689809fae7fe0867970",
+    "services\\code_source_envelope_service.py": "46eeedcf896ab4aa52aaa099a54357175dd58ddca27a1fc97eb244d3bffa36aa",
+    "services\\cognitive_routing_service.py": "41f5083c6422a4ce7d46e434bb8c218c7afa2902b1e6a35c931dfdc682b2014b",
+    "services\\concise_owner_prompt_service.py": "c24f1ac2ed366002844f95fc061cd990b2b38a97f2c3828d0e3ae794488186e3",
+    "services\\condition_consequence_service.py": "5b8bc4b1ffeeeecbdb32d4081bcafe1b24ba1d89b4df356afd7af3cc96a33e55",
+    "services\\connected_account_service.py": "c2e1128ec5b3a4b0b4c85dfa2d0cb2504722a13865266718c41d74a45fe35ff7",
+    "services\\constant_invariant_service.py": "603f94abffc03d3bd9f792c5abcc875ec24dd17bedf0e25e06038ba583984741",
+    "services\\context_contribution_service.py": "24516de55336b2178c50b4e15ffa15c5001a35014fa66bf54337ce3d86cd362d",
+    "services\\context_momentum_service.py": "cb3984183984d324a98a6cc1d74d1291c241bb95ae17e88fe2e18b158dc1dd5c",
+    "services\\context_providers.py": "52b41a5333f12459fe914765ac32236392c24b91c5433e243ab2770fc5f8b067",
+    "services\\contract_first_class_service.py": "6d006573903e0146c6d6dd9d6722c928e2ce6c59abdcd50caa72c79ba3e6e660",
+    "services\\conversation_workspace_service.py": "e8f1cb6c15177be0a73dbaf13465cb04fbc5762e724c0ee242cda0af66e95038",
+    "services\\cpp_to_python_exporter_service.py": "a5b0ef483aaa12d15ef4377b80212608b07f24a1b60d126b9798f3948fc359c3",
+    "services\\credential_store.py": "33d5048a1425223b79da7d1764a6ade852d26f70544e09890415470849e6989e",
+    "services\\dcc_discovery_service.py": "6ba8b3f0c6c9a5babb02883c6ee12a103211ac1b204fb0d040773994a08c02a7",
+    "services\\default_outcome_authorization_service.py": "1a99734ed71fc35b1a73cd490be1c0b3f65cc0ca176c06e72d23228277a40e6d",
+    "services\\default_state_fixture_service.py": "9196ccb6bf9a6bc3a5b0b7ed6bc147535db6407216650bb01f044c2d337b78e5",
+    "services\\dependency_proof_order_service.py": "9c64a1ed6e5e92f7822fe755a081ddea687766d5836e940a72c8541387310f5f",
+    "services\\desktop_window_service.py": "e6304b0fafb671bcea5b8b4d770ac96571ccc27b46e02bd271585aa7ee717eff",
+    "services\\diagnostic_service.py": "9007ce6b4a59bf90ce5ddc7b703d5ac25813e3770ed610ace74de82df1016827",
+    "services\\discarded_delegate_result_service.py": "75623e8eb0ff231406679ecdf550d092e959ea7b63784176479a9a5068f640e8",
+    "services\\disposable_proof_hygiene_service.py": "de47abc27fb6c963bb37decd4ea717efd8650f92b1003a2283f4b925aa34b76d",
+    "services\\docstring_service.py": "d8bab5cc3d47bdc09cc93844583f60f73b3d38443ea0dcc9426e97331c4f7f02",
+    "services\\domain_expert_service.py": "117851dc8a74581a389a775202f8987b8b0e4beaf69364204efc529f29d0b30a",
+    "services\\eager_comprehension_binding_service.py": "8f7916f15ea7de2de6afc11804719b0f785e51cef9e8402e577e10e3c92aaf7e",
+    "services\\editor_code_quality_service.py": "38067029b06d339da28bf39540dbf8342416088368b93f4a69e4681bb9c235aa",
+    "services\\editor_structure_service.py": "fcec53d1b0126dfd1ffbc12e000629cf66fa132c52c4e6bfb3d1eb309eb7800b",
+    "services\\empty_output_service.py": "f588c69a6866f639b9cc53878d23c48b607de6edaabc6c6f4452154f22aaf906",
+    "services\\engineering_reasoning_service.py": "3e7e47d958340f20e18aff3809ef6aa12885d11c62084e4d5897608b725b8525",
+    "services\\engine_console_service.py": "feed4db7725bdcc7383e55a3a644219b2eb04e8ca3cc00ec016ce703869cc5b9",
+    "services\\environment_service.py": "cd7d56c07651f19c138b9af038194a1fb601f0040982b47e3222e78c94c083e0",
+    "services\\evidence_ranking_service.py": "fcda212b812ecce678f477da719cd535484c97efa4d98a450441cd935b3ae35d",
+    "services\\executable_reference_service.py": "462646be098ede98cb23165d977c975a7d0cc9680275e1795171d9c81bc56c21",
+    "services\\execution_contract_service.py": "b8a921b335a60e823431238e4bfca25be08add9084d699ec42d76a6737c722d0",
+    "services\\expert_memory_service.py": "02cfd98434b92e5dbcfddadb7d31cc791c7cec301745801eb08685cec011d1aa",
+    "services\\explicit_edit_scope_service.py": "779cf3dd92d7d669c3368d7f5e270b936bab49402269781d0066b8ec24f5b5c6",
+    "services\\explicit_numeric_contract_service.py": "eb03a25781259f6cf2e08155a0e00be64b4e8dd0a5a3d664dd8269fa508938ca",
+    "services\\expression_layout_service.py": "a58cb3ef7927e66f3b4c126cb0d8cf1f3329caba06b3179288fe2885cd34e371",
+    "services\\external_asset_acquisition_service.py": "821249be4339ca2c6a93ad8f6bfdf1e63cda18d32315c9913ade5bd595aeebec",
+    "services\\external_asset_destination_service.py": "704cd8fd740fe40972da1e7ce0ec5724575afcfc2fd6128774025862ddaae645",
+    "services\\external_tool_service.py": "0d32d594d9825e703cc9d951cfb9ff5160fe1fee76f7d5e3d14ec299f66ae22c",
+    "services\\file_index_service.py": "b5b33ca94c785445e1bcdcaae14e928072a213f2086a21145b1915c1b6f0b67c",
+    "services\\file_scope_requirement_service.py": "eafc3ae9af25d37f7416b4a14d95115a83f6d5af610f32e4d302233b31366a20",
+    "services\\fixture_boundary_probe_service.py": "61428f14517818340419f661faacd28849320f642527ea250362072b54b5a7f5",
+    "services\\fixture_condition_guidance_service.py": "db69a19e80598fbb9e0e2099b843cbaf2b5c913723cde953e173c693fed994e5",
+    "services\\fixture_observation_policy_service.py": "3029be410c0f82dc333b6c62b6d404bbf54f7503267842fb069ccc73b35c3a80",
+    "services\\fixture_probe_proof_service.py": "7351a2a4aa84915b00dafa0b20961cb49b4aa864072937f9eb94f929e98cc750",
+    "services\\fixture_protocol_capability_service.py": "04fd10a9349380b8489d44530ebf9de8ffa16eeed801496332fc9d7247e2f03b",
+    "services\\fixture_query_budget_service.py": "840d8d59c1f34138b46510d5c520871f2bc63a6de0aae8fcc1fc6df9a77c33cd",
+    "services\\fixture_reference_context_service.py": "707265f36cdcbe73e1842444ca20594f33d5bb1c5921a7a130d46e93653fc105",
+    "services\\fixture_rejection_groups_service.py": "24b3b6b3b841e89773577011bb9f9477ec092263c229b67ca4727142ee5796ee",
+    "services\\frozen_reference_dependency_service.py": "7e33fd9613049ff5b7f2849d4e32831ab4dd1160065bd5c7427f848561f6cc5a",
+    "services\\function_composer_service.py": "13d7b706a3517d9f92bf52f8d83327ee0c427d3ca588945ff39f94dd33514132",
+    "services\\gameplay_proof_contract_service.py": "0c8dfa1e1a8e66d936fde8a18835f040780979e9218260be618f62522cfe46fe",
+    "services\\gameplay_proof_execution_service.py": "3900592ee74ed5436396c3dd63bfefc9d6e03b94ce616f935ebb20b371c9c4b3",
+    "services\\generation_evidence_request_service.py": "d88d958e6737261847f66063c2a08177e2b048c343b677abf086e86e87da4197",
+    "services\\github_ingest_service.py": "e51aa09c6d78fb0e05eb236ad97a8cbf3161a454e5ff70dcf43e2fb9820360a5",
+    "services\\goal_gap_planning_service.py": "16728cbf8728c36bd5b9956be2aa4582196f5f6752daa0d3683d6f4821f4038c",
+    "services\\helper_documentation_service.py": "539b7bb3ae4c9913cda3c82fb1f8c0464c73b09d572b804676baa25649a13f54",
+    "services\\host_mcp_facade_service.py": "1ed672ebd3de612363f8f676ae535d46cb2f41a33156dbdb0c398c0bed32f3e2",
+    "services\\image_share_service.py": "84984cad31d394edc2984e1cdf8ee9a8922842975f4351d70e54ac26e435354d",
+    "services\\implementation_plan_declaration_validation_service.py": "508acbe80eaef7186eac20e00638bfe5016b3fdec425a0cb23fd1a4953b68cbd",
+    "services\\implementation_plan_quality_contract.py": "3fdadf5c5dfea088b9f0d43fdd57870e49b692441630ed9e47a4caef605f3cba",
+    "services\\implementation_plan_quality_part_01.py": "1d34977e26405f69604ce15cb3c453d935bd284c95759dc7e0741accda957118",
+    "services\\implementation_plan_quality_part_02.py": "29c9693383f35db0e56821807a307b31a315240ca7b9ecfc587ed82c1ced0fdd",
+    "services\\implementation_plan_quality_part_03.py": "4c6257496eb623d0355523aff3f8a96e03143d27a36461b44a540246e892b53a",
+    "services\\implementation_plan_quality_part_04.py": "f4ae3292894a3b2086f7a287cb17a7b8b4e687e1b7de1131b319549d2b6e57f4",
+    "services\\implementation_plan_quality_part_05.py": "e177fafd9160376072bdff4fc202ebc52a9cb099b7bf6bfd4a6aad2200a63a61",
+    "services\\implementation_plan_quality_service.py": "661a093374d9ae31757c4662c47ac16eb67276ba5b03ceedcc013127efe595da",
+    "services\\inclusive_iteration_contract_service.py": "de7adfd9e2d41b246cee7354ff823c4f38df2941ea0aae4278c5b70ea514dcd8",
+    "services\\input_contract_composition_service.py": "36013cfdb03b888797d9643b30b69229e88f9bee0205c8efebaa5adc8574b465",
+    "services\\integration_package_service.py": "ce84fa5385a141d7bd5b8e45d579d0a7fbe13f997a76b082a1e42ecd95f4f962",
+    "services\\interaction_lifecycle_service.py": "77bec81fcf84bc66297d659f3287f17f70bb23199fc94001c83110a468ce83dd",
+    "services\\interaction_quality_service.py": "514e7f8ccb3252500d0fc858e4c86d5554729c95ecd1621906c441ed74380500",
+    "services\\iterator_binding_audit_service.py": "2a263bb013080449003b9b0b99d00ddf6eb7dba9f63ec1262e57a7f7cd6ddb2e",
+    "services\\iterator_exhaustion_service.py": "12f5a2f1239fce50f74966f660a081241dd6bbc69dc1f75e13d2a081b6a70901",
+    "services\\jsonl_retention_service.py": "c14d143a25607b8e2b6c31cea9508a4c20d0a6dd320849db3c3ed8317308b7e5",
+    "services\\json_fixture_transport_service.py": "41c54f2e9376fea2084c26960ee00e92687b75d08fa32fa9564f253e7099c73e",
+    "services\\knowledge_background_service.py": "bebaa9dc704e3bb0f332093cd7f3fa8a7145eb881659bff0131087e91f4b3d85",
+    "services\\knowledge_credits_service.py": "6a27cf11441e42f0e1a5dcf525e2dd8dde523f3be8322e000dc67c69721206e6",
+    "services\\knowledge_research_service.py": "929c53dffa5181f7fd581bcc342ba1855a3d1615be96b9c788b60a1618dbff6d",
+    "services\\license_entitlement_service.py": "47c5b323ba18df2da5d7eda1a632a9f67203b1bec73b63e9ece133df7c13421c",
+    "services\\licensing_startup_policy.py": "46ca615a73312534a1591a30c9e2202d15b8ced2dfc523261fd0d48d9b2e5de2",
+    "services\\line_owner_edit_service.py": "f4612536dc7b9713138b118f416b316ed94eecbc76a06df9f40276a0d66dc1d9",
+    "services\\literal_context_echo_service.py": "a9f313e062594a9dac99093e29884463ceaaa86685d946cc1c1de8bab9d0b8af",
+    "services\\literal_function_repair_service.py": "c7ed4c0f353153739b7d1bbb3ec5422c3841707085814ac4f1a437ab156115c0",
+    "services\\literal_source_edit_service.py": "1e60b83798e02834a6068c94881a6ba3bec691be04b6f3941b4189449aa5535d",
+    "services\\live_link_transform_service.py": "9e1e5c85c8858a0ca3cf8b3b68716c0637b7d2dcb8d1301c6aa463643e09a911",
+    "services\\llm_request_queue_service.py": "f3b79b8ebd7670970e8662544d1309a26f8b2c959ac3c163ef0fb4ca75f52a51",
+    "services\\llm_router_service.py": "8dd4014b5918370a94c39b4f408fc1575760f2b251215c83b4a8c780f3fa9de7",
+    "services\\local_callable_shadowing_service.py": "b384d7dbab3b39ad489f5e5de8b9effe17530161e2db3bf39b708b9224e9fc54",
+    "services\\local_edit_model_role_service.py": "8dba642acb921ac49ea6c2684623bd80de4614a02cce13b806a1fe3bf9aa9ce6",
+    "services\\local_model_optimizer_service.py": "ab1e2cece8e969951525014c97e786f21a0ca2b0822df33f7fca5a3a2fec30a9",
+    "services\\manifest_import_ownership_service.py": "0a34bba998e3cab638b1d08eb7e47c351831d36872b3888df8e1afa9db79e128",
+    "services\\mapping_tuple_contract_service.py": "e39ad93042ad156a391b558eb99a33df181987667ced8b8cb9af26fb321e1d32",
+    "services\\mcphost_service.py": "7deb3f26191cf8762d14e249028faeaeee1ee47d925c814db566398ffb47642d",
+    "services\\miro_service.py": "201e88042ba090405bf431299f78d05177c11c871af3b63e8e0dcc1d4af60541",
+    "services\\model_provider_service.py": "a4f72a68eb83c79a6a59cb01dc7bedb1337f84a9103d0739e4f8f1ec5c8bbd99",
+    "services\\model_source_transport_service.py": "f0d3b381b51dda6d8cf4d3742defa4e418f76ba161709ef98e3734806a16ff02",
+    "services\\modular_provider_utils.py": "fe058fc9c5651801e40a447aef4c7c806d9fed73ce8e68c900268aad1e7135e5",
+    "services\\multiview_landmark_service.py": "63330bfc485d0404d7adba1226090eac287c4fff9631a901734b67e3aa79e8c5",
+    "services\\multi_stage_reasoning_service.py": "9f1dad8cd46ff20a50ebbe6261816962cd2960f0501565c046530ddbf62bfd9e",
+    "services\\native_project_build_service.py": "e12a7c96e11a70283086030efaf36384ccd34142fb090d900e67ccb8cc54c605",
+    "services\\native_proof_command_service.py": "4efce410836e39f57fc31a3a5ae98a4c2e77c6975ef778c9a100b8e405bd08eb",
+    "services\\nonmutation_proof_service.py": "e3da8170d651c46ed954b37fb4fd1586900bcbd63a1bfb07ffcaeea805da0fee",
+    "services\\nonvacuous_copy_probe_service.py": "fb6c33e6bcab81eaa700bfe1226cd36f55818af374e0ca9b4d3d9e72c4ef8dcf",
+    "services\\notification_service.py": "c3473ee908901af3f1ca3734eefab68a69e0c113587e582aab6631fba63faf01",
+    "services\\numeric_domain_clause_service.py": "a27609bd7f864a129ad68e1cbe5878a8c73a05e81abd046888a44737caf7c844",
+    "services\\official_api_reference_service.py": "f54fcae2a45e85645abe49b108d7a75722fb500988ab6fa5a5b2ca1bb635994a",
+    "services\\ollama_resource_service.py": "79c079c5bccd2eb341736dffa3eb5562d2909242a96753db579003345d404265",
+    "services\\ollama_service.py": "d04a5049b869d2a2e4478b6712b5ccda64ca87834e436c5d6f2e344d8cdd674f",
+    "services\\open_knowledge_policy_service.py": "d6e9d4bd1b60ccda70f7bf8e6ad8a5a7e2c3d4e40318d76c32fda0a1ee920c7a",
+    "services\\operation_memory_service.py": "e9556a5d143ec6962d02108f4a087734f73465ab1c4a199a85401104a25ad958",
+    "services\\ordered_reference_validation_service.py": "98dad2f5b30b665648ce5de427e7afdc0d0dbcc4fd9b570104275307d3ab1dd6",
+    "services\\owner_checklist_service.py": "41d216719ccd523aa730469b2622e42dbc9c3041325434ba0624923993a1a61e",
+    "services\\owner_clause_interpretation_service.py": "632caac502c498cfe27af79bd3c58be94a63250938e43c08a2dedf4662b079d6",
+    "services\\owner_contract_prompt_service.py": "a3653fa07cccddaaa118e3ef0871e0dcf0fa089bb817a3f00534ae785332ffe1",
+    "services\\owner_proof_suite_service.py": "cc277b8d8beb8dfd05daf6afc48f3cbedadb7f99de0bca970a6324b35f547819",
+    "services\\perspective_guide_solver_service.py": "b94ca9c1d8acaf3c39cd21e84b5a0720e14810c5d753aad0180f781bdf69fba2",
+    "services\\pipeline_context_value_service.py": "de3df9a8af412738263ae8be9939aa624df133dfd84f0d005d87c976a261680d",
+    "services\\pipeline_graph_intelligence_service.py": "556224f7410e299680ecd87a6c91f56f669f191b46041c71fc6234e69a302213",
+    "services\\pipeline_source_location_service.py": "fc2e3acb4b100a713c02fdfa24deb8eddaf7d27de6d265715ad46d42f2e5ff41",
+    "services\\pipeline_usage_context_service.py": "bfc0d66f06aba5f8f89b02681e4a8cc56881d95ec39b0116efe3d38034209990",
+    "services\\plan_data_flow_contract_service.py": "7c9f43f13c100b8db9864a78efc5e7424aebf387851ea21a71173b64becedf8f",
+    "services\\plan_requirement_role_normalization_service.py": "22e386fa06ad224e50644c2ebfed8a322a0e8ccc9a29d2e2eff796d21e572c1c",
+    "services\\preview_presentation_service.py": "dcf063eb9852c9c7a6cf1ea48884228b0942620e74154e63ddfd12c61fb9f3d0",
+    "services\\problem_formulation_service.py": "c297c0bd09c42be1add6d3288aaccb18b779c2180dafb02b840c9a17088d0bf2",
+    "services\\procedural_fractal_service.py": "98e67fa11bf717b4787f2d081d1460383a558bd82bab704a8cb27d0d3c90c6cf",
+    "services\\process_streamlining_service.py": "9cd3086b0bfb5ad653dc01f9c6c2423ab226027676d70737a23ac21e82320e62",
+    "services\\project_directory_service.py": "11f9e4962ae75550fd7c368d6f01a4a3d9437893ce8ac6e6c22fe4b671a9cc8f",
+    "services\\project_edit_agent_part_01.py": "7b4d71f5b13b7f3ce3a66174067a1c18baa15c6c670ed6f44c3e7c3c3a6487c0",
+    "services\\project_edit_agent_part_02.py": "95f01143724eeddd72203c2fc9bf0eb3ee91be2683f96fab383d1640d7754380",
+    "services\\project_edit_agent_part_03.py": "84f595bb3f010ce4fcb82b693eed526281db3454c081a6036a22bfdd86292f8a",
+    "services\\project_edit_agent_part_04.py": "5cc228d2cd42e25c11381c5011d5d7b26d92c4a0fddea1fd05a1cd9486042bb5",
+    "services\\project_edit_agent_part_05.py": "604881edee85f1a96a447ce28c1ae12569ef7e12112c4e85aff881a2c9e405db",
+    "services\\project_edit_agent_part_06.py": "4b50797c2eeb7fbcfcf57ae2ef043ee4cbbe1780f673c56a930327ca2769b00d",
+    "services\\project_edit_agent_service.py": "6d8d6e15b354497bf28fbd1ab7a862f32d1c127f04b7e7e0858025e9189581d4",
+    "services\\project_edit_codex_preview_service.py": "49c8351eb877ed2cd2e9d5ac0d62fe107ff2a70d9c8044276428c19151599dc6",
+    "services\\project_edit_prompt_policy_service.py": "6f76dcece1fa601ea6df53ef07e631f820a671ecd65068c0082472729d17db12",
+    "services\\project_edit_requirement_semantics.py": "0102f95bdaa08dbac92376d80c24101690614692ba3d02516e70e94a4c9e3d32",
+    "services\\project_edit_tool_loop_service.py": "5f6e3142bce0657990ea7b8d37213bb208a16b96fa3963c201e9be57026ea499",
+    "services\\project_edit_workflow_cross_file_repair.py": "c7d2a1176941b990371e328e83c73520e77cbdd0f807d0a72dbacb656a79ea06",
+    "services\\project_edit_workflow_part_01.py": "e54975ad2502211e1e2c090d05b2f15b55806d08567a581b56748714eb80f7d8",
+    "services\\project_edit_workflow_part_02.py": "a0565efda1c12ec83962e5bfa0a6fd7203ad2cb7d0689c9a4afb58b275f4660e",
+    "services\\project_edit_workflow_part_03.py": "2b9c17291600a6a6ec4feffd094d152ae6ae71f6e8213f6019a9f2d517e2a893",
+    "services\\project_edit_workflow_part_04.py": "72ee1fbfe0548cf3dad58f793de47da5671b1470c8bcc1dfc5defa987e647416",
+    "services\\project_edit_workflow_part_05.py": "258ed0cfd69a486ebe17c93791770b7c7815fb20ebac27eea41ba0c918d757b5",
+    "services\\project_edit_workflow_part_05_harness.py": "b146aeabf4a29810328533fd4f070d7f5e184b51e303afc04a7c42448cd600e1",
+    "services\\project_edit_workflow_part_06.py": "8554e96009feaedf5c5dcfcc8a21cb15a22229fc427a958c3458e60f9bcfcabd",
+    "services\\project_edit_workflow_part_07.py": "4da9428852318143c85b8b70c726a3708d0221c1c6efdee97180d4dcb2684b60",
+    "services\\project_edit_workflow_part_08.py": "d11a72ccb5d46a72c2e58c25d18ba64eb015af29fef34dd144a05e81aa3da26f",
+    "services\\project_edit_workflow_part_09.py": "b40154d3bd93a8bab77e8892da71eaa4a5ab38d02889ecc05154b2d2a147a20a",
+    "services\\project_edit_workflow_part_10.py": "3bf42ed714195b828bb7bfbafaace29bf4f22c608c7bcd3016d2c03d5d9c47b2",
+    "services\\project_edit_workflow_part_11.py": "3cefc76323d509bdaa4cd2a459aa2b72ec1d7436cc514f4090d34f7b77686f1a",
+    "services\\project_edit_workflow_runner_attempt_finalize.py": "3ced05e5866dbed5ff9110b5588e5bb4bf7b453966b662cd0cd8da62d4af1cf8",
+    "services\\project_edit_workflow_runner_attempt_prepare.py": "8b5baea222dcf56929f9b374574bfba1bd5a5c94227a17084a2275f1799464d9",
+    "services\\project_edit_workflow_runner_attempt_synthesize.py": "160b736a13ee565e4e6b7389b22aad623d68ccc153b9388f3252ebdc908438cb",
+    "services\\project_edit_workflow_runner_attempt_validate.py": "3c265d6ba8f6372043520d971f64f11bd0ad6d2bee95d2a3c1a29b882c73aa99",
+    "services\\project_edit_workflow_runner_complete.py": "a45c83c0af55df3d4d6236850a6761a783725a89c54a083e611a9eb25a5c99bd",
+    "services\\project_edit_workflow_runner_contracts.py": "b72a88330416a93d279d0d9d0ac4bc23f2608b6eb50b55ae8634589da66e6aff",
+    "services\\project_edit_workflow_runner_control.py": "3c4706de300b7122d40926dbeef3077dcbb1516d689e08607185c3fb88a0a29d",
+    "services\\project_edit_workflow_runner_dependencies.py": "44e28adfc13ad93ab58eca4fa141abbf5db610ebcac24c7a3c03cf09f06640c4",
+    "services\\project_edit_workflow_runner_generation.py": "42b86eaa7fc617d6acb63c8ecba85d5315d2a702af6cc38a924a560bdb48a68a",
+    "services\\project_edit_workflow_runner_planning.py": "a1c259a3c880f19615537cde171f0db07e4d3c3c91039dee0d90fb2727505e12",
+    "services\\project_edit_workflow_runner_requirements.py": "9d215cb9c2254e53b96f682a07acaa28e6e62ac53a7320eef84d5104e56d2e06",
+    "services\\project_edit_workflow_runner_verification.py": "f47d305fbc37f695ae66249cc9e728d9b7bd56a6051838224f9afb95c7ba3ccf",
+    "services\\project_edit_workflow_runtime_contracts.py": "27c8b6d4c08ee640daa6c6cce17f24bbd9f29d4275d38c6ca87e334a040c164e",
+    "services\\project_edit_workflow_runtime_repair.py": "00403b2e930af78a0bbc79c0d0fe0ac66ed7344eed6a5d39a60b59f0d9aac13e",
+    "services\\project_edit_workflow_selection_projection_repair.py": "a9adc1cb424442b589bf97fe27d19cfcab72a3a951817af1e979c8eebe4e1544",
+    "services\\project_edit_workflow_service.py": "b0dfd2057cd55e015fd8ae9b19802ba3f60ffaf6f6fd2b284637b6dc2be36d69",
+    "services\\project_edit_workflow_worker_repairs.py": "62fc76b2d6e435deeb35f73edf8c714f67b36b1c0986b4c4a8d54864699bca1c",
+    "services\\project_library_service.py": "d9d7f973e0676a019451d1a440a36c94fb13619e486117ea56d97bc78e489170",
+    "services\\project_search_service.py": "ae573a1336d47eb2cc1ca361ea5a0e3fb50cb4cac44d070ce048e53b8f2367a5",
+    "services\\project_service.py": "ef9f4da0996fa6a1f136af1ba1d9782072e723b9e090eb0ad0bbb092ce39f7a8",
+    "services\\project_validation_intent_service.py": "1dc8ae87aa992765884cd6b8966027f7f14c515cc81015f7ab7545e7bdf08b2f",
+    "services\\prompt_clause_semantics_service.py": "872cd5cce9c66420dd1995442e0bee4ea202fcfcbaa81efe74559913f109e365",
+    "services\\proof_clause_intent_service.py": "ea497ccf3c16699e76876c5687b9092b82e90faddd907f608fb90fd83c940afc",
+    "services\\proof_collaborator_service.py": "9dd2983bd74bf732d46169ad1a896dc446c6980af5228ee3699fa777978271da",
+    "services\\proof_fixture_precondition_service.py": "2f005d532398a7f882a2c37b2db42a665a0d8a2e87f622994be5e0c4f2d02110",
+    "services\\proof_fixture_resolution_service.py": "b99df5ffee58720983243d036156a4a43f25115f79a73c5429f2d69b6998be69",
+    "services\\proof_fixture_witness_service.py": "bc8c4c7e580a9d551c2f99f4c1c298170a23ca447a0158b4fd896ce6227bba36",
+    "services\\proof_repair_context_service.py": "e8f2d5e8a9d1b667dd251ab27bc70047511ff9a87bf73cd1e59daf57a083e126",
+    "services\\proof_retry_guidance_service.py": "d3364cd8f91d7e26533d4108f43ad7412c3846ac684a45d37ac15b86adcadd25",
+    "services\\provider_model_catalog_service.py": "eeacd993fa461497c721a368234b49b3623ee2d1eb27c3e5896a2749fccc89ba",
+    "services\\public_https_service.py": "db6d13a044236ebc9af10a800e352d7387f35e8a00e1217df53223172ec90f85",
+    "services\\pyside_conversion_service.py": "fe9726247168c5f368ea4422981f81f27bec1368d18802f0f028bd484b7a8efa",
+    "services\\qr_code_service.py": "619a3c8919ae6c50baae94a3dde6450db82d4440c8a5ef917d3fb3187ed478f8",
+    "services\\quality_presence_audit_service.py": "68b3118f7d104018771874ce923622fbd5530a8c75002176abf4b6c31a6c1a70",
+    "services\\rag_sufficiency_service.py": "d27b096afefe2546ae0c18b0a7083e8371ea5b3085a163ca78b04bfe5b042435",
+    "services\\read_only_dependency_evidence_service.py": "a07c209a5ab88a71017e8bf8d44ec25caaae80ed72ba0b0a49d90448b6ab2062",
+    "services\\record_contract_service.py": "f6c78ec8446f0fda1a21dc38e26ca954ac31e6074d7d2827f8a1a128b74fa64a",
+    "services\\record_validation_proof_service.py": "6b0b3b650bb22e2162cb9f9b9a3dd2824de398428b6a8c1a1f5a7ad9f9e4e216",
+    "services\\recovery_action_service.py": "db6f4965dcbeb1c796cb35a9b73d5350d52ae009848cfe37f11a9c13235fb9ee",
+    "services\\reference_boundary_preflight_service.py": "50df28cf49a1e8bbfc9e67ed69972f1af9dcc1e001a06f4bbad5016d2172ba66",
+    "services\\reference_contract_guard_service.py": "7445a17479ce9ad614e4dcfb52324ea1135dfafe4833ac0b5ab28b97b217ac17",
+    "services\\reference_contract_review_service.py": "c19c38a41999385e50dedff0ba39664764217223d71280e2ab075abd5a603ec6",
+    "services\\reference_counterexample_service.py": "0f0f271e20920801fdcbe268d4d2758ab432baf5a00d75ab5886cd369d447401",
+    "services\\reference_counterexample_workflow_service.py": "b2011cac9d965051550f48e4352eabc3f81b3a8a77ce6fc2e117b19cddc42c32",
+    "services\\reference_diagnostic_edit_service.py": "fe4aef4bf75b0d0a282e718aee6c557a891ec4f1ee4850770837af135549b5a1",
+    "services\\reference_edit_service.py": "c85b724cfa14ed764911b0fc0a8fe256f2c279bc1a3eb71d362ac98d9468a98d",
+    "services\\reference_fixture_preflight_service.py": "3ec098f499b09d98dd0f762c05af566c6bfd82195f01fa37779e9560b8049e33",
+    "services\\reference_interface_service.py": "6e70e4b9802aea0c8e2e17b73c28e2ef5a8107fb3670ea6ea53fdb228a7ccab9",
+    "services\\reference_path_api_service.py": "74ec599b6286eea716ceb63dab222454c7fb807c03363fc83ece0423492f2e9a",
+    "services\\reference_record_guard_repair_service.py": "ea50e518a96415a089991f1578a6ba7cb6393b6c4fc360940a3e812b767feb25",
+    "services\\reference_repair_context_service.py": "7ae29b4b57eb65c220337acbb4b2e3c80027193fe4062778a78a345d4ae06f2e",
+    "services\\rejection_parameter_preparation_service.py": "c51a8a1dda1e6baad0f7214856363fe7500e54f88478b2fa8279c0236f6a7523",
+    "services\\remote_mobile_relay_client.py": "42cb643444290ddebeecce53e191a4a767c5f4fa28b7443b1ab222aec3fbcc68",
+    "services\\remote_mobile_server.py": "7b3e1b57e1a106e1ee284517cf5afed2952c2fb2e72d739c92d4acd247ff63a3",
+    "services\\remote_state_service.py": "9aa72c19e5364bf39f458f0b21f0d82184ade7deaaa9b8b8ad6abdf2270ec2bc",
+    "services\\repair_dependency_order_service.py": "7c3beaa9146404839a9d051c9cc4dfa7de828ea0c26bf5657655155daf730d21",
+    "services\\repair_prompt_enforcement_service.py": "30cfba9a9a8d44eaec554aa89757f447bbbd293a2662249195f3c16fec921b4d",
+    "services\\repair_rejection_feedback_service.py": "f4f0bbba6854d0cd3e14bdda9adf06a89e30a05ed24ae05376c98c424253163c",
+    "services\\repo_map_service.py": "181bbfcb828648a13534f3a87476d41b5b2bf7f264700fdc283330f0e1f6cf90",
+    "services\\requested_callable_signature_service.py": "d9db62d754f10e9099d7979a9e9f4d10f4b97ceddf34cb3363195ba77f950e81",
+    "services\\request_frame_service.py": "672d59565bc36d6b3bc589eb0074eebd4b6343536b170377b949db5a2b2cc987",
+    "services\\request_prediction_service.py": "3e3bf242a6f54e8c9a3a524f03effde0e950f7d0c56b71f718b7d62101d98aa4",
+    "services\\request_understanding_fnn_service.py": "bf7a1833d4b21090d2be4efd7da33af210649a2311a852ff28f7b92b360cd292",
+    "services\\requirement_chunk_service.py": "0d7218f1fa5b25ecdc71f991c9dad596bca1d88f0e5e696af06b3a520427ecd7",
+    "services\\requirement_runtime_text_service.py": "4e8471bd5124e8ae6a34fb4a3d5610172f25ff8a85d6cd810b905388d3f4ea0f",
+    "services\\return_expression_documentation_service.py": "60b73c3fcc9fa649a8dd27e24877185e3cfa3f38bcd875c84fe8cb97dd0e5314",
+    "services\\route_diagnostics_service.py": "f9113d6d2508284dafeaf6f45e9e6e9c7185d32c65ff554e101bbed1da2fb13a",
+    "services\\runtime_api_evidence_service.py": "7edd8295b17283ab91f34a4d406152fd5b05f7cd0de515f743b57a106eb777d2",
+    "services\\runtime_owner_context_service.py": "1067fdf592a5e39455d0c903fdd5d1c8913cb926bf7d13a0d1d4c373a09db63e",
+    "services\\semantic_execution_contract_service.py": "cdbe2d5b010d6a6b290703a9acb47c80b2731ba8d9ce4af7ce198bba5e46d4d5",
+    "services\\settings_service.py": "7a1430ec491e8172b16db0c9a1f10f76c4ee9eb0992b5a33511d6472c71b7e31",
+    "services\\shared_class_state_service.py": "82f601d43cf6f14db017663a7f6d4b8b45395f06e90b2bce2e159c8328a401b8",
+    "services\\shared_input_validation_service.py": "5984b9f973fe91efa381bf68c61be0cbab7339044517a83660a0e52449a63e3f",
+    "services\\shotgrid_service.py": "cacc801008228c5021e5af0735c819768d02dccbbdca598ff00a85ce3e84f073",
+    "services\\single_body_proof_service.py": "86e049fea1e95ac5ea51c1e9337762445e317116a3414b7f316910eb5600275b",
+    "services\\single_pass_precheck_service.py": "ef375ebfa05f87f147c8f8fc25960b8416e58759d3cdb77d04fbcc15635ce7d7",
+    "services\\skeleton_compatibility_service.py": "cc5d3bbcd1bfe6462f8d267b0dd60db5ca185520a842a57c14e8a3b2784d8ba1",
+    "services\\source_api_contract_service.py": "9e8b5b1fd9a1457ad24c4c08b01b1b49d01c84ca1fc384dba08d2c2c6d0bf64f",
+    "services\\source_policy.py": "3832daf371658c68fe19779c8366b5092c389db5c6a09ab1fb4a820de14947b9",
+    "services\\source_syntax_diagnostic_service.py": "0a8f31f5c5d4734532b3fb040db341adc6b4bb811be92fc0bb99c91b20a6b132",
+    "services\\splash_preloader_service.py": "f137b706ce2f9446c09b8574de1bbd568400934e37768611e62266a4e31dbf3d",
+    "services\\structured_proof_service.py": "c2c8536cad2552180a110888b78c767e7ceda6e9eeb868331b9fd8d1592bc213",
+    "services\\studio_lighting_service.py": "5e066c42300b2c2e96200e80e1c01f4d6344833218ede9f16bf1490a0d17f9ee",
+    "services\\studio_profile_service.py": "21108e42b626b821f27da09dfd719c228737c99b3625b0195051f4549e2af7e7",
+    "services\\substance_mesh_painter_service.py": "633ada77dd2b8ca75a151f929ec2764bd7d25e2b09306ba0c537ae26fdc3e748",
+    "services\\suffix_budget_proof_service.py": "df5cea713cd26c91a3397ad7ca4cf490f8bc8130248268d6dda5ccf9fa585522",
+    "services\\symbol_evidence_service.py": "e8e075be0e2402010205e9006acb979002e70c6e956dc89554cb21505749010e",
+    "services\\symbol_lookup_service.py": "2280ea755d9eb99b3b0c7dc03bd16620504d8cac5a91431b24c2d9ea8570f724",
+    "services\\syncsketch_service.py": "5b86abcf170d2a0b2ad72ecf820a934d330217fcc16b707d83bb0cc35ae4949e",
+    "services\\system_impact_qa_reporter.py": "d29d9f9b538fa3f9d54bba7bfcc8a28e481e2e294eba7bdc9634a49da393ed91",
+    "services\\system_verification_suite.py": "00bc32ec6010f143fa6df545901b7bf8ff49b8f9b94b25a73eedf8cc03753315",
+    "services\\target_resolution_service.py": "76f3f28d98ddb5710afd3beb8dcd3963bd67fe33d20378cbd0bf6e5d70c257e0",
+    "services\\task_playbook_service.py": "8f38ab0786e396cbca810261d4260c93bb63c978364a1e4138cd1b3335dd5624",
+    "services\\terminal_service.py": "badfef7c41edadd8efa4d1bb1c9718d10845478d42f967f48c8afb8b2a9f2d38",
+    "services\\text_warp_typography_service.py": "82e2688ca2ef959a3f5162600737ed187bdb796c6ce385b0c893c7ef05d069f4",
+    "services\\tool_bundle_service.py": "0b0dd9168aa873357b9375644afcbd4256c1557dc9469c19d58b2b5412e9fd58",
+    "services\\tool_discovery_service.py": "23fce9c28d447511f1ffeb6696572fe296aabe8dd871cf28f3ea1030165f9018",
+    "services\\tool_search_ranking_service.py": "665d351c308a57f513549c4b52e9c248da244f5d0c8e20cc6c3e4208495b39c6",
+    "services\\traversal_source_contract_service.py": "f4893bfeb72b1a4d83d38ca0f21727612ef81cdf927176acf778cc8b521eeb05",
+    "services\\tutorial_mode_service.py": "8efc832e9cf28e659623c8d284bf31bca7f8cc49f4fe66bf8b7156012cc502eb",
+    "services\\unrequested_record_type_service.py": "2c440a99c9eacb4a30ba765af8010cdc4d33d7f62ff18e545b5105b8b3eedce0",
+    "services\\update_service.py": "466943cf2ab93df623c4ab4e6641092187911247093e91b39dfed745303afe98",
+    "services\\usage_provenance_service.py": "71f44a81ad88905c6c5007031c82a7c8f1c0d9b6d5f3d0e2ac2f46614f01d3d2",
+    "services\\user_notifier.py": "f2f6153bf6be61aa0364c704a3ab95997d5330693c1c1a06e5bdc3f73f281039",
+    "services\\user_processor.py": "7bef8ba9bc0304a2849113594f9f8e9c1b10b963a2ef508abf8b4ce107ab0a34",
+    "services\\validated_fixture_reuse_service.py": "0e153632b93fe4c8471ffbf363da1059b6b5d935eb6a96feaaa3d5981e094512",
+    "services\\validation_planner_service.py": "82980d2f9dee5ad8e634fe63e0a47992a4a3b2d8b17dfc286da62856eab796e2",
+    "services\\verified_callable_import_service.py": "c385a4fc844686f4ebdce71005971efb1a1fc0cb18732df2a0365df1e852d6f2",
+    "services\\verified_delegation_guidance_service.py": "dfbd2d731157624e5b1350087f1b7658eadcb834cccc4b0cbc0e7c808d32d082",
+    "services\\verified_dependency_echo_service.py": "1b44135e96625b8baf180217d4d7652b15fcfe214c6a1ef7d4fe19a9d22d5540",
+    "services\\version_control_service.py": "adb9dbba649698eca2b0380a074eb6f885863c5d603720e1dc5ebfc44f8e65e6",
+    "services\\video_motion_extraction_service.py": "699fcd4be3ac2b6100b37da13e1dcff92cd2cf76bd89769066e55735d9ea1c60",
+    "services\\workflow_codegen_service.py": "9373288f4934aad39c9f92f528a32e0cf045000bdea8368edab0501a0525d8d8",
+    "services\\workflow_python_graph_sync_service.py": "93b7397edf9d63c215117f97be013709eebd289194920c3f738c767989eb648f",
+    "services\\workflow_service.py": "dbdeaf3e9085c7cf72c27a04a2468bb9925ed1df6bfabba247d0848b55c78500",
+    "services\\__init__.py": "e1439592fb20a1a638519195faa3f492fdc96ebd59117d0fea1ed8ac6bb119d7",
+    "services\\adaptive\\behavior_convergence.py": "3a418e957eab61d246ce16356e6a35cb1cb8ecdeb325fc8553685143526e29e8",
+    "services\\adaptive\\behavior_stage_trace.py": "74336a09faea53e14d18cc188c9d3acf99b199ca1aba55678feb476cc0186467",
+    "services\\adaptive\\contribution_providers.py": "acb8a1adc26fbdc5fb6408eee914fb940eaf59f4b5abe94ffeebff8565c6d85b",
+    "services\\adaptive\\evidence_target_integration.py": "dbc609dc63b1ceadd04885c2673551c6d6d6eadcc73981e299321189d5d75817",
+    "services\\adaptive\\execution_engine.py": "5ddcbdda3d739894591ddc9212a4b43a2996a5dba5204b2b95d8db27cca519c2",
+    "services\\adaptive\\execution_state.py": "df779b9781444eefc594da2950487a9c165ac297936186f7bee9044e751d69ba",
+    "services\\adaptive\\model_budget.py": "65fb048ee12c53221c0a3f50fcc2ee6719b417b322e0e0668f606f4f45cd7c98",
+    "services\\adaptive\\project_edit_integration.py": "6724fc17d2f9c4be24beded3b1fe5b00471e57606a84b2a236dc9b210846ecf9",
+    "services\\adaptive\\prompt_assembler.py": "08dde06df3c916fa8246f77343f4417e4b4577c196a7bab416aaf8dc230ec06f",
+    "services\\adaptive\\shadow.py": "db1dd8cf68ae1740fed9ac6cbad53a38934cee0d8211d6ee284fb1da963627c1",
+    "services\\adaptive\\stage_scheduler.py": "66da69931b71ba23ca97e4cf61a9153ad71bd0bb44bd2e79784871bb49f4cfce",
+    "services\\adaptive\\validation_profiles.py": "d308863a0256d2c2e93be1da389e0dc0a4a80f39adcb9df8764562cb68e11133",
+    "services\\adaptive\\__init__.py": "6c122d34b4f0fd2fb3b547bf1e74a447703a726b23bc6cef087d5ff4694e446b",
+    "services\\adaptive\\stages\\core_stages.py": "7ed335091538e7ef7ef73d27c7611653bd0cb8033d5fa0145101874079061a1f",
+    "services\\adaptive\\stages\\__init__.py": "d46a7bb6f42fed0edea1ae6d81656bc8f8a15ab5ba73ef6b726198ed4778dbb2",
+    "services\\custom_providers\\ludus_chatbot_provider.py": "3760b0932e2e42ec4d568a5619ac235c9c1d7bd08934381287c2d08c1ec7e18c",
+    "services\\custom_providers\\ludus_unreal_bridge_delegate.py": "5e8546b60542b483ceaa22c46911285f3e28f672c442afaf91334a97102a0387",
+    "services\\custom_providers\\mod_tech_labs_ingest.py": "57000d1967ce81d3002d1128221bdc1a0f577fb5694e14aad58af371a06d7403",
+    "services\\dcc\\active_viewer_command_service.py": "e45f585a53099b99bd55b15a78c52ae488f41c6338b03019536ea764c8a53262",
+    "services\\dcc\\adaptive_scene_command_service.py": "fe3af8d41c3dc6978eb5537f418b95c3a24c85b37fda4c3dc9a0930ab7b4ac8d",
+    "services\\dcc\\blender_fbx_extract.py": "56885fc92f68090c44cfa90bdee01c5ce66b8d3dfb7aaab1a89b6fb16ceaf195",
+    "services\\dcc\\character_rig_manifest_service.py": "e4dd4893ecd947192b1b625658a0d613672af4d42b570d93b7ba8fb5dfe351fe",
+    "services\\dcc\\context_call_registry.py": "d4a2f07f4404d2599ebc9034b42572ecaae9c1b1b97bb80f3cde85183fb4467d",
+    "services\\dcc\\coordinate_space_service.py": "03c2d6d69c935a1628f57c01e5850c604a064d02f8a332429460fbbf2ffd2c5b",
+    "services\\dcc\\dcc_bridge_setup.py": "724f19bd24668759215c6711661e0dba38df47afbbde1357f0328699d6f277b9",
+    "services\\dcc\\dcc_execution_service.py": "012e66f39f66ba897e1039b2dae97256de70dab23a8c11a6cfbda3dbb2940aee",
+    "services\\dcc\\dcc_operation_service.py": "0325bbcef0ad72e211edc977168e05ca6e96755c762f875f26fc56d1318dd206",
+    "services\\dcc\\dcc_smart_search_service.py": "5312c899b2c12a8f1a0ab975b01f3338fa9c6809a72bcc6704eb7761561dab11",
+    "services\\dcc\\dcc_viewport_stream.py": "9de9a3a49cb90f1359e9382a977455256684dbbc8b0ef86e48e77edb10a07f12",
+    "services\\dcc\\deformation_contract.py": "9bdf53f535aab99b3ffbce1d0d7327da80c622e82be204b834873a5756c393ab",
+    "services\\dcc\\dynamic_pipeline_compiler_service.py": "4a36f6bdd135f168ea6eea30b0240c673387f951dc0e2a151895dedfa83f8790",
+    "services\\dcc\\engine_project_conversion_service.py": "595986c1de293b22b34361f147edf51a80103d3496004be1467ed69d3ce90390",
+    "services\\dcc\\engine_runtime_experience_service.py": "2aa318fbb42da45c4a695c7acbbe34507e23e8ea62d8e91575b3101b3ec46541",
+    "services\\dcc\\federated_scene_service.py": "4e7318e3662cd586b3aef91430cd164d90089a8987530cc78a981254557accc4",
+    "services\\dcc\\gpu_skinning_contract.py": "4ab93329471c995d43bf4c08be8814a3444b84fd1e60a88de7003bc240ac2091",
+    "services\\dcc\\host_thread_policy_service.py": "358513aef5b89490ff13cc823f1c31f5093b717e3529acd2d5df9166d73f0e4b",
+    "services\\dcc\\installer_launchers.py": "a91167ab580cc967093d0996ff3f365342f3e706031482eb62772de6e159fe5e",
+    "services\\dcc\\native_api_catalog_service.py": "1d06f6de08c708702e81f9ef25bcfd45d7bcdb46180da490879a714d77068028",
+    "services\\dcc\\native_fbx_service.py": "c66b501fb835510166b2710ea22cee3168754906ad80c213c78e638bf3877a08",
+    "services\\dcc\\object_resolver.py": "3dfe4dbe42fd175d97fa079e560a0ea03a69abf93c27b608cdb55c3519b37cab",
+    "services\\dcc\\operation_contract_service.py": "320576d7e8615b31e003e45ff622d8a93e56e529e3a9a2f9e0fdfbf0c3bd956d",
+    "services\\dcc\\operation_evidence_service.py": "05f98511325044b022a5339cec5d25f7e7c097e0f6660694faebb500626ffcb8",
+    "services\\dcc\\pipeline_operation_runtime_service.py": "d4eacd88fb5a7de836454320db6333141e755f7ff5648fb3f2aa488a288181d9",
+    "services\\dcc\\pipeline_requirement_coverage_service.py": "7a5f24e7be45f73ed4830ff0a20ab542df6dea1c1175d87ae3936d7cd0cf18aa",
+    "services\\dcc\\rigging_host_adapter_service.py": "0f502bb62d78b657f81ba1eb2a36af4199c6ea2ddf5ec2463f557a6fec39ca70",
+    "services\\dcc\\rigging_workspace_service.py": "6e08f1bd06f2cb543420a2d1bbc4092dbc05ca0c766979d715afc72896756cff",
+    "services\\dcc\\rig_evaluation_service.py": "5058589141c8f8e9d10cbf2c870184d96861a17d9511cd838b0f9081af6b4b8f",
+    "services\\dcc\\rig_topology_contract.py": "23300f0cb564ba92b5d54c24b23026d335ea78c64f524bd9cb327dd5805ddd93",
+    "services\\dcc\\runtime_geometry_scalability_service.py": "5873e2aeae9c24edc19cfacc6bc171874ac4fa7b5bf1c7bd197724c13a7b5a50",
+    "services\\dcc\\scene_delta_contract.py": "1c30a5d323764fc6dc025e66a98bb0cbd1633b68c46f881637da93e0ba4100a6",
+    "services\\dcc\\scene_snapshot_provider.py": "8c8c7e0904b4205ede6713bbe6d2699be69e275dd8e80bf21b268b9e009cfdb8",
+    "services\\dcc\\shaded_frame_provider.py": "3359d28ffb31007cfed2f7e55b833dbbfff9ee702ee0d394b89487e54bd686d3",
+    "services\\dcc\\skinning_tool_service.py": "f33881e9f69397a919ba07062d687a207886000d11b9093a86c3903255b0c469",
+    "services\\dcc\\source_conversion_adapter_service.py": "dd78921a706fce6dea7f8d4993362fa6e74a8b1dedf3ce6846cb08abba509787",
+    "services\\dcc\\tc_animation_take_service.py": "5663c8a4414e53ca9020ea87ec76a7fc77655d151d927ec250aa0b2ebbdc4bfc",
+    "services\\dcc\\tc_collision_acceleration_service.py": "a433dba68099c18870addc34ffe9d3962826511504390099504c0fa73dfc7fb8",
+    "services\\dcc\\tc_deformable_surface_service.py": "5289e218d075171732f99c0ade5f2004a45187e9febd15fcc36bc22c0ed6c57d",
+    "services\\dcc\\tc_effect_system_service.py": "6d278ae983224af5bfb8a7bd5d7953894ae8084ef45ac34759333c6c33de9284",
+    "services\\dcc\\tc_engine_api.py": "665124a2db52dafcd25cafc78a7aa2d6037ff77e0d93e66fb5f6997aee366968",
+    "services\\dcc\\tc_fx_data_channel_service.py": "f87f1ccd29124505cfec1dcd62b13b898444d92f07e2bf29e04245269572c556",
+    "services\\dcc\\tc_fx_workflow_service.py": "3c3bc6aa7a8662d99249665f4c31729ba76d9a708daa5e53b3069c1ec070f91a",
+    "services\\dcc\\tc_gpu_compute_service.py": "cdefdcab40b176b7bbd5b07e32419c056ac656defee5259748be1aae4d9c0a7c",
+    "services\\dcc\\tc_hik_ui_host.py": "bf864254e7197064a9dac03c363c8c7323ea4b4c54fd654ee0b848c023f7c303",
+    "services\\dcc\\tc_live_game_sync_service.py": "026d2cf5d79af92675449a929a10d4e8ed8c38a7686ff8043508e098e6e8b1c6",
+    "services\\dcc\\tc_mesh_modeling_service.py": "89efd9f5099075b63c14a802249a1f23752679904091a5378c99cc65bf710d88",
+    "services\\dcc\\tc_native_scene_compiler_service.py": "7ecd8600a194825687905f074926b0666cfa438fb85a34a17be42cb0d3743322",
+    "services\\dcc\\tc_rigging_host_adapter.py": "47f5ec1a02b7650ed5fdbed6ed58210d21df97308df90b9f525ca83026c92626",
+    "services\\dcc\\tc_rig_template_service.py": "90eb7f0d3395892cb6f9941597a9dacd99728b28fc230b880722899b1f157701",
+    "services\\dcc\\tc_runtime_authoring_service.py": "0bffd57dfd3f95c9244be3b19dc4cace570bf157b29efbdce1912d8d33a4ebe5",
+    "services\\dcc\\tc_scene_conversion_service.py": "31ac32d89b1bb9c8d00806d7f45a512c7d0d73734c94ea0be74aab0ab8a138ba",
+    "services\\dcc\\tc_simulation_ir_service.py": "24b014668842c3051c35406c28158e8c08268005b7e1bbd6ead6d1aae332ddd8",
+    "services\\dcc\\tc_simulation_runtime_service.py": "f237e3c971b2a99332b17daca85257b46e81033d2e299f851e8e58f531280b0b",
+    "services\\dcc\\tc_simulation_service.py": "8268dd387f0b9b4009b498616deacf56df75189fae097038f8828dd78a731caf",
+    "services\\dcc\\tc_simulation_transfer_service.py": "b1701d14db63b631b134b292aa38be3a07f35675c230901cf58e1e42d42a519d",
+    "services\\dcc\\three_d_app_provider_manifest.py": "2d32a0d3396a6603744a36a43cb2fccb690ae2700a31724a10a79bbd87a470b8",
+    "services\\dcc\\transferability_matrix_service.py": "3de9a14f70b723412f562c55c98b1a7af7941f20ba313ff5b869128409cc7918",
+    "services\\dcc\\transfer_template_service.py": "247f5a2917417d2bfac293423fa8c8b6982d624196c6328f9c1b21dad4b79c7d",
+    "services\\dcc\\__init__.py": "aac788a53e1d2d4e54cf3d919e4876434951b294d90820bb297f6cba453ea7c3",
+    "services\\prompt\\artifact_contract_service.py": "072813cada251523092338463a4368af2dcd8f9cffb3ed23ebe11ba373c541e2",
+    "services\\prompt\\pipeline_prompt_flow_service.py": "a6ee8c0f9107934dc62c143178f604c5385ab574d12408c4b028e26826f57380",
+    "services\\prompt\\project_edit_result_context_service.py": "03facb3120f7dea3fe9482f5be8b3f3dabd6a099a88c0e8fbdab8f007e7a2523",
+    "services\\prompt\\prompt_dispatch_service.py": "4476355b45b8a49e5eeaa3fd9eff067982ecf2b051d57e9dd152ad543fdb2050",
+    "services\\prompt\\prompt_execution_context_service.py": "7e320eee526cfa0922c615b60460eba873310e8f4ec3e670ee0f759f25cb7424",
+    "services\\prompt\\prompt_intent_service.py": "487c86438fba8afe5db42628f672596d25ef9b765cc13c4be6058e9b0f2f24f3",
+    "services\\prompt\\prompt_operation_service.py": "5c23e7af87f619eca1e816b4f13550d5841f03d75a64cf2e3a38b68ee38005b8",
+    "services\\prompt\\prompt_plan_verification_service.py": "c3fb621ae29f8d746e09bc1bcf20c3d825dbbd82303af06bbefeed9c7816b324",
+    "services\\prompt\\prompt_progress_service.py": "f7bc349d24fe3224678ba13a16e3ef04138ca837b3bcb5a0b2c4f4db9ce0ffa4",
+    "services\\prompt\\prompt_resource_orchestration_service.py": "8a8e320ced54ef52b6c15508492bd558559f939d10872f5e0dc55158f68208cc",
+    "services\\prompt\\prompt_route_eval_service.py": "acfd02c75aebd061e7bbedab4a61c7463f61df66e821e2da984d8b756b9b6e5f",
+    "services\\prompt\\prompt_route_rules.py": "4f806ba68cbdff57b73cfe5e2b9b59f1e1aad07c4d4dad96ac5cf91f41797f12",
+    "services\\prompt\\prompt_route_service.py": "d58be617921b083162bbef172b310477cef68420c3e17a4605b408541279fd5c",
+    "services\\prompt\\prompt_stage_quality_service.py": "53ded7c2362347c412e90849991a67d7c62b071fd21e904e1f580d8aab70de8d",
+    "services\\prompt\\prompt_task_splitter_service.py": "74f140599f0318b071a693ff9d6439f659f6a7a0e5c6f2c11f53c6c58cc8238b",
+    "services\\prompt\\work_progress_context_service.py": "c3843b8ad3a8c789883f98f9b8038cd88071ffb459edb9681925bae860767ce3",
+    "services\\prompt\\__init__.py": "d8f3b206ed248e1aae872218be7b6f5c9ca20be60a4b0a3edb8b5d4651b7ee6d",
+    "services\\reasoning\\answer_sufficiency_service.py": "a5e2ebc57d897e793a44e13159739d465b7730ad59696d283c218c6dc1f85489",
+    "services\\reasoning\\clarification_service.py": "f4a54ab14736ddde49275e5fb78e2fbbafedb4d945c092c6e79facee2eba3d45",
+    "services\\reasoning\\cognitive_routing_service.py": "feec5579d2d3ba414438188423ace95542a7fc2e1b1ea9b2441f85b67d53922a",
+    "services\\reasoning\\engineering_reasoning_service.py": "16db5c086df6246373bf1993af5151e641876923120efd138b929fdd3af6188f",
+    "services\\reasoning\\evidence_ranking_service.py": "02c8d86699c49c9b01c8aabb85f1c62fb2738c3fddb3419a1bf2c89b49f552a8",
+    "services\\reasoning\\goal_gap_capability_rules.py": "38fac185b20a965f89444f62f8975c4b2d4fa4b315cee1d7320cea680d2a8937",
+    "services\\reasoning\\goal_gap_planning_service.py": "e3336cac9c97a82dae8abaea56f3eb3cc87d75f15b6b8572cad5b17a10f7684f",
+    "services\\reasoning\\multi_stage_reasoning_service.py": "9d6076d342ea94f7a40e2066c388becb3b54c12a0e7011376d68a4c1589372b9",
+    "services\\reasoning\\problem_formulation_service.py": "d883229731306f92c90d58334809245183229e86b09e62641bd14c6396e643b7",
+    "services\\reasoning\\rag_sufficiency_service.py": "081f22ade79a5636cc080e7ae4944e5f04885ec93bf938f117fc3016fb26156a",
+    "services\\reasoning\\request_frame_service.py": "f18e2b1ee68ce6c1ce707560af65551f389cfe6f1db9877e2a9336bf6bb25b8d",
+    "services\\reasoning\\request_prediction_service.py": "6e9b0adad7a2c69873e92ef891ced69de3c41338a7e7ee2647c37f6978a4871e",
+    "services\\reasoning\\request_understanding_fnn_service.py": "2e2190c8e94f0846d2b1d6f90606c3dc212b0eb574c6de80bbcbd49653d4950f",
+    "services\\reasoning\\semantic_execution_contract_service.py": "c702bc77731294f4badaadd5290db37411495e04801d5482c6b3b746728e959b",
+    "services\\reasoning\\target_entity_service.py": "1ec93ac2cd7fd7438d62b08a2bd09169e797318f1c2db445699d15cd9e3c6c46",
+    "services\\reasoning\\target_resolution_service.py": "4ba43274adf91e4fe4232d9b34854ea0e8eae11fe93d631a02d97881c03742b5",
+    "services\\reasoning\\__init__.py": "35c99394f0d161502347913dee8eee82b1f9667b2d4e2b5ef12f4594b6df014d",
+    "services\\unreal\\animation_asset_pipeline_service.py": "37d9e7c8be45b00de61c0b1ada02b1d7fd0ad55d5ab0ef9b954152403fce1272",
+    "services\\unreal\\animation_context_service.py": "09980722cf454f75041d188fedd3c44569743a2d13ea142ab116da3f2c134d43",
+    "services\\unreal\\animation_knowledge_continuation_service.py": "98f9d67724b2fc5b350c22468031cbfb6bd48df4f388f7efc9abdabcfa2a1749",
+    "services\\unreal\\animation_source_profile_service.py": "8cb5ff5b6d6657e49c60ea52f1cba52cd0c70ad6f10080101a9d8b53a2f3b508",
+    "services\\unreal\\anim_blueprint_capability_service.py": "c22bd9aeb196d2c6b8b126da919dbd7b16941167ba16d0d44696a60c6fbb06fc",
+    "services\\unreal\\anim_blueprint_injector_service.py": "7e1744f931ce6246a8f3702c4ac33543796d674f815e9ebf2a764805c0071938",
+    "services\\unreal\\assets.py": "6adb7c685eae7164a041a0991ed9a5958b4252fe47493ffbe54bca4a5a44d0e1",
+    "services\\unreal\\behavior_capability_decomposition_service.py": "541b157009346a08f16c50df5cd51ef399375bec20cd2199719680e5982d397f",
+    "services\\unreal\\blueprint.py": "62eb15fa4679b4a2f275c84ed3299b3f53784f048d2e3dde6bc98caf719c880f",
+    "services\\unreal\\blueprint_action_discovery_service.py": "8408f3e28869c6f6efd5f7267e7c32364553e8ecb67d4e57923284b76706cb3c",
+    "services\\unreal\\blueprint_auto_paster.py": "e92a514788ca28d19dae4acf6e6c6e00ee78be216bd97997c23ceab9f4d5eb00",
+    "services\\unreal\\blueprint_graph_codegen_engine.py": "29ab1cf33ac794ccf849aadcd70d8622124de69296b2345e4bd88e33609b0eda",
+    "services\\unreal\\blueprint_graph_knowledge_service.py": "768dd257e38f1bf63ed11c226ebcd2c58cb0598a7b7df6f68c2a8cee4d8e6695",
+    "services\\unreal\\blueprint_graph_spec_service.py": "830dd22e57d586ebb629b3e8ccd4db56389b2350aaa17167e07fc83af831200c",
+    "services\\unreal\\blueprint_snippet_generator_service.py": "ac70d6c7949ace20a2f5e5b739062e02aadaf8e945d8c10c79e7f3dc06122e79",
+    "services\\unreal\\capability_graph_service.py": "50b5f7f45835ca3b8ffa32b514631574f818672b04106285ce0e2865e027dcc4",
+    "services\\unreal\\capability_registry.py": "a5534ed53627e4630df45404de9d044f96d2b776227924d4d76f3a17f8c478c2",
+    "services\\unreal\\cpp_domain_wrapper_requirements_service.py": "cfcb3dadf7a2031c069f11fc56331a66a918a81f3d1dddc92b5c5a3cfe2b1eb0",
+    "services\\unreal\\development_eval_service.py": "cf3ac0a199ab4060fb527b1726546cf3be9c1484ef2695d840cba3cd6216d54e",
+    "services\\unreal\\domain_operation_coverage_service.py": "6dcc9c3636677ddedfbbaaed2a64a8e54695e91c9dc87f9a09b9007ec853da75",
+    "services\\unreal\\evidence_driven_feature_synthesis_service.py": "fa2b03be3530df4b4a19fae84ab4eb916e8d5e5ea0cf481c91abae7bcbf47abf",
+    "services\\unreal\\expert_qualification_service.py": "4542d93624e246c4356b71a5c4c7950c46a90fa72d2a90d84dafac934455d1d0",
+    "services\\unreal\\expert_technique_registry.py": "84185d78974f3ccdbbce369d024bb06c2797c3d36be80fc7afd0a1f07c7d201d",
+    "services\\unreal\\external_animation_target_policy.py": "f1b378d93f07978a188e35cdcfa1c5f6205087764f64b344b06b4eb94731ce1f",
+    "services\\unreal\\feature_planning_service.py": "869f35410bf61403294f374fe804ac631cd93da104b54becbf4b47091713ce05",
+    "services\\unreal\\graph_edit_intelligence_service.py": "48f030ac7c5f885ae7c1931b1e9a88b6d85e904083eac2ba44048843bb548cdb",
+    "services\\unreal\\graph_patch_service.py": "6c13b60cf7ad9e85d5255882def6a1d6e2e0c3bac45040d2af8ef87aa861c865",
+    "services\\unreal\\implementation_plan_synthesis_service.py": "23f4b058e038cb60e942976ba25c4cc56842e6dbb2ea1ba9c33954f541084660",
+    "services\\unreal\\live_validation_fixture_service.py": "c9b6d6d782fe5e68cfccaa29e3c2e1dd3c8a03510354b8d28c6b88355af48386",
+    "services\\unreal\\metahuman_dna_operation_service.py": "fcfb175f6bdec60e684d79d96db4647dd8c35736a7498a21e5b184b8b40c9e5b",
+    "services\\unreal\\metahuman_pipeline_service.py": "6301be5cc4d4fa9b71da5764a3b627fd682f848aa003aaabb92eb5c93012cab1",
+    "services\\unreal\\native_k2_graph_wiring_service.py": "fb7fdc58e7ab8bf91753a7ccfedd3a3def3b58f6e572f5bf591f4298f24151b7",
+    "services\\unreal\\niagara.py": "88de3286c896a79c113ff5d29464edb30a09588b79e9c24f005a21a47dfee383",
+    "services\\unreal\\open_animation_source_service.py": "342e5c1389943e5481ea77f87e2e6771377bced0c2c50a0783b85852b40720f1",
+    "services\\unreal\\orchestration.py": "dcda3f06fa2a0554e25f648151a822b519aaa591aed2e62019fc6daa2d2b19d6",
+    "services\\unreal\\physically_add_k2_event_graph_nodes.py": "2daf000e07ca16b952f94a726e2895e41a786e6ea18503ae5b04694647a25486",
+    "services\\unreal\\plugin_source_service.py": "525e09495f0bf6ac46017ffe222ee71ceffd1ee92afc20b86843332f70d41e4f",
+    "services\\unreal\\prompt_reasoning_benchmark_service.py": "092b7d3b85e1bb63eb2b2505fa47030de0fb1a72180c2def3d4b5792e7f6c57f",
+    "services\\unreal\\python_callable_quality_service.py": "5aab94f50cbdb9d0d53e820c3c7ad29677e2914b8898697029b2a439be60c50a",
+    "services\\unreal\\reflection_indexer.py": "9ced4002599cf857bbedc45364913338bbd3d06a0a5d766e2deeb58e5eb2cc43",
+    "services\\unreal\\rewrite_plan_service.py": "3ff7b91d1108475b901b85809a2d4ce9ba9d15a40d02edde5cabb01b5136e479",
+    "services\\unreal\\semantic_graph_service.py": "a723a704347cc9d99eb5c102f4fa9faf8bbb070500c1b63598a472d0fa963861",
+    "services\\unreal\\semantic_project_index_service.py": "5c359b1bc74ad5c0dff428d083f8a814ee672d1f87ca4868bf02d3c58579d807",
+    "services\\unreal\\technique_currency_service.py": "86b671e6933da16c6e601c1e6219b51a7e2e95e3e2d245946a5868fb9ee33265",
+    "services\\unreal\\technique_episode_store.py": "1a050d71ff1d34407504d9499a3f85e3565907b4a063fc8f360b066f6ef31f19",
+    "services\\unreal\\unreal_animgraph_wiring_engine.py": "f6fd8f112416ff396c5f8e54c284346b100803a499422ced14cf0c4ae838f68a",
+    "services\\unreal\\unreal_anim_graph_diagnostics.py": "2df840d2912b3df3f1973b3b0892b6ba37c65c904c5425893f9964983b2338c9",
+    "services\\unreal\\unreal_capability_audit_service.py": "e4e6a19ad63a6bc57465459bdb101af95a4876a2d0b3a3b49621f01b36a50f94",
+    "services\\unreal\\unreal_capability_inventory_service.py": "d61f0dda06e22a0a078a41fe17b5429fd145208416b4909c6ceaa0b9cafeb74b",
+    "services\\unreal\\unreal_cpp_wrapper_service.py": "09ad1dbc8761cbe84b0579c69387814d495135cb64cd14b84eaa52d57eaf7ab3",
+    "services\\unreal\\unreal_editor_status_service.py": "ec11acfc76a7363e664aec481296b867a1a596093025c37ebf1a8b22b09e9090",
+    "services\\unreal\\unreal_k2_graph_wire_injector.py": "85655b427576f1a5c97c1631dcda138113307b899dae810a6b495331ae8399c7",
+    "services\\unreal\\unreal_onscreen_debug_injector.py": "0d4088eb227ff50086ad2aa9d42a430bf0847dd7daa4c93934d203551d7884d4",
+    "services\\unreal\\unreal_operation_service.py": "32fe6e75bbc08e44d5756bb0d9f35986d944b4206d074ae67b0560569dba19dc",
+    "services\\unreal\\unreal_pipeline_compiler_service.py": "4bf85b456ecfa8057c40d4c7dbe6f712a94fe3745cce002a5df8108f5326162b",
+    "services\\unreal\\unreal_python_graph_pin_wire_engine.py": "a41cf6e08e4aef6b44feaf116be0cc22a30b292f20c8b52b6156c94bf1f8a31b",
+    "services\\unreal\\unreal_resolvers.py": "4654ca75840b1e11561947eb5459a23ed887dbacec501e6d0234b0342a009310",
+    "services\\unreal\\unreal_task_sequence_service.py": "550b8f54f38420050d9c651dc8780edf57473b55864ab9fcddbb902bdaaf43fd",
+    "services\\unreal\\validation.py": "d6de8f46c7e7c18b80194baed03f725932bd2f4d8d7164dfb7036322acec364d",
+    "services\\unreal\\contexts\\animation_asset_context.py": "9c2e8212b2e1175c9a7fe7f56f80a2a11b4438322adbf98d064c43df2f37d479",
+    "services\\unreal\\contexts\\anim_blueprint_context.py": "b35dfae731edde3dee1744c708eb9be22eb0c8315f56bdd836d80536e5eb4dfd",
+    "services\\unreal\\contexts\\blueprint_context.py": "e969565a7c6995a21491a702fa4a1b3038115e424e0f7230ac6b44611d74bfde",
+    "services\\unreal\\contexts\\common.py": "d5f7c1a007f982ffa1116cc89a66458c6db707bc15869d3bbc2b2d83af5d5410",
+    "services\\unreal\\contexts\\control_rig_context.py": "983404723859fc76cbc8d3de78cadfeee323e2cbec193bfd9ed750f34493bffe",
+    "services\\unreal\\contexts\\graph_asset_context.py": "e8fc96751d22824f555de2d6b48a5074597fa1d453fcc82dbd55d4ab794b8cd8",
+    "services\\unreal\\contexts\\level_context.py": "38767e8d5fa9a4780de72ba74f3e417a38067d171435ec7c1aa7a01287d0ebf0",
+    "services\\unreal\\contexts\\motion_matching_context.py": "f81877495d5736c422d9fb354befbe415fa4c97250700b2861d3182758a16730",
+    "services\\unreal\\contexts\\niagara_context.py": "d566a30c1f853b7ab25348ac0f7821e9fdadcf1cec28c2d1c2519553ce3bc060",
+    "services\\unreal\\contexts\\physics_context.py": "7a0887b9d10a38992b85b14e3c83a0361fcb0a2ce2f6ca820a6017ba19306f4a",
+    "services\\unreal\\contexts\\retarget_context.py": "eb516f187697ab0862ea2c898c519f3bd4b1e1202a513b853d67b37ec86df45b",
+    "services\\unreal\\contexts\\selected_context.py": "12ca4d8f692a8a1097fece85a7b07f52147f71e1324fb14cdcb5183c87dd0ec2",
+    "services\\unreal\\contexts\\skeletal_mesh_context.py": "76922112f4e8f97e2d3c913b44c206b37c9a6f7d4e1dc8a6406c800c41051494",
+    "services\\unreal\\contexts\\__init__.py": "f1f21b4e4811a26f7efa200252c68950cea7d521b1c761afabfa009af33d1654"
+  },
+  "case_module_sha256": "00725b4aa421d12cf22065cc4ce4fcecbc6ac11a0d21273f1c3386343ecde5e6",
+  "regression_suite": {
+    "passed": true,
+    "executions": 1204,
+    "seconds": 51.885
+  },
+  "verified_fixes": [
+    "Runtime repair keeps every approved owner clause and its accepted diagnosis.",
+    "Final repair adapters retain verified project interfaces.",
+    "Proof sharding retains full approved context while coverage stays shard-scoped.",
+    "Dependency-first proof setup reuses independent admitted model-authored inputs.",
+    "Default-state outcomes use independent references with explicitly authorized exception types.",
+    "Empty-work copy tests require nonempty initial state to expose data loss.",
+    "Failure diagnostics preserve evaluated input expressions; scoped edits retain immutable owner boundaries.",
+    "Declaration-only retries select complete admitted argument sets instead of repeating rejected setup.",
+    "Final semantic review receives AST-grounded annotation/docstring presence facts; contradicted absence claims retry as ungrounded evidence, without bypassing usefulness review."
+  ],
+  "limitations": [
+    "Six cases are three task families, not six unrelated projects.",
+    "Informal variants retain the complete professional specification.",
+    "This is an opt-in 7B code/proof benchmark profile; saved UI model settings were preserved.",
+    "Local uses balanced depth and cloud fast depth; this compares official end-to-end routes, not isolated model inference.",
+    "One full final cohort per route, plus passing inventory diagnostics before the final quality-review change; do not infer a zero real-world failure rate.",
+    "No Codex-level parity, live Maya/Blender/Unreal execution, or whole-product demo readiness is established.",
+    "Model-stage durations are diagnostic and must not be summed as a complete nonoverlapping wall-time breakdown."
+  ]
+}

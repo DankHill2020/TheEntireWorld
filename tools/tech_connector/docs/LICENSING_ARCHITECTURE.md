@@ -31,6 +31,26 @@ credential-store adapter. A signed entitlement may be cached locally and used
 until its offline expiration. `refresh_after` produces a warning; `expires_at`
 requires online revalidation.
 
+An issuer may deliver the same signed entitlement as a `.tclicense` file for
+offline installation. The file contains one compact `TC-ENT` Ed25519 token,
+not editable JSON or a client-generated key. The activation and License &
+Activation dialogs import it through the existing signature, issuer, audience,
+active-license, verified-email, device-binding, and expiry checks before it is
+cached. Project and product policy is still evaluated at use time. Files over
+64 KiB or containing more than one token are rejected. A copied file for a
+different installation cannot activate this device; the private issuer must
+issue a new device-bound entitlement.
+
+The website's license sign-up dialog currently sends an access request through
+the site's contact form provider. It does not create an account, process a
+payment, issue a `.tclicense` file, or grant an entitlement. The desktop
+activation dialog is a fallback when no valid active entitlement is present:
+it links to that website form, shows a copyable pseudonymous installation ID
+for manual issuance, and imports a signed file. A valid active entitlement
+denied for project or version policy shows the policy denial instead of
+reopening the sign-up dialog. The configured account endpoints still require
+a live issuer service before browser sign-in can complete.
+
 ## Client modules
 
 - `tech_connector/licensing/domain.py`: versioned domain values.
@@ -60,8 +80,11 @@ implementation remains external.
 
 ## Startup gate and acceptance receipts
 
-Desktop startup completes the local license notice and signed-entitlement
-preflight before constructing `MainWindow`. This prevents indexers, watchers,
+Desktop startup verifies the signed entitlement before constructing `MainWindow`.
+Only a verified Community entitlement shows the local Community license notice;
+Indie, Enterprise, and Custom entitlements use their recorded verified-account
+agreement and do not show that Community prompt. A Community notice must be
+acknowledged before its entitlement authorizes host bridges. This prevents indexers, watchers,
 model services, game-engine runtime services, and DCC bridges from starting
 without an allowed entitlement. The receipt is written before an entitlement
 can authorize host bridges; a receipt-storage failure therefore fails closed.
@@ -99,10 +122,10 @@ shutdown. A host integration that cannot validate an entitlement-derived local
 capability must remain disabled in production until a compatible pairing design
 exists.
 
-The default configuration contains no production public keys or endpoints, so
-this foundation does not silently activate a network service. A signed token is
-cached only after its signature, verified-email state, active-license state,
-offline window, and installation binding pass validation.
+The checked-in configuration contains a render-preview key and endpoint
+addresses, not proof of a live production issuer. A signed token is cached only
+after its signature, verified-email state, active-license state, offline window,
+and installation binding pass validation.
 
 Production release validation checks every required endpoint as a
 credential-free HTTPS URL, rejects query strings and redirects, validates each

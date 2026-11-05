@@ -1,0 +1,8 @@
+{
+  "sample_count": 100,
+  "queries": 3000,
+  "cold_ms": 17.448699999999985,
+  "median_ms": 0.2809499999999465,
+  "p95_ms": 0.37439999999988594,
+  "cache": "CacheInfo(hits=3000, misses=1, maxsize=128, currsize=1)"
+}

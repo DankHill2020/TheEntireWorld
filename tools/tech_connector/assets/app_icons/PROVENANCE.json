@@ -1,0 +1,342 @@
+{
+  "schema_version": 1,
+  "purpose": "Record evidence before distributing third-party integration marks.",
+  "files": {
+    "azure_devops.svg": {
+      "sha256": "92fac1394f3e54f657dcd3993dd12dcd847be138d0250424afb670b9773cde6a",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "azuredevops.svg": {
+      "sha256": "92fac1394f3e54f657dcd3993dd12dcd847be138d0250424afb670b9773cde6a",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "blender.png": {
+      "sha256": "bd4f7d63203965604ec8f4907b8a4c1f1cfd5d873da0f150e13111e105e69f9f",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "blender.svg": {
+      "sha256": "6c391596ec6d5a3193519e32da89b889516f013b1cb60d6b4fa0fcec74d38c8e",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "discord.png": {
+      "sha256": "36d4f15a2134f5f82ea471626cb939602dbc4d18fbceb7a20538562768000b81",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "discord.svg": {
+      "sha256": "79a8105c2fc15d8caa6ee7b87b58597432e171386d22a2cc2237f0eb3bbbe7dd",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "figma.svg": {
+      "sha256": "b9171110637bb953781a04044d9957478ae84f6a7ac597a25c0bfdfb3292a45e",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "git.png": {
+      "sha256": "5287beba3e6ac3c6a3edd50adc055e1f05006230087a127e9bf373cc65bafeca",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "git.svg": {
+      "sha256": "f9320729476b54cc049e3c70b18b82f2f8d1ec251a7005abaa3d43c81b4ec086",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "github.png": {
+      "sha256": "af08cbe952901390a8ebf5e18a56b162957eed0be4187eb8847c5f0cbfe46b5b",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "github.svg": {
+      "sha256": "476ba7aa67b86da7d6e7567b08a4bf0eb1a2fd28da5fc243f8ee39a2f1ea6773",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "gitlab.svg": {
+      "sha256": "3bbfcd2707b9cd5bc6d68d561da605c520a707ceaecf3912aede560bb0990e27",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "gmail.png": {
+      "sha256": "12d3dd1354234380eb69123ca4eed8fc879556e6d7d82c3f2113097ea7a341ae",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "gmail.svg": {
+      "sha256": "93fe6485cce62cd52544fe957ef42b388081d04c0d2d405e2b697e335444ae4a",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "godot.svg": {
+      "sha256": "a0ef6e3749c019e143488a8820450aa4b96355fd1f12424d41634e4130efec47",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "godotengine.svg": {
+      "sha256": "a0ef6e3749c019e143488a8820450aa4b96355fd1f12424d41634e4130efec47",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "houdini.png": {
+      "sha256": "2e8c2306ed5e595811181f4259e5d7aa42c2d77c762bd262528471599b81ad6a",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "houdini.svg": {
+      "sha256": "bd0229fe58f16ee6b217ae499a6547368f4b4528e4c284307e0be9887f2aebf9",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "jenkins.svg": {
+      "sha256": "c382bb16bde373c903fd9f2b535b0f10395e4131073ed7b0c786990622b8e8be",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "jira.png": {
+      "sha256": "c9fbc9c8d00be2529bfd584a949d36b6615cba6327e9beb61e864c4ce4b0d155",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "jira.svg": {
+      "sha256": "f831a691d67e7a187a358ea91f98e5d51ef93345d905651258d0fbd1f4d5f363",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "linear.svg": {
+      "sha256": "3700486fede168b1fbaf0987eda06621d0e54dd30968578b857fd7360cb2029e",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "maya.png": {
+      "sha256": "e429629124ab3003ec90b8418d11b31fa6a59f749032fb2221ceccecb54b0d49",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "maya.svg": {
+      "sha256": "4e049a16db6f467d8f9d45739d0c313f1331b246e4f9257d7f3c349df2d4d335",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "microsoft_teams.svg": {
+      "sha256": "9c509b9aea846e4a773d59df7fe3d29843e9e05c3579ce167d1e7e5ba14be1d1",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "microsoftteams.svg": {
+      "sha256": "9c509b9aea846e4a773d59df7fe3d29843e9e05c3579ce167d1e7e5ba14be1d1",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "miro.svg": {
+      "sha256": "bd0810bca2ba457c9642b9b1580c627820ee623f1989f80feba629994c44fda1",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "motionbuilder.png": {
+      "sha256": "176487b8dd69bde907f70b7ca0e41bab3955b17bc15e2425da383c711b5ca517",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "notion.svg": {
+      "sha256": "fdddc8f06178df169036d3f5fc336eb98b15cad375afa04d0a5cd7aa61b65739",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "nuke.svg": {
+      "sha256": "53f9cac4fd51caf681b40dc3508f2aefed736bc0e66853fe1cec6c428b0f723d",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "ollama.svg": {
+      "sha256": "8d113044ac7b6a4bea46c335f8410a04976c2e6ae5beaf9fc6b823d90f8b05a0",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "p4.png": {
+      "sha256": "dca1ee257f1509a7df0a9d6a8a21f1d69f259ba1dfd709a7013cac03c1d2dec9",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "p4.svg": {
+      "sha256": "d8263bffd7e4625d1ddf05527220e99dc792dca4c1e635e8dcae4ff90e673be4",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "perforce.png": {
+      "sha256": "dca1ee257f1509a7df0a9d6a8a21f1d69f259ba1dfd709a7013cac03c1d2dec9",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "perforce.svg": {
+      "sha256": "d8263bffd7e4625d1ddf05527220e99dc792dca4c1e635e8dcae4ff90e673be4",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "slack.png": {
+      "sha256": "95aa5f4f810547e04a0493d28075c2d501e7ef2bbeb0bcd7d9cf4756599bcfeb",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "slack.svg": {
+      "sha256": "f23c317b279f53dcd2260a6cd2e279f7a696f87dcb3da259d6201f05bbc45b0d",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "teams.svg": {
+      "sha256": "9c509b9aea846e4a773d59df7fe3d29843e9e05c3579ce167d1e7e5ba14be1d1",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "unity.png": {
+      "sha256": "e3c966d7360f4d0f0c6155baccf2252adb3932a5552b89a8788bb8939521b509",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "unity.svg": {
+      "sha256": "2924d4f3f8f2d817eac8ab3cc565411272a39c6657f45f1e797a288c533fbfa5",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "unreal.png": {
+      "sha256": "8a88df1a506698c8079bce79cbcdbb7725533ffc972ec388af9da37b98dcd0fe",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    },
+    "unreal.svg": {
+      "sha256": "2baec7bcbf2a16b6c46aaf757511f06b86e4a2494d4835b818ff239067979222",
+      "source_url": "",
+      "license_or_permission": "",
+      "reviewed_by": "",
+      "reviewed_at": "",
+      "status": "unverified"
+    }
+  }
+}

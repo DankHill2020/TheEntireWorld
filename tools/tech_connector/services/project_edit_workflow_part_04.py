@@ -941,19 +941,281 @@ def _repair_raw_entry_manifest_name(
     return updated, notes
 
 
+def _repair_path_union_shape_contracts(
+    generated_files: list[tuple[str, str, str]],
+    errors: list[str],
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Repair only exact union-method and tuple-shape errors from the plan guard."""
+
+    targets: dict[tuple[str, str], dict[str, set[str] | bool]] = {}
+    for error in errors:
+        match = re.match(r"^(.+?\.py):([A-Za-z_]\w*): (.+)$", str(error))
+        if not match:
+            continue
+        path, owner, detail = match.groups()
+        path = re.sub(r"^(?:\[[^\]\n]+\]\s*)+", "", path)
+        try:
+            key = (str(Path(path).resolve()), owner)
+        except (OSError, ValueError):
+            continue
+        target = targets.setdefault(key, {"path_only": set(), "str_only": set(),
+                                          "tuple_result": False,
+                                          "virtual_path": set(),
+                                          "no_exists": False,
+                                          "optional_slash": set()})
+        name = re.search(r"`([A-Za-z_]\w*)` accepts str or Path", detail)
+        if name and "Path-only attribute" in detail:
+            target["path_only"].add(name.group(1))
+        if name and "str-only endswith" in detail:
+            target["str_only"].add(name.group(1))
+        if "request requires a tuple but the owner returns a list" in detail:
+            target["tuple_result"] = True
+        virtual_name = re.search(r"`([A-Za-z_]\w*)` /Game is a virtual", detail)
+        if virtual_name:
+            target["virtual_path"].add(virtual_name.group(1))
+        if "virtual asset mapping must not call filesystem exists()" in detail:
+            target["no_exists"] = True
+        optional_name = re.search(r"`([A-Za-z_]\w*)` (?:incorrectly requires a trailing slash|joined with '/' without)", detail)
+        if optional_name:
+            target["optional_slash"].add(optional_name.group(1))
+    if not targets:
+        return generated_files, []
+
+    updated = list(generated_files)
+    notes: list[str] = []
+    for index, (path, original, source) in enumerate(updated):
+        try:
+            tree = ast.parse(source, filename=path)
+        except SyntaxError:
+            continue
+        changed = False
+        for function in tree.body:
+            if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            target = targets.get((str(Path(path).resolve()), function.name))
+            if not target:
+                continue
+            path_only = target["path_only"]
+            str_only = target["str_only"]
+            virtual_names = target["virtual_path"]
+            optional_slash_names = target["optional_slash"]
+            list_names = {
+                assignment_target.id
+                for node in ast.walk(function)
+                if isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.List)
+                for assignment_target in node.targets
+                if isinstance(assignment_target, ast.Name)
+            }
+
+            class Repair(ast.NodeTransformer):
+                def visit_BinOp(self, node: ast.BinOp) -> ast.AST:
+                    nonlocal changed
+                    node = self.generic_visit(node)
+                    left = node.left
+                    if (
+                        isinstance(node.op, ast.Div)
+                        and isinstance(left, ast.Call)
+                        and len(left.args) == 1
+                        and isinstance(left.args[0], ast.Name)
+                        and left.args[0].id in virtual_names
+                        and (
+                            isinstance(left.func, ast.Name) and left.func.id == "Path"
+                            or isinstance(left.func, ast.Attribute)
+                            and left.func.attr == "Path"
+                        )
+                    ):
+                        changed = True
+                        folder = left.args[0].id
+                        return ast.copy_location(ast.BinOp(
+                            left=ast.BinOp(
+                                left=ast.Call(
+                                    func=ast.Attribute(
+                                        value=ast.Name(id=folder, ctx=ast.Load()),
+                                        attr="rstrip", ctx=ast.Load(),
+                                    ),
+                                    args=[ast.Constant(value="/")], keywords=[],
+                                ),
+                                op=ast.Add(), right=ast.Constant(value="/"),
+                            ),
+                            op=ast.Add(), right=node.right,
+                        ), node)
+                    if (
+                        isinstance(node.op, ast.Add)
+                        and isinstance(node.left, ast.BinOp)
+                        and isinstance(node.left.op, ast.Add)
+                        and isinstance(node.left.left, ast.Name)
+                        and node.left.left.id in optional_slash_names
+                        and isinstance(node.left.right, ast.Constant)
+                        and node.left.right.value == "/"
+                    ):
+                        changed = True
+                        folder = node.left.left.id
+                        node.left.left = ast.Call(
+                            func=ast.Attribute(
+                                value=ast.Name(id=folder, ctx=ast.Load()),
+                                attr="rstrip", ctx=ast.Load(),
+                            ),
+                            args=[ast.Constant(value="/")], keywords=[],
+                        )
+                    return node
+
+                def visit_If(self, node: ast.If) -> ast.AST | list[ast.stmt]:
+                    nonlocal changed
+                    node = self.generic_visit(node)
+                    test = node.test
+                    if (
+                        isinstance(test, ast.UnaryOp)
+                        and isinstance(test.op, ast.Not)
+                        and isinstance(test.operand, ast.Call)
+                        and isinstance(test.operand.func, ast.Attribute)
+                        and test.operand.func.attr == "endswith"
+                        and isinstance(test.operand.func.value, ast.Name)
+                        and test.operand.func.value.id in optional_slash_names
+                        and not node.orelse
+                        and node.body
+                        and all(isinstance(statement, ast.Raise)
+                                for statement in node.body)
+                    ):
+                        changed = True
+                        return []
+                    return node
+
+                def visit_BoolOp(self, node: ast.BoolOp) -> ast.AST:
+                    nonlocal changed
+                    node = self.generic_visit(node)
+                    if target["no_exists"] and isinstance(node.op, ast.And):
+                        retained = [
+                            value for value in node.values
+                            if not (
+                                isinstance(value, ast.Call)
+                                and isinstance(value.func, ast.Attribute)
+                                and value.func.attr == "exists"
+                                and not value.args and not value.keywords
+                            )
+                        ]
+                        if len(retained) < len(node.values) and retained:
+                            changed = True
+                            return retained[0] if len(retained) == 1 else ast.BoolOp(
+                                op=ast.And(), values=retained,
+                            )
+                    return node
+
+                def visit_Attribute(self, node: ast.Attribute) -> ast.AST:
+                    nonlocal changed
+                    node = self.generic_visit(node)
+                    if (node.attr in {"stem", "suffix", "name", "parent"}
+                            and isinstance(node.value, ast.Name)
+                            and node.value.id in path_only):
+                        changed = True
+                        return ast.copy_location(ast.Attribute(
+                            value=ast.Call(
+                                func=ast.Attribute(
+                                    value=ast.Name(id="pathlib", ctx=ast.Load()),
+                                    attr="Path", ctx=ast.Load(),
+                                ),
+                                args=[ast.Name(id=node.value.id, ctx=ast.Load())],
+                                keywords=[],
+                            ),
+                            attr=node.attr,
+                            ctx=node.ctx,
+                        ), node)
+                    return node
+
+                def visit_Call(self, node: ast.Call) -> ast.AST:
+                    nonlocal changed
+                    node = self.generic_visit(node)
+                    if (isinstance(node.func, ast.Attribute)
+                            and node.func.attr == "endswith"
+                            and isinstance(node.func.value, ast.Name)
+                            and node.func.value.id in str_only
+                            and len(node.args) == 1
+                            and isinstance(node.args[0], ast.Constant)
+                            and isinstance(node.args[0].value, str)
+                            and not node.keywords):
+                        name = node.func.value.id
+                        changed = True
+                        return ast.copy_location(ast.parse(
+                            f"str({name}).lower().endswith("
+                            f"{node.args[0].value.lower()!r})",
+                            mode="eval",
+                        ).body, node)
+                    return node
+
+                def visit_Return(self, node: ast.Return) -> ast.AST:
+                    nonlocal changed
+                    node = self.generic_visit(node)
+                    if (target["tuple_result"]
+                            and (
+                                isinstance(node.value, (ast.List, ast.ListComp))
+                                or isinstance(node.value, ast.Name)
+                                and node.value.id in list_names
+                            )):
+                        changed = True
+                        node.value = ast.Call(
+                            func=ast.Name(id="tuple", ctx=ast.Load()),
+                            args=[node.value], keywords=[],
+                        )
+                    return node
+
+            Repair().visit(function)
+            if changed:
+                notes.append(
+                    f"{Path(path).name}:{function.name}: normalized union path "
+                    "operations and requested tuple result"
+                )
+        if changed:
+            if not any(
+                isinstance(node, ast.Import)
+                and any(alias.name == "pathlib" for alias in node.names)
+                for node in tree.body
+            ):
+                insert_at = 1 if (
+                    tree.body and isinstance(tree.body[0], ast.Expr)
+                    and isinstance(tree.body[0].value, ast.Constant)
+                    and isinstance(tree.body[0].value.value, str)
+                ) else 0
+                while (
+                    insert_at < len(tree.body)
+                    and isinstance(tree.body[insert_at], ast.ImportFrom)
+                    and tree.body[insert_at].module == "__future__"
+                ):
+                    insert_at += 1
+                tree.body.insert(insert_at, ast.Import(names=[ast.alias(name="pathlib")]))
+            ast.fix_missing_locations(tree)
+            candidate = ast.unparse(tree).rstrip() + "\n"
+            try:
+                compile(candidate, path, "exec")
+            except (SyntaxError, ValueError):
+                continue
+            formatted, _ = format_project_edit_generated_python(
+                [(path, original, candidate)]
+            )
+            updated[index] = formatted[0]
+    return updated, notes
+
+
 def _repair_explicit_boundary_contracts(
     generated_files: list[tuple[str, str, str]],
     errors: list[str],
 ) -> tuple[list[tuple[str, str, str]], list[str]]:
     """Apply only AST-proven, request-approved boundary corrections."""
 
+    generated_files, path_notes = _repair_path_union_shape_contracts(
+        generated_files, errors
+    )
     targets: dict[str, dict[str, set[str]]] = {}
     for error in errors:
         match = re.match(r"^(.+?\.py):([A-Za-z_]\w*): (.+)$", str(error))
         if not match:
             continue
         path, owner, detail = match.groups()
-        actions = targets.setdefault(str(Path(path).resolve()), {}).setdefault(owner, set())
+        path = re.sub(r"^(?:\[[^\]\n]+\]\s*)+", "", path)
+        try:
+            resolved_path = str(Path(path).resolve())
+        except (OSError, ValueError):
+            continue
+        actions = targets.setdefault(resolved_path, {}).setdefault(owner, set())
         if "explicit empty selected_names must return" in detail:
             actions.add("empty_selection")
         if "selected_names=None is collapsed to an explicit empty selection" in detail:
@@ -969,10 +1231,10 @@ def _repair_explicit_boundary_contracts(
         if "strip()` is unguarded" in detail:
             actions.add("unguarded_strip")
     if not targets:
-        return generated_files, []
+        return generated_files, path_notes
 
     updated = list(generated_files)
-    notes: list[str] = []
+    notes: list[str] = list(path_notes)
     for file_index, (path, original, source) in enumerate(updated):
         owners = targets.get(str(Path(path).resolve()), {})
         if not owners:

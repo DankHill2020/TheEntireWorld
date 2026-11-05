@@ -132,6 +132,16 @@ class MainWindowChatCapabilityMixin:
                 extras["conversation_workspace"] = self._active_conversation_workspace
             if getattr(self, "_active_operation_memory", None):
                 extras["operation_memory"] = self._active_operation_memory
+            codex_manager_checkbox = getattr(
+                self, "codex_manager_for_prompt_checkbox", None,
+            )
+            if decision is None:
+                self._codex_manager_for_active_request = bool(
+                    codex_manager_checkbox is not None
+                    and codex_manager_checkbox.isChecked()
+                )
+            if getattr(self, "_codex_manager_for_active_request", False):
+                extras["codex_manager_for_request"] = True
             context = replace(base_context, extras=extras)
             self.set_live_process("Understanding your request...")
             self._log_ui_diagnostic(
@@ -146,6 +156,8 @@ class MainWindowChatCapabilityMixin:
                 self.request_preparation_worker.activity.connect(self.handle_engine_activity)
             self.request_preparation_worker.finished_result.connect(self.on_intelligence_engine_result)
             self.request_preparation_worker.start()
+            if decision is None and extras.get("codex_manager_for_request"):
+                codex_manager_checkbox.setChecked(False)
         except Exception as exc:
             self._append_runtime_error("The intelligence engine failed", exc)
             try:
@@ -269,6 +281,7 @@ class MainWindowChatCapabilityMixin:
             self.last_assistant_output = text
             self.service.last_assistant_output = text
             self.append(f"\nASSISTANT [{label}]:\n{text}\n")
+            self._apply_engine_ui_action(metadata)
             self._append_structured_interaction_cards(result)
             self._store_pending_chat_continuation(result, text)
             return
@@ -287,6 +300,42 @@ class MainWindowChatCapabilityMixin:
             if text:
                 self.append(f"\n[Intent] {text}\n")
             self.send_raw(prompt, label)
+            return
+
+        if action == "pipeline_plan":
+            flow = dict(metadata.get("flow") or {})
+            plan = dict(flow.get("workflow_plan") or {})
+            if not flow.get("ok"):
+                graph = dict(flow.get("action_graph") or {})
+                gaps = list(graph.get("capability_gaps") or [])
+                details = [
+                    str(gap.get("reason") or gap.get("request_fragment") or "").strip()
+                    for gap in gaps
+                    if isinstance(gap, dict)
+                ]
+                details.extend(str(item) for item in plan.get("diagnostics") or [])
+                details = list(dict.fromkeys(item for item in details if item))
+                message = "Pipeline was not built: " + (
+                    "; ".join(details[:3]) or "the request needs more detail or available functions."
+                )
+                self.set_live_process("Pipeline needs attention")
+                self.append(f"\nASSISTANT [Pipeline Graph]:\n{message}\n")
+                return
+            receipt = self.build_pipeline_graph_from_prompt(
+                precomputed_flow=flow,
+                prompt_text=str(flow.get("original_prompt") or ""),
+            )
+            if receipt and receipt.get("built"):
+                message = (
+                    f"Graph built in Pipelines with {receipt['nodes']} nodes, "
+                    f"{receipt['data_links']} data links, and {receipt['flow_links']} flow links. "
+                    "It is an unsaved draft; use Save / Compile to keep it."
+                )
+                self.set_live_process("Pipeline graph built")
+                self.append(f"\nASSISTANT [Pipeline Graph]:\n{message}\n")
+            else:
+                self.set_live_process("Pipeline build failed")
+                self.append("\nASSISTANT [Pipeline Graph]:\nThe graph was not built. See the Pipelines error above.\n")
             return
 
         if action == "action_plan":
@@ -359,6 +408,23 @@ class MainWindowChatCapabilityMixin:
         self.set_live_process(f"{label} failed")
         self.append(f"\n[{label} Error]\n{text or 'Unknown request preparation error.'}\n")
         self._append_structured_interaction_cards(result)
+
+    def _apply_engine_ui_action(self, metadata: dict) -> None:
+        """Apply explicit engine-requested UI navigation on the Qt thread."""
+
+        if str((metadata or {}).get("open_connected_account") or "") != "atlassian":
+            return
+        prefill = dict((metadata or {}).get("atlassian_prefill") or {})
+        settings = getattr(self, "settings", None)
+        if isinstance(settings, dict) and prefill:
+            settings.update({key: value for key, value in prefill.items() if value})
+            try:
+                self.service.save_settings(settings)
+            except Exception:
+                pass
+        opener = getattr(self, "show_atlassian_settings_dialog", None)
+        if callable(opener):
+            QTimer.singleShot(0, opener)
 
     def _append_structured_interaction_cards(self, result) -> None:
         metadata = getattr(result, "metadata", None) or {}
@@ -1865,7 +1931,7 @@ class MainWindowChatCapabilityMixin:
                     preview = preview[:900].rstrip() + "\n..."
                 self.input.clear()
                 self.append(f"\nYOU [Queued]:\n{preview}\n")
-                self.append("[Request] Accepted. Routing and preparing context...\n")
+                self.append("\nASSISTANT [Working]:\nReviewing your request…\n")
                 self._start_prompt_progress_observer("main", label="prompt request")
                 self._note_prompt_progress_event("Accepted request - routing", "main")
                 self.set_live_process("Accepted request - routing")

@@ -252,6 +252,8 @@ struct AnimationCurve {
     std::vector<AnimationKey> keys;
 };
 
+struct AnimationEvent { double frame{1.0}; std::string name; };
+
 struct AnimationClip {
     std::string id;
     std::string name;
@@ -260,6 +262,10 @@ struct AnimationClip {
     double end_frame{1.0};
     double frame_rate{24.0};
     bool looping{true};
+    double reference_speed{0.0};
+    double direction_degrees{0.0};
+    double stance_fraction{0.5};
+    std::vector<AnimationEvent> events;
     std::vector<AnimationCurve> curves;
     std::vector<std::vector<Matrix4>> pose_frames;
 };
@@ -292,6 +298,7 @@ struct PhysicalAnimationBinding {
 
 struct RuntimeProfile {
     double frame_ms{0.0};
+    double foot_placement_ms{0.0};
     double graph_ms{0.0};
     double physics_ms{0.0};
     double physics_integration_ms{0.0};
@@ -420,10 +427,21 @@ struct UiRect { float x{}, y{}, width{}, height{}; bool visible{true}; };
 std::vector<UiRect> layout_ui_widgets(const World& world, float viewport_width, float viewport_height,
                                       float ui_scale = 1.0F);
 
+struct FootContactDiagnostic {
+    std::string side;
+    std::size_t sole_vertices{0};
+    WorldVector3 sole_center{};
+    double minimum_gap{0}, maximum_gap{0};
+    bool planted{false};
+    double correction{0};
+    double reach_limit{0}, pelvis_drop{0}, maximum_vertex_speed{0}, maximum_penetration{0};
+};
+
 class Runtime {
 public:
     bool load_manifest(const std::filesystem::path& path, std::string& error);
     void begin_play();
+    [[nodiscard]] const std::vector<FootContactDiagnostic>& foot_contacts() const noexcept { return foot_contacts_; }
     void set_input_axis(float x, float y) noexcept;
     void set_jump_pressed(bool pressed) noexcept;
     void set_stance_pressed(bool crouch, bool crawl) noexcept;
@@ -440,11 +458,14 @@ public:
     [[nodiscard]] std::size_t debug_trace_start_index() const noexcept { return debug_trace_start_index_; }
     [[nodiscard]] const std::vector<PhysicsContact>& physics_contacts() const noexcept;
     [[nodiscard]] const std::vector<PhysicsJointDiagnostic>& physics_joint_diagnostics() const noexcept;
+    [[nodiscard]] double locomotion_heading_degrees() const noexcept { return locomotion_heading_degrees_; }
+    [[nodiscard]] double animation_time_seconds() const noexcept { return animation_time_seconds_; }
+    [[nodiscard]] double animation_playback_speed() const noexcept { return animation_playback_speed_; }
     [[nodiscard]] const std::string& active_animation_id() const noexcept { return active_animation_id_; }
     [[nodiscard]] const std::string& previous_animation_id() const noexcept { return previous_animation_id_; }
     [[nodiscard]] std::uint64_t motion_match_searches() const noexcept { return motion_match_searches_; }
     [[nodiscard]] double animation_blend_alpha() const noexcept {
-        return animation_blend_duration_seconds_ <= 0.0 ? 1.0 :
+        return previous_animation_id_.empty() || animation_blend_duration_seconds_ <= 0.0 ? 1.0 :
             std::clamp(animation_blend_elapsed_seconds_ / animation_blend_duration_seconds_, 0.0, 1.0);
     }
     [[nodiscard]] bool raycast(const WorldVector3& origin, const WorldVector3& direction,
@@ -463,6 +484,11 @@ private:
         double pelvis_height{0.0};
         std::array<WorldVector3, 4> joints{};
     };
+    struct MotionIntent {
+        double velocity_x{0.0};
+        double velocity_z{0.0};
+        double acceleration{0.0};
+    };
     void execute(const std::vector<GraphInstruction>& instructions, float delta_seconds);
     void simulate(double delta_seconds);
     void simulate_step(double step_seconds);
@@ -474,6 +500,40 @@ private:
     void apply_physical_animation_drives(double step_seconds);
     void blend_physical_animation_pose();
 
+    struct TerrainCharacter {
+        double step_height{0.25}, snap_distance{0.25}, maximum_slope{45.0};
+        bool grounded{false};
+        double stride_scale{1.0}, terrain_seconds{0.0}, terrain_stride_target{0.6};
+        WorldVector3 ground_normal{0,1,0};
+    };
+    struct SoleVertex { WorldVector3 rest; std::vector<std::pair<std::size_t,double>> influences; };
+    struct FootPlacementState {
+        std::array<std::vector<SoleVertex>,2> soles;
+        std::vector<float> inverse_bind;
+        std::string skin_id;
+        std::array<WorldVector3,2> anchors{}, plant_normals{};
+        std::array<double,2> plant_yaws{};
+        std::array<bool,2> orientation_initialized{}, previous_planted{};
+        std::array<std::vector<WorldVector3>,2> previous_sole_points;
+
+        std::array<bool,2> locked{}, released{};
+        std::array<WorldVector3,2> release_anchors{};
+        std::array<double,2> release_age{1.0,1.0};
+        bool initialized{false};
+        double pelvis_drop{0.0};
+        double previous_root_y{0.0}, visual_root_offset{0.0};
+        bool root_initialized{false}, pelvis_initialized{false};
+        double previous_pelvis_y{0};
+    };
+    void support_terrain_character(EntityId entity, double seconds);
+    void place_locomotion_feet(double seconds);
+    std::unordered_map<EntityId,TerrainCharacter> terrain_characters_;
+    FootPlacementState foot_placement_;
+    std::vector<FootContactDiagnostic> foot_contacts_;
+    EntityId locomotion_entity_{0};
+    std::string locomotion_heading_joint_;
+    double locomotion_heading_degrees_{0.0};
+    double previous_locomotion_heading_degrees_{0.0};
     World world_;
     RuntimeProfile profile_;
     std::vector<std::string> debug_trace_;
@@ -491,9 +551,11 @@ private:
     std::unordered_map<EntityId, double> character_landing_grace_seconds_;
     std::unordered_map<EntityId, double> character_jump_start_seconds_;
     std::unordered_map<EntityId, std::pair<double, double>> character_standing_capsules_;
+    std::unordered_map<EntityId, WorldVector3> character_standing_capsule_offsets_;
     std::unordered_map<EntityId, int> character_effective_stance_;
     std::unordered_map<EntityId, double> character_base_yaw_degrees_;
     std::vector<MotionFrame> motion_frames_;
+    std::unordered_map<EntityId, MotionIntent> motion_intents_;
     std::unordered_map<std::string, std::vector<std::size_t>> motion_frame_indices_by_family_;
     std::unordered_map<std::string, std::vector<std::size_t>> motion_frame_index_by_clip_;
     std::uint64_t motion_match_searches_{0};

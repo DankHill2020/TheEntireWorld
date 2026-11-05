@@ -181,8 +181,9 @@ def main(argv: list[str] | None = None) -> int:
             or reopen_proof.get("frame_count") != import_proof.get("frame_count")):
         raise RuntimeError("Independent reopen did not match import receipt")
     if config["motion_bones"]:
-        samples = {str(row.get("bone")): row for row in reopen_proof.get("motion_samples") or []}
-        if set(samples) != set(config["motion_bones"]):
+        samples = {str(row.get("bone")).casefold(): row
+                   for row in reopen_proof.get("motion_samples") or []}
+        if set(samples) != {name.casefold() for name in config["motion_bones"]}:
             raise RuntimeError("Independent reopen omitted required motion samples")
         for sample in samples.values():
             if (float(sample.get("maximum_translation_delta") or 0) < config["minimum_motion_translation"]

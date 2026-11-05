@@ -135,6 +135,7 @@ def run_benchmark(args: argparse.Namespace) -> BenchmarkReport:
                             workspace,
                             attempt_dir,
                             model=model,
+                            manager_model=args.tech_manager_model,
                             proof_model=tech_proof_model,
                             repetition=repetition,
                             timeout_seconds=args.tech_timeout,
@@ -186,6 +187,7 @@ def run_benchmark(args: argparse.Namespace) -> BenchmarkReport:
             "case_ids": [case.case_id for case in cases],
             "repetitions": args.repeat,
             "tech_proof_model": tech_proof_model,
+            "single_body_proofs": os.environ.get('TECH_CONNECTOR_SINGLE_BODY_PROOFS') == '1',
         },
         runs=records,
         summary=aggregate_runs(records),
@@ -209,6 +211,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--case", action="append", default=[], help="Case ID; repeat to select multiple cases.")
     parser.add_argument("--repeat", type=int, default=1)
     parser.add_argument("--tech-model", default="ollama:qwen2.5-coder:7b")
+    parser.add_argument(
+        "--tech-manager-model", default="",
+        help="Optional plan/review manager; the selected tech model remains the code worker.",
+    )
     parser.add_argument(
         "--tech-proof-model",
         default="",

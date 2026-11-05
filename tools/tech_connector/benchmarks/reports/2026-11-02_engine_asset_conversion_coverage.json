@@ -1,0 +1,1629 @@
+{
+  "unreal": {
+    "provider": "unreal",
+    "asset_types": [
+      {
+        "type_id": "tc.animation_clip",
+        "family": "Animation",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "animation"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.animation_controller",
+        "family": "Animation",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "animation"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.animation_mask",
+        "family": "Animation",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "animation"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.blend_space",
+        "family": "Animation",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "animation"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.cloth",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.control_rig",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.fabric_material",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.groom",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.groom_binding",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.ik_retargeter",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.ik_rig",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.procedural_animation_profile",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.skeleton",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.skin_binding",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.audio_attenuation",
+        "family": "Audio",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "audio"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.audio_clip",
+        "family": "Audio",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.audio_mixer",
+        "family": "Audio",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "audio"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.audio_reverb",
+        "family": "Audio",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.sound_cue",
+        "family": "Audio",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "audio"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.build_profile",
+        "family": "Build",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.level_sequence",
+        "family": "Cinematics",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "cinematics"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.effect_system",
+        "family": "FX",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "effects"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.simulation_profile",
+        "family": "FX",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.behavior",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.character_definition",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.component_archetype",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.data",
+        "family": "Gameplay",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "data"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.data_schema",
+        "family": "Gameplay",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "data"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.data_table",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.enum",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.game_ruleset",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.gameplay_class",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.gameplay_graph",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.input_map",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.struct",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.geometry_optimization_profile",
+        "family": "Geometry",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.skeletal_mesh",
+        "family": "Geometry",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.static_mesh",
+        "family": "Geometry",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.video",
+        "family": "Media",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.collision",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.physical_material",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.physics_asset",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.physics_constraint",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.physics_scene",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.vehicle_rig",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.project_settings",
+        "family": "Project",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.hair_material",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.image_project",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.material",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.material_instance",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.shader_graph",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.texture",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.font",
+        "family": "UI",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.ui_document",
+        "family": "UI",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.biome",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.data_layer",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.foliage_type",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.hlod_layer",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.level",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.lighting_scenario",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.navigation_mesh",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.prefab",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.procedural_graph",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.terrain",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.world_partition",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      }
+    ],
+    "total_types": 65,
+    "adapter_required": [
+      "tc.cloth",
+      "tc.control_rig",
+      "tc.fabric_material",
+      "tc.groom",
+      "tc.groom_binding",
+      "tc.ik_retargeter",
+      "tc.ik_rig",
+      "tc.procedural_animation_profile",
+      "tc.skeleton",
+      "tc.skin_binding",
+      "tc.audio_clip",
+      "tc.audio_reverb",
+      "tc.build_profile",
+      "tc.simulation_profile",
+      "tc.behavior",
+      "tc.character_definition",
+      "tc.component_archetype",
+      "tc.data_table",
+      "tc.enum",
+      "tc.game_ruleset",
+      "tc.gameplay_class",
+      "tc.gameplay_graph",
+      "tc.input_map",
+      "tc.struct",
+      "tc.geometry_optimization_profile",
+      "tc.skeletal_mesh",
+      "tc.static_mesh",
+      "tc.video",
+      "tc.collision",
+      "tc.physical_material",
+      "tc.physics_asset",
+      "tc.physics_constraint",
+      "tc.physics_scene",
+      "tc.vehicle_rig",
+      "tc.project_settings",
+      "tc.hair_material",
+      "tc.image_project",
+      "tc.material",
+      "tc.material_instance",
+      "tc.shader_graph",
+      "tc.texture",
+      "tc.font",
+      "tc.ui_document",
+      "tc.biome",
+      "tc.data_layer",
+      "tc.foliage_type",
+      "tc.hlod_layer",
+      "tc.level",
+      "tc.lighting_scenario",
+      "tc.navigation_mesh",
+      "tc.prefab",
+      "tc.procedural_graph",
+      "tc.terrain",
+      "tc.world_partition"
+    ],
+    "all_types_convertible": false,
+    "coverage_scope": "This batch dispatcher only; separate scene, geometry and DCC import paths are not counted.",
+    "input_contract": "tech_connector.engine_asset_batch.v1",
+    "limitations": [
+      "Exported JSON only; native binary packages require their source editor.",
+      "Translator presence does not prove complete source semantics or runtime compatibility."
+    ]
+  },
+  "unity": {
+    "provider": "unity",
+    "asset_types": [
+      {
+        "type_id": "tc.animation_clip",
+        "family": "Animation",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "animation"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.animation_controller",
+        "family": "Animation",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "animation"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.animation_mask",
+        "family": "Animation",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "animation"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.blend_space",
+        "family": "Animation",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "animation"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.cloth",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.control_rig",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.fabric_material",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.groom",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.groom_binding",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.ik_retargeter",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.ik_rig",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.procedural_animation_profile",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.skeleton",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.skin_binding",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.audio_attenuation",
+        "family": "Audio",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "audio"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.audio_clip",
+        "family": "Audio",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.audio_mixer",
+        "family": "Audio",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "audio"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.audio_reverb",
+        "family": "Audio",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.sound_cue",
+        "family": "Audio",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "audio"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.build_profile",
+        "family": "Build",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.level_sequence",
+        "family": "Cinematics",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "cinematics"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.effect_system",
+        "family": "FX",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "effects"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.simulation_profile",
+        "family": "FX",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.behavior",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.character_definition",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.component_archetype",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.data",
+        "family": "Gameplay",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "data"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.data_schema",
+        "family": "Gameplay",
+        "status": "partial_exported_json_translator",
+        "domains": [
+          "data"
+        ],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.data_table",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.enum",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.game_ruleset",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.gameplay_class",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.gameplay_graph",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.input_map",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.struct",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.geometry_optimization_profile",
+        "family": "Geometry",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.skeletal_mesh",
+        "family": "Geometry",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.static_mesh",
+        "family": "Geometry",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.video",
+        "family": "Media",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.collision",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.physical_material",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.physics_asset",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.physics_constraint",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.physics_scene",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.vehicle_rig",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.project_settings",
+        "family": "Project",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.hair_material",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.image_project",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.material",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.material_instance",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.shader_graph",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.texture",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.font",
+        "family": "UI",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.ui_document",
+        "family": "UI",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.biome",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.data_layer",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.foliage_type",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.hlod_layer",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.level",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.lighting_scenario",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.navigation_mesh",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.prefab",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.procedural_graph",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.terrain",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.world_partition",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      }
+    ],
+    "total_types": 65,
+    "adapter_required": [
+      "tc.cloth",
+      "tc.control_rig",
+      "tc.fabric_material",
+      "tc.groom",
+      "tc.groom_binding",
+      "tc.ik_retargeter",
+      "tc.ik_rig",
+      "tc.procedural_animation_profile",
+      "tc.skeleton",
+      "tc.skin_binding",
+      "tc.audio_clip",
+      "tc.audio_reverb",
+      "tc.build_profile",
+      "tc.simulation_profile",
+      "tc.behavior",
+      "tc.character_definition",
+      "tc.component_archetype",
+      "tc.data_table",
+      "tc.enum",
+      "tc.game_ruleset",
+      "tc.gameplay_class",
+      "tc.gameplay_graph",
+      "tc.input_map",
+      "tc.struct",
+      "tc.geometry_optimization_profile",
+      "tc.skeletal_mesh",
+      "tc.static_mesh",
+      "tc.video",
+      "tc.collision",
+      "tc.physical_material",
+      "tc.physics_asset",
+      "tc.physics_constraint",
+      "tc.physics_scene",
+      "tc.vehicle_rig",
+      "tc.project_settings",
+      "tc.hair_material",
+      "tc.image_project",
+      "tc.material",
+      "tc.material_instance",
+      "tc.shader_graph",
+      "tc.texture",
+      "tc.font",
+      "tc.ui_document",
+      "tc.biome",
+      "tc.data_layer",
+      "tc.foliage_type",
+      "tc.hlod_layer",
+      "tc.level",
+      "tc.lighting_scenario",
+      "tc.navigation_mesh",
+      "tc.prefab",
+      "tc.procedural_graph",
+      "tc.terrain",
+      "tc.world_partition"
+    ],
+    "all_types_convertible": false,
+    "coverage_scope": "This batch dispatcher only; separate scene, geometry and DCC import paths are not counted.",
+    "input_contract": "tech_connector.engine_asset_batch.v1",
+    "limitations": [
+      "Exported JSON only; native binary packages require their source editor.",
+      "Translator presence does not prove complete source semantics or runtime compatibility."
+    ]
+  },
+  "godot": {
+    "provider": "godot",
+    "asset_types": [
+      {
+        "type_id": "tc.animation_clip",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.animation_controller",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.animation_mask",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.blend_space",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.cloth",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.control_rig",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.fabric_material",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.groom",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.groom_binding",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.ik_retargeter",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.ik_rig",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.procedural_animation_profile",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.skeleton",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.skin_binding",
+        "family": "Animation",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.audio_attenuation",
+        "family": "Audio",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.audio_clip",
+        "family": "Audio",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.audio_mixer",
+        "family": "Audio",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.audio_reverb",
+        "family": "Audio",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.sound_cue",
+        "family": "Audio",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.build_profile",
+        "family": "Build",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.level_sequence",
+        "family": "Cinematics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.effect_system",
+        "family": "FX",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.simulation_profile",
+        "family": "FX",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.behavior",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.character_definition",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.component_archetype",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.data",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.data_schema",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.data_table",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.enum",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.game_ruleset",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.gameplay_class",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.gameplay_graph",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.input_map",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.struct",
+        "family": "Gameplay",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.geometry_optimization_profile",
+        "family": "Geometry",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.skeletal_mesh",
+        "family": "Geometry",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.static_mesh",
+        "family": "Geometry",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.video",
+        "family": "Media",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.collision",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.physical_material",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.physics_asset",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.physics_constraint",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.physics_scene",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.vehicle_rig",
+        "family": "Physics",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.project_settings",
+        "family": "Project",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.hair_material",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.image_project",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.material",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.material_instance",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.shader_graph",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.texture",
+        "family": "Rendering",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.font",
+        "family": "UI",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.ui_document",
+        "family": "UI",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.biome",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.data_layer",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.foliage_type",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.hlod_layer",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.level",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.lighting_scenario",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.navigation_mesh",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.prefab",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.procedural_graph",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.terrain",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      },
+      {
+        "type_id": "tc.world_partition",
+        "family": "World",
+        "status": "adapter_required",
+        "domains": [],
+        "runtime_verified": false
+      }
+    ],
+    "total_types": 65,
+    "adapter_required": [
+      "tc.animation_clip",
+      "tc.animation_controller",
+      "tc.animation_mask",
+      "tc.blend_space",
+      "tc.cloth",
+      "tc.control_rig",
+      "tc.fabric_material",
+      "tc.groom",
+      "tc.groom_binding",
+      "tc.ik_retargeter",
+      "tc.ik_rig",
+      "tc.procedural_animation_profile",
+      "tc.skeleton",
+      "tc.skin_binding",
+      "tc.audio_attenuation",
+      "tc.audio_clip",
+      "tc.audio_mixer",
+      "tc.audio_reverb",
+      "tc.sound_cue",
+      "tc.build_profile",
+      "tc.level_sequence",
+      "tc.effect_system",
+      "tc.simulation_profile",
+      "tc.behavior",
+      "tc.character_definition",
+      "tc.component_archetype",
+      "tc.data",
+      "tc.data_schema",
+      "tc.data_table",
+      "tc.enum",
+      "tc.game_ruleset",
+      "tc.gameplay_class",
+      "tc.gameplay_graph",
+      "tc.input_map",
+      "tc.struct",
+      "tc.geometry_optimization_profile",
+      "tc.skeletal_mesh",
+      "tc.static_mesh",
+      "tc.video",
+      "tc.collision",
+      "tc.physical_material",
+      "tc.physics_asset",
+      "tc.physics_constraint",
+      "tc.physics_scene",
+      "tc.vehicle_rig",
+      "tc.project_settings",
+      "tc.hair_material",
+      "tc.image_project",
+      "tc.material",
+      "tc.material_instance",
+      "tc.shader_graph",
+      "tc.texture",
+      "tc.font",
+      "tc.ui_document",
+      "tc.biome",
+      "tc.data_layer",
+      "tc.foliage_type",
+      "tc.hlod_layer",
+      "tc.level",
+      "tc.lighting_scenario",
+      "tc.navigation_mesh",
+      "tc.prefab",
+      "tc.procedural_graph",
+      "tc.terrain",
+      "tc.world_partition"
+    ],
+    "all_types_convertible": false,
+    "coverage_scope": "This batch dispatcher only; separate scene, geometry and DCC import paths are not counted.",
+    "input_contract": "tech_connector.engine_asset_batch.v1",
+    "limitations": [
+      "Exported JSON only; native binary packages require their source editor.",
+      "Translator presence does not prove complete source semantics or runtime compatibility."
+    ]
+  }
+}

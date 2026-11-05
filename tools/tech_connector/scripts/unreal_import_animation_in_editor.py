@@ -61,14 +61,18 @@ def main() -> None:
     if assigned != skeleton:
         raise RuntimeError("Imported AnimSequence is not assigned to the requested Skeleton")
     names = {str(value) for value in unreal.AnimationLibrary.get_animation_track_names(asset)}
+    names_by_fold = {name.casefold(): name for name in names}
+    if len(names_by_fold) != len(names):
+        raise RuntimeError("Imported animation has ambiguous case-insensitive bone names")
     required = set(config.get("required_bones") or ())
+    missing = sorted(name for name in required if name.casefold() not in names_by_fold)
     minimum = int(config.get("minimum_track_count", 1))
     frames = int(unreal.AnimationLibrary.get_num_frames(asset))
     minimum_frames = int(config.get("minimum_frame_count", 1))
-    if len(names) < minimum or not required.issubset(names) or frames < minimum_frames:
+    if len(names) < minimum or missing or frames < minimum_frames:
         raise RuntimeError(
             f"Imported animation failed track/frame gate: {len(names)} tracks, {frames} frames, "
-            f"missing={sorted(required - names)}"
+            f"missing={missing}"
         )
     proof = {
         "ok": True,
@@ -79,7 +83,7 @@ def main() -> None:
         "track_count": len(names),
         "frame_count": frames,
         "play_length_seconds": float(asset.get_play_length()),
-        "required_bones_present": sorted(required),
+        "required_bones_present": sorted(names_by_fold[name.casefold()] for name in required),
         "imported_object_paths": list(task.get_editor_property("imported_object_paths")),
     }
     report_path.parent.mkdir(parents=True, exist_ok=True)

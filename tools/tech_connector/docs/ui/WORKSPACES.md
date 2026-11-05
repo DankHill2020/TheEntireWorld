@@ -57,7 +57,9 @@ images with its desktop actions. Some actions need an open editor, layer, or
 selection and may display a dialog. The [Ophanim reference](OPHANIM_TOOLS.md)
 lists the current actions and their API boundary.
 
-**The Garden** is the single DCC and engine World Editor. It includes the
+**The Garden** is the single DCC and engine World Editor, including the engine,
+runtime, Play, asset-editor, build, and packaging features formerly presented as
+Kingdom. It includes the
 authoritative viewport, Outliner, Details, asset workspaces, runtime configuration,
 Play, build tools, and specialized asset editors. Its command registry is larger
 than the small Python namespace used to route it.

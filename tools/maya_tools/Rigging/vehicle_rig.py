@@ -232,10 +232,21 @@ def build_vehicle_rig(
     )
     cmds.parent(global_ctrl, controls_group)
     _add_string(rig_root, "tcGlobalControl", global_ctrl)
+    chassis_ground_zero = cmds.createNode(
+        "transform", name="vehicle_chassisGround_ZERO", parent=global_ctrl
+    )
+    cmds.xform(
+        chassis_ground_zero, worldSpace=True, translation=_world_position(chassis_joint)
+    )
+    chassis_ground_driver = cmds.createNode(
+        "transform", name="vehicle_chassisGround_DRV", parent=chassis_ground_zero
+    )
     chassis_ctrl = _box_control("vehicle_chassis_CTRL", (width * 1.15, 60.0, length * 1.25))
     cmds.xform(chassis_ctrl, worldSpace=True, translation=_world_position(chassis_joint))
-    cmds.parent(chassis_ctrl, global_ctrl)
+    cmds.parent(chassis_ctrl, chassis_ground_driver)
     _add_string(rig_root, "tcChassisControl", chassis_ctrl)
+    _add_string(rig_root, "tcChassisGroundZero", chassis_ground_zero)
+    _add_string(rig_root, "tcChassisGroundDriver", chassis_ground_driver)
     _add_float(chassis_ctrl, "steering", 0.0, minimum=-1.0, maximum=1.0)
     _add_float(chassis_ctrl, "throttle", 0.0, minimum=-1.0, maximum=1.0)
     _add_float(chassis_ctrl, "brake", 0.0, minimum=0.0, maximum=1.0)
@@ -245,6 +256,11 @@ def build_vehicle_rig(
     _add_float(chassis_ctrl, "autoSteerBlend", 1.0, minimum=0.0, maximum=1.0)
     _add_float(chassis_ctrl, "autoSteerAngle", 0.0, keyable=False)
     _add_bool(chassis_ctrl, "steeringDrivesMotion", True)
+    _add_bool(chassis_ctrl, "chassisGroundFollow", True)
+    _add_float(chassis_ctrl, "chassisHeightFollow", 1.0, minimum=0.0, maximum=1.0)
+    _add_float(chassis_ctrl, "chassisPitchFollow", 0.65, minimum=0.0, maximum=1.0)
+    _add_float(chassis_ctrl, "chassisRollFollow", 0.65, minimum=0.0, maximum=1.0)
+    _add_float(chassis_ctrl, "maximumGroundAngle", 25.0, minimum=0.0, maximum=89.0)
     _add_bool(rig_root, "tcAutoSteerInitialized", False, keyable=False)
     _add_float(rig_root, "tcAutoSteerPreviousX", 0.0, keyable=False)
     _add_float(rig_root, "tcAutoSteerPreviousY", 0.0, keyable=False)
@@ -467,6 +483,20 @@ def _ensure_auto_steer_attributes(rig_root: str, chassis_control: str) -> None:
         _add_float(chassis_control, "autoSteerAngle", 0.0, keyable=False)
     if not cmds.objExists(chassis_control + ".steeringDrivesMotion"):
         _add_bool(chassis_control, "steeringDrivesMotion", True)
+    if not cmds.objExists(chassis_control + ".chassisGroundFollow"):
+        _add_bool(chassis_control, "chassisGroundFollow", True)
+    for name, value in (
+        ("chassisHeightFollow", 1.0),
+        ("chassisPitchFollow", 0.65),
+        ("chassisRollFollow", 0.65),
+    ):
+        if not cmds.objExists(chassis_control + "." + name):
+            _add_float(chassis_control, name, value, minimum=0.0, maximum=1.0)
+    if not cmds.objExists(chassis_control + ".maximumGroundAngle"):
+        _add_float(
+            chassis_control, "maximumGroundAngle", 25.0,
+            minimum=0.0, maximum=89.0,
+        )
     if not cmds.objExists(rig_root + ".minimumGroundNormal"):
         _add_float(rig_root, "minimumGroundNormal", 0.15, minimum=0.0, maximum=1.0)
     state_defaults = {
@@ -650,6 +680,186 @@ def _automatic_steer_angle(
     return angle
 
 
+def _suspension_contact(
+    rig_root: str,
+    mount: str,
+    meshes: list[str],
+    up: om.MVector,
+    down: om.MVector,
+    units: float,
+) -> dict[str, Any]:
+    """Query one sprung wheel from maximum compression to maximum droop."""
+    origin_tuple = _world_position(mount)
+    mount_position = om.MVector(*origin_tuple)
+    radius = float(cmds.getAttr(mount + ".tcRadiusM")) * units
+    rest = float(cmds.getAttr(mount + ".tcSuspensionRestLengthM")) * units
+    travel = float(cmds.getAttr(mount + ".tcSuspensionTravelM")) * units
+    minimum_length = max(0.0, rest - travel)
+    maximum_length = rest + travel
+    compressed_center = mount_position + down * minimum_length
+    minimum_ground_normal = max(
+        0.01, float(cmds.getAttr(rig_root + ".minimumGroundNormal"))
+    )
+    query_length = maximum_length - minimum_length + radius / minimum_ground_normal
+    ray_origin = om.MFloatPoint(
+        compressed_center.x, compressed_center.y, compressed_center.z
+    )
+    nearest = None
+    for mesh in meshes:
+        try:
+            hit = _mesh_intersection(
+                mesh, ray_origin, om.MFloatVector(down), query_length
+            )
+        except (RuntimeError, ValueError):
+            hit = None
+        if not hit:
+            continue
+        hit_point, hit_normal, hit_distance = hit
+        hit_normal = _normalize(hit_normal, up)
+        if hit_normal * up < 0.0:
+            hit_normal *= -1.0
+        normal_alignment = hit_normal * up
+        if normal_alignment < minimum_ground_normal:
+            continue
+        candidate = (hit_point, hit_normal, hit_distance, normal_alignment)
+        if nearest is None or hit_distance < nearest[2]:
+            nearest = candidate
+
+    if nearest:
+        contact_point, normal, distance, normal_alignment = nearest
+        # The center of a circular tire is one radius away from the road plane
+        # along its normal, not one radius vertically above the ray hit.
+        suspension_length = min(
+            maximum_length,
+            max(
+                minimum_length,
+                minimum_length + distance - radius / normal_alignment,
+            ),
+        )
+        grounded = True
+    else:
+        normal = up
+        suspension_length = maximum_length
+        ray_end = compressed_center + down * query_length
+        contact_point = om.MFloatPoint(ray_end.x, ray_end.y, ray_end.z)
+        grounded = False
+
+    return {
+        "mount_position": mount_position,
+        "origin_tuple": origin_tuple,
+        "compressed_center": compressed_center,
+        "contact_point": contact_point,
+        "normal": normal,
+        "radius": radius,
+        "rest": rest,
+        "minimum_length": minimum_length,
+        "maximum_length": maximum_length,
+        "suspension_length": suspension_length,
+        "grounded": grounded,
+    }
+
+
+def _average(values: list[float]) -> float:
+    return sum(values) / float(len(values)) if values else 0.0
+
+
+def _solve_chassis_ground_driver(
+    rig_root: str,
+    chassis_control: str,
+    global_control: str,
+    rows: list[dict[str, Any]],
+    meshes: list[str],
+    units: float,
+) -> dict[str, float | int | bool]:
+    """Fit the sprung chassis to wheel contacts without touching animator channels."""
+    driver_plug = rig_root + ".tcChassisGroundDriver"
+    driver = str(cmds.getAttr(driver_plug) or "") if cmds.objExists(driver_plug) else ""
+    if not driver or not cmds.objExists(driver):
+        return {"enabled": False, "contacts": 0, "height": 0.0, "pitch": 0.0, "roll": 0.0}
+
+    # Solve from the neutral auto-driver pose every time. This makes scrubbing
+    # deterministic and leaves the child chassis control completely animatable.
+    cmds.xform(
+        driver, objectSpace=True,
+        translation=(0.0, 0.0, 0.0), rotation=(0.0, 0.0, 0.0),
+    )
+    enabled = bool(cmds.getAttr(chassis_control + ".chassisGroundFollow"))
+    if not enabled or not meshes:
+        return {"enabled": enabled, "contacts": 0, "height": 0.0, "pitch": 0.0, "roll": 0.0}
+
+    global_matrix = cmds.xform(global_control, query=True, worldSpace=True, matrix=True)
+    up = _normalize(
+        om.MVector(global_matrix[4], global_matrix[5], global_matrix[6]),
+        om.MVector(0.0, 1.0, 0.0),
+    )
+    down = up * -1.0
+    errors: dict[str, list[float]] = {
+        "front": [], "rear": [], "left": [], "right": [], "all": [],
+    }
+    grounded_rows = []
+    for row in rows:
+        mount = str(row.get("mount") or "")
+        if not mount or not cmds.objExists(mount):
+            continue
+        contact = _suspension_contact(rig_root, mount, meshes, up, down, units)
+        if not contact["grounded"]:
+            continue
+        error = float(contact["rest"] - contact["suspension_length"])
+        errors["all"].append(error)
+        axle = str(row.get("axle") or "")
+        side = str(row.get("side") or "")
+        if axle in errors:
+            errors[axle].append(error)
+        if side in errors:
+            errors[side].append(error)
+        grounded_rows.append(row)
+
+    if not errors["all"]:
+        return {"enabled": True, "contacts": 0, "height": 0.0, "pitch": 0.0, "roll": 0.0}
+
+    height = _average(errors["all"]) * float(
+        cmds.getAttr(chassis_control + ".chassisHeightFollow")
+    )
+    wheelbase = _wheelbase(grounded_rows)
+    front_rear_delta = _average(errors["front"]) - _average(errors["rear"])
+    pitch = (
+        -math.degrees(math.atan2(front_rear_delta, wheelbase))
+        if wheelbase > 1.0e-5 and errors["front"] and errors["rear"] else 0.0
+    )
+
+    left_points = [
+        om.MVector(*_world_position(row["mount"])) for row in grounded_rows
+        if str(row.get("side") or "") == "left"
+    ]
+    right_points = [
+        om.MVector(*_world_position(row["mount"])) for row in grounded_rows
+        if str(row.get("side") or "") == "right"
+    ]
+    track = 0.0
+    if left_points and right_points:
+        left_center = sum(left_points[1:], left_points[0]) / float(len(left_points))
+        right_center = sum(right_points[1:], right_points[0]) / float(len(right_points))
+        track = (right_center - left_center).length()
+    left_right_delta = _average(errors["right"]) - _average(errors["left"])
+    roll = (
+        math.degrees(math.atan2(left_right_delta, track))
+        if track > 1.0e-5 and errors["left"] and errors["right"] else 0.0
+    )
+    pitch *= float(cmds.getAttr(chassis_control + ".chassisPitchFollow"))
+    roll *= float(cmds.getAttr(chassis_control + ".chassisRollFollow"))
+    maximum_angle = float(cmds.getAttr(chassis_control + ".maximumGroundAngle"))
+    pitch = max(-maximum_angle, min(maximum_angle, pitch))
+    roll = max(-maximum_angle, min(maximum_angle, roll))
+    cmds.xform(
+        driver, objectSpace=True,
+        translation=(0.0, height, 0.0), rotation=(pitch, 0.0, roll),
+    )
+    return {
+        "enabled": True, "contacts": len(errors["all"]),
+        "height": height, "pitch": pitch, "roll": roll,
+    }
+
+
 def _wheel_roll(
     rig_root: str,
     control: str,
@@ -788,6 +998,9 @@ def update_ground(rig_root: Optional[str] = None) -> dict[str, Any]:
         )
         steering_angles = _steering_angles(rows, effective_steer, max_steer, ackermann)
         units = _scene_units_per_meter()
+        chassis_ground_state = _solve_chassis_ground_driver(
+            rig_root, chassis_control, global_control, rows, meshes, units
+        )
         grounded_count = 0
         updated = 0
         wheel_states = []
@@ -799,73 +1012,24 @@ def update_ground(rig_root: Optional[str] = None) -> dict[str, Any]:
             control = row.get("control")
             if not all(cmds.objExists(node) for node in (mount, suspension, steer, spin, control)):
                 continue
-            origin_tuple = _world_position(mount)
-            mount_position = om.MVector(*origin_tuple)
             chassis_matrix = cmds.xform(chassis_control, query=True, worldSpace=True, matrix=True)
             up = _normalize(om.MVector(chassis_matrix[4], chassis_matrix[5], chassis_matrix[6]), om.MVector(0, 1, 0))
             down = up * -1.0
             forward = _normalize(om.MVector(chassis_matrix[8], chassis_matrix[9], chassis_matrix[10]), om.MVector(0, 0, 1))
-            radius = float(cmds.getAttr(mount + ".tcRadiusM")) * units
-            rest = float(cmds.getAttr(mount + ".tcSuspensionRestLengthM")) * units
-            travel = float(cmds.getAttr(mount + ".tcSuspensionTravelM")) * units
-            minimum_suspension_length = max(0.0, rest - travel)
-            maximum_suspension_length = rest + travel
-            compressed_center = mount_position + down * minimum_suspension_length
-            minimum_ground_normal = max(
-                0.01, float(cmds.getAttr(rig_root + ".minimumGroundNormal"))
+            contact = _suspension_contact(
+                rig_root, mount, meshes, up, down, units
             )
-            query_length = (
-                maximum_suspension_length - minimum_suspension_length
-                + radius / minimum_ground_normal
-            )
-            ray_origin = om.MFloatPoint(
-                compressed_center.x, compressed_center.y, compressed_center.z
-            )
-            nearest = None
-            for mesh in meshes:
-                try:
-                    hit = _mesh_intersection(
-                        mesh, ray_origin, om.MFloatVector(down), query_length
-                    )
-                except (RuntimeError, ValueError):
-                    hit = None
-                if hit:
-                    hit_point, hit_normal, hit_distance = hit
-                    hit_normal = _normalize(hit_normal, up)
-                    if hit_normal * up < 0.0:
-                        hit_normal *= -1.0
-                    normal_alignment = hit_normal * up
-                    if normal_alignment < minimum_ground_normal:
-                        continue
-                    candidate = (
-                        hit_point, hit_normal, hit_distance, normal_alignment
-                    )
-                    if nearest is None or hit_distance < nearest[2]:
-                        nearest = candidate
-            if nearest:
-                contact_point, normal, distance, normal_alignment = nearest
-                # The tire touches the hit plane along its normal. Dividing by
-                # n dot suspension-up keeps the wheel tangent on slopes instead
-                # of sinking by using a purely vertical radius subtraction.
-                suspension_length = min(
-                    maximum_suspension_length,
-                    max(
-                        minimum_suspension_length,
-                        minimum_suspension_length
-                        + distance - radius / normal_alignment,
-                    ),
-                )
-                grounded = True
+            mount_position = contact["mount_position"]
+            origin_tuple = contact["origin_tuple"]
+            compressed_center = contact["compressed_center"]
+            contact_point = contact["contact_point"]
+            normal = contact["normal"]
+            radius = float(contact["radius"])
+            rest = float(contact["rest"])
+            suspension_length = float(contact["suspension_length"])
+            grounded = bool(contact["grounded"])
+            if grounded:
                 grounded_count += 1
-            else:
-                normal = up
-                # At full droop the wheel is still solved from the moving mount.
-                # It follows the chassis at this exact separation instead of
-                # being left behind at its last ground-contact position.
-                suspension_length = maximum_suspension_length
-                grounded = False
-                ray_end = compressed_center + down * query_length
-                contact_point = om.MFloatPoint(ray_end.x, ray_end.y, ray_end.z)
             ground_offset = float(cmds.getAttr(rig_root + ".groundOffset"))
             center = mount_position + down * suspension_length + up * ground_offset
             align = bool(cmds.getAttr(rig_root + ".alignWheelsToGround"))
@@ -906,6 +1070,7 @@ def update_ground(rig_root: Optional[str] = None) -> dict[str, Any]:
             "automatic_steer_degrees": automatic_steer,
             "effective_steer_degrees": effective_steer,
             "drive": drive_state,
+            "chassis_ground": chassis_ground_state,
         }
     finally:
         _UPDATING_RIGS.discard(rig_root)
@@ -939,6 +1104,8 @@ def _callback_attributes(rig_root: str) -> list[str]:
     for attribute in (
         "steering", "maximumSteerAngle", "ackermann",
         "autoSteering", "autoSteerBlend", "steeringDrivesMotion",
+        "chassisGroundFollow", "chassisHeightFollow",
+        "chassisPitchFollow", "chassisRollFollow", "maximumGroundAngle",
     ):
         plug = chassis_control + "." + attribute
         if cmds.objExists(plug):
@@ -1120,6 +1287,11 @@ def bake_ground(
     step = max(0.001, float(step))
     rows = _json_attr(rig_root, "tcWheelRigMap", [])
     drivers = [row[key] for row in rows for key in ("suspension_driver", "steer_driver", "spin_driver")]
+    chassis_ground_plug = rig_root + ".tcChassisGroundDriver"
+    if cmds.objExists(chassis_ground_plug):
+        chassis_ground_driver = str(cmds.getAttr(chassis_ground_plug) or "")
+        if chassis_ground_driver and cmds.objExists(chassis_ground_driver):
+            drivers.append(chassis_ground_driver)
     current = float(cmds.currentTime(query=True))
     live = bool(cmds.getAttr(rig_root + ".liveGroundEvaluation"))
     frame = start

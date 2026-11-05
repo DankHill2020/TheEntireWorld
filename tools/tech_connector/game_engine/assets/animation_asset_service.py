@@ -9,6 +9,7 @@ import math
 import os
 from pathlib import Path
 import re
+from uuid import uuid4
 from typing import Any, Iterable, Mapping, Sequence
 
 from .asset_database_service import AssetDatabase, DerivedArtifact
@@ -42,6 +43,7 @@ class AnimationConversionReceipt:
     asset_ids: tuple[str, ...]
     diagnostics: tuple[AnimationIssue, ...]
     source_to_asset: dict[str, str]
+    source_archive: str = ""
 
     @property
     def succeeded(self) -> bool:
@@ -52,7 +54,7 @@ class AnimationConversionReceipt:
             "provider": self.provider, "source_version": self.source_version,
             "asset_ids": list(self.asset_ids), "succeeded": self.succeeded,
             "diagnostics": [item.to_dict() for item in self.diagnostics],
-            "source_to_asset": dict(self.source_to_asset),
+            "source_to_asset": dict(self.source_to_asset), "source_archive": self.source_archive,
         }
 
 
@@ -239,6 +241,13 @@ class AnimationAssetService:
         if provider not in {"unreal", "unity", "portable", "tech_connector"}:
             raise ValueError(f"Unsupported animation provider: {provider}")
         document, diagnostics = _normalize_interchange(provider, payload)
+        destination = (self.project_root / folder).resolve()
+        try: destination.relative_to(self.project_root)
+        except ValueError: raise ValueError("Animation conversion folder must stay inside project") from None
+        source_archive = destination / "Source" / (uuid4().hex + ".json")
+        source_text = json.dumps(dict(payload), ensure_ascii=False, indent=2, allow_nan=False)
+        source_archive.parent.mkdir(parents=True, exist_ok=True)
+        source_archive.write_text(source_text, encoding="utf-8")
         created: list[str] = []
         mapping: dict[str, str] = {}
         # Motions are created before controllers so references can be resolved.
@@ -259,7 +268,7 @@ class AnimationAssetService:
         # Resolve forward references after every source object has an ID.
         for asset_id in created:
             self._save(asset_id, _replace_source_refs(self.properties(asset_id), mapping))
-        return AnimationConversionReceipt(provider, str(document.get("provider_version") or ""), tuple(created), tuple(diagnostics), mapping)
+        return AnimationConversionReceipt(provider, str(document.get("provider_version") or ""), tuple(created), tuple(diagnostics), mapping, str(source_archive))
 
     def _load(self, asset_id: str):
         record = self.database.asset(asset_id)
@@ -376,13 +385,21 @@ def evaluate_animation_controller(
             target = str(transition.get("to") or "")
             if target in by_id:
                 active = target; chosen = transition; break
+    consumed_triggers = []
+    if chosen is not None:
+        for condition in chosen.get("conditions") or ():
+            name = str(condition.get("parameter") or "")
+            spec = dict(values.get("parameters") or {}).get(name)
+            if isinstance(spec, Mapping) and spec.get("type") == "trigger" and parameters.get(name):
+                parameters[name] = False
+                consumed_triggers.append(name)
     state = by_id.get(active, {})
     return {
         "layer_id": str(layer.get("id") or "base"), "previous_state": previous, "current_state": active,
         "transitioned": chosen is not None, "transition_id": str(dict(chosen or {}).get("id") or ""),
         "blend_seconds": float(dict(chosen or {}).get("blend_seconds", dict(chosen or {}).get("duration", 0.0)) or 0.0),
         "motion": deepcopy(state.get("motion")), "normalized_time": 0.0 if chosen is not None else float(normalized_time),
-        "parameters": parameters, "root_motion": deepcopy(dict(values.get("root_motion") or {})),
+        "consumed_triggers": consumed_triggers, "parameters": parameters, "root_motion": deepcopy(dict(values.get("root_motion") or {})),
     }
 
 
@@ -410,18 +427,27 @@ def evaluate_blend_space(values: Mapping[str, Any], *, x: float, y: float = 0.0)
     samples = [dict(row) for row in values.get("samples") or []]
     if not samples: return {}
     query = (float(x),) if dimensions == 1 else (float(x), float(y))
-    distances = []
-    for index, sample in enumerate(samples):
-        position = tuple(float(v) for v in sample.get("position") or ())[:dimensions]
-        if len(position) != dimensions: continue
-        distance = math.sqrt(sum((position[i] - query[i]) ** 2 for i in range(dimensions)))
-        key = str(sample.get("id") or sample.get("clip_asset_id") or f"sample_{index}")
-        if distance <= 1e-8: return {key: 1.0}
-        distances.append((key, distance))
-    # Restrict to the local simplex-sized neighbourhood; inverse distance is stable for collinear/degenerate samples.
-    distances.sort(key=lambda item: (item[1], item[0])); selected = distances[:2 if dimensions == 1 else 3]
-    raw = [(key, 1.0 / max(distance, 1e-8)) for key, distance in selected]; total = sum(value for _key, value in raw)
-    return {key: value / total for key, value in raw} if total else {}
+    if dimensions == 1:
+        # Interpolate the authored neighbours that bracket the query. Nearest-two
+        # sampling can choose two points on the same side and extrapolate wrongly.
+        points = sorted((float(row["position"][0]), str(row.get("id") or row.get("clip_asset_id") or f"sample_{i}"))
+                        for i, row in enumerate(samples) if row.get("position"))
+        if not points:
+            return {}
+        if query[0] <= points[0][0]:
+            return {points[0][1]: 1.0}
+        if query[0] >= points[-1][0]:
+            return {points[-1][1]: 1.0}
+        for left, right in zip(points, points[1:]):
+            if left[0] <= query[0] <= right[0] and right[0] > left[0]:
+                alpha = (query[0] - left[0]) / (right[0] - left[0])
+                weights = {}
+                for key, weight in ((left[1], 1.0 - alpha), (right[1], alpha)):
+                    if weight > 0:
+                        weights[key] = weights.get(key, 0.0) + weight
+                return weights
+    from .blend_space_interpolation import evaluate_2d_samples
+    return evaluate_2d_samples(samples, x=x, y=y)
 
 
 def compile_animation_payload(type_id: str, values: Mapping[str, Any], *, platform: str, quality: str) -> bytes:
@@ -549,7 +575,7 @@ def _unity_transition(value: Mapping[str, Any], index: int) -> dict[str, Any]:
     for item in row.get("conditions") or []:
         condition = dict(item); mode = str(condition.get("mode") or condition.get("operator") or "if").replace("_", "").casefold()
         conditions.append({"parameter": str(condition.get("parameter") or condition.get("name") or ""), "operator": operator_map.get(mode, str(condition.get("operator") or "==")), "threshold": condition.get("threshold", condition.get("value", True))})
-    return {"id": str(row.get("id") or f"transition_{index}"), "from": str(row.get("from") or row.get("source") or "any" if row.get("any_state") else ""), "to": str(row.get("to") or row.get("destination") or ""), "conditions": conditions, "duration": float(row.get("duration") or 0.0), "offset": float(row.get("offset") or 0.0), "exit_time": float(row.get("exit_time", row.get("exitTime", 0.0))) if row.get("has_exit_time", row.get("hasExitTime", False)) else None, "interruption": str(row.get("interruption_source") or row.get("interruptionSource") or "none"), "ordered": bool(row.get("ordered_interruption", row.get("orderedInterruption", True))), "blend_mode": "crossfade"}
+    return {"id": str(row.get("id") or f"transition_{index}"), "from": str("any" if row.get("any_state") else row.get("from") or row.get("source") or ""), "to": str(row.get("to") or row.get("destination") or ""), "conditions": conditions, "duration": float(row.get("duration") or 0.0), "offset": float(row.get("offset") or 0.0), "exit_time": float(row.get("exit_time", row.get("exitTime", 0.0))) if row.get("has_exit_time", row.get("hasExitTime", False)) else None, "interruption": str(row.get("interruption_source") or row.get("interruptionSource") or "none"), "ordered": bool(row.get("ordered_interruption", row.get("orderedInterruption", True))), "blend_mode": "crossfade"}
 
 
 def _unity_blend_tree(tree: dict[str, Any], source_id: str, skeleton: str) -> dict[str, Any]:

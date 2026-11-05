@@ -14,6 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Iterable, Mapping
+from tech_connector.services.closure_capture_service import closure_capture_map
 
 
 _UI_ATTRIBUTE_SUFFIXES = (
@@ -43,6 +44,8 @@ _MODULE_CALLABLES = {
     for name in dir(builtins)
     if callable(getattr(builtins, name, None))
 }
+
+
 from tech_connector.services.implementation_plan_quality_contract import (
     APPROVED_PLAN_SCHEMA,
     APPROVED_PLAN_VALIDATOR_VERSION,
@@ -61,6 +64,23 @@ from tech_connector.services.implementation_plan_quality_part_03 import (
     _regex_requirement_gaps,
     _verification_proof_gaps,
 )
+
+
+def _requires_non_bool_integer(
+    parameter_name: str, requirement_texts: Iterable[str]
+) -> bool:
+    """Match an integer constraint within the parameter's own clause.
+
+    :param parameter_name: Constructor parameter under validation.
+    :param requirement_texts: Individual approved requirement clauses.
+    :return: Whether the parameter explicitly requires a non-bool integer.
+    """
+
+    pattern = re.compile(
+        rf"\b{re.escape(parameter_name)}\b[^,.;]*\bnon[- ]bool\b[^,.;]*\binteger\b",
+        flags=re.IGNORECASE,
+    )
+    return any(pattern.search(str(text)) for text in requirement_texts)
 
 
 def _explicit_serialization_contract_gaps(
@@ -680,6 +700,76 @@ def _explicit_boundary_contract_gaps(
                 *function.args.kwonlyargs,
             ]
         }
+        if re.search(r"\bintegers?\s+excluding\s+bool\b", requirements):
+            bound = re.search(
+                r"\b([a-z_]\w*)\s*(?:<=|>=|<|>)\s*([a-z_]\w*)\b",
+                requirements,
+            )
+            for field in dict.fromkeys(bound.groups() if bound else ()):
+                def reads_field(node: ast.expr) -> bool:
+                    return (
+                        isinstance(node, ast.Name) and node.id == field
+                    ) or (
+                        isinstance(node, ast.Subscript)
+                        and isinstance(node.slice, ast.Constant)
+                        and node.slice.value == field
+                    )
+
+                broad_int_checks = [
+                    call for call in ast.walk(function)
+                    if isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Name)
+                    and call.func.id == "isinstance"
+                    and len(call.args) == 2
+                    and reads_field(call.args[0])
+                    and isinstance(call.args[1], ast.Name)
+                    and call.args[1].id == "int"
+                ]
+                rejects_bool = any(
+                    isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Name)
+                    and call.func.id == "isinstance"
+                    and len(call.args) == 2
+                    and reads_field(call.args[0])
+                    and isinstance(call.args[1], ast.Name)
+                    and call.args[1].id == "bool"
+                    for call in ast.walk(function)
+                )
+                if broad_int_checks and not rejects_bool:
+                    gaps.append(
+                        f"{path}:{owner}: field `{field}` requires a non-bool "
+                        "integer, but isinstance(..., int) allows bool."
+                    )
+        if "deduplicat" in requirements and "case-insensitiv" in requirements:
+            for comparison in (
+                node for node in ast.walk(function)
+                if isinstance(node, ast.Compare)
+                and isinstance(node.left, ast.Call)
+                and isinstance(node.left.func, ast.Attribute)
+                and node.left.func.attr == "casefold"
+                and isinstance(node.left.func.value, ast.Name)
+                and len(node.comparators) == 1
+                and isinstance(node.comparators[0], ast.Name)
+                and any(isinstance(op, (ast.In, ast.NotIn)) for op in node.ops)
+            ):
+                name = comparison.left.func.value.id
+                seen = comparison.comparators[0].id
+                if any(
+                    isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Attribute)
+                    and call.func.attr == "add"
+                    and isinstance(call.func.value, ast.Name)
+                    and call.func.value.id == seen
+                    and len(call.args) == 1
+                    and isinstance(call.args[0], ast.Name)
+                    and call.args[0].id == name
+                    for call in ast.walk(function)
+                ):
+                    gaps.append(
+                        f"{path}:{owner}: casefold dedup key for `{seen}` is "
+                        f"checked but raw `{name}` is added; add the casefolded key."
+                    )
+                    break
         forwards_to_default_all_helper = any(
             isinstance(call, ast.Call)
             and isinstance(call.func, ast.Name)
@@ -710,7 +800,7 @@ def _explicit_boundary_contract_gaps(
                 )
             )
         ):
-            for statement in function.body:
+            for statement_index, statement in enumerate(function.body):
                 if not (
                     isinstance(statement, ast.If)
                     and isinstance(statement.test, ast.Compare)
@@ -733,6 +823,37 @@ def _explicit_boundary_contract_gaps(
                         and not statement.body[0].value.args
                         and not statement.body[0].value.keywords
                     )
+                ):
+                    continue
+                # Normalizing the parameter to [] is valid when an earlier
+                # boolean sentinel still carries the None-means-all state into
+                # the final selection predicate.
+                all_mode_names = {
+                    target.id
+                    for prior in function.body[:statement_index]
+                    if isinstance(prior, ast.Assign)
+                    and isinstance(prior.value, ast.Compare)
+                    and isinstance(prior.value.left, ast.Name)
+                    and prior.value.left.id == "selected_names"
+                    and any(isinstance(op, ast.Is) for op in prior.value.ops)
+                    and any(
+                        isinstance(value, ast.Constant) and value.value is None
+                        for value in prior.value.comparators
+                    )
+                    for target in prior.targets
+                    if isinstance(target, ast.Name)
+                }
+                if any(
+                    isinstance(predicate, ast.BoolOp)
+                    and isinstance(predicate.op, ast.Or)
+                    and any(
+                        isinstance(value, ast.Name)
+                        and isinstance(value.ctx, ast.Load)
+                        and value.id in all_mode_names
+                        for value in predicate.values
+                    )
+                    for later in function.body[statement_index + 1:]
+                    for predicate in ast.walk(later)
                 ):
                     continue
                 gaps.append(
@@ -1296,6 +1417,279 @@ def _explicit_function_completion_gaps(
     return gaps
 
 
+def _path_union_attribute_gaps(
+    implementation_plan: Mapping[str, Any],
+    trees: Mapping[str, ast.Module],
+) -> list[str]:
+    """Catch direct str-only or Path-only calls on an approved union input."""
+
+    errors: list[str] = []
+    for chunk in implementation_plan.get("chunks") or []:
+        if not isinstance(chunk, Mapping):
+            continue
+        requirement_text = " ".join(
+            str(row.get("text") or "")
+            for row in chunk.get("requirements") or []
+            if isinstance(row, Mapping)
+        )
+        path_inputs = set(re.findall(
+            r"\b([A-Za-z_]\w*)\s+must\s+be\s+(?:a\s+)?str\s+or\s+"
+            r"(?:pathlib\.)?Path\b",
+            requirement_text,
+            flags=re.IGNORECASE,
+        ))
+        if not path_inputs:
+            continue
+        path = str(Path(str(chunk.get("path") or "")).resolve())
+        tree = trees.get(path)
+        if tree is None:
+            continue
+        owner = str(chunk.get("owner") or "")
+        function = next(
+            (node for node in tree.body
+             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+             and node.name == owner),
+            None,
+        )
+        if function is None:
+            continue
+        for name in sorted(path_inputs):
+            assignments = [
+                node.value for node in ast.walk(function)
+                if isinstance(node, (ast.Assign, ast.AnnAssign))
+                and any(
+                    isinstance(target, ast.Name) and target.id == name
+                    for target in (
+                        node.targets if isinstance(node, ast.Assign)
+                        else [node.target]
+                    )
+                )
+            ]
+            normalized_to_path = any(
+                isinstance(value, ast.Call)
+                and (
+                    isinstance(value.func, ast.Name) and value.func.id == "Path"
+                    or isinstance(value.func, ast.Attribute)
+                    and value.func.attr == "Path"
+                )
+                for value in assignments
+            )
+            normalized_to_str = any(
+                isinstance(value, ast.Call)
+                and isinstance(value.func, ast.Name)
+                and value.func.id == "str"
+                for value in assignments
+            )
+            attributes = {
+                node.attr for node in ast.walk(function)
+                if isinstance(node, ast.Attribute)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == name
+            }
+            if not normalized_to_path and attributes & {"stem", "suffix", "name", "parent"}:
+                errors.append(
+                    f"{path}:{owner}: `{name}` accepts str or Path but uses a "
+                    "Path-only attribute directly; preserve the raw value and "
+                    "normalize a separate pathlib.Path value before accessing it."
+                )
+            if not normalized_to_str and "endswith" in attributes:
+                errors.append(
+                    f"{path}:{owner}: `{name}` accepts str or Path but calls "
+                    "str-only endswith directly; use a validated string or "
+                    "pathlib.Path(...).suffix."
+                )
+    return errors
+
+
+def _virtual_asset_path_gaps(
+    implementation_plan: Mapping[str, Any],
+    trees: Mapping[str, ast.Module],
+) -> list[str]:
+    """Check requested virtual paths and immutable result shapes before runtime proof."""
+
+    errors: list[str] = []
+    for chunk in implementation_plan.get("chunks") or []:
+        if not isinstance(chunk, Mapping):
+            continue
+        requirements = " ".join(
+            str(row.get("text") or "")
+            for row in chunk.get("requirements") or []
+            if isinstance(row, Mapping)
+        )
+        path = str(Path(str(chunk.get("path") or "")).resolve())
+        tree = trees.get(path)
+        owner = str(chunk.get("owner") or "")
+        if tree is None or not owner:
+            continue
+        function = next((
+            node for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == owner
+        ), None)
+        if function is None:
+            continue
+        virtual_names = set(re.findall(
+            r"\b([A-Za-z_]\w*)\s+must\s+be\s+/Game\b",
+            requirements,
+            flags=re.IGNORECASE,
+        ))
+        nodes = list(ast.walk(function))
+        if virtual_names:
+            host_path_names = {
+                node.args[0].id
+                for node in nodes
+                if (
+                    isinstance(node, ast.Call)
+                    and node.args
+                    and isinstance(node.args[0], ast.Name)
+                    and node.args[0].id in virtual_names
+                    and (
+                        isinstance(node.func, ast.Name) and node.func.id == "Path"
+                        or isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "Path"
+                    )
+                )
+            }
+            for virtual_name in sorted(host_path_names):
+                errors.append(
+                    f"{path}:{owner}: `{virtual_name}` /Game is a virtual "
+                    "asset path; validate segments and join with '/', not "
+                    "host filesystem Path."
+                )
+            if re.search(r"\bone trailing slash is allowed\b", requirements, re.I):
+                for virtual_name in sorted(virtual_names):
+                    if any(
+                        isinstance(node, ast.If)
+                        and isinstance(node.test, ast.UnaryOp)
+                        and isinstance(node.test.op, ast.Not)
+                        and isinstance(node.test.operand, ast.Call)
+                        and isinstance(node.test.operand.func, ast.Attribute)
+                        and node.test.operand.func.attr == "endswith"
+                        and isinstance(node.test.operand.func.value, ast.Name)
+                        and node.test.operand.func.value.id == virtual_name
+                        and any(isinstance(child, ast.Raise)
+                                for statement in node.body
+                                for child in ast.walk(statement))
+                        for node in nodes
+                    ):
+                        errors.append(
+                            f"{path}:{owner}: `{virtual_name}` incorrectly "
+                            "requires a trailing slash; both /Game and one "
+                            "optional trailing slash are approved."
+                        )
+                    if any(
+                        isinstance(node, ast.BinOp)
+                        and isinstance(node.op, ast.Add)
+                        and isinstance(node.left, ast.BinOp)
+                        and isinstance(node.left.op, ast.Add)
+                        and isinstance(node.left.left, ast.Name)
+                        and node.left.left.id == virtual_name
+                        and isinstance(node.left.right, ast.Constant)
+                        and node.left.right.value == "/"
+                        for node in nodes
+                    ):
+                        errors.append(
+                            f"{path}:{owner}: `{virtual_name}` joined with '/' "
+                            "without removing its optional trailing slash."
+                        )
+            if re.search(r"\bdo not require files to exist\b", requirements, re.I):
+                if any(
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "exists"
+                    for node in nodes
+                ):
+                    errors.append(
+                        f"{path}:{owner}: virtual asset mapping must not call "
+                        "filesystem exists(); detect duplicate names in memory."
+                    )
+        if re.search(r"\breturn a tuple\b", requirements, re.I):
+            list_names = {
+                target.id
+                for node in nodes
+                if isinstance(node, ast.Assign)
+                and isinstance(node.value, ast.List)
+                for target in node.targets
+                if isinstance(target, ast.Name)
+            }
+            if any(
+                isinstance(node, ast.Return)
+                and isinstance(node.value, ast.Name)
+                and node.value.id in list_names
+                for node in nodes
+            ):
+                errors.append(
+                    f"{path}:{owner}: request requires a tuple but the "
+                    "owner returns a list variable directly."
+                )
+            if any(
+                isinstance(node, ast.Return)
+                and isinstance(node.value, (ast.List, ast.ListComp))
+                for node in nodes
+            ):
+                errors.append(
+                    f"{path}:{owner}: request requires a tuple but the "
+                    "owner returns a list expression directly."
+                )
+        if re.search(r"\bexactly\b", requirements, re.I) and all(
+            field in requirements for field in ("source_file", "unreal_path", "fbx_path")
+        ):
+            if any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "dict"
+                and len(node.args) == 1
+                and isinstance(node.args[0], ast.Name)
+                and any(keyword.arg == "unreal_path" for keyword in node.keywords)
+                for node in nodes
+            ):
+                errors.append(
+                    f"{path}:{owner}: exact output keys cannot come from "
+                    "dict(input_row, unreal_path=...); construct a new mapping "
+                    "with only the requested keys."
+                )
+        if re.search(r"\b(?:unreal_folder|/Game)/stem\b", requirements, re.I):
+            for node in nodes:
+                if not isinstance(node, ast.keyword) or node.arg != "unreal_path":
+                    continue
+                if any(
+                    isinstance(child, ast.Subscript)
+                    and isinstance(child.slice, ast.Constant)
+                    and child.slice.value == "fbx_path"
+                    for child in ast.walk(node.value)
+                ) and not any(
+                    isinstance(child, ast.Attribute) and child.attr == "stem"
+                    for child in ast.walk(node.value)
+                ):
+                    errors.append(
+                        f"{path}:{owner}: virtual Unreal path uses the raw "
+                        "fbx_path instead of the validated FBX stem."
+                    )
+                    break
+        raw_names = set(re.findall(
+            r"\bstr\(([A-Za-z_]\w*)\)", requirements
+        ))
+        for name in sorted(raw_names):
+            if any(
+                isinstance(node, ast.Assign)
+                and any(isinstance(target, ast.Name) and target.id == name
+                        for target in node.targets)
+                and isinstance(node.value, ast.Call)
+                and (
+                    isinstance(node.value.func, ast.Name)
+                    and node.value.func.id == "Path"
+                    or isinstance(node.value.func, ast.Attribute)
+                    and node.value.func.attr == "Path"
+                )
+                for node in nodes
+            ):
+                errors.append(
+                    f"{path}:{owner}: preserve the original `{name}` for "
+                    "str(original) output; normalize a separate Path variable."
+                )
+    return errors
+
+
 def validate_generated_files_against_implementation_plan(
     implementation_plan: Mapping[str, Any],
     generated_files: list[tuple[str, str, str]],
@@ -1312,6 +1706,16 @@ def validate_generated_files_against_implementation_plan(
     }
     trees: dict[str, ast.Module] = {}
     errors: list[str] = []
+    from tech_connector.services.constant_invariant_service import constant_invariant_status
+    constant_requirements = {
+        str(requirement.get('text') or requirement.get('requirement') or '')
+        for chunk in implementation_plan.get('chunks') or []
+        for requirement in chunk.get('requirements') or []
+        if isinstance(requirement, Mapping)
+    }
+    for requirement in constant_requirements:
+        if constant_invariant_status(requirement, generated_files) == 'changed':
+            errors.append('Immutable module constant preservation failed: ' + requirement)
     for path, source in source_by_path.items():
         try:
             trees[path] = ast.parse(source, filename=path)
@@ -1321,6 +1725,8 @@ def validate_generated_files_against_implementation_plan(
     errors.extend(_explicit_tuple_dict_result_gaps(implementation_plan, trees))
     errors.extend(_explicit_boundary_contract_gaps(implementation_plan, trees))
     errors.extend(_explicit_function_completion_gaps(implementation_plan, trees))
+    errors.extend(_path_union_attribute_gaps(implementation_plan, trees))
+    errors.extend(_virtual_asset_path_gaps(implementation_plan, trees))
 
     def executable_owner_fingerprint(
         tree: ast.Module,
@@ -1338,7 +1744,7 @@ def validate_generated_files_against_implementation_plan(
         node = next(
             (
                 candidate
-                for candidate in tree.body
+                for candidate in reversed(tree.body)
                 if getattr(candidate, "name", None) == owner
                 and (
                     kind == "class" and isinstance(candidate, ast.ClassDef)
@@ -1475,6 +1881,19 @@ def validate_generated_files_against_implementation_plan(
         )
     }
     for path, tree in trees.items():
+        def assigned_names(target: ast.AST) -> set[str]:
+            """Collect names bound by a module assignment, including unpacking."""
+
+            if isinstance(target, ast.Name):
+                return {target.id}
+            if isinstance(target, (ast.Tuple, ast.List)):
+                return {
+                    name
+                    for item in target.elts
+                    for name in assigned_names(item)
+                }
+            return set()
+
         module_bindings = {
             alias.asname or alias.name.split(".", 1)[0]
             for node in tree.body
@@ -1494,6 +1913,16 @@ def validate_generated_files_against_implementation_plan(
                 node,
                 (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
             )
+        )
+        module_bindings.update(
+            name
+            for node in tree.body
+            for target in (
+                node.targets if isinstance(node, ast.Assign)
+                else [node.target] if isinstance(node, ast.AnnAssign)
+                else []
+            )
+            for name in assigned_names(target)
         )
         builtin_names = set(dir(builtins))
 
@@ -1880,7 +2309,7 @@ def validate_generated_files_against_implementation_plan(
     requires_complete_docstrings = True
     requires_explicit_return_fields = any(
         re.search(
-            r":returns?\b|\breturns?\s+fields?\b",
+            r":returns?\b|\breturns?\s+fields?\b|\b(?:restructuredtext|rst)(?:[ -]style)?\s+docstrings?\b",
             text,
             flags=re.IGNORECASE,
         )
@@ -1991,7 +2420,17 @@ def validate_generated_files_against_implementation_plan(
                             f"{path}:{node.name}: Requested useful docstrings are "
                             f"too vague: {node.name} {issue}"
                         )
+                    if docstring_requirement_texts:
+                        for helper in ast.walk(node):
+                            if helper is node or not isinstance(helper, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                                continue
+                            for issue in docstring_issues(helper.name, helper):
+                                errors.append(
+                                    f'{path}:{node.name}: Requested useful docstrings are too vague: '
+                                    f'nested helper {helper.name} {issue}'
+                                )
     for path, tree in trees.items():
+        captured_locals = closure_capture_map(source_by_path[path])
         for function in [
             node
             for node in ast.walk(tree)
@@ -2033,6 +2472,9 @@ def validate_generated_files_against_implementation_plan(
 
             usage = LocalUsageVisitor(function)
             usage.visit(function)
+            usage.loads.update(captured_locals.get(
+                (function.name, function.lineno), set()
+            ))
             for assignment in usage.assignments:
                 targets = (
                     [
@@ -3252,11 +3694,11 @@ def validate_generated_files_against_implementation_plan(
             methods = _method_map(owner_node)
             initializer = methods.get("__init__")
             if initializer is not None:
-                owned_requirement_text = " ".join(
+                owned_requirement_rows = [
                     str(requirement.get("text") or "")
                     for requirement in chunk.get("requirements") or []
                     if isinstance(requirement, Mapping)
-                )
+                ]
                 constructor_parameters = {
                     argument.arg
                     for argument in (
@@ -3309,12 +3751,8 @@ def validate_generated_files_against_implementation_plan(
                     )
                 initializer_source = ast.unparse(initializer)
                 for parameter_name in sorted(constructor_parameters):
-                    non_bool_integer_required = bool(
-                        re.search(
-                            rf"\b{re.escape(parameter_name)}\b[^.;]*\bnon[- ]bool\b[^.;]*\binteger\b",
-                            owned_requirement_text,
-                            flags=re.IGNORECASE,
-                        )
+                    non_bool_integer_required = _requires_non_bool_integer(
+                        parameter_name, owned_requirement_rows
                     )
                     exact_integer_check = bool(
                         re.search(

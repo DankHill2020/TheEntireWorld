@@ -1349,6 +1349,7 @@ def _build_ephemeral_harness_audit_stage(
     generated_files: list[tuple[str, str, str]],
     harness_source: str,
     known_issues: list[str] | None = None,
+    request_prompt: str = '',
 ) -> ProjectEditPromptStage:
     """Build a causal audit for disposable fixture expectations."""
 
@@ -1428,6 +1429,57 @@ def _build_ephemeral_harness_audit_stage(
             )
         )
     ]
+    from tech_connector.services.project_edit_workflow_part_06 import _is_simple_module_function_proof
+    if _is_simple_module_function_proof(generated_files):
+        from tech_connector.services.proof_collaborator_service import module_function_proof_interface
+        compact_rows = [{key:row.get(key) for key in (
+            'behavior_id','test_name','requirement_text','owner_execution',
+        )} for row in behavior_rows]
+        return ProjectEditPromptStage(
+            key='ephemeral_behavior_harness_audit', label='Auditing focused function-test expectations',
+            system_prompt=(
+                'Audit only the supplied disposable tests against the original request. Return JSON only '
+                'with valid and issues; each issue has the exact keys test, reason, replacement. '
+                'replacement is one complete Python test method, not a module. '
+                'When validator_issues says Disposable fixture precondition, repair the INPUT fixture, '
+                'not the expected output: the actual target call must have a root or reachable '
+                'dependency whose key is absent from the supplied graph. A graph defining all '
+                'reachable keys cannot test the missing-entry contract. Keep that key absent; '
+                'do not insert an empty adjacency entry for it. Preserve the real target call '
+                'and assertion. Framework _tc_require_leaf_fixture calls and witness variables '
+                'are read-only instrumentation; do not redefine, modify or suppress them. '
+                'A mocked collaborator returns its configured stub, not the real algorithm result. '
+                'Use that same stub variable in expected caller output. Do not compute domain arithmetic '
+                'while a collaborator is mocked. Allow separate validation calls; assert_any_call can '
+                'verify item forwarding. For a supplied formula use the formula expression directly, '
+                'not a mentally computed constant. For dependency order assert dependency index is '
+                'less than dependent index; do not invent root-first expected traversal. Generator '
+                'equivalence compares fresh generator and list results. Preserve each method name, '
+                'existing imported aliases and every bound observation. Do not invent self function '
+                'fixtures. For imported-helper use, retain a named collaborator mock and assert '
+                'its real argument calls; matching a result alone does not establish delegation. '
+                'Fix only proven test errors; never change a correct test to match incorrect '
+                'production or traceback output. Never propose production changes. Return '
+                '{"valid":true,"issues":[]} when no test correction is proven.'
+            ),
+            user_prompt=json.dumps({
+                'original_request':request_prompt,
+                'bound_requirements':compact_rows,
+                'public_interfaces':[{'path':Path(path).name,
+                    'interface':module_function_proof_interface(source)}
+                    for path,_,source in generated_files],
+                'harness':harness_source,
+                'validator_issues':known_issues or [],
+            }), response_format={'type':'object','properties':{
+                'valid':{'type':'boolean'},'issues':{'type':'array','items':{
+                    'type':'object','properties':{
+                        'test':{'type':'string','enum':sorted(harness_test_names)},
+                        'reason':{'type':'string'},'replacement':{'type':'string'},
+                    },'required':['test','reason','replacement'],'additionalProperties':False,
+                }}},'required':['valid','issues'],'additionalProperties':False},
+            num_predict=2048, num_ctx=8192,
+            metadata={'compact_function_audit':True},
+        )
     return ProjectEditPromptStage(
         key="ephemeral_behavior_harness_audit",
         label="Auditing disposable requirement-test fixtures",
@@ -1642,6 +1694,12 @@ def _ensure_ephemeral_behavior_bindings(
     expected_names = [
         str(value) for value in (test_names or []) if str(value).strip()
     ]
+    if text.lstrip().startswith('{'):
+        from tech_connector.services.structured_proof_service import decode_structured_proof
+        try:
+            text = decode_structured_proof(text, expected_names)
+        except (ValueError, TypeError, SyntaxError):
+            return text
     renamed_methods = False
     if len(behavior_ids) == len(expected_names) == 1:
         # A singleton capsule can unambiguously map its sole unittest method
@@ -2616,8 +2674,11 @@ def _requirement_source_hash(
         selected = [
             [path, source] for path, _original, source in generated_files
         ]
+    from tech_connector.services.repair_dependency_order_service import expand_proof_dependency_paths
+    dependency_paths = expand_proof_dependency_paths(generated_files,{path for path,_ in selected})
+    selected = [[path,source] for path,_original,source in generated_files if path in dependency_paths]
     return _checkpoint_hash({
-        "semantic_proof_contract": "source-backed-semantic-proof-v2",
+        "semantic_proof_contract": "source-and-import-backed-semantic-proof-v8",
         "owned_source": selected,
     })
 
@@ -2751,6 +2812,9 @@ def _parse_final_requirement_review(
         for item in requirement_ledger
         if str(item.get("id") or item.get("requirement_id") or "")
     }
+    from tech_connector.services.quality_presence_audit_service import quality_presence_conflicts
+    presence_conflicts=quality_presence_conflicts(payload,requirement_ledger,generated_files)
+    if presence_conflicts:return presence_conflicts
     raw_coverage = payload.get("coverage") if isinstance(payload, dict) else None
     coverage_owner_by_id = {
         str(row.get("requirement_id") or ""): str(row.get("owner") or "").strip()

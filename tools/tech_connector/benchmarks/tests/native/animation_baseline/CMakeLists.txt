@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.24)
+project(kingdom_animation_checks LANGUAGES C CXX)
+set(TC_GRAPH_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(TC_RUNTIME_BUILD_PLAYER ON CACHE BOOL "" FORCE)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(KINGDOM_NATIVE_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../../../../game_engine/native" CACHE PATH "Kingdom native source")
+add_subdirectory("${KINGDOM_NATIVE_SOURCE}" kingdom)
+add_executable(kingdom_animation_checks animation_phases.cpp)
+target_compile_features(kingdom_animation_checks PRIVATE cxx_std_23)
+target_link_libraries(kingdom_animation_checks PRIVATE tc_runtime_core)
+

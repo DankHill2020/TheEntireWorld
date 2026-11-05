@@ -19,6 +19,28 @@ def create_rigged_proxy(
     root = cmds.joint(name=f"{prefix}_Root", position=(0.0, -10.0, 0.0))
     tip = cmds.joint(name=f"{prefix}_Tip", position=(0.0, 10.0, 0.0))
     cmds.select(clear=True)
+    # Include the semantic body chains expected by the Blender control-rig
+    # builder. Root and Tip remain the two skin influences used by older
+    # transfer checks, while these joints make the proxy a useful rig test.
+    body_joints = []
+    def body_joint(label: str, position: tuple[float, float, float], parent: str) -> str:
+        cmds.select(parent, replace=True)
+        joint = cmds.joint(name=f"{prefix}_{label}", position=position)
+        body_joints.append(joint)
+        return joint
+
+    hips = body_joint("Hips", (0.0, -5.0, 0.0), root)
+    spine = body_joint("Spine", (0.0, 5.0, 0.0), hips)
+    neck = body_joint("Neck", (0.0, 15.0, 0.0), spine)
+    body_joint("Head", (0.0, 20.0, 0.0), neck)
+    for side, sign in (("Left", -1.0), ("Right", 1.0)):
+        arm = body_joint(f"{side}Arm", (8.0 * sign, 12.0, 0.0), spine)
+        forearm = body_joint(f"{side}ForeArm", (18.0 * sign, 12.0, 0.0), arm)
+        body_joint(f"{side}Hand", (25.0 * sign, 12.0, 0.0), forearm)
+        thigh = body_joint(f"{side}UpLeg", (5.0 * sign, -10.0, 0.0), hips)
+        calf = body_joint(f"{side}Leg", (5.0 * sign, -22.0, 0.0), thigh)
+        body_joint(f"{side}Foot", (5.0 * sign, -34.0, 5.0), calf)
+    cmds.select(clear=True)
     skin = cmds.skinCluster(
         [root, tip], mesh, name=f"{prefix}_Skin", toSelectedBones=True,
         maximumInfluences=8, obeyMaxInfluences=True,
@@ -38,8 +60,12 @@ def create_rigged_proxy(
     cmds.playbackOptions(minTime=start, maxTime=end, animationStartTime=start, animationEndTime=end)
     return {
         "ok": True,
+        "maya_scene": True,
         "mesh": mesh,
-        "joints": [root, tip],
+        "root_joint": root,
+        "joints": [root, tip, *body_joints],
+        "frame_range": [start, end],
+        "selection": [root, mesh],
         "skin_cluster": skin,
         "start_frame": start,
         "end_frame": end,

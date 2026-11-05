@@ -20,6 +20,18 @@ def _clean_query(text: str) -> str:
     return re.sub(r"\s+", " ", text or "").strip()
 
 
+def _pipeline_callable_names(function_path: str, operation: str, fallback: str) -> tuple[str, str, str]:
+    """Return semantic name, compact qualified label, and module for a planned callable."""
+    path = str(function_path or "").strip().strip(".")
+    module, separator, callable_name = path.rpartition(".")
+    if not separator:
+        callable_name = path or str(operation or "").strip() or str(fallback or "step")
+        module = ""
+    package = module.rsplit(".", 1)[-1] if module else ""
+    display_name = f"{package}.{callable_name}" if package else callable_name
+    return callable_name, display_name, module
+
+
 def _file_hint(text: str) -> str:
     match = re.search(r"\b([A-Za-z_][A-Za-z0-9_./\\-]*\.[A-Za-z0-9_]+)\b", text or "")
     return match.group(1) if match else ""
@@ -99,6 +111,65 @@ def _looks_like_pipeline_request(text: str) -> bool:
 
 _WORKFLOW_GRAPH_CACHE: dict[tuple[str, tuple[str, ...]], tuple[float, dict[str, Any] | None]] = {}
 _WORKFLOW_GRAPH_CACHE_TTL_SECONDS = 15.0
+
+
+def _cinematic_manifest_action_graph(prompt: str) -> dict[str, Any] | None:
+    """Compile an explicit cinematic manifest into its registered Unreal importer."""
+    if not (
+        re.search(r"\b(?:build|create|make)\b.{0,80}\b(?:cinematic|level)\s+sequence\b", prompt, re.IGNORECASE)
+        and re.search(r"\bunreal\b", prompt, re.IGNORECASE)
+    ):
+        return None
+    manifest_match = re.search(r"([A-Za-z]:[\\/][^\s\"']+\.json)\b", prompt, re.IGNORECASE)
+    destination_match = re.search(r"(/Game/[A-Za-z0-9_/]+)", prompt)
+    if not manifest_match or not destination_match:
+        return None
+    manifest_path = manifest_match.group(1).replace("\\", "/")
+    destination_path = destination_match.group(1).rstrip("/")
+    from tech_connector.game_engine.integration.operation_contract_service import operation_contracts
+
+    contract = next((item for item in operation_contracts(host="unreal")
+                     if item.callable == "unreal_tools.sequence_importer.create_cinematic_sequence_from_json"), None)
+    if contract is None or not contract.executable:
+        return None
+    params = {
+        "anim_dict_path": manifest_path,
+        "destination_path": destination_path,
+        "from_cmd": False,
+    }
+    stage_id = "stage_01_unreal_create_cinematic_sequence"
+    graph = ActionGraph(
+        goal=prompt, intent="unreal_cinematic_manifest_pipeline", confidence=0.98,
+        diagnostics=["Selected the registered cinematic sequence importer for the explicit manifest."],
+    )
+    graph.add(
+        "execute_dcc",
+        {
+            "host": "unreal",
+            "operation": contract.operation,
+            "callable": contract.callable,
+            "params": params,
+            "operation_contract": contract.to_dict(),
+            "produces": ["sequence_path", "status", "ok"],
+            "consumes": [],
+            "validation": ["sequence asset and imported shot are returned by Unreal"],
+            "rollback": [],
+        },
+        id=stage_id, title="Create cinematic sequence from manifest",
+        requires_approval=contract.mutates_project,
+    )
+    data = graph.to_dict()
+    data.update({
+        "framework": "unreal_cinematic_manifest_pipeline_v1",
+        "success": True, "execution_ready": True, "hosts": ["unreal"],
+        "stages": [{"id": stage_id, "host": "unreal", "operation": contract.operation,
+                    "callable": contract.callable, "params": params,
+                    "produces": ["sequence_path", "status", "ok"]}],
+        "required_inputs": [], "gaps": [], "capability_gaps": [],
+        "selected_contracts": [contract.to_dict()],
+    })
+    data["validation"] = validate_action_graph(data)
+    return data
 
 
 def should_route_to_action_graph(prompt: str, project_roots: list[str] | None = None) -> bool:
@@ -794,6 +865,9 @@ def plan_prompt_to_action_graph(
     lower = text.lower()
 
     if _looks_like_pipeline_request(text):
+        cinematic = _cinematic_manifest_action_graph(text)
+        if cinematic is not None:
+            return cinematic
         if (
             "unreal" in lower
             and not any(
@@ -832,6 +906,19 @@ def plan_prompt_to_action_graph(
         from tech_connector.game_engine.integration.dcc_operation_service import (
             is_blender_process_export_prompt,
         )
+        # Named single-host operations use the same typed contracts as cross-DCC
+        # transfers. The generic symbol workflow must not invent prerequisites
+        # or truncate a fully qualified callable into a package name.
+        from tech_connector.game_engine.integration.dynamic_pipeline_compiler_service import extract_explicit_operation_mentions
+        named_hosts = extract_ordered_hosts(text)
+        named_operations, unknown_operations = extract_explicit_operation_mentions(text, named_hosts)
+        if len(named_hosts) == 1 and (named_operations or unknown_operations):
+            return compile_dynamic_pipeline(
+                text, project_root=roots[0] if roots else None, allow_single_host=True,
+                use_default_settings=bool((planning_preferences or {}).get("use_default_settings", True)),
+                custom_settings=dict((planning_preferences or {}).get("custom_settings") or {}),
+                requirement_manifest=dict((planning_preferences or {}).get("requirement_manifest") or {}),
+            )
         if extract_ordered_hosts(text) == ["blender"] and is_blender_process_export_prompt(text):
             return compile_dynamic_pipeline(
                 text,
@@ -901,6 +988,14 @@ def plan_prompt_to_action_graph(
         action_graph.intent = "index_project"
         action_graph.add("index_project", {"scope": "project"})
     elif "github" in lower and re.search(r"\b(ingest|import|install)\b", lower):
+        explicit_urls = list(dict.fromkeys(re.findall(r"https?://(?:www\.)?github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/[^\s\"'<>`]*)?", text)))
+        if explicit_urls:
+            action_graph.intent = "github_ingest"
+            for url in explicit_urls:
+                action_graph.add("github_ingest", {"url": url.rstrip(".,;!?"), "goal": text})
+            data = action_graph.to_dict()
+            data["validation"] = validate_action_graph(data)
+            return data
         auto_select = bool(re.search(r"\b(auto(?:matically)?\s+select|auto[- ]?select|use\s+best\s+match|pick\s+the\s+best)\b", lower))
         action_graph.intent = "github_candidate_review"
         action_graph.add(
@@ -1170,6 +1265,9 @@ def workflow_plan_from_action_graph(graph: dict[str, Any]) -> dict[str, Any] | N
             }
 
         function_path = str(args.get("callable") or "")
+        function_name, function_display_name, function_module = _pipeline_callable_names(
+            function_path, operation, action_id,
+        )
         try:
             from tech_connector.services.pipeline_source_location_service import (
                 resolve_pipeline_source_location,
@@ -1186,7 +1284,13 @@ def workflow_plan_from_action_graph(graph: dict[str, Any]) -> dict[str, Any] | N
             {
                 "id": action_id,
                 "symbol": {
-                    "name": action_id,
+                    # The action id is execution identity, not callable identity.
+                    # Keeping it as the node name broke symbol matching and source
+                    # navigation after graph save/load or Python synchronization.
+                    "name": function_name,
+                    "function_display_name": function_display_name,
+                    "qualified_name": function_path or function_name,
+                    "module": function_module,
                     "kind": "function",
                     "host": host,
                     "provider_id": host,
@@ -1227,7 +1331,19 @@ def workflow_plan_from_action_graph(graph: dict[str, Any]) -> dict[str, Any] | N
 
     context_diagnostics: list[str] = []
     project_root = str(graph.get("project_root") or "").strip()
-    if project_root:
+    # Call-site evidence is a fallback for genuinely missing inputs. A fully
+    # bound graph already has user values, upstream outputs, and registered
+    # defaults; scanning the project here is slow and can replace a valid
+    # default with an unrelated example clip's value.
+    needs_usage_context = bool(graph.get("required_inputs")) or any(
+        step.get("unresolved_inputs")
+        or any(
+            isinstance(detail, dict) and detail.get("missing")
+            for detail in (step.get("literal_value_details") or {}).values()
+        )
+        for step in steps
+    )
+    if project_root and needs_usage_context:
         try:
             from tech_connector.services.pipeline_usage_context_service import (
                 infer_project_usage_context,
@@ -1254,7 +1370,10 @@ def workflow_plan_from_action_graph(graph: dict[str, Any]) -> dict[str, Any] | N
                 (target_step.get("literal_value_provenance") or {}).get(target_key[1])
                 or ""
             )
-            if existing_source in {"user_prompt", "user_prompt_or_derived", "user_setting"}:
+            if existing_source in {
+                "user_prompt", "user_prompt_or_derived", "user_setting",
+                "operation_default", "runtime_host_context", "upstream_result_reference",
+            }:
                 continue
             data_links.append(link)
             occupied_inputs.add(target_key)
@@ -1287,7 +1406,10 @@ def workflow_plan_from_action_graph(graph: dict[str, Any]) -> dict[str, Any] | N
                 (target_step.get("literal_value_provenance") or {}).get(target_key[1])
                 or ""
             )
-            if existing_source in {"user_prompt", "user_prompt_or_derived", "user_setting"}:
+            if existing_source in {
+                "user_prompt", "user_prompt_or_derived", "user_setting",
+                "operation_default", "runtime_host_context", "upstream_result_reference",
+            }:
                 continue
             target_step.setdefault("literal_values", {})[target_key[1]] = observation.get("value")
             target_step.setdefault("literal_value_provenance", {})[target_key[1]] = "project_call_site"

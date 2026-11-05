@@ -1,0 +1,415 @@
+{
+  "at": "2026-11-04T18:57:54.828131",
+  "status": "not_demo_ready",
+  "expected_runs": 18,
+  "summary": {
+    "local": {
+      "completed_runs": 9,
+      "strict_passes": 6,
+      "successful_median_seconds": 79.888848
+    },
+    "cloud": {
+      "completed_runs": 9,
+      "strict_passes": 8,
+      "successful_median_seconds": 78.6275205
+    }
+  },
+  "all_source_hashes_identical": true,
+  "all_case_hashes_identical": true,
+  "regressions": "1267 passed in 55.18 seconds",
+  "runs": [
+    {
+      "route": "local",
+      "repeat": "a",
+      "case": "larger1104_asset_bundle",
+      "seconds": 98.82252,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17a_local\\report.json"
+    },
+    {
+      "route": "local",
+      "repeat": "a",
+      "case": "larger1104_animation_events",
+      "seconds": 105.670542,
+      "strict_pass": false,
+      "status": "behavioral_proof_deferred",
+      "hidden_checks": [
+        18,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [
+        "Disposable behavior harness omitted required isolated tests: test_event_frames_002, test_event_frames_020, test_event_frames_021, test_make_timeline_004, test_make_timeline_010, test_make_timeline_011, test_make_timeline_012, test_make_timeline_013, test_window_events_003, test_window_events_006, test_window_events_008, test_window_events_009"
+      ],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17a_local\\report.json"
+    },
+    {
+      "route": "local",
+      "repeat": "a",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 61.975265,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17a_local\\report.json"
+    },
+    {
+      "route": "local",
+      "repeat": "b",
+      "case": "larger1104_asset_bundle",
+      "seconds": 97.802431,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17b_local\\report.json"
+    },
+    {
+      "route": "local",
+      "repeat": "b",
+      "case": "larger1104_animation_events",
+      "seconds": 104.047491,
+      "strict_pass": false,
+      "status": "behavioral_proof_deferred",
+      "hidden_checks": [
+        18,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [
+        "Disposable behavior harness omitted required isolated tests: test_event_frames_002, test_event_frames_020, test_event_frames_021, test_make_timeline_004, test_make_timeline_010, test_make_timeline_011, test_make_timeline_012, test_make_timeline_013, test_window_events_003, test_window_events_006, test_window_events_008, test_window_events_009"
+      ],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17b_local\\report.json"
+    },
+    {
+      "route": "local",
+      "repeat": "b",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 61.475179,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17b_local\\report.json"
+    },
+    {
+      "route": "local",
+      "repeat": "c",
+      "case": "larger1104_asset_bundle",
+      "seconds": 97.969969,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17c_local\\report.json"
+    },
+    {
+      "route": "local",
+      "repeat": "c",
+      "case": "larger1104_animation_events",
+      "seconds": 104.117867,
+      "strict_pass": false,
+      "status": "behavioral_proof_deferred",
+      "hidden_checks": [
+        18,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [
+        "Disposable behavior harness omitted required isolated tests: test_event_frames_002, test_event_frames_020, test_event_frames_021, test_make_timeline_004, test_make_timeline_010, test_make_timeline_011, test_make_timeline_012, test_make_timeline_013, test_window_events_003, test_window_events_006, test_window_events_008, test_window_events_009"
+      ],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17c_local\\report.json"
+    },
+    {
+      "route": "local",
+      "repeat": "c",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 61.661345,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17c_local\\report.json"
+    },
+    {
+      "route": "cloud",
+      "repeat": "a",
+      "case": "larger1104_asset_bundle",
+      "seconds": 83.990364,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17a_cloud\\report.json"
+    },
+    {
+      "route": "cloud",
+      "repeat": "a",
+      "case": "larger1104_animation_events",
+      "seconds": 54.960831,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        20,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17a_cloud\\report.json"
+    },
+    {
+      "route": "cloud",
+      "repeat": "a",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 11.941011,
+      "strict_pass": false,
+      "status": "plan_correction_required",
+      "hidden_checks": [
+        3,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [
+        "Behavioral requirement `R18` is owned only by module declaration `D1_MODULE` without an explicit module-operation contract."
+      ],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17a_cloud\\report.json"
+    },
+    {
+      "route": "cloud",
+      "repeat": "b",
+      "case": "larger1104_asset_bundle",
+      "seconds": 80.804067,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17b_cloud\\report.json"
+    },
+    {
+      "route": "cloud",
+      "repeat": "b",
+      "case": "larger1104_animation_events",
+      "seconds": 61.665021,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        20,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17b_cloud\\report.json"
+    },
+    {
+      "route": "cloud",
+      "repeat": "b",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 81.111289,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17b_cloud\\report.json"
+    },
+    {
+      "route": "cloud",
+      "repeat": "c",
+      "case": "larger1104_asset_bundle",
+      "seconds": 84.199381,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17c_cloud\\report.json"
+    },
+    {
+      "route": "cloud",
+      "repeat": "c",
+      "case": "larger1104_animation_events",
+      "seconds": 51.940503,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        20,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17c_cloud\\report.json"
+    },
+    {
+      "route": "cloud",
+      "repeat": "c",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 76.450974,
+      "strict_pass": true,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm17c_cloud\\report.json"
+    }
+  ],
+  "limits": [
+    "Frozen Python package edits, not live DCC/engine execution.",
+    "Do not count partial behavior passes or preview_ok with hidden failures as clean completion.",
+    "Successful-run medians do not describe failed-run latency or establish parity.",
+    "Cloud and local route processes overlapped; hardware and network load can affect timings."
+  ],
+  "search_evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\function_search_results.json"
+}

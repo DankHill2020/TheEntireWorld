@@ -93,9 +93,24 @@ for p in {paths_repr}:
 
 payload = {repr(payload)}
 try:
-    module_path, func_name = payload["function"].rsplit(".", 1)
-    module = importlib.import_module(module_path)
-    func = getattr(module, func_name)
+    parts = payload["function"].split(".")
+    if len(parts) < 2 or not all(part.isidentifier() for part in parts):
+        raise ValueError("Invalid Python function path")
+    for split in range(len(parts) - 1, 0, -1):
+        module_name = ".".join(parts[:split])
+        try:
+            func = importlib.import_module(module_name)
+        except ModuleNotFoundError as exc:
+            if exc.name != module_name and not module_name.startswith(exc.name + "."):
+                raise
+            continue
+        for attribute in parts[split:]:
+            func = getattr(func, attribute)
+        break
+    else:
+        raise ModuleNotFoundError(payload["function"])
+    if not callable(func):
+        raise TypeError("Python target is not callable")
     result = func(*payload.get("args", []), **payload.get("kwargs", {{}}))
     # Emit a machine-readable value.  Python's repr is not valid JSON for
     # booleans/None and left runtime callers with an opaque ``result`` string.

@@ -49,16 +49,6 @@ class RankedTarget:
     path: str
     score: float
     confidence: float
-
-    def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
-
-
-@dataclass
-class RankedTarget:
-    path: str
-    score: float
-    confidence: float
     signals: list[EvidenceSignal] = field(default_factory=list)
     attributions: list[AttributionPath] = field(default_factory=list)
     excluded: bool = False

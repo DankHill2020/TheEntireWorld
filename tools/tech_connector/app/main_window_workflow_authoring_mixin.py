@@ -10,6 +10,10 @@ from tech_connector.path_bootstrap import ensure_tools_root_on_path
 ensure_tools_root_on_path(__file__)
 
 import re
+import json
+import os
+import shutil
+import subprocess
 import time
 
 from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal, QEvent, QPoint
@@ -101,6 +105,18 @@ class MainWindowWorkflowAuthoringMixin:
     def save_new_workflow(self):
         if not self._ensure_pipeline_composer_unlocked("Create or select a pipeline before saving."):
             return
+        # The node graph is the pipeline composer.  Nodes can be created by
+        # context/prompt workflows without passing through the legacy step
+        # widgets, so refresh the compatibility list before validating or
+        # serializing anything.
+        view = getattr(self, "wf_node_view", None)
+        if view is not None and hasattr(view, "ordered_step_data"):
+            try:
+                graph_steps = list(view.ordered_step_data() or [])
+            except Exception:
+                graph_steps = []
+            if graph_steps:
+                self.wf_builder_steps = graph_steps
         wf_name = self.wf_build_name.text().strip()
         wf_goal = self.wf_build_goal.text().strip()
         wf_host = self._infer_pipeline_host_from_builder() if hasattr(self, "_infer_pipeline_host_from_builder") else "cross_dcc"
@@ -268,8 +284,13 @@ class MainWindowWorkflowAuthoringMixin:
                             workflow_links.append(
                                 f"step{source_index}.{incoming.from_output} -> step{idx}.{p_name}"
                             )
-                    elif p_name in literals:
-                        slots[f"step{idx}_{p_name}"] = literals[p_name]
+                    elif p_name not in literals and "default" not in param:
+                        # Generated graph code bakes explicit literals into the
+                        # call and omits untouched callable defaults entirely.
+                        # Only genuinely unbound inputs are wrapper slots;
+                        # persisting baked literals as kwargs would make the
+                        # saved runner pass unexpected stepN_* arguments.
+                        slots[f"step{idx}_{p_name}"] = None
                 continue
 
             for r in range(params_table.rowCount()):
@@ -317,7 +338,7 @@ class MainWindowWorkflowAuthoringMixin:
                 project_root=project_root,
                 composed_code=composed_code,
                 goal=wf_goal,
-                slots_text="\n".join(f"{k}={v}" for k, v in slots.items()),
+                slots_text="\n".join(f"{k}={v!r}" for k, v in slots.items()),
                 workflow_links="\n".join(workflow_links),
                 host=wf_host,
                 selected_items=selected_symbols,
@@ -844,6 +865,12 @@ class MainWindowWorkflowAuthoringMixin:
         if not view:
             return
         try:
+            editor = getattr(self, "wf_attribute_editor", None)
+            selected_step = getattr(editor, "step_data", None) if editor is not None else None
+            if selected_step is not None and not any(
+                selected_step is step for step in (getattr(self, "wf_builder_steps", []) or [])
+            ):
+                editor.set_node(None)
             scene = getattr(view, "scene_obj", None)
             if scene is not None:
                 scene.clear()
@@ -895,6 +922,13 @@ class MainWindowWorkflowAuthoringMixin:
             pass
         try:
             editor.openFileRequested.connect(self._handle_pipeline_attribute_open_file)
+        except Exception:
+            pass
+        try:
+            editor.set_external_editor_path(
+                (getattr(self, "settings", None) or {}).get("pipeline_external_editor_path", "")
+            )
+            editor.externalEditorChanged.connect(self._save_pipeline_external_editor_path)
         except Exception:
             pass
         try:
@@ -983,9 +1017,34 @@ class MainWindowWorkflowAuthoringMixin:
 
     def _handle_pipeline_attribute_literal_changed(self, payload: dict):
         step_data = payload.get("step_data") or {}
+        input_name = str(payload.get("input") or "")
+        step_id = str(step_data.get("graph_step_id") or "")
         view = getattr(self, "wf_node_view", None)
+        if not input_name or not step_id:
+            return
+        graph_node = (getattr(view, "nodes", {}) or {}).get(step_id) if view is not None else None
+        builder_step = next(
+            (
+                step for step in (getattr(self, "wf_builder_steps", []) or [])
+                if str(step.get("graph_step_id") or "") == step_id
+            ),
+            None,
+        )
+        if graph_node is None or builder_step is None:
+            return
+        value = payload.get("value")
+        provenance = (step_data.get("literal_value_provenance") or {}).get(input_name) or payload.get("source") or "user_edited"
+        details = (step_data.get("literal_value_details") or {}).get(input_name)
+        for target in (graph_node.step_data, builder_step):
+            target.setdefault("literal_values", {})[input_name] = value
+            target.setdefault("literal_value_provenance", {})[input_name] = provenance
+            if isinstance(details, dict):
+                target.setdefault("literal_value_details", {})[input_name] = dict(details)
+        editor = getattr(self, "wf_attribute_editor", None)
+        if editor is not None and getattr(editor, "step_data", None) is step_data:
+            editor.step_data = builder_step
         if view and hasattr(view, "refresh_node_literals"):
-            view.refresh_node_literals(step_data)
+            view.refresh_node_literals(graph_node.step_data)
         # refresh_node_literals emits graphChanged; the graph refresh timer
         # regenerates code once after typing pauses instead of on every key.
         try:
@@ -1067,9 +1126,33 @@ class MainWindowWorkflowAuthoringMixin:
             worker.deleteLater()
         self._pipeline_context_value_worker = None
 
+    def _save_pipeline_external_editor_path(self, path: str):
+        settings = getattr(self, "settings", None)
+        if not isinstance(settings, dict):
+            return
+        settings["pipeline_external_editor_path"] = str(path or "").strip()
+        save_settings = getattr(getattr(self, "service", None), "save_settings", None)
+        if callable(save_settings):
+            try:
+                save_settings(settings)
+            except TypeError:
+                save_settings()
+
+    def _open_pipeline_file_in_external_editor(self, editor_path: str, file_path: Path):
+        executable = Path(str(editor_path or "").strip()).expanduser()
+        if not executable.is_file():
+            raise FileNotFoundError(f"External editor application not found: {executable}")
+        if os.name == "nt" and executable.suffix.lower() != ".exe":
+            raise ValueError("Choose the external editor's .exe application file.")
+        # Pass the source path as one argument. Never use a shell: a .py file
+        # association could execute code instead of opening it for editing.
+        subprocess.Popen([str(executable), str(file_path.resolve())], close_fds=True)
+
     def _handle_pipeline_attribute_open_file(self, payload):
         if isinstance(payload, dict):
             raw_path = str(payload.get("path") or "").strip()
+            external_editor = bool(payload.get("external_editor"))
+            editor_path = str(payload.get("editor_path") or "").strip()
             try:
                 line_number = max(1, int(payload.get("line") or 1))
             except Exception:
@@ -1077,6 +1160,8 @@ class MainWindowWorkflowAuthoringMixin:
         else:
             raw_path = str(payload or "").strip()
             line_number = 1
+            external_editor = False
+            editor_path = ""
         if not raw_path:
             return
         candidate = Path(raw_path)
@@ -1099,6 +1184,12 @@ class MainWindowWorkflowAuthoringMixin:
                 self._report_workflow_builder_event(f"Node source file not found: {raw_path}")
             except Exception:
                 pass
+            return
+        if external_editor:
+            try:
+                self._open_pipeline_file_in_external_editor(editor_path, candidate)
+            except Exception as exc:
+                QMessageBox.warning(self, "External editor unavailable", str(exc))
             return
         try:
             self._open_or_focus_file_at_line(str(candidate), line_number)
@@ -2081,34 +2172,127 @@ class MainWindowWorkflowAuthoringMixin:
             roots = [root] if root else [Path.cwd()]
         allowed = {".py", ".pyw", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp", ".cs", ".json", ".yaml", ".yml", ".txt",
                    ".md"}
-        skip = {".git", "__pycache__", "Intermediate", "Saved", "DerivedDataCache", ".ai_studio"}
+        skip = {
+            ".git", ".ai_studio", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+            ".venv", "venv", "__pycache__", "intermediate", "saved",
+            "deriveddatacache", "node_modules", "site-packages", "dist-packages",
+            "external_tools", "dist", "build", "out", "coverage", "htmlcov",
+        }
         started = time.monotonic()
         scanned_files = 0
-        max_files = 2500
+        max_files = 20000
         time_budget_seconds = 4.0
+        ripgrep = shutil.which("rg")
         for root in [Path(r) for r in roots if r]:
+            if len(results) >= max_results:
+                break
             if not root.exists():
                 continue
-            for file_path in root.rglob("*"):
-                if len(results) >= max_results:
-                    return results
-                if scanned_files >= max_files or time.monotonic() - started >= time_budget_seconds:
-                    return results
-                if not file_path.is_file() or file_path.suffix.lower() not in allowed:
-                    continue
-                if any(part in skip for part in file_path.parts):
-                    continue
-                scanned_files += 1
+            if ripgrep:
+                pattern = self._uses_search_pattern(query)
+                search_expression = pattern.pattern if pattern is not None else re.escape(query)
+                command = [
+                    ripgrep, "--json", "--line-number", "--color", "never", "--pcre2",
+                ]
+                for extension in sorted(allowed):
+                    command.extend(("--glob", f"*{extension}"))
+                for excluded in sorted(skip):
+                    command.extend(("--glob", f"!**/{excluded}/**"))
+                command.extend(("--glob", "!**/.*/*", "--", search_expression, "."))
                 try:
-                    content = file_path.read_text(encoding="utf-8", errors="replace")
-                except Exception:
-                    continue
-                for line_no, line in enumerate(content.splitlines(), start=1):
-                    if self._line_has_symbol_use(line, query):
-                        results.append({"path": str(file_path), "line": line_no, "text": line.strip()})
-                        if len(results) >= max_results:
-                            return results
-        return results
+                    completed = subprocess.run(
+                        command,
+                        cwd=str(root),
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=time_budget_seconds,
+                        check=False,
+                    )
+                    if completed.returncode in (0, 1):
+                        for raw_line in completed.stdout.splitlines():
+                            try:
+                                event = json.loads(raw_line)
+                            except (TypeError, ValueError):
+                                continue
+                            if event.get("type") != "match":
+                                continue
+                            data = event.get("data") or {}
+                            relative = str((data.get("path") or {}).get("text") or "")
+                            text_value = str((data.get("lines") or {}).get("text") or "").strip()
+                            if not relative:
+                                continue
+                            results.append({
+                                "path": str((root / relative).resolve()),
+                                "line": int(data.get("line_number") or 1),
+                                "text": text_value,
+                            })
+                            if len(results) >= max_results:
+                                break
+                        continue
+                except (OSError, subprocess.SubprocessError):
+                    # Portable fallback for installations without a usable rg
+                    # binary (or for roots it cannot read).
+                    pass
+            # Prune before descending. Path.rglob() previously spent the
+            # complete budget inside hidden indexes, environments, generated
+            # DCC folders, and dependencies before reaching ordinary source.
+            for directory, dir_names, file_names in os.walk(root):
+                deferred_source_dirs = {"benchmarks", "tests", "docs", "data", "examples"}
+                dir_names[:] = sorted(
+                    (
+                        name for name in dir_names
+                        if name.casefold() not in skip
+                        and not name.startswith(".")
+                        and not name.casefold().startswith("pytest_")
+                    ),
+                    key=lambda name: (
+                        name.casefold() in deferred_source_dirs,
+                        name.casefold(),
+                    ),
+                )
+                for file_name in sorted(
+                    file_names,
+                    key=lambda value: (Path(value).suffix.casefold() != ".py", value.casefold()),
+                ):
+                    if len(results) >= max_results:
+                        return results
+                    if scanned_files >= max_files or time.monotonic() - started >= time_budget_seconds:
+                        return results
+                    file_path = Path(directory) / file_name
+                    if file_path.suffix.casefold() not in allowed:
+                        continue
+                    scanned_files += 1
+                    try:
+                        content = file_path.read_text(encoding="utf-8", errors="replace")
+                    except Exception:
+                        continue
+                    for line_no, line in enumerate(content.splitlines(), start=1):
+                        if self._line_has_symbol_use(line, query):
+                            results.append({"path": str(file_path), "line": line_no, "text": line.strip()})
+                            if len(results) >= max_results:
+                                return results
+        query_call = re.compile(rf"(?:\.|\b){re.escape(query)}\s*\(")
+        query_definition = re.compile(rf"\b(?:def|class)\s+{re.escape(query)}\b")
+
+        def result_priority(result):
+            path = Path(str(result.get("path") or ""))
+            parts = {part.casefold() for part in path.parts}
+            text_value = str(result.get("text") or "")
+            if path.suffix.casefold() in {".md", ".txt", ".json", ".yaml", ".yml"}:
+                group = 4
+            elif parts.intersection({"benchmarks", "tests", "test", "examples"}):
+                group = 3
+            elif query_call.search(text_value) and not query_definition.search(text_value):
+                group = 0
+            elif query_definition.search(text_value):
+                group = 1
+            else:
+                group = 2
+            return group, str(path).casefold(), int(result.get("line") or 0)
+
+        return sorted(results, key=result_priority)[:max_results]
 
     def _quick_uses_popup(self, query, project_wide=False):
         results = self._collect_uses_results(query, project_wide=project_wide)
@@ -2248,10 +2432,17 @@ class MainWindowWorkflowAuthoringMixin:
         return popup
 
     def find_uses_in_current_file_from_shortcut(self):
+        """Find exact uses across the project for the symbol under the cursor.
+
+        A file-only result is misleading when the current file contains only
+        the declaration and its callers live in UI, adapter, or integration
+        modules.  Keep Ctrl+B as the fast primary gesture, but give it the
+        complete project result set.
+        """
         query = self._selected_symbol_or_word()
         if not query:
             return
-        self._quick_uses_popup(query, project_wide=False)
+        self._quick_uses_popup(query, project_wide=True)
 
     def find_uses_in_project_from_shortcut(self):
         query = self._selected_symbol_or_word()

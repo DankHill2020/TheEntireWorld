@@ -1,0 +1,537 @@
+{
+  "schema": "ai_studio.workflow.v1",
+  "source": "github_ingest_composer",
+  "naming": {
+    "function_suffix": "_git_ingest",
+    "original_function": "create_rig"
+  },
+  "host": "maya",
+  "goal": "Create rig from mapping",
+  "module": "workflows.maya.create_rig",
+  "function": "create_rig",
+  "function_path": "workflows.maya.create_rig.create_rig",
+  "selected_capabilities": [
+    {
+      "name": "create_rig_mapping",
+      "kind": "function",
+      "signature": "def create_rig_mapping(root_joint=\"origin\")",
+      "file_path": "C:\\depot\\tools\\maya_tools\\Rigging\\mocap\\setup_hik.py",
+      "params": [
+        {
+          "annotation": "",
+          "default": "origin",
+          "has_default": true,
+          "name": "root_joint",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "body_joint_map",
+          "annotation": ""
+        },
+        {
+          "name": "face_joint_map",
+          "annotation": ""
+        }
+      ],
+      "return_annotation": "",
+      "contract": {},
+      "host": "",
+      "provider_id": "maya",
+      "package": "",
+      "operation": "",
+      "pipeline_operation": "",
+      "function_path": "maya_tools.Rigging.mocap.setup_hik.create_rig_mapping",
+      "module": "maya_tools.Rigging.mocap.setup_hik",
+      "start_line": 2338,
+      "source_kind": ""
+    },
+    {
+      "name": "create_rig_from_mapping",
+      "kind": "function",
+      "signature": "def create_rig_from_mapping(body_joint_map, face_joint_map)",
+      "file_path": "C:\\depot\\tools\\maya_tools\\Rigging\\create_rig.py",
+      "params": [
+        {
+          "annotation": "",
+          "has_default": false,
+          "name": "body_joint_map",
+          "required": true
+        },
+        {
+          "annotation": "",
+          "has_default": false,
+          "name": "face_joint_map",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "result",
+          "annotation": ""
+        }
+      ],
+      "return_annotation": "",
+      "contract": {},
+      "host": "",
+      "provider_id": "maya",
+      "package": "",
+      "operation": "",
+      "pipeline_operation": "",
+      "function_path": "maya_tools.Rigging.create_rig.create_rig_from_mapping",
+      "module": "maya_tools.Rigging.create_rig",
+      "start_line": 2373,
+      "source_kind": ""
+    }
+  ],
+  "slots": {},
+  "links": [
+    {
+      "from": "step1.body_joint_map",
+      "to": "step2.body_joint_map"
+    },
+    {
+      "from": "step1.face_joint_map",
+      "to": "step2.face_joint_map"
+    }
+  ],
+  "validation": {
+    "imports_checked_by_test": true,
+    "scene_objects_checked_at_runtime": true
+  },
+  "steps": [
+    {
+      "step_index": 1,
+      "symbol": {
+        "call_sites": [
+          {
+            "file": "C:\\depot\\tools\\tech_connector\\game_engine\\integration\\dcc_operation_service.py",
+            "kind": "direct_call",
+            "line": 2649,
+            "owner": "maya_operation_code generated script"
+          },
+          {
+            "file": "C:\\depot\\tools\\tech_connector\\services\\prompt\\prompt_route_rules.py",
+            "kind": "direct_call",
+            "line": 1238,
+            "owner": "_maya_create_rig_from_current_scene_decision generated script"
+          }
+        ],
+        "callable_scope": "module_function",
+        "category_display_name": "Rigging",
+        "class_name": "",
+        "docstring": "Standalone HIK mapping function. Auto-detects the skeleton root if none is provided,\nthen runs guess_joint_map_from_root and populate_default_face_map_from_scene.\nReturns a tuple of (body_joint_map, face_joint_map) suitable for passing to\ncreate_rig.hik_map_to_rig_args.\n\n:param root_joint: Optional root joint name. If None, auto-detected from scene.\n:return: (body_joint_map dict, face_joint_map dict)",
+        "end_lineno": 2357,
+        "file_path": "C:\\depot\\tools\\maya_tools\\Rigging\\mocap\\setup_hik.py",
+        "function_path": "maya_tools.Rigging.mocap.setup_hik.create_rig_mapping",
+        "kind": "function",
+        "lineno": 2338,
+        "module": "maya_tools.Rigging.mocap.setup_hik",
+        "name": "create_rig_mapping",
+        "outputs": [
+          {
+            "name": "body_joint_map",
+            "annotation": ""
+          },
+          {
+            "name": "face_joint_map",
+            "annotation": ""
+          }
+        ],
+        "params": [
+          {
+            "annotation": "",
+            "default": "origin",
+            "has_default": true,
+            "name": "root_joint",
+            "required": false
+          }
+        ],
+        "provider_display_name": "Maya",
+        "provider_id": "maya",
+        "qualified_name": "create_rig_mapping",
+        "return_annotation": "",
+        "return_provenance": [
+          {
+            "kind": "tuple_position",
+            "line": 2352,
+            "name": "nonetype",
+            "position": 0
+          },
+          {
+            "kind": "tuple_position",
+            "line": 2352,
+            "name": "nonetype",
+            "position": 1
+          },
+          {
+            "kind": "tuple_position",
+            "line": 2357,
+            "name": "body_joint_map",
+            "position": 0
+          },
+          {
+            "kind": "tuple_position",
+            "line": 2357,
+            "name": "face_joint_map",
+            "position": 1
+          }
+        ],
+        "returns": [
+          "body_joint_map",
+          "face_joint_map"
+        ],
+        "signature": "def create_rig_mapping(root_joint=\"origin\")",
+        "source": "def create_rig_mapping(root_joint=\"origin\"):\n    \"\"\"\n    Standalone HIK mapping function. Auto-detects the skeleton root if none is provided,\n    then runs guess_joint_map_from_root and populate_default_face_map_from_scene.\n    Returns a tuple of (body_joint_map, face_joint_map) suitable for passing to\n    create_rig.hik_map_to_rig_args.\n\n    :param root_joint: Optional root joint name. If None, auto-detected from scene.\n    :return: (body_joint_map dict, face_joint_map dict)\n    \"\"\"\n    if root_joint is None:\n        top_joints = joints_util.find_skinned_or_top_joints(namespace='')\n        if not top_joints:\n            print(\"[create_rig_mapping] No root joint found in scene.\")\n            return None, None\n        root_joint = top_joints[0]\n\n    body_joint_map = guess_joint_map_from_root(root_joint)\n    face_joint_map = populate_default_face_map_from_scene()\n    return body_joint_map, face_joint_map"
+      },
+      "params": [
+        {
+          "annotation": "",
+          "default": "origin",
+          "has_default": true,
+          "name": "root_joint",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "annotation": "['body_joint_map', 'face_joint_map']",
+          "name": "body_joint_map",
+          "semantic_type": "",
+          "package": "Maya"
+        },
+        {
+          "annotation": "['body_joint_map', 'face_joint_map']",
+          "name": "face_joint_map",
+          "semantic_type": "",
+          "package": "Maya"
+        }
+      ],
+      "literal_values": {},
+      "literal_value_provenance": {},
+      "literal_value_details": {},
+      "unresolved_inputs": [],
+      "operation_contract": {}
+    },
+    {
+      "step_index": 2,
+      "symbol": {
+        "call_sites": [
+          {
+            "file": "C:\\depot\\tools\\maya_tools\\Rigging\\rigging_host_adapter.py",
+            "kind": "direct_call",
+            "line": 342,
+            "owner": "_op_rig_build_full"
+          },
+          {
+            "file": "C:\\depot\\tools\\tech_connector\\game_engine\\integration\\dcc_operation_service.py",
+            "kind": "direct_call",
+            "line": 2652,
+            "owner": "maya_operation_code generated script"
+          },
+          {
+            "file": "C:\\depot\\tools\\tech_connector\\services\\prompt\\prompt_route_rules.py",
+            "kind": "direct_call",
+            "line": 1243,
+            "owner": "_maya_create_rig_from_current_scene_decision generated script"
+          }
+        ],
+        "callable_scope": "module_function",
+        "category_display_name": "Rigging",
+        "class_name": "",
+        "common_predecessors": [
+          "maya_tools.Rigging.rigging_host_adapter._maya_maps",
+          "maya_tools.Rigging.mocap.setup_hik.create_rig_mapping"
+        ],
+        "docstring": "    Runs create_full_rig using the mapped joints from HIK/Face mappings.\n:param body_joint_map: body joint mapping dictionary\n:param face_joint_map: face joint mapping dictionary\n:return: None",
+        "end_lineno": 2441,
+        "file_path": "C:\\depot\\tools\\maya_tools\\Rigging\\create_rig.py",
+        "function_path": "maya_tools.Rigging.create_rig.create_rig_from_mapping",
+        "kind": "function",
+        "lineno": 2373,
+        "module": "maya_tools.Rigging.create_rig",
+        "name": "create_rig_from_mapping",
+        "outputs": [
+          {
+            "name": "result",
+            "annotation": ""
+          }
+        ],
+        "params": [
+          {
+            "annotation": "",
+            "has_default": false,
+            "name": "body_joint_map",
+            "required": true
+          },
+          {
+            "annotation": "",
+            "has_default": false,
+            "name": "face_joint_map",
+            "required": true
+          }
+        ],
+        "project_contexts": [
+          {
+            "confidence": "medium",
+            "file": "C:\\depot\\tools\\maya_tools\\Rigging\\mocap\\hik_ui.py",
+            "handler": "HIKDefinitionUI.build_full_rig",
+            "kind": "ui_workflow_entrypoint",
+            "reason": "UI handler invokes an observed prerequisite, shares the consumer domain, and imports its module.",
+            "signals": [
+              {
+                "file": "C:\\depot\\tools\\maya_tools\\Rigging\\mocap\\hik_ui.py",
+                "handler": "build_full_rig",
+                "kind": "ui_signal",
+                "line": 1372,
+                "signal": "body_btn.clicked"
+              }
+            ]
+          }
+        ],
+        "provider_display_name": "Maya",
+        "provider_id": "maya",
+        "qualified_name": "create_rig_from_mapping",
+        "return_annotation": "",
+        "return_provenance": [],
+        "returns": [],
+        "signature": "def create_rig_from_mapping(body_joint_map, face_joint_map)",
+        "source": "def create_rig_from_mapping(body_joint_map, face_joint_map):\n    \"\"\"\n        Runs create_full_rig using the mapped joints from HIK/Face mappings.\n    :param body_joint_map: body joint mapping dictionary\n    :param face_joint_map: face joint mapping dictionary\n    :return: None\n    \"\"\"\n    repair_preserved_extension_body_mapping(body_joint_map)\n    face_joint_map = _filter_existing_face_joint_map(face_joint_map)\n\n    def j(slot):\n        \"\"\"\n            J.\n        :param slot: slot\n        :return: result\n        \"\"\"\n        joint = body_joint_map.get(slot, {}).get(\"joint\")\n        return joint if joint and cmds.objExists(joint) else None\n\n    # Arm joints\n    arm_joints = [\n        j(\"LeftArm\"), j(\"RightArm\"),\n        j(\"LeftShoulder\"), j(\"RightShoulder\"),\n        j(\"LeftForeArm\"), j(\"RightForeArm\"),\n        j(\"LeftHand\"), j(\"RightHand\")\n    ]\n    # Filter to only existing or non-empty strings\n    arm_joints = [a for a in arm_joints if a and cmds.objExists(a)]\n\n    # Spine joints\n    spine_joints = [j(\"Spine\"), j(\"Spine1\"), j(\"Spine2\"), j(\"Spine3\")]\n    spine_joints = [s for s in spine_joints if s and cmds.objExists(s)]\n\n    # Root joints\n    root_joints = [j(\"Reference\"), j(\"Hips\")]\n    root_joints = [r for r in root_joints if r and cmds.objExists(r)]\n\n    # Neck, Head, Jaw, Tongue joints for neck_joints\n    neck_joints = []\n    for key in sorted(body_joint_map.keys()):\n        if key.startswith(\"Neck\"):\n            jnt = body_joint_map[key].get(\"joint\")\n            if jnt and cmds.objExists(jnt):\n                neck_joints.append(jnt)\n\n    if j(\"Head\") and cmds.objExists(j(\"Head\")):\n        neck_joints.append(j(\"Head\"))\n    if j(\"Jaw\") and cmds.objExists(j(\"Jaw\")):\n        neck_joints.append(j(\"Jaw\"))\n\n    tongue_chain = face_joint_map.get(\"TongueChain\", {}).get(\"joints\", [])\n    for tj in tongue_chain:\n        if tj and cmds.objExists(tj):\n            neck_joints.append(tj)\n\n    # Other face joints\n    face_joints = face_joint_map.get(\"OtherFaceJoints\", {}).get(\"joints\", [])\n    face_joints = [fj for fj in face_joints if fj and cmds.objExists(fj)]\n\n    # Let's run create_full_rig with these arguments\n    create_full_rig(\n        arm_joints=arm_joints if arm_joints else None,\n        leg_joints=body_joint_map,\n        spine_joints=spine_joints if spine_joints else None,\n        neck_joints=neck_joints if neck_joints else None,\n        root_joints=root_joints if root_joints else None,\n        face_joints=face_joints if face_joints else None,\n        face_joint_map=face_joint_map\n    )",
+        "usage_patterns": [
+          {
+            "confidence": "high",
+            "context_id": "C:\\depot\\tools\\maya_tools\\Rigging\\rigging_host_adapter.py:_op_rig_build_full",
+            "evidence": [
+              {
+                "file": "C:\\depot\\tools\\maya_tools\\Rigging\\rigging_host_adapter.py",
+                "kind": "project_call_site",
+                "line": 342,
+                "owner": "_op_rig_build_full",
+                "producer_lines": [
+                  340
+                ]
+              }
+            ],
+            "evidence_count": 1,
+            "inputs": {
+              "body_joint_map": {
+                "confidence": "high",
+                "evidence": "Observed project call-site value flow.",
+                "output": "body",
+                "producer": "maya_tools.Rigging.rigging_host_adapter._maya_maps",
+                "producer_name": "_maya_maps"
+              },
+              "face_joint_map": {
+                "confidence": "high",
+                "evidence": "Observed project call-site value flow.",
+                "output": "face",
+                "producer": "maya_tools.Rigging.rigging_host_adapter._maya_maps",
+                "producer_name": "_maya_maps"
+              }
+            },
+            "predecessors": [
+              "maya_tools.Rigging.rigging_host_adapter._maya_maps"
+            ],
+            "rank": 1,
+            "summary": "Observed maya_tools.Rigging.rigging_host_adapter._maya_maps feeding create_rig_from_mapping in rigging_host_adapter.py.",
+            "title": "_op_rig_build_full workflow"
+          },
+          {
+            "confidence": "high",
+            "context_id": "C:\\depot\\tools\\tech_connector\\game_engine\\integration\\dcc_operation_service.py:maya_operation_code generated script",
+            "evidence": [
+              {
+                "file": "C:\\depot\\tools\\tech_connector\\game_engine\\integration\\dcc_operation_service.py",
+                "kind": "generated_project_call_site",
+                "line": 2652,
+                "owner": "maya_operation_code generated script",
+                "producer_lines": [
+                  2649
+                ]
+              },
+              {
+                "file": "C:\\depot\\tools\\tech_connector\\game_engine\\integration\\dcc_operation_service.py",
+                "kind": "generated_project_call_site",
+                "line": 2652,
+                "owner": "maya_operation_code generated script",
+                "producer_lines": [
+                  2649
+                ]
+              }
+            ],
+            "evidence_count": 2,
+            "inputs": {
+              "body_joint_map": {
+                "confidence": "high",
+                "evidence": "Observed project call-site value flow.",
+                "output": "body_joint_map",
+                "producer": "maya_tools.Rigging.mocap.setup_hik.create_rig_mapping",
+                "producer_name": "create_rig_mapping"
+              },
+              "face_joint_map": {
+                "confidence": "high",
+                "evidence": "Observed project call-site value flow.",
+                "output": "face_joint_map",
+                "producer": "maya_tools.Rigging.mocap.setup_hik.create_rig_mapping",
+                "producer_name": "create_rig_mapping"
+              }
+            },
+            "predecessors": [
+              "maya_tools.Rigging.mocap.setup_hik.create_rig_mapping"
+            ],
+            "rank": 1,
+            "summary": "Observed maya_tools.Rigging.mocap.setup_hik.create_rig_mapping feeding create_rig_from_mapping in dcc_operation_service.py.",
+            "title": "maya_operation_code generated script workflow"
+          },
+          {
+            "confidence": "high",
+            "context_id": "C:\\depot\\tools\\tech_connector\\services\\prompt\\prompt_route_rules.py:_maya_create_rig_from_current_scene_decision generated script",
+            "evidence": [
+              {
+                "file": "C:\\depot\\tools\\tech_connector\\services\\prompt\\prompt_route_rules.py",
+                "kind": "generated_project_call_site",
+                "line": 1243,
+                "owner": "_maya_create_rig_from_current_scene_decision generated script",
+                "producer_lines": [
+                  1238
+                ]
+              }
+            ],
+            "evidence_count": 1,
+            "inputs": {
+              "body_joint_map": {
+                "confidence": "high",
+                "evidence": "Observed project call-site value flow.",
+                "output": "body_joint_map",
+                "producer": "maya_tools.Rigging.mocap.setup_hik.create_rig_mapping",
+                "producer_name": "create_rig_mapping"
+              },
+              "face_joint_map": {
+                "confidence": "high",
+                "evidence": "Observed project call-site value flow.",
+                "output": "face_joint_map",
+                "producer": "maya_tools.Rigging.mocap.setup_hik.create_rig_mapping",
+                "producer_name": "create_rig_mapping"
+              }
+            },
+            "predecessors": [
+              "maya_tools.Rigging.mocap.setup_hik.create_rig_mapping"
+            ],
+            "rank": 1,
+            "summary": "Observed maya_tools.Rigging.mocap.setup_hik.create_rig_mapping feeding create_rig_from_mapping in prompt_route_rules.py.",
+            "title": "_maya_create_rig_from_current_scene_decision generated script workflow"
+          }
+        ]
+      },
+      "params": [
+        {
+          "annotation": "",
+          "has_default": false,
+          "name": "body_joint_map",
+          "required": true
+        },
+        {
+          "annotation": "",
+          "has_default": false,
+          "name": "face_joint_map",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "annotation": "Unknown",
+          "name": "result",
+          "semantic_type": "",
+          "package": "Maya"
+        }
+      ],
+      "literal_values": {},
+      "literal_value_provenance": {},
+      "literal_value_details": {},
+      "unresolved_inputs": [],
+      "operation_contract": {}
+    }
+  ],
+  "data_links": [
+    {
+      "from_step": 1,
+      "from_output": "body_joint_map",
+      "to_step": 2,
+      "to_input": "body_joint_map"
+    },
+    {
+      "from_step": 1,
+      "from_output": "face_joint_map",
+      "to_step": 2,
+      "to_input": "face_joint_map"
+    }
+  ],
+  "flow_links": [
+    {
+      "from_step": 1,
+      "to_step": 2
+    }
+  ],
+  "nodes": [
+    {
+      "step_id": "step_1_2706005669568",
+      "name": "create_rig_mapping",
+      "provider": "maya",
+      "params": [
+        {
+          "annotation": "",
+          "default": "origin",
+          "has_default": true,
+          "name": "root_joint",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "annotation": "['body_joint_map', 'face_joint_map']",
+          "name": "body_joint_map",
+          "semantic_type": "",
+          "package": "Maya"
+        },
+        {
+          "annotation": "['body_joint_map', 'face_joint_map']",
+          "name": "face_joint_map",
+          "semantic_type": "",
+          "package": "Maya"
+        }
+      ],
+      "x": 80.0,
+      "y": 90.0
+    },
+    {
+      "step_id": "step_2_2706005666432",
+      "name": "create_rig_from_mapping",
+      "provider": "maya",
+      "params": [
+        {
+          "annotation": "",
+          "has_default": false,
+          "name": "body_joint_map",
+          "required": true
+        },
+        {
+          "annotation": "",
+          "has_default": false,
+          "name": "face_joint_map",
+          "required": true
+        }
+      ],
+      "outputs": [
+        {
+          "annotation": "Unknown",
+          "name": "result",
+          "semantic_type": "",
+          "package": "Maya"
+        }
+      ],
+      "x": 460.0,
+      "y": 90.0
+    }
+  ]
+}

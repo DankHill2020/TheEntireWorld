@@ -1,0 +1,47 @@
+{
+  "schema": "tech_connector.benchmark_report.v1",
+  "area": "Maya HIK FBX to Maya control rig to clean engine FBX to Unreal AnimSequence",
+  "result": "live_synthetic_cross_package_handoff_verified",
+  "pipeline": [
+    "Import characterized animation FBX and bake onto 17 Maya rig controls",
+    "Export isolated 17-joint engine FBX rooted at Reference and audit Maya reimport",
+    "Import a skinned carrier FBX into a fresh Unreal 5.8 project to create a Skeleton",
+    "Import the Maya animation FBX onto that Skeleton and independently reopen the saved AnimSequence"
+  ],
+  "failures_fixed_during_proof": [
+    "Unreal rejected a derived-data cache path longer than 119 characters; the disposable run now uses a short cache path.",
+    "Unreal stored FBX bone track names in lowercase, so exact-case required-bone checks falsely rejected valid tracks. Import and reopen gates now match names case-insensitively while rejecting casefold collisions."
+  ],
+  "unreal_check": {
+    "version": "5.8.1",
+    "skeleton_asset": "/Game/TechConnectorProof/SK_HIKCarrier_Skeleton.SK_HIKCarrier_Skeleton",
+    "skeletal_mesh_asset": "/Game/TechConnectorProof/SK_HIKCarrier.SK_HIKCarrier",
+    "animation_asset": "/Game/TechConnectorProof/Animations/AS_Walk_v2.AS_Walk_v2",
+    "animation_tracks": 17,
+    "animation_frames_reported_by_unreal": 23,
+    "play_length_seconds": 0.9583333134651184,
+    "independent_reopen_mode": "read_only_commandlet",
+    "independent_reopen_passed": true,
+    "hips_maximum_translation_delta": 4.972466468811035
+  },
+  "maya_check": {
+    "keyed_controls_after_scene_reopen": 17,
+    "export_joint_count": 17,
+    "export_root_joint": "Reference",
+    "export_fbx_bytes": 141728,
+    "maya_reimport_sample_frames": 21,
+    "worst_translation_error": 0.000020342051984201357,
+    "worst_rotation_error_degrees": 0.0000024148365394514667
+  },
+  "raw_receipts": {
+    "maya": "C:/Users/Aaron/.codex/visualizations/2026/10/01/01a0f839-117d-7b30-b2aa-00b0cd771d17/tests/maya_hik_live_20261024/output/engine_report_v2.json",
+    "unreal_carrier": "C:/Users/Aaron/.codex/visualizations/2026/10/01/01a0f839-117d-7b30-b2aa-00b0cd771d17/tests/maya_hik_live_20261024/output/unreal_carrier_import.json",
+    "unreal_animation": "C:/Users/Aaron/.codex/visualizations/2026/10/01/01a0f839-117d-7b30-b2aa-00b0cd771d17/tests/maya_hik_live_20261024/output/unreal_anim_import_v2.json"
+  },
+  "limitations": [
+    "The source clip, rig, and carrier mesh are synthetic; this does not establish success on Aaron's production rig or arbitrary internet FBXs.",
+    "Only simple Hips translation motion was verified in Unreal, not visual playback quality, contact, or root-motion settings.",
+    "Unreal reports 23 frames for the Maya frame-1-to-24 export; duration and sampled motion are verified, but frame-convention handling needs explicit product behavior.",
+    "This is a verified cross-package path, not Codex-level local-model quality or overall demo readiness."
+  ]
+}

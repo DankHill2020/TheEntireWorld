@@ -1,6 +1,11 @@
-# Tech Connector Engine Parity Program
+# Kingdom Engine Parity Program
 
 ## Objective and claim boundary
+
+The simulation Runtime Setup plan now reports `ready` only for its simulation
+preview and separately reports `production_ready: false`. Its target choices,
+including VR and console, are planning profiles until native platform paths and
+device acceptance are proven. This distinction is visible in the setup dialog.
 
 Deliver the everyday production workflows that teams expect from Unreal Engine
 and Unity, then surpass them in cross-DCC automation, inspectability, and safe
@@ -13,6 +18,31 @@ The audit remains the source for current implementation status. The public
 coverage; it explicitly separates runtime availability from production proof.
 
 ## Current baseline (2026-10-16)
+
+### Motion matching quality boundary (2026-10-29)
+
+The standard third-person template currently authors `animation.locomotion`
+states and a blend space. It does **not** package a motion-search database by
+default. The optional SKM_Test motion demo packages thirteen retargeted clip
+roles and per-frame pelvis/hand/ankle positions. Its native player searches
+those frames, but the fixture is not a production locomotion set and its
+acceptance receipt leaves foot-slide qualification false.
+
+The native search now predicts movement velocity at 0.2 and 0.4 seconds from
+the current `character.move` intent and its bounded acceleration before scoring
+candidate frames. Graphs without that intent retain current-velocity scoring.
+This makes direction and speed changes visible to the search earlier, but the
+database still stores one velocity vector per frame, and the runtime has no
+full pose-history channel, trajectory feature vectors, normalization sets,
+search index, or proven inertial transition tuning. No headless build or demo
+can establish visual parity with Unreal's Pose Search workflow. Relevant
+reference: <https://dev.epicgames.com/documentation/unreal-engine/motion-matching-in-unreal-engine>.
+
+The next qualification needs a representative authored motion set, clips for
+starts/stops/pivots/turns, per-frame pose and trajectory features, frame-choice
+and search-time telemetry, foot-contact/slide measurements, and reviewed
+side-by-side playback on the target hardware. Until that evidence exists,
+default motion matching is **not Unreal-quality-qualified**.
 
 - 64 built-in asset types: 22 runtime-ready, 32 authoring-preview, 10
   experimental, and none production-ready in the registry.

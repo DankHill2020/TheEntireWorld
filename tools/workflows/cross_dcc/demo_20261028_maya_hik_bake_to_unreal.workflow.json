@@ -1,0 +1,1728 @@
+{
+  "schema": "ai_studio.workflow.v1",
+  "source": "prompt_demo_20261028",
+  "naming": {
+    "function_suffix": "_git_ingest",
+    "original_function": "demo_20261028_maya_hik_bake_to_unreal"
+  },
+  "host": "cross_dcc",
+  "goal": "In Maya, transfer animation FBX \"C:/depot/ArtSource/Exports/Animation/Gameplay/TesBoi.fbx\" onto control rig \"C:/depot/ArtSource/Rigs/Juice_rig_update.0001.ma\" using target HIK \"C:/depot/ArtSource/Rigs/mocap_rigs/Juice_rig_update.fbx\"; bake animation to animator controls, save scene \"C:/Users/Aaron/Documents/ChatGPT/TechConnect/demo_pipelines_20261028/outputs/TesBoi_Demo.ma\" and export clean FBX to \"C:/Users/Aaron/Documents/ChatGPT/TechConnect/demo_pipelines_20261028/outputs/TesBoi_Demo.fbx\", then import into Unreal at /Game/TechConnector/Demo/TesBoi using skeleton /Game/TCProbe/TesBoiCarrierV1/SK_TesBoiCarrier_Skeleton and verify registry readback.",
+  "module": "workflows.cross_dcc.demo_20261028_maya_hik_bake_to_unreal",
+  "function": "demo_20261028_maya_hik_bake_to_unreal",
+  "function_path": "workflows.cross_dcc.demo_20261028_maya_hik_bake_to_unreal.demo_20261028_maya_hik_bake_to_unreal",
+  "selected_capabilities": [
+    {
+      "name": "stage_01_maya_animation_fbx_to_engine",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\maya_tools\\Rigging\\mocap\\fbx_to_engine.py",
+      "params": [
+        {
+          "name": "animation_fbx",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "rig_scene",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "target_hik_fbx",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "output_scene",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "output_fbx",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "source_hik_fbx",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "source_mapping",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "source_tpose_frame",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "mapping_profile",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "target_character",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "overwrite",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "force_discard_scene",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        },
+        {
+          "name": "maya_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "frame_range",
+          "annotation": "Any"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "maya",
+      "provider_id": "maya",
+      "package": "",
+      "operation": "animation.fbx_to_engine",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "maya_tools.Rigging.mocap.fbx_to_engine.transfer_fbx_to_engine",
+      "module": "",
+      "start_line": 9,
+      "source_kind": "callable_definition"
+    },
+    {
+      "name": "stage_02_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+      "params": [
+        {
+          "name": "source_file",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": "/Game/AIStudio/Imports"
+        },
+        {
+          "name": "subject",
+          "annotation": "str",
+          "required": false,
+          "default": "asset"
+        },
+        {
+          "name": "skeleton_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "replace_existing",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "save",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "assemble_lods",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "asset_path",
+          "annotation": "str"
+        },
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "unreal",
+      "provider_id": "unreal",
+      "package": "",
+      "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "module": "",
+      "start_line": 31,
+      "source_kind": "callable_definition"
+    },
+    {
+      "name": "stage_03_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+      "params": [
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "assets",
+          "annotation": "list[dict[str, Any]]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "unreal",
+      "provider_id": "unreal",
+      "package": "",
+      "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "module": "",
+      "start_line": 188,
+      "source_kind": "callable_definition"
+    }
+  ],
+  "slots": {
+    "step1_animation_fbx": "C:/depot/ArtSource/Exports/Animation/Gameplay/TesBoi.fbx",
+    "step1_rig_scene": "C:/depot/ArtSource/Rigs/Juice_rig_update.0001.ma",
+    "step1_target_hik_fbx": "C:/depot/ArtSource/Rigs/mocap_rigs/Juice_rig_update.fbx",
+    "step1_output_scene": "C:/Users/Aaron/Documents/ChatGPT/TechConnect/demo_pipelines_20261028/outputs/TesBoi_Demo.ma",
+    "step1_output_fbx": "C:/Users/Aaron/Documents/ChatGPT/TechConnect/demo_pipelines_20261028/outputs/TesBoi_Demo.fbx",
+    "step1_source_hik_fbx": "None",
+    "step1_source_mapping": "None",
+    "step1_source_tpose_frame": "None",
+    "step1_mapping_profile": "None",
+    "step1_target_character": "None",
+    "step1_overwrite": "False",
+    "step1_force_discard_scene": "False",
+    "step2_destination_path": "/Game/TechConnector/Demo/TesBoi",
+    "step2_subject": "animation",
+    "step2_skeleton_path": "/Game/TCProbe/TesBoiCarrierV1/SK_TesBoiCarrier_Skeleton",
+    "step2_replace_existing": "False",
+    "step2_save": "True",
+    "step2_assemble_lods": "False",
+    "step3_destination_path": "/Game/TechConnector/Demo/TesBoi"
+  },
+  "links": [
+    {
+      "from": "step1.fbx_path",
+      "to": "step2.source_file"
+    },
+    {
+      "from": "step2.imported_paths",
+      "to": "step3.imported_paths"
+    }
+  ],
+  "validation": {
+    "imports_checked_by_test": true,
+    "scene_objects_checked_at_runtime": true
+  },
+  "prompt_graph_validated": true,
+  "nodes": [
+    {
+      "id": "step1",
+      "label": "stage_01_maya_animation_fbx_to_engine",
+      "name": "stage_01_maya_animation_fbx_to_engine",
+      "host": "maya",
+      "package": "maya",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "animation.fbx_to_engine",
+      "callable": "maya_tools.Rigging.mocap.fbx_to_engine.transfer_fbx_to_engine",
+      "params": [
+        {
+          "name": "animation_fbx",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "rig_scene",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "target_hik_fbx",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "output_scene",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "output_fbx",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "source_hik_fbx",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "source_mapping",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "source_tpose_frame",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "mapping_profile",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "target_character",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "overwrite",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "force_discard_scene",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        },
+        {
+          "name": "maya_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "frame_range",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "source_hik_fbx": null,
+        "source_mapping": null,
+        "source_tpose_frame": null,
+        "mapping_profile": null,
+        "target_character": null,
+        "overwrite": false,
+        "force_discard_scene": false,
+        "animation_fbx": "C:/depot/ArtSource/Exports/Animation/Gameplay/TesBoi.fbx",
+        "rig_scene": "C:/depot/ArtSource/Rigs/Juice_rig_update.0001.ma",
+        "target_hik_fbx": "C:/depot/ArtSource/Rigs/mocap_rigs/Juice_rig_update.fbx",
+        "output_scene": "C:/Users/Aaron/Documents/ChatGPT/TechConnect/demo_pipelines_20261028/outputs/TesBoi_Demo.ma",
+        "output_fbx": "C:/Users/Aaron/Documents/ChatGPT/TechConnect/demo_pipelines_20261028/outputs/TesBoi_Demo.fbx"
+      },
+      "literal_value_provenance": {
+        "source_hik_fbx": "operation_default",
+        "source_mapping": "operation_default",
+        "source_tpose_frame": "operation_default",
+        "mapping_profile": "operation_default",
+        "target_character": "operation_default",
+        "overwrite": "operation_default",
+        "force_discard_scene": "operation_default",
+        "animation_fbx": "planned_value",
+        "rig_scene": "planned_value",
+        "target_hik_fbx": "planned_value",
+        "output_scene": "planned_value",
+        "output_fbx": "user_prompt_labeled_output"
+      },
+      "literal_value_details": {
+        "source_hik_fbx": {
+          "source": "operation_default",
+          "resolution": "Maya Retarget Controls and Export Engine FBX uses its registered default for `source_hik_fbx`: None.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "Any"
+        },
+        "source_mapping": {
+          "source": "operation_default",
+          "resolution": "Maya Retarget Controls and Export Engine FBX uses its registered default for `source_mapping`: None.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "Any"
+        },
+        "source_tpose_frame": {
+          "source": "operation_default",
+          "resolution": "Maya Retarget Controls and Export Engine FBX uses its registered default for `source_tpose_frame`: None.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "Any"
+        },
+        "mapping_profile": {
+          "source": "operation_default",
+          "resolution": "Maya Retarget Controls and Export Engine FBX uses its registered default for `mapping_profile`: None.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "Any"
+        },
+        "target_character": {
+          "source": "operation_default",
+          "resolution": "Maya Retarget Controls and Export Engine FBX uses its registered default for `target_character`: None.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "Any"
+        },
+        "overwrite": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "force_discard_scene": {
+          "source": "operation_default",
+          "resolution": "Maya Retarget Controls and Export Engine FBX uses its registered default for `force_discard_scene`: False.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "animation_fbx": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "rig_scene": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "target_hik_fbx": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "output_scene": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "output_fbx": {
+          "source": "user_prompt_labeled_output",
+          "resolution": "The engine FBX output is explicitly labeled in the prompt.",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "maya.operations.animation.fbx_to_engine",
+        "host": "maya",
+        "operation": "animation.fbx_to_engine",
+        "label": "Maya Retarget Controls and Export Engine FBX",
+        "callable": "maya_tools.Rigging.mocap.fbx_to_engine.transfer_fbx_to_engine",
+        "provider": "registered_operation",
+        "role": "export",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "animation"
+        ],
+        "consumes": [],
+        "produces": [
+          "fbx_path",
+          "maya_scene",
+          "frame_range"
+        ],
+        "required": [
+          "animation_fbx",
+          "rig_scene",
+          "target_hik_fbx",
+          "output_scene",
+          "output_fbx"
+        ],
+        "optional": {
+          "source_hik_fbx": null,
+          "source_mapping": null,
+          "source_tpose_frame": null,
+          "mapping_profile": null,
+          "target_character": null,
+          "overwrite": false,
+          "force_discard_scene": false
+        },
+        "preconditions": [],
+        "validation": [
+          "HumanIK source/target slots match and animator controls are baked",
+          "clean FBX reimport matches the target deform skeleton and sampled poses"
+        ],
+        "rollback": [],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:maya",
+        "metadata": {
+          "description": "Retarget a selected FBX through HumanIK, bake Maya animator controls, then export only the clean target deform skeleton for an engine import.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      },
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "step2",
+      "label": "stage_02_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+      "name": "stage_02_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+      "host": "unreal",
+      "package": "unreal",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "callable": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "params": [
+        {
+          "name": "source_file",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": "/Game/AIStudio/Imports"
+        },
+        {
+          "name": "subject",
+          "annotation": "str",
+          "required": false,
+          "default": "asset"
+        },
+        {
+          "name": "skeleton_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "replace_existing",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "save",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "assemble_lods",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "asset_path",
+          "annotation": "str"
+        },
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "destination_path": "/Game/TechConnector/Demo/TesBoi",
+        "subject": "animation",
+        "skeleton_path": "/Game/TCProbe/TesBoiCarrierV1/SK_TesBoiCarrier_Skeleton",
+        "replace_existing": false,
+        "save": true,
+        "assemble_lods": false,
+        "source_file": {
+          "from_action": "stage_01_maya_animation_fbx_to_engine",
+          "result_path": "fbx_path"
+        }
+      },
+      "literal_value_provenance": {
+        "destination_path": "user_prompt",
+        "subject": "planned_value",
+        "skeleton_path": "operation_default",
+        "replace_existing": "operation_default",
+        "save": "operation_default",
+        "assemble_lods": "operation_default",
+        "source_file": "upstream_result_reference"
+      },
+      "literal_value_details": {
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "subject": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "skeleton_path": {
+          "source": "operation_default",
+          "resolution": "unreal_tools.asset_transfer_adapter.import_fbx_verified uses its registered default for `skeleton_path`: '/Game/TCProbe/TesBoiCarrierV1/SK_TesBoiCarrier_Skeleton'.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "replace_existing": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "save": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "assemble_lods": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "source_file": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "label": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "callable": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "provider": "unreal_tools",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path",
+          "destination_path"
+        ],
+        "produces": [
+          "asset_path",
+          "imported_paths",
+          "asset_count"
+        ],
+        "required": [
+          "source_file"
+        ],
+        "optional": {
+          "destination_path": "/Game/AIStudio/Imports",
+          "subject": "asset",
+          "skeleton_path": "",
+          "replace_existing": false,
+          "save": true,
+          "assemble_lods": false
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object paths resolve in EditorAssetLibrary"
+        ],
+        "rollback": [
+          "unreal_tools.asset_transfer_adapter.rollback_imported_assets"
+        ],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 31
+          },
+          "docstring": "Import an FBX with explicit options and verify the resulting asset."
+        },
+        "executable": true
+      },
+      "x": 360,
+      "y": 60
+    },
+    {
+      "id": "step3",
+      "label": "stage_03_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+      "name": "stage_03_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+      "host": "unreal",
+      "package": "unreal",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "callable": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "params": [
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "assets",
+          "annotation": "list[dict[str, Any]]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "imported_paths": {
+          "from_action": "stage_02_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+          "result_path": "imported_paths"
+        },
+        "destination_path": "/Game/TechConnector/Demo/TesBoi"
+      },
+      "literal_value_provenance": {
+        "imported_paths": "upstream_result_reference",
+        "destination_path": "user_prompt"
+      },
+      "literal_value_details": {
+        "imported_paths": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "Registry validation inherits the explicit Unreal import destination so readback is scoped to the requested content folder.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.registry_readback",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "label": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "callable": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "provider": "unreal_tools",
+        "role": "validate",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "imported_paths"
+        ],
+        "produces": [
+          "assets",
+          "asset_count"
+        ],
+        "required": [],
+        "optional": {
+          "imported_paths": [],
+          "destination_path": ""
+        },
+        "preconditions": [],
+        "validation": [
+          "all requested paths resolve in Asset Registry"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 188
+          },
+          "docstring": "Prove imported packages resolve through the Asset Registry."
+        },
+        "executable": true
+      },
+      "x": 660,
+      "y": 60
+    }
+  ],
+  "steps": [
+    {
+      "step_index": 1,
+      "symbol": {
+        "name": "stage_01_maya_animation_fbx_to_engine",
+        "kind": "function",
+        "host": "maya",
+        "provider_id": "maya",
+        "pipeline_operation": "dcc_operation",
+        "operation": "animation.fbx_to_engine",
+        "function_path": "maya_tools.Rigging.mocap.fbx_to_engine.transfer_fbx_to_engine",
+        "file_path": "C:\\depot\\tools\\maya_tools\\Rigging\\mocap\\fbx_to_engine.py",
+        "start_line": 9,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "animation_fbx",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "rig_scene",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "target_hik_fbx",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "output_scene",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "output_fbx",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "source_hik_fbx",
+            "annotation": "Any",
+            "required": false,
+            "default": null
+          },
+          {
+            "name": "source_mapping",
+            "annotation": "Any",
+            "required": false,
+            "default": null
+          },
+          {
+            "name": "source_tpose_frame",
+            "annotation": "Any",
+            "required": false,
+            "default": null
+          },
+          {
+            "name": "mapping_profile",
+            "annotation": "Any",
+            "required": false,
+            "default": null
+          },
+          {
+            "name": "target_character",
+            "annotation": "Any",
+            "required": false,
+            "default": null
+          },
+          {
+            "name": "overwrite",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "force_discard_scene",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "name": "fbx_path",
+            "annotation": "str"
+          },
+          {
+            "name": "maya_scene",
+            "annotation": "Any"
+          },
+          {
+            "name": "frame_range",
+            "annotation": "Any"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "animation_fbx",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "rig_scene",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "target_hik_fbx",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "output_scene",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "output_fbx",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "source_hik_fbx",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "source_mapping",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "source_tpose_frame",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "mapping_profile",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "target_character",
+          "annotation": "Any",
+          "required": false,
+          "default": null
+        },
+        {
+          "name": "overwrite",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "force_discard_scene",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        },
+        {
+          "name": "maya_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "frame_range",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "source_hik_fbx": null,
+        "source_mapping": null,
+        "source_tpose_frame": null,
+        "mapping_profile": null,
+        "target_character": null,
+        "overwrite": false,
+        "force_discard_scene": false,
+        "animation_fbx": "C:/depot/ArtSource/Exports/Animation/Gameplay/TesBoi.fbx",
+        "rig_scene": "C:/depot/ArtSource/Rigs/Juice_rig_update.0001.ma",
+        "target_hik_fbx": "C:/depot/ArtSource/Rigs/mocap_rigs/Juice_rig_update.fbx",
+        "output_scene": "C:/Users/Aaron/Documents/ChatGPT/TechConnect/demo_pipelines_20261028/outputs/TesBoi_Demo.ma",
+        "output_fbx": "C:/Users/Aaron/Documents/ChatGPT/TechConnect/demo_pipelines_20261028/outputs/TesBoi_Demo.fbx"
+      },
+      "literal_value_provenance": {
+        "source_hik_fbx": "operation_default",
+        "source_mapping": "operation_default",
+        "source_tpose_frame": "operation_default",
+        "mapping_profile": "operation_default",
+        "target_character": "operation_default",
+        "overwrite": "operation_default",
+        "force_discard_scene": "operation_default",
+        "animation_fbx": "planned_value",
+        "rig_scene": "planned_value",
+        "target_hik_fbx": "planned_value",
+        "output_scene": "planned_value",
+        "output_fbx": "user_prompt_labeled_output"
+      },
+      "literal_value_details": {
+        "source_hik_fbx": {
+          "source": "operation_default",
+          "resolution": "Maya Retarget Controls and Export Engine FBX uses its registered default for `source_hik_fbx`: None.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "Any"
+        },
+        "source_mapping": {
+          "source": "operation_default",
+          "resolution": "Maya Retarget Controls and Export Engine FBX uses its registered default for `source_mapping`: None.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "Any"
+        },
+        "source_tpose_frame": {
+          "source": "operation_default",
+          "resolution": "Maya Retarget Controls and Export Engine FBX uses its registered default for `source_tpose_frame`: None.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "Any"
+        },
+        "mapping_profile": {
+          "source": "operation_default",
+          "resolution": "Maya Retarget Controls and Export Engine FBX uses its registered default for `mapping_profile`: None.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "Any"
+        },
+        "target_character": {
+          "source": "operation_default",
+          "resolution": "Maya Retarget Controls and Export Engine FBX uses its registered default for `target_character`: None.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "Any"
+        },
+        "overwrite": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "force_discard_scene": {
+          "source": "operation_default",
+          "resolution": "Maya Retarget Controls and Export Engine FBX uses its registered default for `force_discard_scene`: False.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "animation_fbx": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "rig_scene": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "target_hik_fbx": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "output_scene": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "output_fbx": {
+          "source": "user_prompt_labeled_output",
+          "resolution": "The engine FBX output is explicitly labeled in the prompt.",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "maya.operations.animation.fbx_to_engine",
+        "host": "maya",
+        "operation": "animation.fbx_to_engine",
+        "label": "Maya Retarget Controls and Export Engine FBX",
+        "callable": "maya_tools.Rigging.mocap.fbx_to_engine.transfer_fbx_to_engine",
+        "provider": "registered_operation",
+        "role": "export",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "animation"
+        ],
+        "consumes": [],
+        "produces": [
+          "fbx_path",
+          "maya_scene",
+          "frame_range"
+        ],
+        "required": [
+          "animation_fbx",
+          "rig_scene",
+          "target_hik_fbx",
+          "output_scene",
+          "output_fbx"
+        ],
+        "optional": {
+          "source_hik_fbx": null,
+          "source_mapping": null,
+          "source_tpose_frame": null,
+          "mapping_profile": null,
+          "target_character": null,
+          "overwrite": false,
+          "force_discard_scene": false
+        },
+        "preconditions": [],
+        "validation": [
+          "HumanIK source/target slots match and animator controls are baked",
+          "clean FBX reimport matches the target deform skeleton and sampled poses"
+        ],
+        "rollback": [],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:maya",
+        "metadata": {
+          "description": "Retarget a selected FBX through HumanIK, bake Maya animator controls, then export only the clean target deform skeleton for an engine import.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 2,
+      "symbol": {
+        "name": "stage_02_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+        "kind": "function",
+        "host": "unreal",
+        "provider_id": "unreal",
+        "pipeline_operation": "dcc_operation",
+        "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "function_path": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "start_line": 31,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "source_file",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "destination_path",
+            "annotation": "str",
+            "required": false,
+            "default": "/Game/AIStudio/Imports"
+          },
+          {
+            "name": "subject",
+            "annotation": "str",
+            "required": false,
+            "default": "asset"
+          },
+          {
+            "name": "skeleton_path",
+            "annotation": "str",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "replace_existing",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "save",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "assemble_lods",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "name": "asset_path",
+            "annotation": "str"
+          },
+          {
+            "name": "imported_paths",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "asset_count",
+            "annotation": "int"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "source_file",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": "/Game/AIStudio/Imports"
+        },
+        {
+          "name": "subject",
+          "annotation": "str",
+          "required": false,
+          "default": "asset"
+        },
+        {
+          "name": "skeleton_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "replace_existing",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "save",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "assemble_lods",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "asset_path",
+          "annotation": "str"
+        },
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "destination_path": "/Game/TechConnector/Demo/TesBoi",
+        "subject": "animation",
+        "skeleton_path": "/Game/TCProbe/TesBoiCarrierV1/SK_TesBoiCarrier_Skeleton",
+        "replace_existing": false,
+        "save": true,
+        "assemble_lods": false,
+        "source_file": {
+          "from_action": "stage_01_maya_animation_fbx_to_engine",
+          "result_path": "fbx_path"
+        }
+      },
+      "literal_value_provenance": {
+        "destination_path": "user_prompt",
+        "subject": "planned_value",
+        "skeleton_path": "operation_default",
+        "replace_existing": "operation_default",
+        "save": "operation_default",
+        "assemble_lods": "operation_default",
+        "source_file": "upstream_result_reference"
+      },
+      "literal_value_details": {
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "subject": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "skeleton_path": {
+          "source": "operation_default",
+          "resolution": "unreal_tools.asset_transfer_adapter.import_fbx_verified uses its registered default for `skeleton_path`: '/Game/TCProbe/TesBoiCarrierV1/SK_TesBoiCarrier_Skeleton'.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "replace_existing": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "save": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "assemble_lods": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "source_file": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "label": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "callable": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "provider": "unreal_tools",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path",
+          "destination_path"
+        ],
+        "produces": [
+          "asset_path",
+          "imported_paths",
+          "asset_count"
+        ],
+        "required": [
+          "source_file"
+        ],
+        "optional": {
+          "destination_path": "/Game/AIStudio/Imports",
+          "subject": "asset",
+          "skeleton_path": "",
+          "replace_existing": false,
+          "save": true,
+          "assemble_lods": false
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object paths resolve in EditorAssetLibrary"
+        ],
+        "rollback": [
+          "unreal_tools.asset_transfer_adapter.rollback_imported_assets"
+        ],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 31
+          },
+          "docstring": "Import an FBX with explicit options and verify the resulting asset."
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 3,
+      "symbol": {
+        "name": "stage_03_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+        "kind": "function",
+        "host": "unreal",
+        "provider_id": "unreal",
+        "pipeline_operation": "dcc_operation",
+        "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "function_path": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "start_line": 188,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "imported_paths",
+            "annotation": "list[str]",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "destination_path",
+            "annotation": "str",
+            "required": false,
+            "default": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "assets",
+            "annotation": "list[dict[str, Any]]"
+          },
+          {
+            "name": "asset_count",
+            "annotation": "int"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "assets",
+          "annotation": "list[dict[str, Any]]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "imported_paths": {
+          "from_action": "stage_02_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+          "result_path": "imported_paths"
+        },
+        "destination_path": "/Game/TechConnector/Demo/TesBoi"
+      },
+      "literal_value_provenance": {
+        "imported_paths": "upstream_result_reference",
+        "destination_path": "user_prompt"
+      },
+      "literal_value_details": {
+        "imported_paths": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "Registry validation inherits the explicit Unreal import destination so readback is scoped to the requested content folder.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.registry_readback",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "label": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "callable": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "provider": "unreal_tools",
+        "role": "validate",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "imported_paths"
+        ],
+        "produces": [
+          "assets",
+          "asset_count"
+        ],
+        "required": [],
+        "optional": {
+          "imported_paths": [],
+          "destination_path": ""
+        },
+        "preconditions": [],
+        "validation": [
+          "all requested paths resolve in Asset Registry"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 188
+          },
+          "docstring": "Prove imported packages resolve through the Asset Registry."
+        },
+        "executable": true
+      }
+    }
+  ],
+  "data_links": [
+    {
+      "from_step": 1,
+      "from_output": "fbx_path",
+      "to_step": 2,
+      "to_input": "source_file",
+      "reason": "Bind typed `fbx_path` output from the planned upstream action."
+    },
+    {
+      "from_step": 2,
+      "from_output": "imported_paths",
+      "to_step": 3,
+      "to_input": "imported_paths",
+      "reason": "Bind typed `imported_paths` output from the planned upstream action."
+    }
+  ],
+  "flow_links": [
+    {
+      "from_step": 1,
+      "to_step": 2,
+      "reason": "Preserve the planned cross-DCC execution order."
+    },
+    {
+      "from_step": 2,
+      "to_step": 3,
+      "reason": "Preserve the planned cross-DCC execution order."
+    }
+  ],
+  "demo_subject": "animation; real Maya 2023 backup rig; matching Unreal Skeleton required",
+  "prompt_flow_summary": {
+    "route": "pipeline_graph",
+    "framework": "dynamic_typed_pipeline_v1",
+    "timings_ms": {
+      "context_build_ms": 14.569,
+      "understanding_validation_ms": 0.064,
+      "route_classification_ms": 84.719,
+      "action_planning_ms": 12.005,
+      "workflow_materialization_ms": 8.818,
+      "total_ms": 121.669
+    },
+    "ui_materialization": {
+      "ok": true,
+      "node_count": 3,
+      "link_count": 4,
+      "execution_order": [
+        "stage_01_maya_animation_fbx_to_engine",
+        "stage_02_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+        "stage_03_unreal_unreal_tools_asset_transfer_adapter_registry_readback"
+      ]
+    },
+    "python_round_trip_node_count": 3,
+    "semantic_verification_run": false
+  }
+}

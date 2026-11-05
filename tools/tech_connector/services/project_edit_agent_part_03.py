@@ -1469,7 +1469,9 @@ def _imported_call_api_contracts(
     for node in getattr(tree, "body", []):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                imports[alias.asname or alias.name.split(".", 1)[0]] = alias.name
+                imports[alias.asname or alias.name.split(".", 1)[0]] = (
+                    alias.name if alias.asname else alias.name.split('.', 1)[0]
+                )
         elif isinstance(node, ast.ImportFrom):
             relative_package = list(package_parts)
             if node.level:
@@ -1826,6 +1828,7 @@ def _sanitize_python_candidate_text(source: str) -> str:
 def _generated_docstring_contract_issues(
     qualified_name: str,
     node: ast.AST,
+    *, require_return_field: bool = False,
 ) -> list[str]:
     """Return signature-derived documentation gaps for one generated callable."""
 
@@ -1937,7 +1940,7 @@ def _generated_docstring_contract_issues(
     for statement in node.body:
         return_visitor.visit(statement)
     if (
-        return_visitor.returns_value
+        (return_visitor.returns_value or require_return_field)
         and not re.search(r":returns?\s*:", docstring)
     ):
         issues.append(f"{qualified_name} is missing :return:")
@@ -2099,7 +2102,8 @@ def _generated_source_presentation_issues(
 
 
 def _incomplete_generated_type_hints(
-    tree: ast.AST, *, reject_public_object: bool = False
+    tree: ast.AST, *, reject_public_object: bool = False,
+    only_names: set[str] | None = None,
 ) -> list[str]:
     """Return generated callables with missing or invalid annotation surfaces."""
 
@@ -2162,6 +2166,12 @@ def _incomplete_generated_type_hints(
         for node in ast.walk(tree)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     ):
+        if (
+            only_names is not None
+            and qualified_name(function) not in only_names
+            and function.name not in only_names
+        ):
+            continue
         arguments = [
             *function.args.posonlyargs,
             *function.args.args,
@@ -2410,6 +2420,10 @@ def build_project_edit_function_repair_contract(
         for item in tree.body
         if isinstance(item, (ast.Import, ast.ImportFrom))
     ]
+    from tech_connector.services.proof_collaborator_service import evidenced_original_project_imports
+    module_imports = list(dict.fromkeys([
+        *evidenced_original_project_imports(path, generated_files), *module_imports,
+    ]))
     sibling_nodes = [
         item
         for item in (owner.body if owner is not None else tree.body)
@@ -2955,14 +2969,19 @@ def _unresolved_generated_names_by_callable(tree: ast.AST) -> dict[int, list[str
         for parent in ast.walk(tree)
         for child in ast.iter_child_nodes(parent)
     }
+    def has_enclosing_function(node: ast.AST) -> bool:
+        parent = parent_by_node.get(id(node))
+        while parent is not None:
+            if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                return True
+            parent = parent_by_node.get(id(parent))
+        return False
+
     unresolved_by_callable: dict[int, list[str]] = {}
     for function in [
         node for node in ast.walk(tree)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        and not isinstance(
-            parent_by_node.get(id(node)),
-            (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda),
-        )
+        and not has_enclosing_function(node)
     ]:
         arguments = (
             list(function.args.posonlyargs)
@@ -3145,13 +3164,16 @@ def _requested_identifier_contracts(request_prompt: str) -> tuple[set[str], list
     removed: set[str] = set()
     for group in re.findall(
         r"(?:^|[.!?]\s+|\b(?:please|also|then)\s+|\band\s+)"
-        r"remove\s+(?:the\s+)?"
+        r"remove\s+(?:the\s+)?(?:(?:obsolete|unused|dead|legacy)\s+)?"
         r"([A-Za-z_]\w*(?:\s*(?:,|and)\s*[A-Za-z_]\w*)*)",
         prompt,
         flags=re.IGNORECASE,
     ):
         removed.update(re.findall(r"[A-Za-z_]\w*", group))
 
+    # Exact named obsolete declarations are deletion targets, not declarations
+    # to regenerate. Do not infer deletion from broad cleanup wording.
+    removed.update(re.findall(r"\bremove\s+(?:the\s+)?(?:obsolete|unused|dead|legacy)\s+(_[A-Za-z_]\w*)\b", prompt, flags=re.IGNORECASE))
     renames: list[tuple[str, str]] = []
     for source_group, target_group in re.findall(
         r"\brename\s+([A-Za-z_]\w*(?:/[A-Za-z_]\w*)*)\s+to\s+"
@@ -3808,6 +3830,8 @@ def resolve_project_edit_standard_library_symbols(
         "Mock": "from unittest.mock import Mock",
         "NamedTemporaryFile": "from tempfile import NamedTemporaryFile",
         "Path": "from pathlib import Path",
+        "pathlib": "import pathlib",
+        "re": "import re",
         "copy": "import copy",
         "defaultdict": "from collections import defaultdict",
         "deepcopy": "from copy import deepcopy",

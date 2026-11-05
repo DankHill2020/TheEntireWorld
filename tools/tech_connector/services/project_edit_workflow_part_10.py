@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any, cast
+from pathlib import Path
+import time
+from types import SimpleNamespace
+from typing import Any, Callable, cast
 
 from tech_connector.services import project_edit_workflow_runner_dependencies as _deps
 from tech_connector.services.project_edit_workflow_runner_control import (
@@ -112,26 +115,109 @@ class _ProjectEditWorkflowRunner(
         :return: Project-edit workflow result.
         """
 
+        fast_preview = self._try_approved_codex_fast_path()
+        if fast_preview is not None:
+            return fast_preview
+
+        def run_timed_phase(name: str, phase: Callable[[], None]) -> None:
+            started = time.perf_counter()
+            try:
+                phase()
+            finally:
+                timings = getattr(self, "timings", None)
+                if isinstance(timings, list):
+                    timings.append({
+                        "stage": "workflow_phase_wall",
+                        "label": name,
+                        "model": "phase_timer",
+                        "attempt": getattr(self, "attempt", None),
+                        "elapsed_ms": (time.perf_counter() - started) * 1000.0,
+                    })
         try:
-            self._run_planning_phase()
-            self._run_contract_phase()
-            self._run_requirement_phase()
-            self._run_generation_phase()
-            self._run_verification_phase()
+            run_timed_phase("planning", self._run_planning_phase)
+            run_timed_phase("contract", self._run_contract_phase)
+            run_timed_phase("requirements", self._run_requirement_phase)
+            run_timed_phase("generation", self._run_generation_phase)
+            run_timed_phase("verification", self._run_verification_phase)
             for self.attempt in _deps.itertools.count(self.starting_attempt):
                 try:
-                    self._run_attempt_prepare_phase()
-                    self._run_attempt_synthesize_phase()
-                    self._run_attempt_validate_phase()
-                    self._run_attempt_finalize_phase()
+                    run_timed_phase("attempt_prepare", self._run_attempt_prepare_phase)
+                    run_timed_phase("attempt_synthesize", self._run_attempt_synthesize_phase)
+                    run_timed_phase("attempt_validate", self._run_attempt_validate_phase)
+                    run_timed_phase("attempt_finalize", self._run_attempt_finalize_phase)
                 except _WorkflowContinue:
                     continue
                 except _WorkflowBreak:
                     break
-            self._run_completion_phase()
+            run_timed_phase("completion", self._run_completion_phase)
         except _WorkflowReturn as signal:
             return cast(ProjectEditWorkflowResult, signal.value)
         raise RuntimeError("Project-edit workflow completed without a result.")
+
+    def _try_approved_codex_fast_path(self) -> ProjectEditWorkflowResult | None:
+        """Reuse an exact approved plan before invoking planning models again."""
+
+        if not self.dry_run or self.plan_only or not self.approved_plan_id:
+            return None
+        fast_setup_started = time.perf_counter()
+        from tech_connector.services.llm_router_service import (
+            resolve_llm_provider_route,
+        )
+        from tech_connector.services.implementation_plan_quality_service import (
+            load_approved_plan_candidate,
+        )
+        from tech_connector.services.project_edit_codex_preview_service import (
+            try_codex_cloud_preview,
+        )
+
+        route_started = time.perf_counter()
+        route = resolve_llm_provider_route(self.selected_model, dict(self.settings or {}))
+        route_resolution_ms = (time.perf_counter() - route_started) * 1000
+        if not (
+            route.cloud_active
+            and route.provider == "openai"
+            and route.transport == "account"
+        ):
+            return None
+        root = str(Path(self.project_root).resolve())
+        user_prompt = str(self.original_prompt or self.prompt)
+        started = time.perf_counter()
+        cached = load_approved_plan_candidate(
+            self.approved_plan_id, prompt=user_prompt, project_root=root
+        )
+        if not cached:
+            return None
+        workflow = SimpleNamespace(
+            settings=dict(self.settings or {}),
+            root=root,
+            manifest=[dict(item) for item in cached.get("manifest") or []],
+            dry_run=True,
+            approved_plan_id=self.approved_plan_id,
+            approval_id=self.approved_plan_id,
+            resolved_route=route,
+            requirement_ledger=[
+                dict(item) for item in cached.get("requirement_ledger") or []
+            ],
+            user_prompt=user_prompt,
+            timeout=self.timeout,
+            timings=[{
+                "stage": "approved_plan_cache",
+                "model": "deterministic",
+                "elapsed_ms": round((time.perf_counter() - started) * 1000, 2),
+            },{
+                "stage": "approved_plan_setup",
+                "model": "deterministic",
+                "elapsed_ms": round((time.perf_counter() - fast_setup_started) * 1000, 3),
+                "route_resolution_ms": round(route_resolution_ms, 3),
+                "cache_load_ms": round((time.perf_counter() - started) * 1000, 3),
+            }],
+            implementation_plan=dict(cached["implementation_plan"]),
+            status_callback=self.status_callback,
+        )
+        result = try_codex_cloud_preview(workflow)
+        if result is None and any(t.get('stage') == 'codex_single_turn_preview' for t in workflow.timings):
+            self._cached_codex_failure_timings = list(workflow.timings)
+        return result
 
 
 def run_multi_file_project_edit_workflow(

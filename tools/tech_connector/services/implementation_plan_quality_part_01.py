@@ -2272,12 +2272,12 @@ def _mechanics(
             "progress rather than a fixed illustrative range. When the callback is "
             "None, continue without emitting."
         )
-    non_bool_integer_bounds = bool(re.search(
-        r"\b(?:integer|integers|int)\s+"
-        r"(?:other\s+than|excluding)\s+bool\b",
-        text,
-        re.IGNORECASE,
-    ))
+    if re.search(r"\b(?:dont|don't|do not|never)\s+(?:hide|swallow|suppress)\s+(?:cycles?|errors?|exceptions?)\b", text, re.IGNORECASE):
+        steps.append("Propagate the required cycle or validation exception from the approved operation unchanged; do not catch and suppress it or return a partial result.")
+    if re.search(r"\b(?:dont|don't|do not|never)\s+(?:exclude|filter|remove)\b[^.!?]*\bbefore\s+(?:traversal|validation)\b", text, re.IGNORECASE):
+        steps.append("Execute the full requested traversal or validation before applying output exclusions; preserve reachable error detection even for excluded output items.")
+    from tech_connector.services.numeric_domain_clause_service import has_non_bool_integer_domain
+    non_bool_integer_bounds = has_non_bool_integer_domain(text)
     if non_bool_integer_bounds:
         comparison = re.search(
             r"\b([A-Za-z_][A-Za-z0-9_]*)\s*(<=|>=|<|>)\s*"
@@ -2689,7 +2689,7 @@ def _observable_actions(
         (
             "verified_call",
             r"\b(?:call|invoke|execute|import|export|read|write|normalize|"
-            r"compute|validate)\b",
+            r"compute|validate|filter|exclude|exclusions|include|select)\b",
         ),
         ("cleanup", r"\b(?:cleanup|restore|release|disconnect)\b"),
     )
@@ -2704,16 +2704,20 @@ def _observable_actions(
             )
         ):
             continue
+        classification_text = mechanic.split('authoritative clause:', 1)[-1].strip()
         action_kind = next(
             (
                 kind
                 for kind, pattern in action_patterns
-                if re.search(pattern, mechanic, flags=re.IGNORECASE)
+                if re.search(pattern, classification_text, flags=re.IGNORECASE)
             ),
             "",
         )
         if not action_kind:
-            continue
+            if 'authoritative clause:' in mechanic and classification_text:
+                action_kind = 'verified_call'
+            else:
+                continue
         actions.append({
             "kind": action_kind,
             "mechanic": mechanic,

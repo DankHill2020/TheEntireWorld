@@ -10,7 +10,7 @@ from typing import Any
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSplitter, QTabWidget,
+    QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizePolicy, QSplitter, QTabWidget, QToolBar,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -55,6 +55,7 @@ from tech_connector.ui.game_engine.asset_specialized_editors import (
     ProceduralGeometryPreviewWidget, ProceduralDiagnosticsWidget,
 )
 from tech_connector.ui.game_engine.asset_editor_session import AssetEditorSession
+from tech_connector.ui.game_engine.asset_structure_view import AssetStructureViewerWidget, has_structure
 from tech_connector.ui.game_engine.sequence_editor import (
     SequenceBindingsEditorWidget, SequenceCurveEditorWidget, SequenceEditorWidget,
     SequenceRenderExportWidget,
@@ -94,7 +95,7 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.animation_mask": ("Skeleton", "Bone Weights", "Feathering", "Preview"),
     "tc.animation_controller": ("State Machine", "Parameters", "Transitions", "Pose Graph", "Debugger"),
     "tc.procedural_animation_profile": ("Rig Preview", "Ground IK", "Limb Setup", "Pelvis", "Runtime Debug"),
-    "tc.control_rig": ("Rig Graph", "Controls", "Hierarchy", "Variables", "Rig LOD", "Debugger", "Validate & Bake"),
+    "tc.control_rig": ("Structure", "Rig Graph", "Controls", "Hierarchy", "Variables", "Rig LOD", "Debugger", "Validate & Bake"),
     "tc.ik_rig": ("Chains & Goals", "Solver Preview", "Excluded Bones", "Debug", "Validate & Cook"),
     "tc.ik_retargeter": ("Chain Mapping", "Retarget Poses", "Root Motion", "Preview", "Validate & Bake"),
     "tc.material": ("Preview", "Material Graph", "Parameters", "Compile", "Usage"),
@@ -127,6 +128,27 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
 }
 
 
+ASSET_EDITOR_TABLE_STYLE = (
+    "QTreeWidget, QTableWidget, QTreeView, QTableView {"
+    "background:#0b1118; alternate-background-color:#12202d; color:#e7f6ff;"
+    "gridline-color:#294052; border:1px solid #294052;"
+    "selection-background-color:#1d587a; selection-color:#ffffff; }"
+    "QTreeWidget::item:alternate, QTableWidget::item:alternate,"
+    "QTreeView::item:alternate, QTableView::item:alternate {"
+    "background:#12202d; color:#e7f6ff; }"
+    "QTreeWidget::item:selected, QTableWidget::item:selected,"
+    "QTreeView::item:selected, QTableView::item:selected {"
+    "background:#1d587a; color:#ffffff; }"
+    "QHeaderView::section { background:#162839; color:#d7eafa;"
+    "border:0; border-right:1px solid #294052; border-bottom:1px solid #294052; padding:5px; }"
+    "QTableCornerButton::section { background:#162839; border:1px solid #294052; }"
+    "QTreeWidget QLineEdit, QTableWidget QLineEdit,"
+    "QTreeView QLineEdit, QTableView QLineEdit {"
+    "background:#10212e; color:#e7f6ff; border:1px solid #4b7794;"
+    "selection-background-color:#1d587a; selection-color:#ffffff; }"
+)
+
+
 class DedicatedAssetEditor(QWidget):
     previewRequested = Signal(str, str, str)
     locateRequested = Signal(str)
@@ -141,6 +163,7 @@ class DedicatedAssetEditor(QWidget):
         parent=None,
     ) -> None:
         super().__init__(parent)
+        self.setStyleSheet(ASSET_EDITOR_TABLE_STYLE)
         self.project_root = Path(project_root).expanduser().resolve()
         self.database = database
         self.registry = registry or builtin_asset_type_registry()
@@ -174,7 +197,15 @@ class DedicatedAssetEditor(QWidget):
             "background:#172635; color:#91cff5; border:1px solid #29465e; border-radius:8px; padding:2px 8px; font-size:9px; font-weight:700;"
         )
         header.addWidget(self.type_badge)
-        header.addStretch(1)
+        self.properties_toggle = QPushButton("Properties", self)
+        self.properties_toggle.setCheckable(True)
+        self.properties_toggle.setChecked(True)
+        self.properties_toggle.setToolTip("Show or hide the asset property list")
+        header.addWidget(self.properties_toggle)
+        actions = QToolBar("Asset actions", self)
+        actions.setMovable(False)
+        actions.setFloatable(False)
+        actions.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.save_button = QPushButton("Save")
         self.undo_button = QPushButton("Undo")
         self.redo_button = QPushButton("Redo")
@@ -190,7 +221,8 @@ class DedicatedAssetEditor(QWidget):
             self.reimport_button, self.validate_button,
             self.references_button, self.locate_button, self.preview_button,
         ):
-            header.addWidget(button)
+            actions.addWidget(button)
+        header.addWidget(actions, 1)
         root.addLayout(header)
 
         self.path_label = QLabel("")
@@ -206,11 +238,13 @@ class DedicatedAssetEditor(QWidget):
         self.properties.setMinimumWidth(310)
         splitter.addWidget(self.properties)
         self.pages = QTabWidget(splitter)
+        self.pages.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Expanding)
         splitter.addWidget(self.pages)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setSizes([330, 900])
         root.addWidget(splitter, 1)
+        self.properties_toggle.toggled.connect(self.properties.setVisible)
         self.diagnostics = QLabel("")
         self.diagnostics.setWordWrap(True)
         self.diagnostics.setStyleSheet("background:#0a121a; color:#9fb7c8; border:1px solid #1b3040; padding:6px;")
@@ -224,8 +258,13 @@ class DedicatedAssetEditor(QWidget):
         self.validate_button.clicked.connect(self.validate)
         self.references_button.clicked.connect(self.show_references)
         self.locate_button.clicked.connect(lambda: self.locateRequested.emit(self.asset_id))
+        self.locate_button.setToolTip("Locate this asset in Content Browser (Ctrl+B)")
+        self.locate_shortcut = QShortcut(QKeySequence("Ctrl+B"), self)
+        self.locate_shortcut.setContext(Qt.WidgetWithChildrenShortcut)
+        self.locate_shortcut.activated.connect(lambda: self.locateRequested.emit(self.asset_id))
         self.preview_button.clicked.connect(self.preview)
         self.properties.itemChanged.connect(self._mark_specialized_dirty)
+        self.pages.currentChanged.connect(self._refresh_structure_page)
         QShortcut(QKeySequence.Undo, self, activated=self.undo)
         QShortcut(QKeySequence.Redo, self, activated=self.redo)
         QShortcut(QKeySequence.Save, self, activated=self.save)
@@ -307,6 +346,8 @@ class DedicatedAssetEditor(QWidget):
         self._specialized_widgets = []
         values = self._current_asset_values(record)
         page_names = EDITOR_PAGES.get(record.asset_type, ("Overview", "Properties", "Dependencies"))
+        if record.asset_type != "tc.control_rig" and has_structure(values) and "Structure" not in page_names:
+            page_names = ("Structure", *page_names)
         metrics = self._asset_metrics(record)
         for index, name in enumerate(page_names):
             page = QFrame(self.pages)
@@ -339,6 +380,11 @@ class DedicatedAssetEditor(QWidget):
             return {}
 
     def _specialized_page(self, record, page_name: str, values: dict[str, Any]) -> QWidget | None:
+        if page_name == "Structure":
+            widget = AssetStructureViewerWidget(self)
+            widget.load_structure(values, self._linked_skeleton_bones(values))
+            self._specialized_widgets.append(("__structure__", widget))
+            return widget
         if page_name == "Layout & Hierarchy" and record.asset_type == "tc.ui_document":
             widget = UIDocumentEditorWidget(self)
             widget.load_settings(values)
@@ -523,7 +569,7 @@ class DedicatedAssetEditor(QWidget):
             widget.changed.connect(self._mark_specialized_dirty)
             return widget
         if page_name == "Viewport" and record.asset_type in {"tc.static_mesh", "tc.skeletal_mesh"}:
-            widget = MeshInspectionEditorWidget(record.source_path, record.asset_type, self)
+            widget = MeshInspectionEditorWidget(record.source_path, record.asset_type, self, database=self.database)
             widget.load_settings(values)
             self._specialized_widgets.append(("__mesh_inspection__", widget))
             widget.changed.connect(self._mark_specialized_dirty)
@@ -602,6 +648,8 @@ class DedicatedAssetEditor(QWidget):
             self._specialized_widgets.append(("__skin_export__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
         if page_name == "Hierarchy" and record.asset_type == "tc.skeleton":
             widget = SkeletonHierarchyEditorWidget(self); widget.load_settings(values)
+            from .reference_pose_dialog import stage_reference_pose_update
+            widget.poseUpdateRequested.connect(lambda: stage_reference_pose_update(self))
             self._specialized_widgets.append(("__skeleton_hierarchy__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
         if page_name == "Sockets" and record.asset_type == "tc.skeleton":
             widget = SkeletonSocketsEditorWidget(self); widget.load_settings(values)
@@ -732,6 +780,30 @@ class DedicatedAssetEditor(QWidget):
             widget.changed.connect(self._mark_specialized_dirty)
             return widget
         return None
+
+    def _linked_skeleton_bones(self, values: dict[str, Any]) -> list[dict[str, Any]] | None:
+        skeleton_id = str(values.get("skeleton_id") or "")
+        if not skeleton_id:
+            return None
+        record = self.database.asset(skeleton_id)
+        if record is None:
+            return None
+        try:
+            payload = json.loads(record.source_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        properties = payload.get("properties") if isinstance(payload, dict) else None
+        bones = properties.get("bones") if isinstance(properties, dict) else None
+        return [dict(bone) for bone in bones if isinstance(bone, dict)] if isinstance(bones, list) else None
+
+    def _refresh_structure_page(self, *args) -> None:
+        if self._applying_snapshot or self.pages.currentWidget() is None:
+            return
+        for key, widget in self._specialized_widgets:
+            if key == "__structure__" and self.pages.currentWidget().isAncestorOf(widget):
+                values = self._collect_editor_values()
+                widget.load_structure(values, self._linked_skeleton_bones(values))
+                break
 
     def _mark_specialized_dirty(self, *args) -> None:
         if self._applying_snapshot:
@@ -977,7 +1049,9 @@ class DedicatedAssetEditor(QWidget):
         record = self.database.asset(self.asset_id)
         for key, widget in self._specialized_widgets:
             value = values.get(key)
-            if isinstance(widget, AssetNodeGraphWidget):
+            if isinstance(widget, AssetStructureViewerWidget):
+                widget.load_structure(values, self._linked_skeleton_bones(values))
+            elif isinstance(widget, AssetNodeGraphWidget):
                 widget.load_graph(dict(value or {}))
             elif isinstance(widget, AssetCurveEditorWidget):
                 widget.load_keys(list(value or ()))
@@ -1110,7 +1184,7 @@ class DedicatedAssetEditor(QWidget):
     @staticmethod
     def _page_guidance(type_id: str, page: str, metrics: dict[str, Any]) -> str:
         if page in {"Viewport", "Preview", "Prefab Viewport", "Waveform", "Timeline"}:
-            return "Interactive preview uses the same authored asset and runtime loader as Garden/Kingdom. Use Preview to open the live contextual surface."
+            return "Interactive preview uses the same authored asset and runtime loader as The Garden. Use Preview to open the live contextual surface."
         if page in {"Compile", "Validation", "Errors", "Profiler", "Package Output"}:
             return "Run Validate for actionable diagnostics. Cook Selection in Assets produces the dependency-closed runtime manifest."
         return (
@@ -1399,6 +1473,7 @@ class DedicatedAssetEditor(QWidget):
         self.pages.clear()
         page = QLabel("No asset selected\n\nDouble-click an asset in Assets. The correct specialized editor will open here.")
         page.setAlignment(Qt.AlignCenter)
+        page.setWordWrap(True)
         page.setStyleSheet("color:#8197a8;")
         self.pages.addTab(page, "Welcome")
         self.diagnostics.setText("Waiting for an asset.")

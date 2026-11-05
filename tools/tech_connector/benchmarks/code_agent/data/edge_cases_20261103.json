@@ -1,0 +1,92 @@
+[
+  {
+    "case_id": "edge_frame_rate_conversion",
+    "title": "Exact animation frame-rate conversion",
+    "category": "animation_numeric_edges",
+    "prompt": "Implement convert_frame(frame, source_fps, target_fps) in edge_tasks/task.py. All three inputs must be integers excluding bool, otherwise raise ValueError. Frame may be negative; both rates must be positive. Convert the frame by target_fps/source_fps and round to the nearest integer, with exact halfway cases rounded away from zero. Return an integer. Preserve exactness for integers larger than floating-point precision; do not use float arithmetic. Modify only edge_tasks/task.py. Keep the public function name and add useful type hints and :param and :return: docstrings.",
+    "seed_files": {
+      "edge_tasks/__init__.py": "",
+      "edge_tasks/task.py": "def convert_frame(frame, source_fps, target_fps):\n    return None\n"
+    },
+    "allowed_paths": [
+      "edge_tasks/task.py"
+    ],
+    "evaluator_source": "import sys,json,importlib,math\nsys.path.insert(0,sys.argv[1])\nf=importlib.import_module('edge_tasks.task').convert_frame\nchecks=[]\ndef expect(label,call,wanted):\n try: actual=call(); ok=actual==wanted\n except BaseException: ok=False\n checks.append((bool(ok),label))\ndef condition(label,call):\n try: ok=bool(call())\n except BaseException: ok=False\n checks.append((ok,label))\ndef reject(label,call,kind=ValueError):\n try: call()\n except BaseException as error: ok=isinstance(error,kind)\n else: ok=False\n checks.append((ok,label))\nexpect('24 to 30',lambda:f(24,24,30),30)\nexpect('positive half',lambda:f(1,60,30),1)\nexpect('negative half',lambda:f(-1,60,30),-1)\nexpect('positive one and half',lambda:f(3,60,30),2)\nexpect('negative one and half',lambda:f(-3,60,30),-2)\nexpect('zero',lambda:f(0,24,60),0)\nexpect('huge exact integer',lambda:f(2**60+1,30,60),2**61+2)\nexpect('huge nontrivial ratio',lambda:f(2**60+1,3,2),(2*(2**60+1)*2+3)//6)\nreject('bool frame',lambda:f(True,24,30))\nreject('float frame',lambda:f(1.0,24,30))\nreject('zero source',lambda:f(1,0,30))\nreject('negative target',lambda:f(1,24,-1))\nreject('bool rate',lambda:f(1,True,30))\nreject('nan rate',lambda:f(1,24,float('nan')))\nreject('infinite rate',lambda:f(1,float('inf'),30))\ncondition('integer result type',lambda:type(f(0,24,30)) is int)\n\nprint(json.dumps({'passed':sum(ok for ok,_ in checks),'total':len(checks),'failures':[name for ok,name in checks if not ok]}))\nraise SystemExit(0 if all(ok for ok,_ in checks) else 1)\n",
+    "assertion_count": 16
+  },
+  {
+    "case_id": "edge_asset_slot_remap",
+    "title": "Stable material-slot deduplication",
+    "category": "asset_mapping_edges",
+    "prompt": "Implement remap_slots(slot_names, assignment_indices) in edge_tasks/task.py. Slot names are an iterable of nonblank strings; preserve spelling and case. Deduplicate by exact name in first-occurrence order, retaining unused slots. Assignment indices are an iterable of integer indices excluding bool into the ORIGINAL slot list. Return (tuple of unique names, tuple of remapped indices). Consume each iterable once and do not mutate inputs. Empty iterables are valid. Reject string/bytes containers, noniterable containers, invalid names, malformed indices, negatives, and out-of-range indices with ValueError. Validate all names even when assignments are empty. Modify only edge_tasks/task.py. Keep the public function name and add useful type hints and :param and :return: docstrings.",
+    "seed_files": {
+      "edge_tasks/__init__.py": "",
+      "edge_tasks/task.py": "def remap_slots(slot_names, assignment_indices):\n    return None\n"
+    },
+    "allowed_paths": [
+      "edge_tasks/task.py"
+    ],
+    "evaluator_source": "import sys,json,importlib,math\nsys.path.insert(0,sys.argv[1])\nf=importlib.import_module('edge_tasks.task').remap_slots\nchecks=[]\ndef expect(label,call,wanted):\n try: actual=call(); ok=actual==wanted\n except BaseException: ok=False\n checks.append((bool(ok),label))\ndef condition(label,call):\n try: ok=bool(call())\n except BaseException: ok=False\n checks.append((ok,label))\ndef reject(label,call,kind=ValueError):\n try: call()\n except BaseException as error: ok=isinstance(error,kind)\n else: ok=False\n checks.append((ok,label))\nexpect('duplicate remap',lambda:f(['body','eyes','body'],[0,2,1,0]),(('body','eyes'),(0,0,1,0)))\nexpect('case sensitive',lambda:f(['A','a'],[1,0]),(('A','a'),(1,0)))\nexpect('unused retained',lambda:f(['a','b'],[0]),(('a','b'),(0,)))\nexpect('empty',lambda:f([],[]),((),()))\nexpect('generators',lambda:f(iter(['a','a','b']),iter([2,1])),(('a','b'),(1,0)))\na=['a','a']; b=[1]\ncondition('inputs unchanged',lambda:(f(a,b),a==['a','a'] and b==[1])[1])\nreject('negative',lambda:f(['a'],[-1]))\nreject('bool index',lambda:f(['a'],[False]))\nreject('float index',lambda:f(['a'],[0.0]))\nreject('out of range',lambda:f(['a'],[1]))\nreject('blank slot with no assignments',lambda:f([' '],[]))\nreject('nonstring slot',lambda:f([None],[]))\nreject('string names container',lambda:f('abc',[]))\nreject('missing assignment container',lambda:f(['a'],None))\nreject('empty names cannot be indexed',lambda:f([],[0]))\ncondition('tuple output shape',lambda:type(f(['a'],[0])) is tuple and all(type(x) is tuple for x in f(['a'],[0])))\n\nprint(json.dumps({'passed':sum(ok for ok,_ in checks),'total':len(checks),'failures':[name for ok,name in checks if not ok]}))\nraise SystemExit(0 if all(ok for ok,_ in checks) else 1)\n",
+    "assertion_count": 16
+  },
+  {
+    "case_id": "edge_inventory_transaction",
+    "title": "Transactional inventory delta application",
+    "category": "state_transaction_edges",
+    "prompt": "Implement apply_inventory_delta(stock, changes) in edge_tasks/task.py. Stock is a mapping from nonblank string item names to nonnegative integers excluding bool. Changes is an iterable of (name, signed integer delta) pairs; bool is not an integer. Names are case-sensitive and retain their exact spelling. Apply changes sequentially to a fresh dictionary. Missing items begin at zero. Reject an intermediate negative count immediately, even if a later change would restore it. Remove all final zero-count entries. Consume changes once; do not mutate stock or change rows on success or rejection. Raise ValueError for invalid stock, containers, rows, names or counts. An empty change list still validates all stock entries. Modify only edge_tasks/task.py. Keep the public function name and add useful type hints and :param and :return: docstrings.",
+    "seed_files": {
+      "edge_tasks/__init__.py": "",
+      "edge_tasks/task.py": "def apply_inventory_delta(stock, changes):\n    return None\n"
+    },
+    "allowed_paths": [
+      "edge_tasks/task.py"
+    ],
+    "evaluator_source": "import sys,json,importlib,math\nsys.path.insert(0,sys.argv[1])\nf=importlib.import_module('edge_tasks.task').apply_inventory_delta\nchecks=[]\ndef expect(label,call,wanted):\n try: actual=call(); ok=actual==wanted\n except BaseException: ok=False\n checks.append((bool(ok),label))\ndef condition(label,call):\n try: ok=bool(call())\n except BaseException: ok=False\n checks.append((ok,label))\ndef reject(label,call,kind=ValueError):\n try: call()\n except BaseException as error: ok=isinstance(error,kind)\n else: ok=False\n checks.append((ok,label))\nexpect('sequential deltas',lambda:f({'ammo':2},[('ammo',-1),('ammo',3)]),{'ammo':4})\nexpect('new and removed',lambda:f({'ammo':1,'zero':0},[('ammo',-1),('key',2)]),{'key':2})\nexpect('empty',lambda:f({},[]),{})\nexpect('generator',lambda:f({},iter([('a',1),('a',2)])),{'a':3})\nexpect('spelling retained',lambda:f({' A ':1},[('A',2)]),{' A ':1,'A':2})\ns={'a':1}; rows=[('a',2)]\ndef fresh_and_preserved():\n out=f(s,rows)\n return out is not s and s=={'a':1} and rows==[('a',2)]\ncondition('fresh and preserved',fresh_and_preserved)\nfailed_stock={'a':1}\nreject('intermediate overdraw',lambda:f(failed_stock,[('a',-2),('a',2)]))\ncondition('rejection preserved original',lambda:failed_stock=={'a':1})\nreject('bool stock even empty changes',lambda:f({'a':True},[]))\nreject('negative stock',lambda:f({'a':-1},[]))\nreject('bool delta',lambda:f({},[('a',True)]))\nreject('malformed row',lambda:f({},[('a',)]))\nreject('blank name',lambda:f({},[(' ',1)]))\nreject('invalid changes container',lambda:f({},None))\nfrom types import MappingProxyType\nexpect('read only mapping',lambda:f(MappingProxyType({'a':1}),[]),{'a':1})\n\nprint(json.dumps({'passed':sum(ok for ok,_ in checks),'total':len(checks),'failures':[name for ok,name in checks if not ok]}))\nraise SystemExit(0 if all(ok for ok,_ in checks) else 1)\n",
+    "assertion_count": 15
+  },
+  {
+    "case_id": "edge_windows_export_stem",
+    "title": "Portable Windows-safe export names",
+    "category": "path_name_edges",
+    "prompt": "Implement safe_export_stem(name) in edge_tasks/task.py. Accept only strings. Trim surrounding whitespace, replace each Windows-invalid character (< > : double quote / backslash | ? *) and each ASCII control character below 32 with an underscore, then remove trailing spaces and dots. Reject a name that is empty after normalization with ValueError. Prefix an underscore when the part before the first dot is a reserved Windows device name, case-insensitively: CON, PRN, AUX, NUL, COM1 through COM9, or LPT1 through LPT9. Return the normalized string. Preserve Unicode, letter case, internal spaces, and all other characters. Do not truncate or perform file I/O. Invalid input types raise ValueError. Modify only edge_tasks/task.py. Keep the public function name and add useful type hints and :param and :return: docstrings.",
+    "seed_files": {
+      "edge_tasks/__init__.py": "",
+      "edge_tasks/task.py": "def safe_export_stem(name):\n    return None\n"
+    },
+    "allowed_paths": [
+      "edge_tasks/task.py"
+    ],
+    "evaluator_source": "import sys,json,importlib,math\nsys.path.insert(0,sys.argv[1])\nf=importlib.import_module('edge_tasks.task').safe_export_stem\nchecks=[]\ndef expect(label,call,wanted):\n try: actual=call(); ok=actual==wanted\n except BaseException: ok=False\n checks.append((bool(ok),label))\ndef condition(label,call):\n try: ok=bool(call())\n except BaseException: ok=False\n checks.append((ok,label))\ndef reject(label,call,kind=ValueError):\n try: call()\n except BaseException as error: ok=isinstance(error,kind)\n else: ok=False\n checks.append((ok,label))\nexpect('ordinary',lambda:f(' hero mesh '),'hero mesh')\nexpect('slashes',lambda:f('a/b\\\\c'),'a_b_c')\nexpect('invalid punctuation',lambda:f('a<>:\"|?*b'),'a_______b')\nexpect('control character',lambda:f('a\\x00b'),'a_b')\nexpect('unicode',lambda:f('M\u00e9tal_\u732b'),'M\u00e9tal_\u732b')\nexpect('trailing spaces and dots',lambda:f('mesh. . '),'mesh')\nexpect('reserved exact',lambda:f('CON'),'_CON')\nexpect('reserved before extension',lambda:f('con.mesh'),'_con.mesh')\nexpect('reserved numbered',lambda:f('lPt9'),'_lPt9')\nexpect('unreserved numbered',lambda:f('COM10'),'COM10')\nexpect('leading dot allowed',lambda:f('.hidden'),'.hidden')\nexpect('long name not truncated',lambda:f('a'*400),'a'*400)\nreject('all dots',lambda:f(' ... '))\nreject('blank',lambda:f(' \\t '))\nreject('wrong type',lambda:f(42))\ncondition('normalized output has no separators',lambda:'/' not in f('../x') and '\\\\' not in f('../x'))\n\nprint(json.dumps({'passed':sum(ok for ok,_ in checks),'total':len(checks),'failures':[name for ok,name in checks if not ok]}))\nraise SystemExit(0 if all(ok for ok,_ in checks) else 1)\n",
+    "assertion_count": 16
+  },
+  {
+    "case_id": "edge_callback_execution",
+    "title": "Validated callback sequencing and exception chaining",
+    "category": "callback_protocol_edges",
+    "prompt": "Implement execute_callbacks(callbacks, initial) in edge_tasks/task.py. Callbacks is a non-string iterable of callables. Materialize and validate the entire iterable before invoking any callback; invalid containers or any noncallable entry raise ValueError without calling earlier valid entries. Run each callback exactly once in order, passing the previous result, starting from initial. Return (final_value, tuple of results after each callback). False, zero, empty containers and None are valid results and must flow to the next callback. Empty callbacks returns (initial, ()). On an Exception from callback index i (zero based), stop and raise RuntimeError with message \"callback i failed\" and the original exception as its cause. Do not catch BaseException subclasses such as KeyboardInterrupt. Do not mutate a callback list. Modify only edge_tasks/task.py. Keep the public function name and add useful type hints and :param and :return: docstrings.",
+    "seed_files": {
+      "edge_tasks/__init__.py": "",
+      "edge_tasks/task.py": "def execute_callbacks(callbacks, initial):\n    return None\n"
+    },
+    "allowed_paths": [
+      "edge_tasks/task.py"
+    ],
+    "evaluator_source": "import sys,json,importlib,math\nsys.path.insert(0,sys.argv[1])\nf=importlib.import_module('edge_tasks.task').execute_callbacks\nchecks=[]\ndef expect(label,call,wanted):\n try: actual=call(); ok=actual==wanted\n except BaseException: ok=False\n checks.append((bool(ok),label))\ndef condition(label,call):\n try: ok=bool(call())\n except BaseException: ok=False\n checks.append((ok,label))\ndef reject(label,call,kind=ValueError):\n try: call()\n except BaseException as error: ok=isinstance(error,kind)\n else: ok=False\n checks.append((ok,label))\nexpect('empty falsey initial',lambda:f([],False),(False,()))\nexpect('sequential',lambda:f([lambda x:x+1,lambda x:x*2],3),(8,(4,8)))\nexpect('generator callbacks',lambda:f(iter([lambda x:x+1]),0),(1,(1,)))\nexpect('None continues',lambda:f([lambda x:None,lambda x:0 if x is None else 99],5),(0,(None,0)))\ncondition('False remains bool',lambda:f([lambda x:False],0)[1][0] is False)\ncallbacks=[lambda x:x]\ncondition('callback list unchanged',lambda:(f(callbacks,1),len(callbacks)==1)[1])\ncalls=[]\nreject('validate before execute',lambda:f([lambda x:calls.append(x),None],1))\ncondition('no early callback side effect',lambda:calls==[])\nreject('string container',lambda:f('',0))\nreject('invalid container',lambda:f(None,0))\nseen=[]\ndef bad(x): seen.append('bad'); raise KeyError('original')\ndef after(x): seen.append('after'); return x\ntry: f([bad,after],0)\nexcept RuntimeError as error: wrapped=(str(error)=='callback 0 failed' and isinstance(error.__cause__,KeyError))\nexcept BaseException: wrapped=False\nelse: wrapped=False\ncondition('original exception chained',lambda:wrapped)\ncondition('stop on callback exception',lambda:seen==['bad'])\ndef interrupt(x): raise KeyboardInterrupt()\nreject('interrupt propagates',lambda:f([interrupt],0),KeyboardInterrupt)\n\nprint(json.dumps({'passed':sum(ok for ok,_ in checks),'total':len(checks),'failures':[name for ok,name in checks if not ok]}))\nraise SystemExit(0 if all(ok for ok,_ in checks) else 1)\n",
+    "assertion_count": 13
+  },
+  {
+    "case_id": "edge_timeline_events",
+    "title": "Stable looping timeline event windows",
+    "category": "animation_event_edges",
+    "prompt": "Implement events_between(events, previous, current, duration, looping=False) in edge_tasks/task.py. Duration is a positive finite int or float excluding bool. Previous and current are finite numbers excluding bool in [0,duration). Looping must be a bool. Events is a non-string iterable of (time, payload) pairs; event times are finite numbers excluding bool in [0,duration). Validate every event even for an empty time window. Return a tuple of payloads for times in (previous,current], sorted by time with original order retained for equal times. If previous==current return (). If previous>current, reject with ValueError unless looping is True; a wrapped window emits events after previous first, followed by events at or before current. Payloads can be falsey, including None. Consume the iterable once and never mutate it. Invalid types, bounds or rows raise ValueError. Modify only edge_tasks/task.py. Keep the public function name and add useful type hints and :param and :return: docstrings.",
+    "seed_files": {
+      "edge_tasks/__init__.py": "",
+      "edge_tasks/task.py": "def events_between(events, previous, current, duration, looping=False):\n    return None\n"
+    },
+    "allowed_paths": [
+      "edge_tasks/task.py"
+    ],
+    "evaluator_source": "import sys,json,importlib,math\nsys.path.insert(0,sys.argv[1])\nf=importlib.import_module('edge_tasks.task').events_between\nchecks=[]\ndef expect(label,call,wanted):\n try: actual=call(); ok=actual==wanted\n except BaseException: ok=False\n checks.append((bool(ok),label))\ndef condition(label,call):\n try: ok=bool(call())\n except BaseException: ok=False\n checks.append((ok,label))\ndef reject(label,call,kind=ValueError):\n try: call()\n except BaseException as error: ok=isinstance(error,kind)\n else: ok=False\n checks.append((ok,label))\nexpect('window boundaries',lambda:f([(0,'a'),(1,'b'),(2,'c'),(3,'d')],0,2,4),('b','c'))\nexpect('stable sorting',lambda:f([(2,'c'),(1,'z'),(1,'a')],0,2,4),('z','a','c'))\nexpect('wrapped window',lambda:f([(0,'start'),(3,'end'),(1,'mid')],2,1,4,True),('end','start','mid'))\nexpect('equal is empty',lambda:f([(0,'x')],0,0,4,True),())\nexpect('falsey payloads',lambda:f([(1,False),(2,0),(3,None)],0,3,4),(False,0,None))\nexpect('generator',lambda:f(iter([(1,'a'),(2,'b')]),0,2,4),('a','b'))\nevents=[(2,'b'),(1,'a')]\ncondition('input unchanged',lambda:(f(events,0,2,4),events==[(2,'b'),(1,'a')])[1])\nreject('backwards nonlooping',lambda:f([],2,1,4))\nreject('zero duration',lambda:f([],0,0,0))\nreject('bool cursor',lambda:f([],False,0,4))\nreject('nan cursor',lambda:f([],0,float('nan'),4))\nreject('infinite duration',lambda:f([],0,0,float('inf')))\nreject('event at duration',lambda:f([(4,'bad')],0,0,4))\nreject('invalid event even empty window',lambda:f([(True,'bad')],0,0,4))\nreject('malformed event',lambda:f([(1,)],0,1,4))\nreject('loop flag type',lambda:f([],0,1,4,1))\n\nprint(json.dumps({'passed':sum(ok for ok,_ in checks),'total':len(checks),'failures':[name for ok,name in checks if not ok]}))\nraise SystemExit(0 if all(ok for ok,_ in checks) else 1)\n",
+    "assertion_count": 16
+  }
+]

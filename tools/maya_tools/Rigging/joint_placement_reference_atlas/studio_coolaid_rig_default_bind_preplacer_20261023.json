@@ -5869,6 +5869,7 @@
   },
   "source_scene": "C:/Users/Aaron/Downloads/Coolaid_Rigs/Coolaid_Rigs/Coolaid_Rig_DefaultBind.mb",
   "topology": {
+    "connectivity_sha256": "29366ced28ded114b73a6dff1e6449795349d9b7f4617a04736f5eafd86b8020",
     "face_count": 28872,
     "joint_vertices": {
       "c_lower_lip": [

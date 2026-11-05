@@ -429,9 +429,9 @@ def _utc_now() -> str:
     :return: ISO-8601 UTC timestamp.
     """
 
-    from datetime import UTC, datetime
+    from datetime import datetime, timezone
 
-    return datetime.now(UTC).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
 def _make_bridge(id: str, name: str, dcc: str, module: str, cls: str) -> CapabilityEntry:

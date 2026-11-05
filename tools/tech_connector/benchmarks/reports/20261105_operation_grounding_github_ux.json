@@ -1,0 +1,39 @@
+{
+  "date": "2026-11-05",
+  "scope": "Operation grounding, GitHub ingestion and truthful generated UX",
+  "focused_tests": {
+    "passed": 13,
+    "seconds": 1.46
+  },
+  "regression": {
+    "passed": 1364,
+    "seconds": 56.26
+  },
+  "behavioral_evidence": {
+    "unknown_requested_function": {
+      "resolved": [],
+      "unresolved": [
+        "maya_tools.animation.anim_export.bridge_export.nonexistent_export"
+      ]
+    },
+    "fabricated_external_symbol": {
+      "candidates": [],
+      "status": "no_pipeline_callable_found"
+    },
+    "github_ref_forwarding": {
+      "requested": "https://github.com/example/tool/tree/release/v2",
+      "downloaded_argument": "https://github.com/example/tool/tree/release/v2"
+    },
+    "explicit_repo_prompt": {
+      "intent": "github_ingest",
+      "types": [
+        "github_ingest"
+      ]
+    }
+  },
+  "limitations": [
+    "Ingest transport mocked for focused tests; no real network ingestion qualified in this run.",
+    "Static source verification does not prove runtime import or successful host execution.",
+    "No new local/cloud model timing comparison or live Maya/Blender qualification in this run."
+  ]
+}

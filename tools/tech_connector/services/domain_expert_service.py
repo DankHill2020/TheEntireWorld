@@ -9,6 +9,7 @@ can stay more domain-aware.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 import re
 from typing import Any, Iterable
 
@@ -1090,13 +1091,19 @@ def _tokens(text: str) -> set[str]:
     return {token for token in re.findall(r"[a-z0-9_+.:-]+", (text or "").lower()) if token}
 
 
+@lru_cache(maxsize=512)
+def _term_pattern(term: str) -> re.Pattern[str]:
+    """Reuse the fixed registry's word-boundary patterns across prompts."""
+    return re.compile(rf"(?<![a-z0-9_]){re.escape(term)}(?![a-z0-9_])")
+
+
 def _term_hit(text: str, term: str) -> bool:
     term = (term or "").lower().strip()
     if not term:
         return False
     if " " in term or "." in term or ":" in term:
         return term in text
-    return bool(re.search(rf"(?<![a-z0-9_]){re.escape(term)}(?![a-z0-9_])", text))
+    return bool(_term_pattern(term).search(text))
 
 
 def _infer_intent(text: str) -> str:

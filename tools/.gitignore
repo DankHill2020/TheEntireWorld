@@ -1,4 +1,6 @@
 .pytest_cache/
+pytest_*/
+/test_tmp_*/
 __pycache__/
 *.py[cod]
 *.bak
@@ -40,6 +42,7 @@ dist/
 tech_connector/data/capability_registry.json
 tech_connector/data/capability_registry/
 tech_connector/data/ai_intel.db*
+tech_connector/data/unreal_docs/cache/
 tech_connector/tech_connector/
 tech_connector/project_analysis/*.db
 
@@ -61,3 +64,8 @@ external_tools/MetaHumanDNA/**/*.mll
 
 # Local scratch/output folders.
 scratch/
+tech_connector/benchmarks/results/
+tech_connector/mobile_apk/*.apk
+tech_connector/mobile_apk/*.apk.sha256
+tech_connector/.release-signing/
+tech_connector/.gradle-release-cache/

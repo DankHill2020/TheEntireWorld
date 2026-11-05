@@ -1,0 +1,83 @@
+{
+  "status": "not_demo_ready",
+  "cohort": "joint15",
+  "runs": [
+    {
+      "route": "local",
+      "case": "larger1104_asset_bundle",
+      "seconds": 128.187272,
+      "status": "repair_analysis_failed",
+      "strict_pass": false,
+      "hidden_checks": [
+        18,
+        18
+      ]
+    },
+    {
+      "route": "local",
+      "case": "larger1104_animation_events",
+      "seconds": 32.067608,
+      "status": "symbol_repair_stalled",
+      "strict_pass": false,
+      "hidden_checks": [
+        9,
+        20
+      ]
+    },
+    {
+      "route": "local",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 211.117253,
+      "status": "repair_analysis_failed",
+      "strict_pass": false,
+      "hidden_checks": [
+        18,
+        18
+      ]
+    },
+    {
+      "route": "cloud",
+      "case": "larger1104_asset_bundle",
+      "seconds": 88.760708,
+      "status": "preview_ok",
+      "strict_pass": true,
+      "hidden_checks": [
+        18,
+        18
+      ]
+    },
+    {
+      "route": "cloud",
+      "case": "larger1104_animation_events",
+      "seconds": 59.104164,
+      "status": "preview_ok",
+      "strict_pass": true,
+      "hidden_checks": [
+        20,
+        20
+      ]
+    },
+    {
+      "route": "cloud",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 135.583063,
+      "status": "preview_ok",
+      "strict_pass": true,
+      "hidden_checks": [
+        18,
+        18
+      ]
+    }
+  ],
+  "regressions": "1261 passed in 55.01 seconds",
+  "findings": [
+    "Exact-owner draft handoff now retains approved edits; local asset and cleanup pass all hidden behavior checks but fail workflow verification.",
+    "Local animation source remains incorrect; lazy generator validation is deferred.",
+    "Simple package proof eligibility rejects all relative imports, preventing independent references and causing invalid free-form tests. Fix prepared for next revision.",
+    "Cloud documentation repair branch was not exercised by a doc-only failure in this cohort; no speed claim."
+  ],
+  "limits": [
+    "One pilot per route; do not pool with frozen baseline or call failed-run latency a speed improvement.",
+    "Isolated Python project edits, not live DCC execution."
+  ]
+}

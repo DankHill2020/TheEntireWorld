@@ -384,8 +384,16 @@ class MainWindowCoreMixin:
             except Exception:
                 pass
             url = self.service.start_remote_mobile_server()
+            relay_pairing_url = ""
+            relay_error = ""
+            try:
+                relay_pairing_url = self.service.start_remote_mobile_relay()
+            except Exception as relay_exc:
+                relay_error = str(relay_exc)
+                self.append(f"[Mobile Remote Relay] Unavailable; LAN pairing remains active: {relay_exc}\n")
             qr_url = self.service.remote_mobile_pairing_qr_url()
             download_qr_url = self.service.remote_mobile_download_qr_url()
+            apk_url = self.service.remote_mobile_apk_url()
             self.append(f"\n[Mobile Second Screen] Running at {url}\n")
             if qr_url:
                 self.append(f"[Mobile Second Screen] Pairing QR: {qr_url}\n")
@@ -395,11 +403,26 @@ class MainWindowCoreMixin:
             QMessageBox.information(
                 self,
                 "Mobile Second Screen",
-                "Open this URL on your phone or tablet while it is on the same network:\n\n"
+                (
+                    "Remote relay is active. Your phone may use any internet connection.\n\n"
+                    if relay_pairing_url else
+                    (
+                        "Sign in to Tech Connector on this desktop to enable secure pairing from any internet connection.\n\n"
+                        if "sign in" in relay_error.lower() else
+                        "Remote relay is temporarily unavailable, so this session is limited to the same private network.\n\n"
+                    )
+                )
+                + "Same-network workstation address:\n\n"
                 f"{url}\n\n"
-                "A QR code has been opened in your browser for scanning.\n\n"
-                f"Download QR:\n{download_qr_url}\n\n"
-                "Keep the token private. Long-press in the mobile page for context actions.",
+                "A one-time QR code has been opened in your browser for scanning. "
+                "It expires after five minutes and cannot be reused.\n\n"
+                f"Official Android app:\n{apk_url}\n\n"
+                + (
+                    "The devices may be on different internet connections. "
+                    if relay_pairing_url else
+                    "For this fallback, keep both devices on the same Wi-Fi or private network. "
+                )
+                + "Long-press in the mobile page for context actions.",
             )
             return url
         except Exception as exc:
@@ -426,7 +449,12 @@ class MainWindowCoreMixin:
                 self.append(f"\n[Mobile Second Screen] Download QR: {qr_url}\n")
                 QDesktopServices.openUrl(QUrl(qr_url))
                 return qr_url
-            QMessageBox.warning(self, "Mobile Download QR", "Mobile second screen server is not available.")
+            QMessageBox.warning(
+                self,
+                "Official Mobile APK Unavailable",
+                "The release-signed Tech Connector Mobile APK is not present in this package. "
+                "A debug build will not be offered as the official app.",
+            )
         except Exception as exc:
             QMessageBox.warning(self, "Mobile Download QR Failed", str(exc))
             self.append(f"\n[Mobile Second Screen Error] {exc}\n")
@@ -483,10 +511,9 @@ class MainWindowCoreMixin:
                         )
                     except Exception:
                         pass
-                    try:
-                        self.thread_log_message.emit(message)
-                    except Exception:
-                        pass
+                    # Heartbeat diagnostics belong in logs, not the user-facing
+                    # conversation. A delayed UI must not impersonate an
+                    # assistant response or interrupt the request transcript.
                 except Exception:
                     pass
 
@@ -651,7 +678,15 @@ class MainWindowCoreMixin:
 
     def show_terms_if_needed(self) -> bool:
         try:
+            from tech_connector.licensing.domain import LicenseMarketSegment
             from tech_connector.app.tos_dialog import TERMS_VERSION, ensure_tos_accepted
+            evaluation = self.service.evaluate_current_entitlement()
+            claims = evaluation.claims
+            if not evaluation.decision.allowed or claims is None:
+                # Activation will determine the segment before asking for terms.
+                return True
+            if claims.license.market_segment is not LicenseMarketSegment.COMMUNITY:
+                return True
             accepted = bool(ensure_tos_accepted(self))
             if accepted:
                 try:
@@ -679,7 +714,9 @@ class MainWindowCoreMixin:
         try:
             from tech_connector.app.licensing_gate import ensure_entitlement
 
-            allowed, reason, warnings = ensure_entitlement(self.service, parent=self)
+            allowed, reason, warnings = ensure_entitlement(
+                self.service, parent=self, require_community_notice=True
+            )
         except Exception as exc:
             allowed = False
             reason = str(exc) or reason
@@ -2174,15 +2211,15 @@ class MainWindowCoreMixin:
     def schedule_window_state_save(self):
         if bool(getattr(self, "_restoring_window_state", False)):
             return
-        if bool(getattr(self, "_window_state_save_pending", False)):
-            return
-        self._window_state_save_pending = True
-
-        def save_later():
-            self._window_state_save_pending = False
-            self.save_window_state_preferences()
-
-        QTimer.singleShot(750, save_later)
+        timer = getattr(self, "_window_state_save_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self.save_window_state_preferences)
+            self._window_state_save_timer = timer
+        # Save after the last layout change. A long splitter drag can emit
+        # hundreds of moves; periodic disk writes make that interaction stutter.
+        timer.start(750)
 
     def _splitter_sizes_for_state(self, attr: str) -> list[int]:
         splitter = getattr(self, attr, None)
@@ -2248,6 +2285,8 @@ class MainWindowCoreMixin:
                 "main": self._splitter_sizes_for_state("main_splitter"),
                 "workspace_area": self._splitter_sizes_for_state("workspace_area_splitter"),
                 "pipeline_graph": self._splitter_sizes_for_state("wf_graph_splitter"),
+                "editor_horizontal": self._splitter_sizes_for_state("editor_content_splitter"),
+                "editor_vertical": self._splitter_sizes_for_state("editor_vertical_splitter"),
             },
             "toggles": {},
         }
@@ -2290,6 +2329,8 @@ class MainWindowCoreMixin:
             self._set_splitter_sizes_from_state("main_splitter", splitters.get("main"))
             self._set_splitter_sizes_from_state("workspace_area_splitter", splitters.get("workspace_area"))
             self._set_splitter_sizes_from_state("wf_graph_splitter", splitters.get("pipeline_graph"))
+            self._set_splitter_sizes_from_state("editor_content_splitter", splitters.get("editor_horizontal"))
+            self._set_splitter_sizes_from_state("editor_vertical_splitter", splitters.get("editor_vertical"))
 
             visibility = dict(state.get("workspace_visibility") or {})
             for title, visible in visibility.items():
@@ -2340,6 +2381,9 @@ class MainWindowCoreMixin:
             self._restoring_window_state = False
 
     def closeEvent(self, event):
+        timer = getattr(self, "_window_state_save_timer", None)
+        if timer is not None:
+            timer.stop()
         try:
             self.save_window_state_preferences()
         except Exception:
@@ -2456,7 +2500,7 @@ class MainWindowCoreMixin:
         Ctrl+Alt+L: reformat current file
         Alt+Enter: apply safe fixes for current file
         Ctrl+F: find in current file
-        Ctrl+B: find uses in current file
+        Ctrl+B: find exact uses across the project
         Ctrl+N: find uses in project
         """
         try:
@@ -2493,7 +2537,7 @@ class MainWindowCoreMixin:
                 app.installEventFilter(self)
 
             if hasattr(self, "append"):
-                self.append("\n[Editor Hotkeys] Installed: Ctrl+S Save, Ctrl+Alt+L Reformat, Alt+Enter Fix Issues, Ctrl+T Trim Spaces, Ctrl+F Find, Ctrl+B Uses in File, Ctrl+N Uses in Project.\n")
+                self.append("\n[Editor Hotkeys] Installed: Ctrl+S Save, Ctrl+Alt+L Reformat, Alt+Enter Fix Issues, Ctrl+T Trim Spaces, Ctrl+F Find, Ctrl+B Uses in Project, Ctrl+N Uses in Project.\n")
         except Exception as exc:
             if hasattr(self, "append"):
                 self.append(f"\n[Editor Hotkeys] install failed: {exc}\n")

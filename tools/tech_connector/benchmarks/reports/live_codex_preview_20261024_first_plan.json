@@ -1,0 +1,83 @@
+{
+  "model": "gpt-6.1-sol",
+  "entry_point": "first_time_plan",
+  "workflow_status": "plan_semantic_audit_failed",
+  "approval_id": "",
+  "elapsed_seconds": 16.53,
+  "preview_ok": false,
+  "live_fixture_mutated": false,
+  "changed_paths": [],
+  "timings": [
+    {
+      "stage": "project_edit_plan",
+      "label": "Resolving project edit plan",
+      "model": "deterministic",
+      "elapsed_ms": 0.013900000000011126
+    },
+    {
+      "stage": "artifact_chunk_plan",
+      "label": "Assigning requirements to implementation chunks",
+      "model": "openai:gpt-6.1-sol",
+      "elapsed_ms": 10047.131,
+      "prompt_chars": 14102,
+      "response_chars": 256,
+      "estimated_response_tokens": 64,
+      "output_chars_per_second": 25.48,
+      "num_ctx": 4096,
+      "model_call_skipped": false,
+      "response_rejected": false,
+      "call_error": "",
+      "time_to_first_token_ms": null,
+      "prompt_ingestion_ms": null,
+      "generation_ms": null,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "tokens_per_second": 0.0,
+      "inference": {},
+      "repair_owner": "",
+      "failure_fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "strategy_transition": "",
+      "attempt": 1,
+      "owner": "cloud_requirement_batch",
+      "requirement_count": 2
+    },
+    {
+      "stage": "plan_symbol_evidence",
+      "label": "Resolving chunk symbol and API evidence",
+      "model": "deterministic_federated_evidence",
+      "elapsed_ms": 63.043400000001526
+    },
+    {
+      "stage": "implementation_plan_semantic_audit",
+      "label": "Using fully materialized semantic plan audit",
+      "model": "deterministic_owner_coverage",
+      "elapsed_ms": 0.0
+    },
+    {
+      "stage": "implementation_plan_dependency_audit",
+      "label": "Resolving cross-file declaration contracts",
+      "model": "openai:gpt-6.1-sol",
+      "elapsed_ms": 6110.615999999998,
+      "prompt_chars": 32787,
+      "response_chars": 313,
+      "estimated_response_tokens": 78,
+      "output_chars_per_second": 51.22,
+      "num_ctx": 3072,
+      "model_call_skipped": false,
+      "response_rejected": false,
+      "call_error": "",
+      "time_to_first_token_ms": null,
+      "prompt_ingestion_ms": null,
+      "generation_ms": null,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "tokens_per_second": 0.0,
+      "inference": {},
+      "repair_owner": "",
+      "failure_fingerprint": "ce2ec3d8e639",
+      "strategy_transition": ""
+    }
+  ],
+  "hidden_checks": {},
+  "changes": []
+}

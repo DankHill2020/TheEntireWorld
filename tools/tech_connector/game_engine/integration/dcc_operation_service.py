@@ -216,7 +216,7 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         required=("function",),
         optional={"args": [], "kwargs": {}},
         mutates_project=True,
-        description="Call a Maya Python API function such as maya.cmds.setAttr with explicit args/kwargs.",
+        description="Call a Maya Python API function, including OpenMaya class methods, with explicit JSON-friendly args/kwargs through the Maya bridge. Use script.run when host objects must be shared across steps.",
     ),
     "script.run": DccOperation(
         key="script.run",
@@ -224,7 +224,7 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         function="ai_studio.maya.generated.script_run",
         required=("code",),
         mutates_project=True,
-        description="Run explicit Maya Python code through the direct bridge.",
+        description="Run one complete Maya Python script through the authenticated bridge; OpenMaya objects stay inside Maya for that call.",
     ),
     "tool.call": DccOperation(
         key="tool.call",
@@ -266,12 +266,44 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         mutates_project=True,
         description="Calculate skin weights for a mesh in Maya.",
     ),
+    "animation.inspect_range": DccOperation(
+        key="animation.inspect_range",
+        label="Maya Inspect Animation Range",
+        function="maya_tools.Animation.bridge_timeline.inspect_animation_range",
+        description="Report the first and last actual animation keys in the Maya scene.",
+    ),
+    "io.import_fbx": DccOperation(
+        key="io.import_fbx",
+        label="Maya Import FBX",
+        function="maya_tools.Animation.bridge_import.import_fbx",
+        required=("filepath",),
+        optional={"namespace": ""},
+        mutates_project=True,
+        description="Import an FBX asset into the current Maya scene and report created nodes.",
+    ),
+    "pipeline.translate_imported_meshes": DccOperation(
+        key="pipeline.translate_imported_meshes",
+        label="Maya Translate Imported Meshes",
+        function="maya_tools.Animation.bridge_import.translate_imported_meshes",
+        required=("objects", "translation"),
+        optional={"relative": True},
+        mutates_project=True,
+        description="Move visible meshes from an upstream Maya import and verify world positions.",
+    ),
+    "animation.set_key": DccOperation(
+        key="animation.set_key",
+        label="Maya Set Transform Key",
+        function="maya_tools.Animation.bridge_keyframe.set_keyframe",
+        required=("object_name", "attribute", "value", "frame"),
+        mutates_project=True,
+        description="Set and verify one Maya transform key at a requested frame.",
+    ),
     "animation.export": DccOperation(
         key="animation.export",
         label="Maya Export FBX",
         function="maya_tools.Animation.anim_export.bridge_export.export_fbx",
         required=("export_path",),
-        optional={"start_frame": 1, "end_frame": 120, "selected_only": True, "nodes": [], "bake_animation": True},
+        optional={"start_frame": 1, "end_frame": 120, "selected_only": True, "nodes": [], "bake_animation": True, "use_animation_range": False},
         mutates_project=False,
         description="Export selected Maya meshes or baked rig animation to FBX.",
     ),
@@ -500,6 +532,22 @@ BLENDER_OPERATIONS: dict[str, DccOperation] = {
         optional={"use_image_search": True},
         mutates_project=True,
         description="Import an FBX file into the Blender scene.",
+    ),
+    "io.clean_imported_skeletal_fbx": DccOperation(
+        key="io.clean_imported_skeletal_fbx",
+        label="Blender Clean Imported Skeleton and Mesh FBX",
+        function="blender_tools.io.clean_imported_skeletal_fbx",
+        required=("objects", "filepath"),
+        mutates_project=True,
+        description="Re-export imported character bones and weighted meshes without Maya rig controls or hierarchy nodes, then reimport and verify.",
+    ),
+    "rigging.build_control_rig_from_import": DccOperation(
+        key="rigging.build_control_rig_from_import",
+        label="Blender Build Controls for Imported Rig",
+        function="blender_tools.Rigging.rigging_host_adapter.build_control_rig_from_import",
+        optional={"armatures": [], "set_t_pose": False, "ik_fk_blend": 0.0},
+        mutates_project=True,
+        description="Auto-map an imported armature, validate the mapping, and build editable Blender controls.",
     ),
     "animation.bake": DccOperation(
         key="animation.bake",
@@ -1342,7 +1390,26 @@ def dcc_prompt_to_operation(
     if deliverables.intersection({"files", "functions", "methods", "classes", "explanation", "function_design"}):
         return None
     if host == "maya":
-        if re.search(r"\b(frame selected|frame selection|zoom selected|focus selected|frame\s+[A-Za-z0-9_:|.-]+)\b", q):
+        if re.search(r"\b(?:run|execute|call)\b", q) and re.search(r"```(?:python|py)\s*\n", text or "", re.IGNORECASE):
+            return "script.run"
+        if (re.search(r"\b(report|show|list|inspect|find|what|which|get|check|determine)\b", q)
+                and re.search(r"\b(animation|keyframe|clip)\b", q)
+                and (re.search(r"\b(frame|range|timing)\b", q)
+                     or re.search(r"\bfirst\b.*\blast\b", q))):
+            return "animation.inspect_range"
+        if (re.search(r"\b(scan|inspect|audit)\b", q)
+                and re.search(r"\b(facial|face)\b", q)
+                and re.search(r"\b(rig|controls?|ctrls?)\b", q)):
+            return "maya.scan_facial_rig"
+        if re.search(
+            r"\b(?:keyframe|set\s+(?:a\s+)?key(?:frame)?)\s+(?:for\s+)?"
+            r"[A-Za-z_][A-Za-z0-9_:|.-]*\s+"
+            r"(?:translate|location|rotation|rotate|scale)\s+[xyz]\s+(?:to|=)\s*"
+            r"-?\d+(?:\.\d+)?\s+(?:at|on)\s+(?:(?:the\s+)?(?:first|last)\s+frame|frame\s+\d+)\b", q
+        ):
+            return "animation.set_key"
+        if (re.search(r"\b(frame selected|frame selection|zoom selected|focus selected|frame\s+[A-Za-z0-9_:|.-]+)\b", q)
+                and not re.search(r"\bexport\s+anim(?:ation)?\b|\banim_export\b", q)):
             return "navigation.frame_selection"
         if re.search(r"\b(what|which|list|show|get|report)\b", q) and re.search(r"\b(selection|selected|currently selected)\b", q):
             return "scene.ls"
@@ -1369,7 +1436,7 @@ def dcc_prompt_to_operation(
             return "constraints.create"
         if re.search(r"\b(move|translate|offset|nudge)\b", q) and re.search(r"\b[A-Za-z_][A-Za-z0-9_:|.-]*\b", text or ""):
             return "scene.move"
-        if re.search(r"\b(create|make|new)\s+(material|shader)\b", q):
+        if re.search(r"\b(create|make|new)\s+(?:a\s+|an\s+)?(?:[a-z]+\s+){0,2}(material|shader)\b", q):
             return "material.create"
         if re.search(r"\b(assign|apply|set)\s+(material|shader)\b", q):
             return "material.assign"
@@ -1414,18 +1481,22 @@ def dcc_prompt_to_operation(
         if (
             re.search(r"\b(?:transfer|retarget|retargeting|bake|bring)\b", q)
             and re.search(r"\b(?:fbx|mocap|animation)\b", q)
-            and re.search(r"\b(?:control\s*rig|animator\s*controls?|rig\s*controls?)\b", q)
+            and re.search(r"\b(?:control\s*rig|(?:maya|animator|rig)\s+controls?)\b", q)
             and re.search(r"\bexport\b.{0,40}\b(?:engine|baked|skeleton)\s+fbx\b", q)
         ):
             return "animation.fbx_to_engine"
         if (
             re.search(r"\b(?:transfer|retarget|retargeting|bake|bring)\b", q)
             and re.search(r"\b(?:fbx|mocap|animation)\b", q)
-            and re.search(r"\b(?:control\s*rig|animator\s*controls?|rig\s*controls?)\b", q)
+            and re.search(r"\b(?:control\s*rig|(?:maya|animator|rig)\s+controls?)\b", q)
         ):
             return "animation.fbx_to_control_rig"
         if re.search(r"\b(retarget|retargeting)\b", q) and re.search(r"\b(hik|human\s*ik|fbx|animation)\b", q):
             return "animation.hik_retarget"
+        if (re.search(r"\b(import|load|merge)\b", q)
+                and re.search(r"\bfbx\b", q)
+                and not re.search(r"\bexport\b", q)):
+            return "io.import_fbx"
         if "export anim" in q or "anim_export" in q or "export animation" in q:
             return "animation.export"
         if any(term in q for term in ("cube", "sphere", "cylinder", "cone", "plane", "torus", "primitive")):
@@ -1437,22 +1508,28 @@ def dcc_prompt_to_operation(
             if re.search(r"\bbpy\.[A-Za-z_][A-Za-z0-9_.]*\b", text or "") and not re.search(r"\b(code|script)\s*[:=]", q):
                 return "api.call"
             return "script.run"
+        if re.search(r"\b(?:build|create|make|remake)\b", q) and re.search(
+            r"\b(?:control\s+rig|rig\s+controls?|controls?\s+for\s+(?:the\s+)?(?:imported\s+)?(?:rig|character|armature))\b", q
+        ):
+            return "rigging.build_control_rig_from_import"
+        if re.search(r"\b(?:keyframe|set\s+(?:a\s+)?key(?:frame)?)\b", q):
+            return "animation.set_key"
         if re.search(r"\b(frame selected|frame selection|zoom selected|focus selected|frame\s+[A-Za-z0-9_.-]+)\b", q):
             return "navigation.frame_selection"
         if re.search(r"\b(select|highlight)\s+([A-Za-z0-9_. ,'-]+)\b", q) and "selection" not in q:
             return "scene.select"
-        if re.search(r"\b(create|make|new)\s+(material|shader)\b", q):
+        if re.search(r"\b(create|make|new)\s+(?:a\s+|an\s+)?(?:[a-z]+\s+){0,2}(material|shader)\b", q):
             return "material.create"
         if re.search(r"\b(assign|apply|set)\s+(material|shader)\b", q):
             return "material.assign"
         if re.search(r"\b(set|change|edit)\s+.*\b(material|shader)\s+.*\b(color|colour)\b", q):
             return "material.set_color"
-        if any(term in q for term in ("cube", "sphere", "cylinder", "cone", "plane", "torus", "primitive")):
+        if re.search(r"\bexport\b.{0,120}\bfbx\b|\bsave\s+as\s+fbx\b", q):
+            return "io.export_fbx"
+        if any(re.search(rf"\b{term}\b", q) for term in ("cube", "sphere", "cylinder", "cone", "plane", "torus", "primitive")):
             return "modeling.create_primitive"
         if "render" in q or "screenshot" in q or "capture viewport" in q:
             return "render.render_scene"
-        if "export fbx" in q or "export selection to fbx" in q or "export selected" in q and "fbx" in q or "save as fbx" in q:
-            return "io.export_fbx"
         if "import fbx" in q or "load fbx" in q or "open fbx" in q:
             return "io.import_fbx"
         if "bake" in q or "bake keyframes" in q or "bake anim" in q:
@@ -1517,7 +1594,41 @@ def dcc_prompt_to_operation(
 def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str, Any]:
     q = (text or "").lower()
     params = {}
+    if host == "blender" and operation == "animation.set_key":
+        key_match = re.search(
+            r"\b(?:keyframe|set\s+(?:a\s+)?key(?:frame)?)\s+(?:for\s+)?"
+            r"([A-Za-z_][A-Za-z0-9_.-]*)\s+"
+            r"(location|rotation(?:_euler)?|scale)\s+([xyz])\s+"
+            r"(?:to|=)\s*(-?\d+(?:\.\d+)?)\s+(?:at|on)\s+frame\s+(\d+)\b",
+            text or "", re.IGNORECASE,
+        )
+        if key_match:
+            params.update(object_name=key_match.group(1),
+                          data_path="rotation_euler" if key_match.group(2).lower().startswith("rotation") else key_match.group(2).lower(),
+                          index="xyz".index(key_match.group(3).lower()),
+                          value=float(key_match.group(4)), frame=int(key_match.group(5)))
     
+    if host == "maya" and operation == "animation.set_key":
+        key_match = re.search(
+            r"\b(?:keyframe|set\s+(?:a\s+)?key(?:frame)?)\s+(?:for\s+)?"
+            r"([A-Za-z_][A-Za-z0-9_:|.-]*)\s+"
+            r"(translate|location|rotation|rotate|scale)\s+([xyz])\s+"
+            r"(?:to|=)\s*(-?\d+(?:\.\d+)?)\s+(?:at|on)\s+"
+            r"(?:frame\s+(\d+)|(?:the\s+)?(first|last)\s+frame)\b",
+            text or "", re.IGNORECASE,
+        )
+        if key_match:
+            base = key_match.group(2).lower()
+            prefix = "translate" if base == "location" else (
+                "rotate" if base == "rotation" else base
+            )
+            params.update(
+                object_name=key_match.group(1),
+                attribute=prefix + key_match.group(3).upper(),
+                value=float(key_match.group(4)),
+                frame=int(key_match.group(5)) if key_match.group(5) else key_match.group(6).lower(),
+            )
+
     # Try to extract primitive types
     if "primitive" in operation:
         for p in ("cube", "sphere", "cylinder", "cone", "plane", "torus"):
@@ -1531,7 +1642,7 @@ def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str
             re.IGNORECASE,
         )
         if name_match:
-            params["name"] = name_match.group(1)
+            params["name"] = name_match.group(1).rstrip(".,;:")
         size_match = re.search(r"\b(?:size|scale|radius)\s*(?:=|of|to)?\s*(-?\d+(?:\.\d+)?)\b", q)
         if size_match:
             params["size"] = float(size_match.group(1))
@@ -1695,10 +1806,16 @@ def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str
                 params["end_frame"] = int(frames[1])
             else:
                 params["end_frame"] = int(frames[0]) + 100
-        elif operation == "animation.export":
-            params["start_frame"] = int(frames[0])
-            if len(frames) > 1:
-                params["end_frame"] = int(frames[1])
+    if operation == "animation.export" and host == "maya":
+        range_match = re.search(
+            r"\b(?:from\s+)?frames?\s+(-?\d+)\s*(?:to|through|[-–])\s*"
+            r"(?:frames?\s+)?(-?\d+)\b", text or "", re.IGNORECASE,
+        )
+        if range_match:
+            params["start_frame"] = int(range_match.group(1))
+            params["end_frame"] = int(range_match.group(2))
+        else:
+            params["use_animation_range"] = True
 
     return params
 
@@ -1752,14 +1869,27 @@ def _extract_json_tail(text: str) -> dict[str, Any]:
 
 def _labeled_maya_file(text: str, label: str, suffixes: str) -> str | None:
     """Extract only a file explicitly paired with a role; never guess by path order."""
-    match = re.search(
-        rf"\b(?:{label})\b\s*(?:file\s*)?(?:=|:|from\s+|at\s+)?"
+    matches = re.finditer(
+        rf"\b(?:{label})\b\s*(?:file\s*)?(?:=|:|from\s+|at\s+|to\s+)?"
         rf"(?:\"([^\"\r\n]+\.(?:{suffixes}))\"|'([^'\r\n]+\.(?:{suffixes}))'|"
         rf"([^\s,;]+\.(?:{suffixes})))",
         text or "",
         re.IGNORECASE,
     )
-    return next((part for part in match.groups() if part), None) if match else None
+    values = {next(part for part in match.groups() if part) for match in matches}
+    return next(iter(values)) if len(values) == 1 else None
+
+
+def _maya_file_as_role(text: str, label: str, suffixes: str) -> str | None:
+    """Accept an explicit `path.fbx as target/source HIK` role, if unambiguous."""
+    matches = re.finditer(
+        rf"(?:\"([^\"\r\n]+\.(?:{suffixes}))\"|'([^'\r\n]+\.(?:{suffixes}))'|"
+        rf"([^\s,;]+\.(?:{suffixes})))\s+as\s+(?:{label})\b",
+        text or "",
+        re.IGNORECASE,
+    )
+    values = {next(part for part in match.groups() if part) for match in matches}
+    return next(iter(values)) if len(values) == 1 else None
 
 
 def _parse_scalar(value: str) -> Any:
@@ -1803,7 +1933,7 @@ def _extract_kwargs(text: str) -> dict[str, Any]:
 
 def _extract_function_path(text: str) -> str:
     patterns = [
-        r"\b((?:maya\.cmds|cmds|maya\.api\.OpenMaya|maya\.OpenMaya|om2?|maya_tools)(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\b",
+        r"\b((?:maya\.cmds|cmds|maya\.api\.OpenMaya(?:Anim|UI)?|maya\.OpenMaya|om2?|maya_tools)(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\b",
         r"\b(?:call|run|execute)\s+([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\b",
     ]
     for pattern in patterns:
@@ -1866,16 +1996,40 @@ def _build_maya_operation_params(operation: str, text: str) -> dict[str, Any]:
             "rig_scene": (r"(?:(?:maya|animator)\s+)?control\s+rig|rig\s+scene", "ma|mb"),
             "target_hik_fbx": (r"target\s+(?:hik|human\s*ik)(?:\s+fbx)?", "fbx"),
             "source_hik_fbx": (r"(?:source|sister|companion)\s+(?:hik|human\s*ik)(?:\s+fbx)?|sister\s+fbx", "fbx"),
-            "output_scene": (r"(?:output|saved?|baked)\s+scene", "ma|mb"),
+            "output_scene": (r"(?:output|saved?|baked)\s+scene|save(?:\s+(?:as|to))?", "ma|mb"),
         }
         for key, (label, suffixes) in labels.items():
             value = _labeled_maya_file(text, label, suffixes)
             if value:
                 params.setdefault(key, value)
+        reversed_roles = {
+            "target_hik_fbx": r"target\s+(?:hik|human\s*ik)(?:\s+(?:fbx|skeleton))?",
+            "source_hik_fbx": r"(?:source|sister(?:\s+source)?|companion)\s+(?:hik|human\s*ik)(?:\s+(?:fbx|skeleton))?",
+        }
+        for key, label in reversed_roles.items():
+            value = _maya_file_as_role(text, label, "fbx")
+            if value:
+                params.setdefault(key, value)
+        if not params.get("animation_fbx"):
+            value = _labeled_maya_file(
+                text,
+                r"(?:import|retarget|transfer)(?:\s+(?:an?\s+)?(?:animation|motion|mocap))?(?:\s+fbx)?",
+                "fbx",
+            )
+            if value and value not in {
+                params.get("target_hik_fbx"), params.get("source_hik_fbx")
+            }:
+                params["animation_fbx"] = value
+        if not params.get("rig_scene"):
+            value = _labeled_maya_file(
+                text, r"onto(?:\s+(?:maya\s+)?(?:control\s+)?rig)?", "ma|mb"
+            )
+            if value and value != params.get("output_scene"):
+                params["rig_scene"] = value
         if operation == "animation.fbx_to_engine":
             value = _labeled_maya_file(
                 text,
-                r"export\s+(?:baked\s+)?(?:skeleton\s+|engine\s+)?fbx|(?:output|engine)\s+fbx",
+                r"export\s+(?:(?:baked|clean)\s+)?(?:skeleton\s+|engine\s+)?fbx|(?:output|engine)\s+fbx",
                 "fbx",
             )
             if value:
@@ -1989,9 +2143,9 @@ def _build_maya_operation_params(operation: str, text: str) -> dict[str, Any]:
         name_match = re.search(r"\b(?:material|shader|mat)\s+['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", text or "", re.IGNORECASE)
         called_match = re.search(r"\b(?:named|called|name)\s+['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", text or "", re.IGNORECASE)
         if name_match:
-            params["material_name"] = name_match.group(1)
+            params["material_name"] = name_match.group(1).rstrip(".,;:")
         if called_match:
-            params["material_name"] = called_match.group(1)
+            params["material_name"] = called_match.group(1).rstrip(".,;:")
         shader_match = re.search(r"\b(lambert|blinn|phong|standardSurface|aiStandardSurface)\b", text or "", re.IGNORECASE)
         if shader_match:
             params["shader_type"] = shader_match.group(1)
@@ -2044,8 +2198,11 @@ def _build_maya_operation_params(operation: str, text: str) -> dict[str, Any]:
             params["merge_namespaces_on_clash"] = True
 
     elif operation == "script.run":
+        fenced_code = re.search(r"```(?:python|py)\s*\n(.*?)\n?```", text or "", re.IGNORECASE | re.DOTALL)
         code_match = re.search(r"\b(?:code|script)\s*[:=]\s*(.+)$", text or "", re.IGNORECASE | re.DOTALL)
-        if code_match:
+        if fenced_code:
+            params["code"] = fenced_code.group(1).strip()
+        elif code_match:
             params["code"] = code_match.group(1).strip()
         elif "cmds." in (text or ""):
             params["code"] = (text or "")[(text or "").find("cmds."):]
@@ -2144,19 +2301,21 @@ def _import_callable(path):
         path = "maya.api.OpenMaya." + path[len("om2."):]
     if path.startswith("om."):
         path = "maya.OpenMaya." + path[len("om."):]
-    if path.startswith("maya.cmds."):
-        return getattr(cmds, path.rsplit(".", 1)[1])
-    if path.startswith("maya.api.OpenMaya."):
-        if om2 is None:
-            raise RuntimeError("maya.api.OpenMaya is unavailable")
-        return getattr(om2, path.rsplit(".", 1)[1])
-    if path.startswith("maya.OpenMaya."):
-        if om is None:
-            raise RuntimeError("maya.OpenMaya is unavailable")
-        return getattr(om, path.rsplit(".", 1)[1])
-    module_path, func_name = path.rsplit(".", 1)
-    module = importlib.import_module(module_path)
-    return getattr(module, func_name)
+    parts = path.split(".")
+    if len(parts) < 2 or not all(part.isidentifier() for part in parts):
+        raise ValueError("Invalid Python function path")
+    for split in range(len(parts) - 1, 0, -1):
+        module_name = ".".join(parts[:split])
+        try:
+            target = importlib.import_module(module_name)
+        except ModuleNotFoundError as exc:
+            if exc.name != module_name and not module_name.startswith(exc.name + "."):
+                raise
+            continue
+        for attribute in parts[split:]:
+            target = getattr(target, attribute)
+        return target
+    raise ModuleNotFoundError(path)
 
 try:
     if operation == "navigation.frame_selection":
@@ -2198,6 +2357,20 @@ try:
         if len(translation) != 3:
             raise RuntimeError("translation must be [x, y, z]")
         _require_objects(objects)
+        channels = ("translateX", "translateY", "translateZ")
+        driven = {{
+            obj: [channel for channel, delta in zip(channels, translation)
+                  if float(delta) and cmds.listConnections(
+                      obj + "." + channel, source=True, destination=False, plugs=True
+                  )]
+            for obj in objects
+        }}
+        driven = {{obj: names for obj, names in driven.items() if names}}
+        if driven:
+            raise RuntimeError(
+                "Maya move would be overwritten by driven animation: " + str(driven)
+                + ". Use a keyframe prompt for an edit at a specific frame."
+            )
         before = {{obj: cmds.xform(obj, q=True, ws=True, t=True) for obj in objects}}
         cmds.move(
             float(translation[0]),
@@ -2210,6 +2383,18 @@ try:
             cmds.select(objects, replace=True)
         after = {{obj: cmds.xform(obj, q=True, ws=True, t=True) for obj in objects}}
         print("Moved Maya objects: " + str({{"before": before, "after": after, "translation": translation}}))
+
+    elif operation == "scene.list_joints":
+        paths = cmds.ls(type="joint", long=True) or []
+        descendant_counts = {{path: sum(other.startswith(path + "|") for other in paths)
+                             for path in paths}}
+        paths.sort(key=lambda path: (-descendant_counts[path], path.lower()))
+        joints = paths if params.get("long") else [path.rsplit("|", 1)[-1] for path in paths]
+        limit = 1 if params.get("first_only") else int(params.get("limit") or 20)
+        items = joints[:limit] if limit > 0 else joints
+        print(json.dumps({{"ok": True, "kind": "maya.joints", "items": items,
+                          "count": len(items), "total_count": len(joints),
+                          "first_joint": joints[0] if joints else ""}}))
 
     elif operation == "scene.ls":
         flags = {{}}
@@ -2552,16 +2737,18 @@ def _build_blender_operation_params(operation: str, text: str) -> dict[str, Any]
         name_match = re.search(r"\b(?:material|shader|mat)\s+['\"]?([A-Za-z_][A-Za-z0-9_.-]*)['\"]?", text or "", re.IGNORECASE)
         called_match = re.search(r"\b(?:named|called|name)\s+['\"]?([A-Za-z_][A-Za-z0-9_.-]*)['\"]?", text or "", re.IGNORECASE)
         if name_match:
-            params["material_name"] = name_match.group(1)
+            params["material_name"] = name_match.group(1).rstrip(".,;:")
         if called_match:
-            params["material_name"] = called_match.group(1)
+            params["material_name"] = called_match.group(1).rstrip(".,;:")
         color = _extract_color(text)
         if color is not None:
             params["color"] = color
         if operation == "material.assign":
             object_match = re.search(r"\b(?:to|onto|on)\s+(.+)$", text or "", re.IGNORECASE)
             if object_match and "selection" not in object_match.group(1).lower():
-                params["objects"] = _split_blender_names(object_match.group(1))
+                object_text = re.split(r"\s+in\s+Blender\b", object_match.group(1),
+                                       maxsplit=1, flags=re.IGNORECASE)[0]
+                params["objects"] = _split_blender_names(object_text.rstrip(".,;:"))
 
     return params
 

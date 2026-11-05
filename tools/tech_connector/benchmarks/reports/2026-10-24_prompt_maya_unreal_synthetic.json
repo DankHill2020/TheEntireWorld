@@ -1,0 +1,31 @@
+{
+  "schema": "tech_connector.benchmark_report.v1",
+  "area": "Custom prompt compiled and executed across Maya HIK controls and Unreal animation import",
+  "result": "prompt_bound_synthetic_cross_package_proof_verified",
+  "compiled_operations": [
+    "animation.fbx_to_engine",
+    "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+    "unreal_tools.asset_transfer_adapter.registry_readback"
+  ],
+  "behavioral_checks": {
+    "custom_prompt_compiled_execution_ready": true,
+    "maya_scene_reopened_with_keyed_controls": 17,
+    "clean_fbx_joint_count": 17,
+    "unreal_saved_animation_tracks": 17,
+    "unreal_saved_animation_frames": 23,
+    "unreal_fresh_process_reopen": true,
+    "hips_maximum_translation_delta": 4.972466468811035,
+    "independent_receipt_verifier": true,
+    "selected_input_hashes_and_output_hashes_bound_to_prompt": true
+  },
+  "proof_receipt": "C:/Users/Aaron/.codex/visualizations/2026/10/01/01a0f839-117d-7b30-b2aa-00b0cd771d17/tests/maya_hik_live_20261024/output/prompt_unreal_v1.json",
+  "prompt_file": "C:/Users/Aaron/.codex/visualizations/2026/10/01/01a0f839-117d-7b30-b2aa-00b0cd771d17/tests/maya_hik_live_20261024/prompt_to_unreal.txt",
+  "asset": "/Game/TechConnectorProof/PromptWalk/PromptWalk_v1.PromptWalk_v1",
+  "fix": "The independent prompt receipt verifier now compares requested motion-bone names to Unreal's canonical track names case-insensitively and rejects duplicate casefold identities.",
+  "limitations": [
+    "The clip, rig, carrier mesh, and Unreal project are synthetic and disposable.",
+    "This headless runner uses the typed pipeline compiler and host importers, not the live Tech Connector UI or HTTP bridge execution graph.",
+    "Only one simple translated clip was verified; varied animation types, production rig control behavior, Unreal visual playback, and local-model prompt reliability remain open.",
+    "This does not establish Codex-level local-model quality or overall demo readiness."
+  ]
+}

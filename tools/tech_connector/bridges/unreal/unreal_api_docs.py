@@ -9,12 +9,14 @@ from __future__ import annotations
 import hashlib
 import html
 import json
+import os
 import re
 import sys
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from pathlib import Path
@@ -162,8 +164,95 @@ class ApiMemberParser(HTMLParser):
 
 _PARSED_MEMBER_CACHE: dict[
     tuple[str, str],
-    tuple[tuple[int, int], list[dict[str, Any]]],
+    tuple[tuple[tuple[str, int, int], ...], list[dict[str, Any]]],
 ] = {}
+_PARSED_INDEX_CACHE: dict[
+    tuple[str, str],
+    tuple[tuple[int, int], list[ApiDocEntry]],
+] = {}
+
+
+def _read_parsed_cache(path: Path, fingerprint: Any, cache_root: Path) -> list | None:
+    """Load local derived records only when their source files still match."""
+
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, UnicodeError):
+        return None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("schema") != 1
+        or payload.get("source_fingerprint") != fingerprint
+        or payload.get("cache_root") != str(cache_root.resolve())
+        or not isinstance(payload.get("records"), list)
+    ):
+        return None
+    return payload["records"]
+
+
+def _write_parsed_cache(path: Path, fingerprint: Any, cache_root: Path, records: list) -> None:
+    """Save a private local parse cache without interrupting lookup on failure."""
+
+    temporary = path.with_name(f"{path.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+    try:
+        temporary.write_text(json.dumps({
+            "schema": 1,
+            "source_fingerprint": fingerprint,
+            "cache_root": str(cache_root.resolve()),
+            "records": records,
+        }, ensure_ascii=False), encoding="utf-8")
+        temporary.replace(path)
+    except OSError:
+        pass
+    finally:
+        try:
+            temporary.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def _cached_index_entries(
+    version: str,
+    target_dir: Path,
+    timeout: float,
+) -> list[ApiDocEntry]:
+    """Parse the API landing page once per local cache file version."""
+
+    index_url = docs_url(version)
+    path = target_dir / _cache_name(index_url)
+    cache_key = (str(path.resolve()), str(version))
+    if path.exists():
+        stat = path.stat()
+        fingerprint = (stat.st_mtime_ns, stat.st_size)
+        cached = _PARSED_INDEX_CACHE.get(cache_key)
+        if cached and cached[0] == fingerprint:
+            return cached[1]
+        serialized = _read_parsed_cache(
+            target_dir / "parsed_index_v1.json", list(fingerprint), target_dir
+        )
+        if serialized is not None and all(
+            isinstance(row, dict)
+            and all(isinstance(row.get(key), str) for key in ("qualified_name", "object_type", "url"))
+            for row in serialized
+        ):
+            try:
+                entries = [ApiDocEntry(**row) for row in serialized]
+            except (TypeError, ValueError):
+                pass
+            else:
+                _PARSED_INDEX_CACHE[cache_key] = (fingerprint, entries)
+                return entries
+
+    index_html, _from_cache = _fetch(index_url, target_dir, timeout=timeout)
+    entries = _parse_index(index_html, index_url)
+    stat = path.stat()
+    fingerprint = (stat.st_mtime_ns, stat.st_size)
+    _PARSED_INDEX_CACHE[cache_key] = (fingerprint, entries)
+    _write_parsed_cache(
+        target_dir / "parsed_index_v1.json", list(fingerprint), target_dir,
+        [entry.__dict__ for entry in entries],
+    )
+    return entries
 
 
 def docs_url(version: str = DEFAULT_VERSION, base_url: str = DEFAULT_BASE_URL) -> str:
@@ -262,17 +351,28 @@ def _cached_member_rows(
 
     target_dir = cache_dir(version, cache_root)
     paths = list(target_dir.glob("*.html")) if target_dir.exists() else []
-    fingerprint = (
-        len(paths),
-        max(
-            (path.stat().st_mtime_ns for path in paths),
-            default=0,
-        ),
-    )
+    fingerprint = tuple(sorted(
+        (path.name, path.stat().st_mtime_ns, path.stat().st_size)
+        for path in paths
+    ))
     cache_key = (str(target_dir.resolve()), str(version))
     cached = _PARSED_MEMBER_CACHE.get(cache_key)
     if cached and cached[0] == fingerprint:
         return [dict(row) for row in cached[1]]
+    serialized = _read_parsed_cache(
+        target_dir / "parsed_members_v1.json", [list(item) for item in fingerprint], target_dir
+    )
+    if serialized is not None and all(
+        isinstance(row, dict)
+        and all(isinstance(row.get(key), str) for key in (
+            "qualified_name", "object_type", "signature", "docstring", "source"
+        ))
+        and isinstance(row.get("tags"), list)
+        and isinstance(row.get("metadata"), dict)
+        for row in serialized
+    ):
+        _PARSED_MEMBER_CACHE[cache_key] = (fingerprint, serialized)
+        return [dict(row) for row in serialized]
 
     rows_by_name: dict[str, dict[str, Any]] = {}
     for path in paths:
@@ -317,6 +417,10 @@ def _cached_member_rows(
                 rows_by_name[qualified_name] = row
     rows = list(rows_by_name.values())
     _PARSED_MEMBER_CACHE[cache_key] = (fingerprint, rows)
+    _write_parsed_cache(
+        target_dir / "parsed_members_v1.json", [list(item) for item in fingerprint],
+        target_dir, rows,
+    )
     return [dict(row) for row in rows]
 
 
@@ -506,16 +610,62 @@ def search_official_unreal_capabilities(
     has_action_intent = bool(query_tokens & action_tokens)
     subject_tokens = query_tokens - action_tokens - owner_role_tokens
     target_dir = cache_dir(version, cache_root)
-    index_url = docs_url(version)
-    try:
-        index_html, _from_cache = _fetch(
-            index_url,
-            target_dir,
-            timeout=timeout,
+    rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    cached_ranked: list[tuple[int, dict[str, Any]]] = []
+    for cached_row in _cached_member_rows(version, cache_root):
+        qualified_name = str(cached_row.get("qualified_name") or "")
+        searchable_tokens = tokens(
+            " ".join([
+                qualified_name,
+                str(cached_row.get("signature") or ""),
+                str(cached_row.get("docstring") or ""),
+            ])
         )
+        overlap = query_tokens & searchable_tokens
+        if not overlap:
+            continue
+        score = len(overlap) * 10
+        if has_action_intent and overlap & action_tokens:
+            score += 15
+        cached_ranked.append((score, cached_row))
+    cached_ranked.sort(
+        key=lambda item: (
+            -item[0],
+            len(str(item[1].get("qualified_name") or "")),
+        )
+    )
+    for score, cached_row in cached_ranked[: max(12, limit)]:
+        qualified_name = str(cached_row.get("qualified_name") or "")
+        if not qualified_name or qualified_name in seen:
+            continue
+        seen.add(qualified_name)
+        rows.append({
+            "qualified_name": qualified_name,
+            "owner_module": qualified_name.rsplit(".", 1)[0],
+            "import_statement": "import unreal",
+            "signature": str(cached_row.get("signature") or ""),
+            "source_excerpt": str(cached_row.get("docstring") or "")[:2200],
+            "path": str(cached_row.get("source") or ""),
+            "provider": "official_public_api_research",
+            "provenance": f"official_epic_python_api_{version}_cached_member",
+            "confidence": "exact",
+            "authoritative_signature": True,
+            "relevance_score": score,
+            "supports": ", ".join(sorted(
+                query_tokens & tokens(
+                    str(cached_row.get("qualified_name") or "")
+                    + " "
+                    + str(cached_row.get("signature") or "")
+                )
+            )),
+        })
+    if len(rows) >= max(1, limit):
+        return rows[:limit]
+    try:
+        entries = _cached_index_entries(version, target_dir, timeout)
     except (OSError, TimeoutError, urllib.error.URLError):
         return []
-    entries = _parse_index(index_html, index_url)
     ranked_entries: list[tuple[int, ApiDocEntry]] = []
     for entry in entries:
         entry_tokens = tokens(entry.qualified_name)
@@ -575,56 +725,6 @@ def search_official_unreal_capabilities(
         concept_first_names.add(item[1].qualified_name)
     candidate_entries = concept_first[:80]
 
-    rows: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    cached_ranked: list[tuple[int, dict[str, Any]]] = []
-    for cached_row in _cached_member_rows(version, cache_root):
-        qualified_name = str(cached_row.get("qualified_name") or "")
-        searchable_tokens = tokens(
-            " ".join([
-                qualified_name,
-                str(cached_row.get("signature") or ""),
-                str(cached_row.get("docstring") or ""),
-            ])
-        )
-        overlap = query_tokens & searchable_tokens
-        if not overlap:
-            continue
-        score = len(overlap) * 10
-        if has_action_intent and overlap & action_tokens:
-            score += 15
-        cached_ranked.append((score, cached_row))
-    cached_ranked.sort(
-        key=lambda item: (
-            -item[0],
-            len(str(item[1].get("qualified_name") or "")),
-        )
-    )
-    for score, cached_row in cached_ranked[: max(12, limit)]:
-        qualified_name = str(cached_row.get("qualified_name") or "")
-        if not qualified_name or qualified_name in seen:
-            continue
-        seen.add(qualified_name)
-        rows.append({
-            "qualified_name": qualified_name,
-            "owner_module": qualified_name.rsplit(".", 1)[0],
-            "import_statement": "import unreal",
-            "signature": str(cached_row.get("signature") or ""),
-            "source_excerpt": str(cached_row.get("docstring") or "")[:2200],
-            "path": str(cached_row.get("source") or ""),
-            "provider": "official_public_api_research",
-            "provenance": f"official_epic_python_api_{version}_cached_member",
-            "confidence": "exact",
-            "authoritative_signature": True,
-            "relevance_score": score,
-            "supports": ", ".join(sorted(
-                query_tokens & tokens(
-                    str(cached_row.get("qualified_name") or "")
-                    + " "
-                    + str(cached_row.get("signature") or "")
-                )
-            )),
-        })
     for _score, entry in candidate_entries:
         try:
             page_html, _from_cache = _fetch(

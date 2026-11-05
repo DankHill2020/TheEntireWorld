@@ -680,6 +680,8 @@ def build_project_edit_function_repair_stage(
 ) -> ProjectEditPromptStage:
     """Build a bounded callable-only repair worker from a validated contract."""
 
+    contract = {**contract, 'advisory_repair_plan': dict(repair_plan or {})}
+
     requirements = "\n".join(
         f"- {value}" for value in contract.get("requirements") or []
     ) or "- preserve the objective behavior owned by this callable"
@@ -688,6 +690,9 @@ def build_project_edit_function_repair_stage(
     generated_interfaces = "\n".join(
         contract.get("generated_interfaces") or []
     ) or "(none)"
+    from .read_only_dependency_evidence_service import dependency_interfaces
+    verified_dependencies=dependency_interfaces(str(contract.get("objective") or ""),str(contract.get("path") or ""))
+    if verified_dependencies:generated_interfaces += "\n"+verified_dependencies
     sibling_symbols = ", ".join(contract.get("sibling_symbols") or []) or "(none)"
     sibling_signatures = "\n".join(contract.get("sibling_signatures") or []) or "(none)"
     state_context = "\n\n".join(contract.get("state_context") or []) or "(none)"
@@ -761,26 +766,28 @@ def build_project_edit_function_repair_stage(
             str(error),
         ))
     ))
+    if not contract.get('owner_class'):
+        from .verified_delegation_guidance_service import required_delegate_names
+        dependency_names=list(dict.fromkeys([*dependency_names,*required_delegate_names([*owner_requirement_lines,*[str(value) for value in contract.get('requirements') or []]],generated_interfaces,symbol)]))
     delegation_hint = (
-        "Approved helper delegation is mandatory: call "
+        "Approved helper delegation is mandatory where the original clause requires it: call "
         + ", ".join(dependency_names)
-        + " inside this public owner and consume its returned records as the "
-        "source of truth. Remove the competing local validation, selection, "
-        "deduplication, or ordering pipeline instead of calling the helper "
-        "and then ignoring it. Forward the original optional selection value "
-        "without converting None to []; preserve all unrelated validated "
-        "output and path constraints.\n"
+        + " using the evidenced signature and consume its returned value as the source of truth. "
+        "Do not substitute a competing calculation for the required helper call. Preserve owner-specific validation, including shared-scalar validation before empty loops when requested. Preserve the helper's exact return shape: scalar values are not mapping records. "
+        "Forward original inputs and defaults unless the owner contract explicitly transforms them. Import verified external helpers inside this function when needed.\n"
         if dependency_names else ""
     )
     if contract.get("atomic_owner_capsule"):
+        from .owner_contract_prompt_service import compact_owner_behavior_feedback
         atomic_failures = "\n".join(
-            f"- {value}"
+            f"- {compact_owner_behavior_feedback(str(value)) if os.environ.get('TECH_CONNECTOR_COMPACT_OWNER_CONTRACT') == '1' else value}"
             for value in contract.get("all_validation_errors") or []
         ) or f"- {contract.get('failure') or 'Repair the supplied callable contract.'}"
         return ProjectEditPromptStage(
             key="function_repair",
             label=f"Repairing {symbol}",
             system_prompt=(
+                f"You own only the function named {contract.get('callable_name') or symbol.rsplit('.',1)[-1]}. Return that exact definition, not a helper definition or extra top-level declarations. "
                 "You are a senior Python callable repair worker. Every supplied "
                 "field is authoritative and must be satisfied. Return exactly one "
                 "complete replacement function or method with the exact signature. "
@@ -788,7 +795,10 @@ def build_project_edit_function_repair_stage(
                 "failure. An unchanged, AST-equivalent, formatting-only, placeholder, "
                 "module, class, diff, Markdown, JSON, or explanatory response is "
                 "invalid. Preserve unrelated behavior and use only supplied evidence, "
-                "visible imports, owner state, arguments, locals, and builtins."
+                "visible imports, owner state, arguments, locals, and builtins. "
+                "Include verified helper imports inside the function when needed. "
+                "Do not restrict collection arguments to concrete list or tuple types unless the original request requires that restriction. "
+                "Single-pass iterables must not be traversed in a precheck and then traversed again; snapshot once or process once." + "\n" + delegation_hint
             ),
             user_prompt=f"""EXACT REPAIR OWNER
 {symbol}
@@ -2114,6 +2124,38 @@ def _format_generated_long_statements(source: str) -> str:
     :return: Source with common long AST statements expanded.
     """
 
+    def render_boolean_expression(
+        expression: ast.AST, indent: str, prefix: str = ""
+    ) -> list[str]:
+        """Recursively wrap nested boolean terms without changing precedence."""
+
+        inline = indent + prefix + ast.unparse(expression)
+        if isinstance(expression, ast.BoolOp):
+            inline = indent + prefix + "(" + ast.unparse(expression) + ")"
+        if len(inline) > 100 and isinstance(expression, ast.UnaryOp) and isinstance(
+            expression.op, ast.Not
+        ) and isinstance(expression.operand, ast.BoolOp):
+            return [
+                indent + prefix + "not (",
+                *render_boolean_expression(expression.operand, indent + "    "),
+                indent + ")",
+            ]
+        if len(inline) <= 100 or not isinstance(expression, ast.BoolOp):
+            return [inline]
+        operator = "and " if isinstance(expression.op, ast.And) else "or "
+        nested = indent + "    "
+        return [
+            indent + prefix + "(",
+            *(
+                line
+                for index, value in enumerate(expression.values)
+                for line in render_boolean_expression(
+                    value, nested, operator if index else ""
+                )
+            ),
+            indent + ")",
+        ]
+
     def render_nested_generator_call(
         expression: ast.AST, prefix: str, indent: int
     ) -> list[str] | None:
@@ -2128,40 +2170,67 @@ def _format_generated_long_statements(source: str) -> str:
             inner = render_nested_generator_call(
                 argument, " " * inner_indent, inner_indent
             )
-        elif isinstance(argument, ast.GeneratorExp) and len(argument.generators) == 1:
+        elif isinstance(argument, (ast.GeneratorExp, ast.ListComp)) and len(argument.generators) == 1:
             generator = argument.generators[0]
             if generator.is_async:
                 return None
+            element_indent = inner_indent + (4 if isinstance(argument, ast.ListComp) else 0)
             rendered_element = (
                 _render_generated_dict(
                     argument.elt,
-                    prefix=" " * inner_indent,
-                    indent=inner_indent,
+                    prefix=" " * element_indent,
+                    indent=element_indent,
                 )
                 if isinstance(argument.elt, ast.Dict)
-                else [" " * inner_indent + ast.unparse(argument.elt)]
+                else [
+                    " " * element_indent + ast.unparse(argument.elt.func) + "(",
+                    *(" " * (element_indent + 4) + ast.unparse(value) + ","
+                      for value in argument.elt.args),
+                    *(" " * (element_indent + 4) + keyword.arg + "="
+                      + ast.unparse(keyword.value) + ","
+                      for keyword in argument.elt.keywords),
+                    " " * element_indent + ")",
+                ] if isinstance(argument.elt, ast.Call)
+                and all(keyword.arg is not None for keyword in argument.elt.keywords)
+                else [" " * element_indent + ast.unparse(argument.elt)]
             )
+            if isinstance(argument.elt, ast.IfExp):
+                conditional = argument.elt
+                nested_indent = element_indent + 4
+                rendered_element = [
+                    " " * element_indent + "(",
+                    " " * nested_indent + ast.unparse(conditional.body),
+                    *render_boolean_expression(conditional.test, " " * nested_indent, "if "),
+                    " " * nested_indent + "else " + ast.unparse(conditional.orelse),
+                    " " * element_indent + ")",
+                ]
             for_clause = (
-                " " * inner_indent + "for " + ast.unparse(generator.target)
+                " " * element_indent + "for " + ast.unparse(generator.target)
                 + " in " + ast.unparse(generator.iter)
             )
-            inner = [*rendered_element, for_clause]
+            inner = (
+                [" " * inner_indent + "[", *rendered_element, for_clause]
+                if isinstance(argument, ast.ListComp)
+                else [*rendered_element, for_clause]
+            )
             for condition in generator.ifs:
-                clause = " " * inner_indent + "if " + ast.unparse(condition)
+                clause = " " * element_indent + "if " + ast.unparse(condition)
                 if len(clause) <= 100 or not isinstance(condition, ast.BoolOp):
                     inner.append(clause)
                     continue
                 operator = "and" if isinstance(condition.op, ast.And) else "or"
                 inner.extend([
-                    " " * inner_indent + "if (",
-                    " " * (inner_indent + 4) + ast.unparse(condition.values[0]),
+                    " " * element_indent + "if (",
+                    " " * (element_indent + 4) + ast.unparse(condition.values[0]),
                     *(
-                        " " * (inner_indent + 4) + operator + " "
+                        " " * (element_indent + 4) + operator + " "
                         + ast.unparse(value)
                         for value in condition.values[1:]
                     ),
-                    " " * inner_indent + ")",
+                    " " * element_indent + ")",
                 ])
+            if isinstance(argument, ast.ListComp):
+                inner.append(" " * inner_indent + "]")
         else:
             return None
         if inner is None:
@@ -2187,7 +2256,71 @@ def _format_generated_long_statements(source: str) -> str:
                     "def _wrapper():\n    " + parseable_if + "\n        pass"
                 ).body[0].body[0]
                 condition = original_if.test
-                if isinstance(condition, ast.BoolOp):
+                negated_aggregate = isinstance(condition, ast.UnaryOp) and isinstance(condition.op, ast.Not)
+                aggregate_condition = condition.operand if negated_aggregate else condition
+                if (
+                    keyword == "if"
+                    and isinstance(aggregate_condition, ast.Call)
+                    and isinstance(aggregate_condition.func, ast.Name)
+                    and aggregate_condition.func.id in {"any", "all"}
+                    and len(aggregate_condition.args) == 1
+                    and not aggregate_condition.keywords
+                    and isinstance(aggregate_condition.args[0], ast.GeneratorExp)
+                    and len(aggregate_condition.args[0].generators) == 1
+                    and not aggregate_condition.args[0].generators[0].is_async
+                ):
+                    generator = aggregate_condition.args[0]
+                    clause = generator.generators[0]
+                    wrapped = [
+                        indent_text + ("if not " if negated_aggregate else "if ") + aggregate_condition.func.id + "(",
+                        *render_boolean_expression(generator.elt, indent_text + "    "),
+                        indent_text + "    for " + ast.unparse(clause.target)
+                        + " in " + ast.unparse(clause.iter),
+                        *(
+                            indent_text + "    if " + ast.unparse(test)
+                            for test in clause.ifs
+                        ),
+                        indent_text + "):",
+                    ]
+                    if max(map(len, wrapped)) <= 100:
+                        wrapped_if = ast.parse(
+                            "def _wrapper():\n"
+                            + "\n".join("    " + part for part in wrapped)
+                            + "\n" + " " * (8 + len(indent_text)) + "pass"
+                        ).body[0].body[0]
+                        if ast.dump(condition, include_attributes=False) == ast.dump(
+                            wrapped_if.test, include_attributes=False
+                        ):
+                            formatted.extend(wrapped)
+                            continue
+                if isinstance(condition, ast.BoolOp) or (
+                    isinstance(condition, ast.UnaryOp)
+                    and isinstance(condition.op, ast.Not)
+                    and isinstance(condition.operand, ast.BoolOp)
+                ):
+                    recursive_wrapped = [
+                        indent_text + keyword + " (",
+                        *render_boolean_expression(condition, indent_text + "    "),
+                        indent_text + "):",
+                    ]
+                    if max(map(len, recursive_wrapped)) <= 100:
+                        recursive_source = "def _wrapper():\n" + "\n".join(
+                            "    " + (
+                                "if" + part[len(indent_text) + 4:]
+                                if keyword == "elif" and index == 0
+                                else part[len(indent_text):]
+                            )
+                            for index, part in enumerate(recursive_wrapped)
+                        ) + "\n        pass"
+                        recursive_if = ast.parse(recursive_source).body[0].body[0]
+                        if ast.dump(condition, include_attributes=False) == ast.dump(
+                            recursive_if.test, include_attributes=False
+                        ):
+                            formatted.extend(recursive_wrapped)
+                            continue
+                    if not isinstance(condition, ast.BoolOp):
+                        formatted.append(line)
+                        continue
                     operator = "and" if isinstance(condition.op, ast.And) else "or"
                     wrapped = [indent_text + keyword + " ("]
                     for index, value in enumerate(condition.values):
@@ -2226,6 +2359,33 @@ def _format_generated_long_statements(source: str) -> str:
                                 else:
                                     wrapped.append(nested_line)
                             wrapped.append(indent_text + "    )")
+                        elif (
+                            len(value_line) > 100
+                            and isinstance(value, ast.Compare)
+                            and len(value.ops) == len(value.comparators) == 1
+                            and isinstance(value.ops[0], (ast.In, ast.NotIn))
+                            and isinstance(value.comparators[0], ast.SetComp)
+                            and len(value.comparators[0].generators) == 1
+                            and not value.comparators[0].generators[0].is_async
+                            and not value.comparators[0].generators[0].ifs
+                        ):
+                            generator = value.comparators[0].generators[0]
+                            operator_text = (
+                                "not in" if isinstance(value.ops[0], ast.NotIn)
+                                else "in"
+                            )
+                            wrapped.extend([
+                                lead + "(",
+                                indent_text + "        " + ast.unparse(value.left)
+                                + " " + operator_text + " {",
+                                indent_text + "            "
+                                + ast.unparse(value.comparators[0].elt),
+                                indent_text + "            for "
+                                + ast.unparse(generator.target) + " in "
+                                + ast.unparse(generator.iter),
+                                indent_text + "        }",
+                                indent_text + "    )",
+                            ])
                         elif (
                             len(value_line) > 100
                             and isinstance(nested_call, ast.Call)
@@ -2275,6 +2435,45 @@ def _format_generated_long_statements(source: str) -> str:
                     ):
                         formatted.extend(wrapped)
                         continue
+            except (SyntaxError, ValueError):
+                pass
+        if stripped.startswith("raise ") and "#" not in line:
+            try:
+                raised = ast.parse(stripped).body[0]
+                call = raised.exc if isinstance(raised, ast.Raise) else None
+                if (
+                    isinstance(call, ast.Call)
+                    and len(call.args) == 1
+                    and not call.keywords
+                    and isinstance(call.args[0], ast.Constant)
+                    and isinstance(call.args[0].value, str)
+                ):
+                    message = call.args[0].value
+                    pieces = re.findall(r"\S+\s*", message)
+                    chunks: list[str] = []
+                    current = ""
+                    for piece in pieces:
+                        if current and len(indent_text + "    " + repr(current + piece)) > 100:
+                            chunks.append(current)
+                            current = piece
+                        else:
+                            current += piece
+                    if current:
+                        chunks.append(current)
+                    wrapped_raise = [
+                        indent_text + "raise " + ast.unparse(call.func) + "(",
+                        *(indent_text + "    " + repr(chunk) for chunk in chunks),
+                        indent_text + ")",
+                    ]
+                    if len(chunks) > 1 and max(map(len, wrapped_raise)) <= 100:
+                        parsed_raise = ast.parse("\n".join(
+                            part[len(indent_text):] for part in wrapped_raise
+                        )).body[0]
+                        if ast.dump(raised, include_attributes=False) == ast.dump(
+                            parsed_raise, include_attributes=False
+                        ):
+                            formatted.extend(wrapped_raise)
+                            continue
             except (SyntaxError, ValueError):
                 pass
         try:
@@ -3169,6 +3368,13 @@ def model_for_project_edit_stage(
     """
 
     settings = dict(settings or {})
+    manager_model = str(settings.get("project_edit_manager_model") or "").strip()
+    if manager_model and stage.model_tier in {
+        "local_plan", "local_reasoning", "local_semantic_verify",
+    }:
+        # Opt-in routing: planning/review can use a stronger provider while
+        # code generation and focused repairs keep the selected worker model.
+        return manager_model.removeprefix("ollama:")
     if selected_model:
         return str(selected_model).removeprefix("ollama:").strip()
     tier = (stage.model_tier or "").strip()

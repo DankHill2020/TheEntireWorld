@@ -7,6 +7,7 @@ it stores whatever the existing HTTP bridge/scanner can provide.
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional
 
@@ -26,6 +27,9 @@ def resolve_project_root(project_root: Optional[str] = None) -> Path:
 
 def resolve_db_path(project_root: Optional[str] = None) -> Path:
     """Return <project>/.ai_studio/intelligence/dcc_local_intelligence.sqlite."""
+    redirected = os.environ.get("TECH_CONNECTOR_INTELLIGENCE_DIR", "").strip()
+    if redirected:
+        return Path(redirected).expanduser().resolve() / DB_FILENAME
     return resolve_project_root(project_root) / INTELLIGENCE_DIR / DB_FILENAME
 
 

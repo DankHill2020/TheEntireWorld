@@ -63,6 +63,17 @@ def aggregate_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
         grouped[(str(item["agent"]), str(item["model"]))].append(item)
     rows: list[dict[str, Any]] = []
     for (agent, model), items in sorted(grouped.items()):
+        completed_items = [
+            item for item in items
+            if item.get("status") in {"ok", "preview_ok"}
+            and bool(item.get("eligible", True))
+            and int(item["score"]["assertions_passed"])
+            == int(item["score"]["assertions_total"])
+            and bool(item["score"]["changed_files"])
+            and not item["score"]["out_of_scope_files"]
+            and not item["score"].get("quality_issues")
+        ]
+        all_attempt_seconds = sum(max(0.0, float(item["wall_seconds"])) for item in items)
         eligible_items = [
             item
             for item in items
@@ -81,6 +92,11 @@ def aggregate_runs(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "agent": agent,
                 "model": model,
                 "attempts": len(items),
+                "completed_attempts": len(completed_items),
+                "completion_rate": round(len(completed_items) / len(items), 4),
+                "completed_tasks_per_hour": round(
+                    3600.0 * len(completed_items) / all_attempt_seconds, 2
+                ) if all_attempt_seconds else 0.0,
                 "eligible_attempts": len(eligible_items),
                 "ineligible_attempts": len(items) - len(eligible_items),
                 "model_backed_attempts": sum(
@@ -141,12 +157,14 @@ def write_report(report: BenchmarkReport, output_dir: Path) -> tuple[Path, Path]
         "",
         "## Aggregate results",
         "",
-        "| Agent | Model | Attempts | Eligible | Model-backed | Ineligible | Perfect | Mean quality | Median time | P95 time | Input tokens | Output tokens | Quality/min | Patch lines |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Agent | Model | Attempts | Completed | Completion | Completed/hour | Eligible | Model-backed | Ineligible | Perfect | Mean quality | Median time | P95 time | Input tokens | Output tokens | Quality/min | Patch lines |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for row in report.summary:
         lines.append(
             f"| {row['agent']} | {row['model']} | {row['attempts']} | "
+            f"{row['completed_attempts']} | {row['completion_rate'] * 100:.1f}% | "
+            f"{row['completed_tasks_per_hour']:.1f} | "
             f"{row['eligible_attempts']} | {row['model_backed_attempts']} | "
             f"{row['ineligible_attempts']} | "
             f"{row['perfect_pass_rate'] * 100:.1f}% | {row['mean_quality']:.1f} | "
@@ -184,7 +202,7 @@ def write_report(report: BenchmarkReport, output_dir: Path) -> tuple[Path, Path]
             "10 deterministic maintainability points, 10 syntax points, 10 "
             "scope-discipline points, and 10 completion points. Maintainability checks "
             "reject dead string literals, redundant lock nesting, generic public "
-            "docstrings, missing public documentation, and lines over 120 characters. "
+            "docstrings, missing public documentation, and lines over 100 characters. "
             "The evaluator is materialized only after the agent exits. Runtime and token "
             "metrics are reported independently from quality; zero tokens means the adapter "
             "did not expose token telemetry, not that inference was free. Infrastructure, "
@@ -193,6 +211,11 @@ def write_report(report: BenchmarkReport, output_dir: Path) -> tuple[Path, Path]
             "Tech Connector model-call counts come from completed workflow stages: "
             "zero means deterministic workflow evidence, not model-quality or "
             "model-latency evidence. Other adapters without stage telemetry show n/a.",
+            "Completed requires adapter success, every hidden assertion, a scoped "
+            "file change, and no deterministic quality issue. Its rate uses every "
+            "attempt as the denominator. Completed/hour uses all serial attempt "
+            "time, including failed attempts. These synthetic cases do not measure "
+            "first-pass success or real-project throughput.",
             "",
         ]
     )

@@ -1,0 +1,359 @@
+{
+  "ok": false,
+  "errors": [
+    "Requested useful docstrings are too vague: normalized_bevel_segments is missing :param value:; normalized_bevel_segments is missing :return:",
+    "Requested useful docstrings are too vague: export_joint_names is missing :param names:; export_joint_names is missing :return:"
+  ],
+  "validation": [
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "syntax",
+      "command": "candidate:syntax",
+      "message": "Python parses and compiles in memory."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "source_presentation",
+      "command": "candidate:source_presentation",
+      "message": "Generated Python has no dead string literals, redundant lock nesting, overlong lines, or malformed docstring layout."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "progress_callback_contract",
+      "command": "candidate:progress_callback_contract",
+      "message": "Progress callback calls and proofs use integer current/total steps."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "pre_side_effect_contract",
+      "command": "candidate:pre_side_effect_contract",
+      "message": "Requested input, path, cardinality, and host-side-effect guards are present."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "host_result_contract",
+      "command": "candidate:host_result_contract",
+      "message": "Host load/save results and normalized-value guards are explicit."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "qt_progress_surface",
+      "command": "candidate:qt_progress_surface",
+      "message": "Qt progress callbacks expose integer range, value, and status."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "dynamic_host_api_members",
+      "command": "candidate:dynamic_host_api_members",
+      "message": "Host API member ownership is statically verifiable."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "official_unreal_signatures",
+      "command": "candidate:official_unreal_signatures",
+      "message": "Unreal calls match cached authoritative signatures."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "official_unreal_editor_properties",
+      "command": "candidate:official_unreal_editor_properties",
+      "message": "String-based Unreal editor properties match official API names."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "requested_runtime_api_coverage",
+      "command": "candidate:requested_runtime_api_coverage",
+      "message": "Explicitly requested runtime API call chains are used."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "imported_api_members",
+      "command": "candidate:imported_api_members",
+      "message": "Imported callable members resolve to real generated or installed API symbols."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "imported_api_evidence",
+      "command": "candidate:imported_api_evidence",
+      "message": "Every imported call has resolvable API evidence."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "public_docstrings",
+      "command": "candidate:public_docstrings",
+      "message": "New public callables have docstrings."
+    },
+    {
+      "ok": false,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "public_docstring_contract",
+      "command": "candidate:public_docstring_contract",
+      "message": "Requested useful docstrings are too vague: normalized_bevel_segments is missing :param value:; normalized_bevel_segments is missing :return:"
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "clear_names",
+      "command": "candidate:clear_names",
+      "message": "New public callable names are domain-specific."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "placeholder_callables",
+      "command": "candidate:placeholder_callables",
+      "message": "Generated production callables have substantive bodies."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "requested_docstrings",
+      "command": "candidate:requested_docstrings",
+      "message": "Requested public callable docstrings are present."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "complete_type_hints",
+      "command": "candidate:complete_type_hints",
+      "message": "Every generated callable has complete, valid type hints."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "explicit_bool_rejection",
+      "command": "candidate:explicit_bool_rejection",
+      "message": "Every explicitly invalid boolean input is rejected."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "undefined_names",
+      "command": "candidate:undefined_names",
+      "message": "Generated callables do not reference undefined Python names."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "requested_identifier_removal",
+      "command": "candidate:requested_identifier_removal",
+      "message": "Explicitly requested dead identifiers were removed."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "requested_identifier_renames",
+      "command": "candidate:requested_identifier_renames",
+      "message": "Explicitly requested identifier renames were completed."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "public_scope",
+      "command": "candidate:public_scope",
+      "message": "No unrelated public callables were introduced."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\blender_tools\\mesh.py",
+      "check": "imports",
+      "command": "candidate:imports",
+      "message": "No unresolved new imports were introduced."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "syntax",
+      "command": "candidate:syntax",
+      "message": "Python parses and compiles in memory."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "source_presentation",
+      "command": "candidate:source_presentation",
+      "message": "Generated Python has no dead string literals, redundant lock nesting, overlong lines, or malformed docstring layout."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "progress_callback_contract",
+      "command": "candidate:progress_callback_contract",
+      "message": "Progress callback calls and proofs use integer current/total steps."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "pre_side_effect_contract",
+      "command": "candidate:pre_side_effect_contract",
+      "message": "Requested input, path, cardinality, and host-side-effect guards are present."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "host_result_contract",
+      "command": "candidate:host_result_contract",
+      "message": "Host load/save results and normalized-value guards are explicit."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "qt_progress_surface",
+      "command": "candidate:qt_progress_surface",
+      "message": "Qt progress callbacks expose integer range, value, and status."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "dynamic_host_api_members",
+      "command": "candidate:dynamic_host_api_members",
+      "message": "Host API member ownership is statically verifiable."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "official_unreal_signatures",
+      "command": "candidate:official_unreal_signatures",
+      "message": "Unreal calls match cached authoritative signatures."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "official_unreal_editor_properties",
+      "command": "candidate:official_unreal_editor_properties",
+      "message": "String-based Unreal editor properties match official API names."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "requested_runtime_api_coverage",
+      "command": "candidate:requested_runtime_api_coverage",
+      "message": "Explicitly requested runtime API call chains are used."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "imported_api_members",
+      "command": "candidate:imported_api_members",
+      "message": "Imported callable members resolve to real generated or installed API symbols."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "imported_api_evidence",
+      "command": "candidate:imported_api_evidence",
+      "message": "Every imported call has resolvable API evidence."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "public_docstrings",
+      "command": "candidate:public_docstrings",
+      "message": "New public callables have docstrings."
+    },
+    {
+      "ok": false,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "public_docstring_contract",
+      "command": "candidate:public_docstring_contract",
+      "message": "Requested useful docstrings are too vague: export_joint_names is missing :param names:; export_joint_names is missing :return:"
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "clear_names",
+      "command": "candidate:clear_names",
+      "message": "New public callable names are domain-specific."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "placeholder_callables",
+      "command": "candidate:placeholder_callables",
+      "message": "Generated production callables have substantive bodies."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "requested_docstrings",
+      "command": "candidate:requested_docstrings",
+      "message": "Requested public callable docstrings are present."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "complete_type_hints",
+      "command": "candidate:complete_type_hints",
+      "message": "Every generated callable has complete, valid type hints."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "explicit_bool_rejection",
+      "command": "candidate:explicit_bool_rejection",
+      "message": "Every explicitly invalid boolean input is rejected."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "undefined_names",
+      "command": "candidate:undefined_names",
+      "message": "Generated callables do not reference undefined Python names."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "requested_identifier_removal",
+      "command": "candidate:requested_identifier_removal",
+      "message": "Explicitly requested dead identifiers were removed."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "requested_identifier_renames",
+      "command": "candidate:requested_identifier_renames",
+      "message": "Explicitly requested identifier renames were completed."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "public_scope",
+      "command": "candidate:public_scope",
+      "message": "No unrelated public callables were introduced."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "import:typing.Iterable",
+      "command": "candidate:import:typing.Iterable",
+      "message": "Installed dependency resolved: typing."
+    },
+    {
+      "ok": true,
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_6atsie6p\\maya_tools\\rig.py",
+      "check": "import:typing.List",
+      "command": "candidate:import:typing.List",
+      "message": "Installed dependency resolved: typing."
+    },
+    {
+      "ok": true,
+      "path": "",
+      "check": "validation_timing",
+      "command": "candidate:validation_timing",
+      "message": "Validation timing: static=66ms, disposable=0ms, total=66ms."
+    }
+  ]
+}

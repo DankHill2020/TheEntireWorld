@@ -1,0 +1,204 @@
+{
+  "records": [
+    {
+      "batch": "multifile_cloud_reference_confirmation_v12",
+      "case": "game_multifile_asset_dependencies",
+      "repetition": 1,
+      "status": "preview_ok",
+      "full_pass": true,
+      "seconds": 48.072503,
+      "hidden": "10/10",
+      "quality_issues": [],
+      "stages_seconds": {
+        "project_edit_plan": 1.2400000000023503e-05,
+        "artifact_chunk_plan": 9.025127000000001,
+        "workflow_phase_wall": 9.183132600000002,
+        "plan_symbol_evidence": 0.0109912000000012,
+        "implementation_plan_semantic_audit": 0.0,
+        "approved_plan_cache": 0.00327,
+        "codex_single_turn_preview": 38.46264
+      },
+      "measured_model_calls": {},
+      "errors": [],
+      "hidden_evaluated_candidate": true,
+      "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\multifile_cloud_reference_confirmation_v12\\attempts\\game_multifile_asset_dependencies\\tech\\openai_gpt_6_1_sol\\run_01\\attempt.json"
+    },
+    {
+      "batch": "multifile_cloud_reference_confirmation_v12",
+      "case": "game_multifile_asset_dependencies",
+      "repetition": 2,
+      "status": "preview_ok",
+      "full_pass": true,
+      "seconds": 52.80915,
+      "hidden": "10/10",
+      "quality_issues": [],
+      "stages_seconds": {
+        "project_edit_plan": 1.0100000000012876e-05,
+        "artifact_chunk_plan": 9.6708667,
+        "workflow_phase_wall": 9.829355799999998,
+        "plan_symbol_evidence": 0.010138599999999443,
+        "implementation_plan_semantic_audit": 0.0,
+        "approved_plan_cache": 0.00512,
+        "codex_single_turn_preview": 42.56407
+      },
+      "measured_model_calls": {},
+      "errors": [],
+      "hidden_evaluated_candidate": true,
+      "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\multifile_cloud_reference_confirmation_v12\\attempts\\game_multifile_asset_dependencies\\tech\\openai_gpt_6_1_sol\\run_02\\attempt.json"
+    },
+    {
+      "batch": "multifile_cloud_reference_confirmation_v12",
+      "case": "game_multifile_asset_dependencies",
+      "repetition": 3,
+      "status": "preview_ok",
+      "full_pass": true,
+      "seconds": 46.957966,
+      "hidden": "10/10",
+      "quality_issues": [],
+      "stages_seconds": {
+        "project_edit_plan": 1.940000000000275e-05,
+        "artifact_chunk_plan": 9.235563299999999,
+        "workflow_phase_wall": 9.3984777,
+        "plan_symbol_evidence": 0.01123729999999945,
+        "implementation_plan_semantic_audit": 0.0,
+        "approved_plan_cache": 0.0034100000000000003,
+        "codex_single_turn_preview": 37.10201
+      },
+      "measured_model_calls": {},
+      "errors": [],
+      "hidden_evaluated_candidate": true,
+      "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\multifile_cloud_reference_confirmation_v12\\attempts\\game_multifile_asset_dependencies\\tech\\openai_gpt_6_1_sol\\run_03\\attempt.json"
+    },
+    {
+      "batch": "multifile_local_reference_confirmation_v12",
+      "case": "game_multifile_asset_dependencies",
+      "repetition": 1,
+      "status": "symbol_repair_stalled",
+      "full_pass": false,
+      "seconds": 58.991288,
+      "hidden": "6/10",
+      "quality_issues": [],
+      "stages_seconds": {
+        "project_edit_plan": 2.0999999999993246e-05,
+        "artifact_chunk_plan": 1.7006047999999998,
+        "workflow_phase_wall": 57.88492790000001,
+        "plan_symbol_evidence": 0.010950299999999746,
+        "implementation_plan_semantic_audit": 0.0,
+        "final_quality_review": 0.01992830000000012,
+        "focused_repair_validation": 0.02432519999999716,
+        "focused_function_repair": 21.185035099999997,
+        "nested_helper_documentation": 1.9801988999999995,
+        "focused_function_repair_plan": 3.196326599999999
+      },
+      "measured_model_calls": {
+        "artifact_chunk_plan": 1,
+        "focused_function_repair": 4,
+        "nested_helper_documentation": 1,
+        "focused_function_repair_plan": 1
+      },
+      "errors": [
+        "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\multifile_local_reference_confirmation_v12\\attempts\\game_multifile_asset_dependencies\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\assets\\dependencies.py:dependency_order: Returned collection `result` is initialized empty and never read, updated or passed to any helper before its sole return. It therefore remains empty for all inputs, contrary to the requested per-item output. Populate the result according to the approved contract while preserving validation and ordering."
+      ],
+      "hidden_evaluated_candidate": true,
+      "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\multifile_local_reference_confirmation_v12\\attempts\\game_multifile_asset_dependencies\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+    },
+    {
+      "batch": "multifile_local_reference_confirmation_v12",
+      "case": "game_multifile_asset_dependencies",
+      "repetition": 2,
+      "status": "preview_ok",
+      "full_pass": true,
+      "seconds": 67.778881,
+      "hidden": "10/10",
+      "quality_issues": [],
+      "stages_seconds": {
+        "project_edit_plan": 1.920000000010802e-05,
+        "artifact_chunk_plan": 1.4436069999999999,
+        "workflow_phase_wall": 66.70397799999999,
+        "plan_symbol_evidence": 0.011190699999999998,
+        "implementation_plan_semantic_audit": 0.0,
+        "final_quality_review": 0.0206324,
+        "focused_repair_validation": 27.149816300000005,
+        "focused_function_repair": 7.2152243,
+        "nested_helper_documentation": 1.2128279000000006,
+        "independent_executable_reference": 11.2440827,
+        "ephemeral_behavior_harness_shard": 14.912093600000006
+      },
+      "measured_model_calls": {
+        "artifact_chunk_plan": 1,
+        "focused_function_repair": 2,
+        "nested_helper_documentation": 1,
+        "independent_executable_reference": 2,
+        "ephemeral_behavior_harness_shard": 10
+      },
+      "errors": [],
+      "hidden_evaluated_candidate": true,
+      "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\multifile_local_reference_confirmation_v12\\attempts\\game_multifile_asset_dependencies\\tech\\ollama_qwen2_5_coder_7b\\run_02\\attempt.json"
+    },
+    {
+      "batch": "multifile_local_reference_confirmation_v12",
+      "case": "game_multifile_asset_dependencies",
+      "repetition": 3,
+      "status": "symbol_repair_stalled",
+      "full_pass": false,
+      "seconds": 57.932185,
+      "hidden": "6/10",
+      "quality_issues": [],
+      "stages_seconds": {
+        "project_edit_plan": 2.0099999999967366e-05,
+        "artifact_chunk_plan": 1.5658318,
+        "workflow_phase_wall": 56.8215746,
+        "plan_symbol_evidence": 0.010771600000000214,
+        "implementation_plan_semantic_audit": 0.0,
+        "final_quality_review": 0.01843869999999992,
+        "focused_repair_validation": 0.02741669999999674,
+        "focused_function_repair": 21.2696545,
+        "nested_helper_documentation": 1.9892487,
+        "focused_function_repair_plan": 2.947120500000004
+      },
+      "measured_model_calls": {
+        "artifact_chunk_plan": 1,
+        "focused_function_repair": 4,
+        "nested_helper_documentation": 1,
+        "focused_function_repair_plan": 1
+      },
+      "errors": [
+        "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\multifile_local_reference_confirmation_v12\\attempts\\game_multifile_asset_dependencies\\tech\\ollama_qwen2_5_coder_7b\\run_03\\workspace\\assets\\dependencies.py:dependency_order: Returned collection `result` is initialized empty and never read, updated or passed to any helper before its sole return. It therefore remains empty for all inputs, contrary to the requested per-item output. Populate the result according to the approved contract while preserving validation and ordering."
+      ],
+      "hidden_evaluated_candidate": true,
+      "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\multifile_local_reference_confirmation_v12\\attempts\\game_multifile_asset_dependencies\\tech\\ollama_qwen2_5_coder_7b\\run_03\\attempt.json"
+    }
+  ],
+  "source_sha256": {
+    "project_edit_agent_part_04.py": "760ca42f510f8d1ff82a361848fb61bb9a18b70c072e55e5e05b9cd166714e11",
+    "project_edit_workflow_part_06.py": "69c307a358f6db340ac8b1011306bca95d398654be0be97ad89a6df1bd241068",
+    "implementation_plan_quality_part_04.py": "6f333bcfcd33bacfacf1ccd838868e16c4e6fff5c2e84c46c65a9f4fbbadc0c7",
+    "project_edit_workflow_runner_attempt_validate.py": "b93f03ff296fde425abc5e1c27aa3c48e74ccedb58ad8c4913ee4b664d7a39d6",
+    "project_edit_workflow_runner_attempt_prepare.py": "0dce3ea7093d4a20ded7aa6207637dafc6eee4316a84600e770bccebb0523a81",
+    "proof_collaborator_service.py": "b3e945e92e053bf59c1c01de414e98c835dc9700d5c2289c118c8fa44510ddf9",
+    "single_body_proof_service.py": "86e049fea1e95ac5ea51c1e9337762445e317116a3414b7f316910eb5600275b",
+    "repair_prompt_enforcement_service.py": "fd055a705a256e5dd22de378e4f1202130a52e66ef3dfc1eb6c142c258bec6e7",
+    "implementation_plan_declaration_validation_service.py": "c8362f1e3aecc20ef9ceb991f4549b80c509bef3fd9f186440caa7c99c9a6771",
+    "project_edit_workflow_part_08.py": "f59852882405f66a43ee6844e81ef46dc2848fe02a24bdfaa93d8ebdf595b231",
+    "executable_reference_service.py": "7a8fa7dbfdb5807e008b0cda90c7d40d3649c3a181d64222dfc74f7e3bd8476d",
+    "helper_documentation_service.py": "011314f82a215abda47a944866f7c497f64ad811f22bbc876295c4c5f12008e7",
+    "project_edit_workflow_runner_attempt_finalize.py": "8174fe7c4d6499a0b0d54220f5df5be03c35168ac0d0bf2725ac7f1511700c68",
+    "project_edit_agent_part_03.py": "99ba07a766b6327e427e8a12b07f9daa3eba906a5dd3d3f3800beb73dfa6a029",
+    "project_edit_workflow_part_07.py": "00c4330af69a48d9bb05effcb9ad8cb0bbfb555c85fb654f5532ad078fa85544",
+    "llm_router_service.py": "61fbce3779ae05824d19c3f685e0a313988440cfd7458a74ab7f6c2826659c01",
+    "project_edit_prompt_policy_service.py": "a0c658c0998d7c3fc2c4148a2ea61474b91d30bbaa2eaa75ea920f789b8a1505",
+    "empty_output_service.py": "f588c69a6866f639b9cc53878d23c48b607de6edaabc6c6f4452154f22aaf906",
+    "proof_fixture_witness_service.py": "bc8c4c7e580a9d551c2f99f4c1c298170a23ca447a0158b4fd896ce6227bba36",
+    "ordered_reference_validation_service.py": "98dad2f5b30b665648ce5de427e7afdc0d0dbcc4fd9b570104275307d3ab1dd6",
+    "repair_dependency_order_service.py": "7c3beaa9146404839a9d051c9cc4dfa7de828ea0c26bf5657655155daf730d21",
+    "project_edit_workflow_part_01.py": "e54975ad2502211e1e2c090d05b2f15b55806d08567a581b56748714eb80f7d8",
+    "implementation_plan_quality_contract.py": "3fdadf5c5dfea088b9f0d43fdd57870e49b692441630ed9e47a4caef605f3cba"
+  },
+  "local_profile": "qwen2.5-coder:7b implementation and proof; single_body_proofs=1; executable_references=1",
+  "cloud_profile": "openai:gpt-6.1-sol via authenticated account CLI",
+  "route_difference": "Cloud uses the existing direct Codex preview path; local uses the staged repair/proof workflow. Identical request/seed/checker, different official agent backends. Cloud does not execute the optional local reference stages.",
+  "compilers": "No new implementation compiler; independent reference algorithms are model-written, never host-authored combat/DFS code.",
+  "evaluator_sha256": "2dbea51a36b11074b751ee6347b40931aa3cb38b03b3d22db039cd928784b2ec",
+  "evaluator_change": "User explicitly approved canonical-provider observation for valid function-local imports. All reported attempts rerun fresh; no rescoring.",
+  "reference_inputs": "Original pre-edit owner, approved owned requirements and public interfaces; never candidate implementation bodies."
+}

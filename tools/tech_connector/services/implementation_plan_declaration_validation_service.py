@@ -110,6 +110,14 @@ def validate_approved_declaration_contracts(
             continue
         owner = str(chunk.get("owner") or "<module>")
         owner_node = approved_owner_node(tree, owner)
+        if isinstance(owner_node,(ast.FunctionDef,ast.AsyncFunctionDef)) and '.' not in owner:
+            from tech_connector.services.verified_project_delegate_service import verified_project_delegate_apis
+            from tech_connector.services.discarded_delegate_result_service import missing_verified_delegate_errors
+            clauses=[str(row.get('text') or row.get('requirement') or '') if isinstance(row,Mapping) else str(requirement_text_by_id.get(str(row),'') or '') for row in chunk.get('requirements') or []]
+            dependencies=verified_project_delegate_apis(trees,owner,clauses)
+            errors.extend(path+':'+owner+': '+error for error in missing_verified_delegate_errors(owner_node,clauses,dependencies,module_tree=tree))
+            from tech_connector.services.verified_delegate_call_service import verified_delegate_call_errors
+            errors.extend(path+':'+owner+': '+error for error in verified_delegate_call_errors(owner_node,dependencies,module_tree=tree))
         methods = {
             node.name: node
             for node in (
@@ -395,7 +403,7 @@ def validate_approved_declaration_contracts(
                                     delegated_name,
                                     proven_keys,
                                 )
-        chunk_requirement_text = " ".join(
+        chunk_requirement_text = ". ".join(
             (
                 str(requirement.get("text") or requirement.get("requirement") or "")
                 if isinstance(requirement, Mapping)
@@ -405,9 +413,10 @@ def validate_approved_declaration_contracts(
         )
         selective_return_requested = bool(
             re.search(
-                r"\breturn(?:s|ed|ing)?\b.+\b(?:for|matching|where|that are)\b"
-                r".*\b(?:active|eligible|enabled|filtered|invalid|loaded|missing|"
-                r"ready|selected|unloaded|valid)\b",
+                r"\breturn(?:s|ed|ing)?\b[^.!?\n]+(?:"
+                r"\bfor\s+(?:(?:the|all|only)\s+)?(?:active|eligible|enabled|filtered|loaded|missing|ready|selected|unloaded)\b|"
+                r"\bfor\s+(?:(?:the|all|only)\s+)?(?:valid|invalid)\s+(?:assets?|records?|rows?|entries|items?|objects?|references?|names?|files?|resources?)\b|"
+                r"\b(?:matching|where|that are)\b[^.!?\n]*\b(?:active|eligible|enabled|filtered|invalid|loaded|missing|ready|selected|unloaded|valid)\b)",
                 chunk_requirement_text,
                 flags=re.IGNORECASE,
             )
@@ -1855,6 +1864,21 @@ def validate_approved_declaration_contracts(
             for requirement in chunk.get("requirements") or []
             if isinstance(requirement, Mapping)
         )
+        from tech_connector.services.empty_output_service import unpopulated_collection_error
+        empty_output_error = unpopulated_collection_error(owner_node,chunk_requirement_text)
+        if empty_output_error:
+            errors.append(f'{path}:{owner}: {empty_output_error}')
+        if re.search(r'\bimported\s+\w+\s+helper\b', chunk_requirement_text, re.I):
+            from tech_connector.services.proof_collaborator_service import imported_helper_shadow_error
+            try:
+                original_owner_module = Path(path).read_text(encoding='utf-8')
+            except (OSError, UnicodeError):
+                original_owner_module = ''
+            imported_helper_error = imported_helper_shadow_error(
+                tree, owner_node, original_owner_module, chunk_requirement_text,
+            )
+            if imported_helper_error:
+                errors.append(f'{path}:{owner}: {imported_helper_error}')
         direct_owner_callables = (
             [
                 callable_node

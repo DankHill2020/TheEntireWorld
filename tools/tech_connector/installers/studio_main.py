@@ -14,7 +14,12 @@ _ROOT = next(
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-from tech_connector.app.application import run_application
-
 if __name__ == "__main__":
+    from tech_connector.studio_main import _relaunch_windowed_if_needed
+
+    if _relaunch_windowed_if_needed():
+        raise SystemExit(0)
+
+    from tech_connector.app.application import run_application
+
     run_application()

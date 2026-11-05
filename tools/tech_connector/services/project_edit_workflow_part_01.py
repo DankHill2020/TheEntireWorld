@@ -2434,7 +2434,7 @@ def _untouched_repair_regressions(
     return regressions
 
 
-WORKFLOW_CHECKPOINT_VALIDATOR_VERSION = "project-edit-quality-v450"
+WORKFLOW_CHECKPOINT_VALIDATOR_VERSION = "project-edit-quality-v453"
 
 
 def _checkpoint_hash(value: Any) -> str:

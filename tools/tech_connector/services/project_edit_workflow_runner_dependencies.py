@@ -15,6 +15,16 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 from tech_connector.models.constants import TOOLS_ROOT
+from tech_connector.services.project_edit_workflow_selection_projection_repair import (
+    _filter_refuted_none_selection_review,
+    _repair_early_disabled_take_skip,
+    _repair_redundant_enabled_projection_filter,
+    _repair_simple_enabled_name_selection,
+    _repair_stub_export_projection,
+    _repair_nonblank_export_preset,
+    _repair_selected_projection_delegation,
+    _repair_unrequested_export_directory_creation,
+)
 from tech_connector.services.llm_router_service import (
     LLMProviderRoute,
     generate_llm_response,
@@ -157,6 +167,7 @@ from tech_connector.services.project_edit_workflow_part_05 import (
     _repair_ephemeral_runtime_fixture_contracts,
     _repair_ephemeral_semantic_progress_proofs,
     _repair_exactly_one_host_result_contracts,
+    _repair_casefold_seen_sets,
     _repair_explicit_bool_rejections,
     _repair_monotonic_clear_counter,
     _repair_pre_mutation_rejection_guards,

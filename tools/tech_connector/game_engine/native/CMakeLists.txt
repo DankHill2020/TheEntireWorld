@@ -42,7 +42,7 @@ else()
     target_compile_options(tc_graph_runtime PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
-add_library(tc_runtime_core STATIC src/tc_runtime_core.cpp src/tc_spatial_index.cpp src/tc_force_tree.cpp)
+add_library(tc_runtime_core STATIC src/tc_runtime_core.cpp src/tc_foot_placement.cpp src/tc_spatial_index.cpp src/tc_force_tree.cpp)
 target_compile_features(tc_runtime_core PUBLIC cxx_std_23)
 target_include_directories(tc_runtime_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(tc_runtime_core PUBLIC tc_graph_runtime)

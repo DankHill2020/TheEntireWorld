@@ -1,0 +1,353 @@
+{
+  "schema": "kingdom.terrain-animation-rendered.v1",
+  "date": "2026-11-01",
+  "cases": {
+    "flat": {
+      "frames": 1440,
+      "simulated_seconds": 24.0,
+      "renderer": "NVIDIA GeForce RTX 3060 Ti",
+      "hardware_skinning_all_frames": true,
+      "sole_vertices_per_side": {
+        "left": 64,
+        "right": 75
+      },
+      "contact_samples": 1535,
+      "maximum_planted_gap_m": 0.003,
+      "maximum_planted_vertex_speed_m_s": 2.77111652e-12,
+      "maximum_actual_box_penetration_m": 0,
+      "maximum_swing_step_m": 0.1000000132734894,
+      "maximum_pelvis_step_m": 0.04000000199999998,
+      "foot_solver_p95_ms": 0.3512,
+      "foot_solver_median_ms": 0.2762,
+      "observed_clips": [
+        "tc_idle",
+        "tc_run",
+        "tc_run_backward",
+        "tc_walk",
+        "tc_walk_backward"
+      ],
+      "minimum_root_y": 0,
+      "maximum_root_y": 0,
+      "maximum_root_z": 14.4940037
+    },
+    "stairs": {
+      "frames": 1440,
+      "simulated_seconds": 24.0,
+      "renderer": "NVIDIA GeForce RTX 3060 Ti",
+      "hardware_skinning_all_frames": true,
+      "sole_vertices_per_side": {
+        "left": 64,
+        "right": 75
+      },
+      "contact_samples": 1468,
+      "maximum_planted_gap_m": 0.003,
+      "maximum_planted_vertex_speed_m_s": 2.77111853e-12,
+      "maximum_actual_box_penetration_m": 0,
+      "maximum_swing_step_m": 0.11318874835503721,
+      "maximum_pelvis_step_m": 0.0400000100000002,
+      "foot_solver_p95_ms": 1.4172,
+      "foot_solver_median_ms": 1.1153,
+      "observed_clips": [
+        "tc_idle",
+        "tc_run",
+        "tc_run_backward",
+        "tc_walk",
+        "tc_walk_backward"
+      ],
+      "minimum_root_y": 0,
+      "maximum_root_y": 1.44,
+      "maximum_root_z": 14.7891841
+    },
+    "slope": {
+      "frames": 1440,
+      "simulated_seconds": 24.0,
+      "renderer": "NVIDIA GeForce RTX 3060 Ti",
+      "hardware_skinning_all_frames": true,
+      "sole_vertices_per_side": {
+        "left": 64,
+        "right": 75
+      },
+      "contact_samples": 1537,
+      "maximum_planted_gap_m": 0.003,
+      "maximum_planted_vertex_speed_m_s": 2.66453512e-12,
+      "maximum_actual_box_penetration_m": 0,
+      "maximum_swing_step_m": 0.10000008002116312,
+      "maximum_pelvis_step_m": 0.0400000100000002,
+      "foot_solver_p95_ms": 0.6786,
+      "foot_solver_median_ms": 0.5284,
+      "observed_clips": [
+        "tc_idle",
+        "tc_run",
+        "tc_run_backward",
+        "tc_walk",
+        "tc_walk_backward"
+      ],
+      "minimum_root_y": 0,
+      "maximum_root_y": 2.613477,
+      "maximum_root_z": 14.375001
+    },
+    "stairs_24cm": {
+      "frames": 1440,
+      "simulated_seconds": 24.0,
+      "renderer": "NVIDIA GeForce RTX 3060 Ti",
+      "hardware_skinning_all_frames": true,
+      "sole_vertices_per_side": {
+        "left": 64,
+        "right": 75
+      },
+      "contact_samples": 1475,
+      "maximum_planted_gap_m": 0.003,
+      "maximum_planted_vertex_speed_m_s": 2.77113454e-12,
+      "maximum_actual_box_penetration_m": 0,
+      "maximum_swing_step_m": 0.12009175632835428,
+      "maximum_pelvis_step_m": 0.0400000100000002,
+      "foot_solver_p95_ms": 1.4283,
+      "foot_solver_median_ms": 1.1123500000000002,
+      "observed_clips": [
+        "tc_idle",
+        "tc_run",
+        "tc_run_backward",
+        "tc_walk",
+        "tc_walk_backward"
+      ],
+      "minimum_root_y": 0,
+      "maximum_root_y": 1.92,
+      "maximum_root_z": 14.7891841
+    },
+    "slope_30deg": {
+      "frames": 1440,
+      "simulated_seconds": 24.0,
+      "renderer": "NVIDIA GeForce RTX 3060 Ti",
+      "hardware_skinning_all_frames": true,
+      "sole_vertices_per_side": {
+        "left": 64,
+        "right": 75
+      },
+      "contact_samples": 1511,
+      "maximum_planted_gap_m": 0.003,
+      "maximum_planted_vertex_speed_m_s": 3.19744214e-12,
+      "maximum_actual_box_penetration_m": 0,
+      "maximum_swing_step_m": 0.10000006656462793,
+      "maximum_pelvis_step_m": 0.0400000100000002,
+      "foot_solver_p95_ms": 0.6874,
+      "foot_solver_median_ms": 0.5274,
+      "observed_clips": [
+        "tc_idle",
+        "tc_run",
+        "tc_run_backward",
+        "tc_walk",
+        "tc_walk_backward"
+      ],
+      "minimum_root_y": 0,
+      "maximum_root_y": 4.24877152,
+      "maximum_root_z": 13.6471441
+    },
+    "baseline": {
+      "frames": 3720,
+      "simulated_seconds": 62.0,
+      "renderer": "NVIDIA GeForce RTX 3060 Ti",
+      "hardware_skinning_all_frames": true,
+      "sole_vertices_per_side": {
+        "left": 64,
+        "right": 75
+      },
+      "contact_samples": 3491,
+      "maximum_planted_gap_m": 0.003,
+      "maximum_planted_vertex_speed_m_s": 2.98427933e-12,
+      "maximum_actual_box_penetration_m": 0,
+      "maximum_swing_step_m": 0.18250790077684811,
+      "maximum_pelvis_step_m": 0.14765198000000002,
+      "foot_solver_p95_ms": 0.3756,
+      "foot_solver_median_ms": 0.2909,
+      "observed_clips": [
+        "tc_crawl_idle",
+        "tc_crawl_walk",
+        "tc_crouch_idle",
+        "tc_crouch_walk",
+        "tc_fall",
+        "tc_idle",
+        "tc_jump_loop",
+        "tc_jump_start",
+        "tc_land",
+        "tc_run",
+        "tc_run_backward",
+        "tc_run_backward_left",
+        "tc_run_backward_right",
+        "tc_run_forward_left",
+        "tc_run_forward_right",
+        "tc_run_left",
+        "tc_run_right",
+        "tc_walk",
+        "tc_walk_backward",
+        "tc_walk_backward_left",
+        "tc_walk_backward_right",
+        "tc_walk_forward_left",
+        "tc_walk_forward_right",
+        "tc_walk_left",
+        "tc_walk_right"
+      ],
+      "minimum_root_y": 0,
+      "maximum_root_y": 2.06311022,
+      "maximum_root_z": 18.0316307
+    }
+  },
+  "hardware_frames": 10920,
+  "source_and_evidence_sha256": {
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_review\\baseline.jsonl": "4ee4929c1ef7b4ec8feed0a130eefd1f6fed26e89d43202eb56a58ac5bbe6584",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_review\\exits.jsonl": "c56e8a7f203e557dc1710ff2b47b5016314d0bafc3bcd74830ca72368aa58df9",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_review\\flat.jsonl": "4f429413ef324721a7695665a8650ee90d2a66298a7e2cd77c90e4d640ceb937",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_review\\slope.jsonl": "4cc810ef6b8c164de4fd7517afedfc0258b71ac0f70f0f1721af470a63aeb3de",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_review\\slope_30deg.jsonl": "4dc93450642d5ebc7a8c185139336c740503a10e8d7b105f9efeeec4a23fa290",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_review\\stairs.jsonl": "721e571fcfa24895b4a880a6a724dff9fc131ebca9afc2d7af649c1cb8ca7ce7",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_review\\stairs_24cm.jsonl": "4d1029de94c120e384fd73cd0ab6ac8f4b7990fffb852c684be22018caa1eacd",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\native\\src\\tc_foot_placement.cpp": "f33fc6ce8f2c92bd375138c67044394950e7024235ef359b90b28eab97576f99",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\native\\src\\tc_runtime_core.cpp": "238e8620b1330d5c9440b82c9d67c471c72404d40a902fa4a093ec87ba392766",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\native\\src\\tc_player.cpp": "35da77849b4cf8b5c2da9b13dab3dcf1d7bfaabbbea3e31a2d5a31016108fcf3",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\native\\include\\tc_runtime_core.h": "edee195cbf261c3584c9b03484debef708d20b85bd328582287ab7d685389bf9",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\native\\CMakeLists.txt": "9a12809ccd899473a20e1c43c47e83917832a62eda2183e6ee18cfae5903fad9",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\assets\\starter_character_service.py": "c892c4fad687b40e01d6ea5965397e841c23368d1d5e4918fa06b2d56c3c828f",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\authoring\\game_template_service.py": "4af3db855cff290704b6e9a4a2dd49e70dd9ab127f3532d6a440645652be01c0",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\runtime\\tc_player_build_service.py": "62e55b576187d12cf4b677b0c16613886026606158720862cf30291c9f83f95c",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\flat\\TCPlayer.exe": "7783c46c57dd9a4c650aa87e67688d320a30e0e66b8421b7dcf7ebef76edd2be",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\flat\\Content\\main.tcruntime": "0a869972eface75b0848583423630f8d479508ac3daac95298dae2b494108fbf",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\flat\\tc_graph_runtime.dll": "57623fd9ce255e74f3cc1d38954cc6cd8e33c315c286071ef3d5be1cdbbb750c",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\flat.tcscene": "1fed2e2e271e740711fb07b36c6b3ed698b3fa1af76ae14c9db3a2174275d287",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\stairs\\Content\\main.tcruntime": "0fbb4e559731bf76ad085e7fa1e9d1b3c3daa479f09498ccda3d3c6ba7fdecfa",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\stairs\\TCPlayer.exe": "7783c46c57dd9a4c650aa87e67688d320a30e0e66b8421b7dcf7ebef76edd2be",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\stairs\\tc_graph_runtime.dll": "57623fd9ce255e74f3cc1d38954cc6cd8e33c315c286071ef3d5be1cdbbb750c",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\stairs.tcscene": "b0ada3fb5224f17c3cac51c5797dc857f9bff221a82fefe0f0b927577bf5aebd",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\slope\\Content\\main.tcruntime": "118015c2f69d0225d8141f6eb022bbdef96df75c7cd700e1eb41730d15ca038e",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\slope\\TCPlayer.exe": "7783c46c57dd9a4c650aa87e67688d320a30e0e66b8421b7dcf7ebef76edd2be",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\slope\\tc_graph_runtime.dll": "57623fd9ce255e74f3cc1d38954cc6cd8e33c315c286071ef3d5be1cdbbb750c",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\slope.tcscene": "7266cda08826b77e0ec7ae09810203a2f1774db28520ba7a478a346ed784f989",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\stairs_24cm\\Content\\main.tcruntime": "22a1dbb0a6f7c91ba4e948609f81b335db136902eb3f70898c0ce2a1de57c372",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\stairs_24cm\\TCPlayer.exe": "7783c46c57dd9a4c650aa87e67688d320a30e0e66b8421b7dcf7ebef76edd2be",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\stairs_24cm\\tc_graph_runtime.dll": "57623fd9ce255e74f3cc1d38954cc6cd8e33c315c286071ef3d5be1cdbbb750c",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\stairs_24cm.tcscene": "ad321d04edff3d656cc62efd648df8422f80889e1d60becece452fce592a1408",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\slope_30deg\\Content\\main.tcruntime": "4a9b82e85ff3d4557b1b3f077f5d9d2a677f1357f3132285b4232cae67b43447",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\slope_30deg\\TCPlayer.exe": "7783c46c57dd9a4c650aa87e67688d320a30e0e66b8421b7dcf7ebef76edd2be",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\slope_30deg\\tc_graph_runtime.dll": "57623fd9ce255e74f3cc1d38954cc6cd8e33c315c286071ef3d5be1cdbbb750c",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\fixtures_v4\\slope_30deg.tcscene": "3657847c0c80e7011bfd961097443082419d85de5ccf2738340eaf91d890dced"
+  },
+  "limitations": [
+    "Static oriented-box ramps/stairs and one upright TC starter v4 skeleton/mesh. Not arbitrary imported rigs, triangle terrain, moving platforms or full slope-range qualification.",
+    "Sole measurements deform the actual mesh source vertices with the same weights and palette as GPU skinning; they are CPU geometry diagnostics, not pixel or GPU readback measurements.",
+    "Minimum clearance concerns the contact patch. A foot over a step edge may overhang; all sole-band vertices are separately checked for box penetration.",
+    "The terrain routes enforce swing/body continuity and vertex-level planted contact. The baseline route additionally exercises jumps and stances, and is reported separately.",
+    "These capture-heavy hidden-window runs are not end-user FPS benchmarks.",
+    "Unreal/Unity perceptual parity remains unestablished.",
+    "The broader Python suite has 485/487 passes; two current UI layout checks fail and are outside this animation change."
+  ],
+  "smooth_60fps_captures": {
+    "stairs_24cm": {
+      "hardware_frames": 1440,
+      "capture_every_frame": true,
+      "simulation_and_video_rate": 60,
+      "maximum_pose_difference_from_primary_m": 0
+    },
+    "slope_30deg": {
+      "hardware_frames": 1440,
+      "capture_every_frame": true,
+      "simulation_and_video_rate": 60,
+      "maximum_pose_difference_from_primary_m": 0
+    }
+  },
+  "total_hardware_frames_including_60fps": 13800,
+  "validation": {
+    "affected_python_tests": {
+      "passed": 19,
+      "log": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\affected_animation_tests.log"
+    },
+    "native_terrain_routes": {
+      "repetitions": 3,
+      "cases_per_repetition": 5,
+      "steps_per_route": 1440,
+      "status": "passed",
+      "log": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\strict_native_repeats.log"
+    },
+    "native_legacy_and_all_30_clips": "passed",
+    "broader_python_suite": {
+      "total": 487,
+      "passed": 485,
+      "failed": 2,
+      "failures": [
+        "test_short_embedded_layout_collapses_and_restores_content_browser",
+        "test_viewport_has_space_and_focus_restores_prior_docks"
+      ],
+      "isolated_ui_recheck": "2 failures / 4 tests; UI source left untouched"
+    },
+    "unavailable_optional_native_suite": {
+      "tests/tc_audio_mixer_tests.cpp": false,
+      "tests/tc_gamepad_input_tests.cpp": false,
+      "tests/tc_gpu_renderer_tests.cpp": false,
+      "tests/tc_graph_runtime_tests.cpp": false,
+      "tests/tc_runtime_core_tests.cpp": false
+    },
+    "repository_harness_configure": "passed with repository-relative native-source path"
+  },
+  "capture_protocol": {
+    "actual_renderer": "D3D11, hardware GPU skinning",
+    "simulation_hz": 60,
+    "primary_frame_sampling": 3,
+    "primary_video_fps": 20,
+    "smooth_frame_sampling": 1,
+    "smooth_video_fps": 60,
+    "present_mode": "benchmark-unsynced; deterministic pose review, not a gameplay frame pacing benchmark",
+    "window": "hidden to avoid taking desktop focus",
+    "image_source": "native backbuffer BMPs; Blender VSE used only for video encoding"
+  },
+  "artifact_sha256": {
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_videos\\baseline.mp4": "28c2dd4d3ca890590171a3dde5d4c7606a3335e9a76f50a151f1520749e07ec2",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_videos\\flat.mp4": "0688ad5029977be9920d5597342a4dd7c1f1ddf4717249f6230855035787712f",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_videos\\slope.mp4": "643891ce0dd33763c4a99919f5f47319eea565107a1bb2a896b839d47f8d424d",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_videos\\slope_30deg.mp4": "7f876684e2e9b846c3c64d681352cd6deb099e35214f8aff4166b7387276089f",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_videos\\slope_30deg_60fps.mp4": "ab429d173a9850263d6907806eec1318482b7fcc2a0c7c602607e21ae98f7ed6",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_videos\\stairs.mp4": "d2bebca5812a66c68eeccbb87440a507cd9871c3ddda112a7de49bb117e1ce21",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_videos\\stairs_24cm.mp4": "ff8305de96d66a06172df4745ded6bfdcc427e4da23d2a86d2c27e58beb1b849",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_videos\\stairs_24cm_60fps.mp4": "26f550d00e931bb6c537eec8e83978da3820e15057c9754fc286e9ba1d31af0a",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\final_videos\\terrain_review_sheet.png": "1c521b21de1f1810a248ebf28ba90447fb32a59fac204b18a78345514a255315",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\tests\\terrain_contacts.cpp": "3cc98d64bd71742bdf1a309390bd917998aace62924581c61bf3ff192fbbb8bd",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\tests\\test_terrain_runtime_contracts.py": "e4936364772b3f5794ae916cc7c36c1fd0e07dac71eb10a4777b111e547a6e40",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\strict_native_repeats.log": "7659e14f90a88ebf04645d6bbaaa612052374a8e9225c7b0d8de576b8c3a1bb5",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\affected_animation_tests.log": "6cea5bcbfbd08a1f96d543e9bd7b1396d1aa81d6e5045dfa069cfb46ad3c193c",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\legacy_native_qualified.log": "6a18d2ee7fe383cce48df00dd336a09256787834a44815e7a848b6b925f71715",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\terrain_pass\\smooth_capture_verification.json": "79fdc83267d3a77921c2c98298236b08d35c7ba6ac739449e98756d0ed8f6522"
+  },
+  "video_decode_validation": {
+    "stairs_24cm_60fps": {
+      "frames": 1440,
+      "size": [
+        784,
+        562
+      ]
+    },
+    "slope_30deg_60fps": {
+      "frames": 1440,
+      "size": [
+        784,
+        562
+      ]
+    },
+    "stairs": {
+      "frames": 480,
+      "size": [
+        784,
+        562
+      ]
+    },
+    "slope": {
+      "frames": 480,
+      "size": [
+        784,
+        562
+      ]
+    },
+    "baseline": {
+      "frames": 1240,
+      "size": [
+        784,
+        562
+      ]
+    }
+  }
+}

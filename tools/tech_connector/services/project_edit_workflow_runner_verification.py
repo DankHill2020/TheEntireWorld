@@ -5,6 +5,16 @@ from tech_connector.services import project_edit_workflow_runner_dependencies as
 from tech_connector.services.project_edit_workflow_runner_control import _WorkflowReturn
 
 
+def merge_candidate_source_layers(restored, materialized, *, joint_draft=False):
+    """Retain newer joint drafts; ordinary checkpoint/chunk precedence is unchanged."""
+    return {**materialized, **restored} if joint_draft else {**restored, **materialized}
+
+
+def existing_verification_source(original, candidate, *, owner_scoped_draft=False):
+    """Accept only candidates already constructed through the exact-owner editor."""
+    return candidate if owner_scoped_draft and candidate else original
+
+
 class _ProjectEditVerificationPhase:
     """Provide the verification workflow phase."""
 
@@ -1435,7 +1445,7 @@ class _ProjectEditVerificationPhase:
             str(_deps.Path(path).resolve()): source
             for path, _original, source in self.restored_files
         }
-        self.restored_by_path.update(self.chunk_generated_by_path)
+        self.restored_by_path = merge_candidate_source_layers(self.restored_by_path,self.chunk_generated_by_path,joint_draft=bool(getattr(self,'local_joint_draft_owners',[])))
         if self.restored_by_path and self.status_callback:
             self.status_callback(
                 f"Using {len(self.restored_by_path)} generated candidate file(s); completion remains blocked until current validation passes."
@@ -1528,12 +1538,15 @@ class _ProjectEditVerificationPhase:
                     self.stage,
                     self.expected_symbols,
                 )
+                scoped_paths={str(_deps.Path(path).resolve()) for path,_owner in getattr(self,'local_joint_draft_owners',[])}
+                checked_source=existing_verification_source(self.original_source,self.restored_by_path.get(self.resolved_path),owner_scoped_draft=self.resolved_path in scoped_paths)
                 self.generated_files.append(
-                    (self.path, self.original_source, self.original_source)
+                    (self.path, self.original_source, checked_source)
                 )
                 if self.status_callback:
                     self.status_callback(
-                        f"Loaded existing {_deps.Path(self.path).name} unchanged; only exact symbol, class, callable, import, or syntax-region patches may modify it."
+                        (f"Using exact-owner draft for existing {_deps.Path(self.path).name}; behavior verification remains required."
+                         if checked_source!=self.original_source else f"Loaded existing {_deps.Path(self.path).name} unchanged; only exact symbol, class, callable, import, or syntax-region patches may modify it.")
                     )
                 continue
             self.restored_source = self.restored_by_path.get(

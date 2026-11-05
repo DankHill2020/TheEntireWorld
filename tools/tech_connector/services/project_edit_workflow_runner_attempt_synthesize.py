@@ -944,6 +944,14 @@ class _ProjectEditAttemptSynthesizePhase:
                                     + ": semantic reviewer remained protocol-invalid after bounded batch, expanded batch, subdivision, and single-requirement model escalation."
                                 )
                                 continue
+                        self.batch_errors, self.refuted_review_notes = (
+                            _deps._filter_refuted_none_selection_review(
+                                self.batch_errors,
+                                self.review_files,
+                            )
+                        )
+                        if self.refuted_review_notes and self.status_callback:
+                            self.status_callback("; ".join(self.refuted_review_notes))
                         self.review_errors.extend(self.batch_errors)
                         for (
                             self.requirement_id
@@ -1426,6 +1434,54 @@ class _ProjectEditAttemptSynthesizePhase:
                 self.generated_files, self.validation_snapshot_errors
             )
         )
+        self.generated_files, self.casefold_seen_repairs = (
+            _deps._repair_casefold_seen_sets(
+                self.generated_files, self.validation_snapshot_errors
+            )
+        )
+        self.generated_files, self.enabled_name_selection_repairs = (
+            _deps._repair_simple_enabled_name_selection(
+                self.generated_files,
+                self.validation_snapshot_errors,
+                request_prompt=self.prompt,
+            )
+        )
+        self.generated_files, self.selected_projection_repairs = (
+            _deps._repair_selected_projection_delegation(
+                self.generated_files,
+                self.validation_snapshot_errors,
+                request_prompt=self.prompt,
+            )
+        )
+        self.generated_files, self.disabled_take_validation_repairs = (
+            _deps._repair_early_disabled_take_skip(
+                self.generated_files,
+                request_prompt=self.prompt,
+            )
+        )
+        self.generated_files, self.projection_filter_repairs = (
+            _deps._repair_redundant_enabled_projection_filter(
+                self.generated_files,
+            )
+        )
+        self.generated_files, self.export_directory_repairs = (
+            _deps._repair_unrequested_export_directory_creation(
+                self.generated_files,
+                request_prompt=self.prompt,
+            )
+        )
+        self.generated_files, self.export_stub_repairs = (
+            _deps._repair_stub_export_projection(
+                self.generated_files,
+                request_prompt=self.prompt,
+            )
+        )
+        self.generated_files, self.export_preset_repairs = (
+            _deps._repair_nonblank_export_preset(
+                self.generated_files,
+                request_prompt=self.prompt,
+            )
+        )
         self.generated_files, self.monotonic_clear_repairs = (
             _deps._repair_monotonic_clear_counter(
                 self.generated_files, self.validation_snapshot_errors
@@ -1509,6 +1565,13 @@ class _ProjectEditAttemptSynthesizePhase:
             *self.qt_progress_repairs,
             *self.exact_result_repairs,
             *self.bool_rejection_repairs,
+            *self.enabled_name_selection_repairs,
+            *self.selected_projection_repairs,
+            *self.disabled_take_validation_repairs,
+            *self.projection_filter_repairs,
+            *self.export_directory_repairs,
+            *self.export_preset_repairs,
+            *self.export_stub_repairs,
             *self.monotonic_clear_repairs,
             *self.pre_mutation_guard_repairs,
             *self.limit_boundary_repairs,
@@ -2160,7 +2223,8 @@ class _ProjectEditAttemptSynthesizePhase:
                 )
             )
         ):
-            self.callable_targets = list(self.approved_behavior_production_targets)
+            from tech_connector.services.runtime_owner_priority_service import prioritize_named_runtime_owner
+            self.callable_targets = prioritize_named_runtime_owner(self.approved_behavior_production_targets, self.failing_test_targets)
             if self.status_callback:
                 self.status_callback(
                     "Mapped audited behavior failure "
@@ -2264,24 +2328,8 @@ class _ProjectEditAttemptSynthesizePhase:
             and (not self.harness_oracle_invalid)
         )
         if self.audited_production_owner_lock:
-            self.causal_changed_owner = next(
-                (
-                    target
-                    for target in self.approved_behavior_production_targets
-                    if (str(target.get("path") or ""), str(target.get("symbol") or ""))
-                    == self.causal_changed_owner_key
-                ),
-                None,
-            )
-            self.callable_targets = (
-                [self.causal_changed_owner]
-                if self.causal_changed_owner is not None
-                else (
-                    list(self.named_approved_behavior_targets)
-                    if len(self.named_approved_behavior_targets) == 1
-                    else list(self.approved_behavior_production_targets)
-                )
-            )
+            from tech_connector.services.runtime_owner_priority_service import choose_audited_runtime_targets
+            self.callable_targets = choose_audited_runtime_targets(self.approved_behavior_production_targets, self.failing_test_targets, self.causal_changed_owner_key)
             self.failing_test_targets = []
             self.verification_target_keys = set()
             self.production_callable_targets = list(self.callable_targets)

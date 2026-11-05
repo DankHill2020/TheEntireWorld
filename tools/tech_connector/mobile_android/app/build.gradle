@@ -1,0 +1,56 @@
+apply plugin: 'com.android.application'
+
+def releaseKeystore = System.getenv('TC_ANDROID_KEYSTORE')
+def releaseKeyAlias = System.getenv('TC_ANDROID_KEY_ALIAS')
+def releaseStorePassword = System.getenv('TC_ANDROID_KEYSTORE_PASSWORD')
+def releaseKeyPassword = System.getenv('TC_ANDROID_KEY_PASSWORD')
+def releaseSigningReady = [releaseKeystore, releaseKeyAlias, releaseStorePassword, releaseKeyPassword].every { it }
+
+android {
+    namespace 'com.theentireworld.techconnector'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'com.theentireworld.techconnector'
+        minSdk 26
+        targetSdk 36
+        versionCode 20261107
+        versionName '1.1.5'
+
+        buildConfigField 'String', 'MOBILE_URL', '"https://theentireworld.net/mobile/index.html"'
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    if (releaseSigningReady) {
+        signingConfigs {
+            release {
+                storeFile file(releaseKeystore)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+                enableV1Signing false
+                enableV2Signing true
+                enableV3Signing true
+                enableV4Signing true
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (releaseSigningReady) {
+                signingConfig signingConfigs.release
+            }
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

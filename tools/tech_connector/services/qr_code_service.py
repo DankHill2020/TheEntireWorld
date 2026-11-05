@@ -219,12 +219,24 @@ def _alignment(matrix: QRMatrix, left: int, top: int) -> None:
 
 
 def _alignment_positions(version: int) -> list[tuple[int, int]]:
-    last = 21 + (version - 1) * 4 - 7
-    if version == 2:
-        coords = [6, 18]
-    else:
-        step = ((last - 6) + 1) // 2
-        coords = [6, 6 + step, last]
+    # QR alignment centers are defined by the specification. Deriving them with
+    # an even-spacing approximation adds an extra alignment target to versions
+    # 3-6, which produces a pattern that phone cameras cannot decode.
+    centers = {
+        2: [6, 18],
+        3: [6, 22],
+        4: [6, 26],
+        5: [6, 30],
+        6: [6, 34],
+        7: [6, 22, 38],
+        8: [6, 24, 42],
+        9: [6, 26, 46],
+        10: [6, 28, 50],
+    }
+    coords = centers.get(version, [])
+    if not coords:
+        return []
+    last = coords[-1]
     out = []
     for y in coords:
         for x in coords:
@@ -306,7 +318,9 @@ def _apply_mask(matrix: QRMatrix, mask: int) -> None:
 
 
 def _add_format_bits(matrix: QRMatrix, mask: int) -> None:
-    bits = _int_bits(FORMAT_BITS_L[mask], 15)
+    # Format modules are placed least-significant bit first around both finder
+    # copies. Writing them MSB-first makes an otherwise valid QR unreadable.
+    bits = list(reversed(_int_bits(FORMAT_BITS_L[mask], 15)))
     coords1 = [(8, 0), (8, 1), (8, 2), (8, 3), (8, 4), (8, 5), (8, 7), (8, 8), (7, 8), (5, 8), (4, 8), (3, 8), (2, 8), (1, 8), (0, 8)]
     coords2 = [(matrix.size - 1 - i, 8) for i in range(8)] + [(8, matrix.size - 7 + i) for i in range(7)]
     for bit, (x, y) in zip(bits, coords1):

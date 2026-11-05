@@ -354,10 +354,14 @@ def _build_unified_callable_lookup(
 
 
 def _load_plugin_manifest() -> dict[str, Any]:
+    if not PLUGIN_MANIFEST_PATH.is_file():
+        return {"capabilities": []}
     return json.loads(PLUGIN_MANIFEST_PATH.read_text(encoding="utf-8"))
 
 
 def _parse_header_functions(path: Path) -> set[str]:
+    if not path.is_file():
+        return set()
     return set(re.findall(
         r"static\s+FString\s+(\w+)\s*\(",
         path.read_text(encoding="utf-8", errors="replace"),
@@ -392,7 +396,17 @@ def _discover_unreal_tools_functions() -> dict[str, dict[str, Any]]:
     root = ROOT / "unreal_tools"
     rows: dict[str, dict[str, Any]] = {}
     if not root.is_dir():
-        return rows
+        # The optional Tools bundle can be installed outside the Core tree.
+        # Inspect the import search path without importing DCC host code.
+        import importlib.util
+        try:
+            spec = importlib.util.find_spec("unreal_tools")
+        except (ImportError, ValueError):
+            spec = None
+        locations = list(spec.submodule_search_locations or []) if spec else []
+        if not locations:
+            return rows
+        root = Path(locations[0])
     for path in sorted(root.glob("*.py")):
         if (
             path.name.startswith("_")
@@ -406,6 +420,13 @@ def _discover_unreal_tools_functions() -> dict[str, dict[str, Any]]:
             tree = ast.parse(source)
         except SyntaxError:
             continue
+        source_lines = source.splitlines(keepends=True)
+        # Preserve the quality check's original first-definition lookup for
+        # modules that define the same top-level name more than once.
+        quality_nodes = {}
+        for candidate in tree.body:
+            if isinstance(candidate, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                quality_nodes.setdefault(candidate.name, candidate)
         for node in tree.body:
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue
@@ -413,7 +434,10 @@ def _discover_unreal_tools_functions() -> dict[str, dict[str, Any]]:
                 continue
             qualified = f"{module}.{node.name}"
             args = [arg.arg for arg in node.args.args]
-            quality = inspect_python_function_quality(source, node.name)
+            quality = inspect_python_function_quality(
+                source, node.name,
+                function_node=quality_nodes[node.name], source_lines=source_lines,
+            )
             rows[qualified] = {
                 "kind": "unreal_tools_function",
                 "name": qualified,

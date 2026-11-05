@@ -171,12 +171,13 @@ def verify_pipeline_requirement_ledger(
         requirement_manifest=requirement_manifest,
     )
     from tech_connector.services.prompt.prompt_plan_verification_service import (
-        verify_prompt_plan_alignment,
+        verify_prompt_plan_alignment, query_bounded_pipeline_alignment,
     )
 
     candidate_steps = [
         (
             f"{stage.get('host')}:{stage.get('operation')} "
+            f"registered_project_callable={stage.get('callable') or ''} "
             f"params={json.dumps(stage.get('params') or {}, default=str)} "
             f"validation={json.dumps(stage.get('validation') or [], default=str)}"
         )
@@ -191,7 +192,34 @@ def verify_pipeline_requirement_ledger(
             },
             "requirement_ledger": ledger,
         },
+        model_query=query_bounded_pipeline_alignment,
+        primary_tier="bounded_pipeline_critic",
     )
+    # The small semantic critic sometimes invents acceptance criteria (for
+    # example, animation tracks for a mesh-only export). A missing item can
+    # block graph creation only when its claimed request fragment is grounded
+    # in the user's actual words. Keep rejected items for audit visibility.
+    requested_tokens = _tokens(prompt)
+    reported_missing = list(verdict.get("missing") or [])
+    explicit_missing = [
+        item for item in reported_missing
+        if _tokens(item.get("request_fragment") or "")
+        and _tokens(item.get("request_fragment") or "").issubset(requested_tokens)
+    ]
+    if len(explicit_missing) != len(reported_missing):
+        verdict = dict(verdict)
+        verdict["dismissed_inferred_missing"] = [
+            item for item in reported_missing if item not in explicit_missing
+        ]
+        verdict["missing"] = explicit_missing
+        if (
+            not explicit_missing
+            and not verdict.get("distorted")
+            and not verdict.get("unsupported_claims")
+            and verdict.get("status") != "verifier_unavailable"
+        ):
+            verdict["matches_request"] = True
+            verdict["status"] = "verified_explicit_requirements"
     return {
         "framework": "verified_pipeline_requirement_ledger_v1",
         "ledger": ledger,

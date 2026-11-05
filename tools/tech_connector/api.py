@@ -1295,7 +1295,9 @@ class TechConnectorHeadlessAPI:
             "operations": operations,
             "dynamic_surfaces": {
                 "dcc_functions": "api.dcc.catalog()",
+                "dcc_host_python_execution": "api.dcc.host(host).execute_python(source)",
                 "kingdom_editor_operations": "api.kingdom.editor_capabilities()",
+                "garden_scene_commands": "api.garden.commands()",
                 "ui_actions": "api.ui.catalog()",
                 "runtime_tools": "api.reasoning.tools()",
             },
@@ -1479,7 +1481,7 @@ class TechConnectorHeadlessAPI:
         add(
             "execution.game_engine",
             "execution",
-            "Drive game-engine authoring, runtime setup, and graph execution in The Kingdom.",
+            "Drive game-engine authoring, runtime setup, and graph execution in Kingdom.",
             {
                 "access_contract": self.kingdom.access_contract,
                 "editor_capabilities": self.kingdom.editor_capabilities,
@@ -2413,6 +2415,47 @@ class DccHostAPINamespace:
     def aliases(self) -> dict[str, str]:
         return dict(DCC_API_ALIASES.get(self._host, {}))
 
+    def native_catalog(self, namespace: str = "", *, limit: int = 0) -> APIResult:
+        """List callable official Python members in an already connected host.
+
+        Start at the host's default module, then pass a returned class or
+        submodule path to inspect its members. This is live discovery, not a
+        claim that every member can be serialized across the bridge.
+        """
+        try:
+            entitlement = self._api._require_unlocked()
+            from tech_connector.services.dcc.native_api_catalog_service import (
+                native_catalog_source,
+                parse_native_catalog_output,
+                validate_native_namespace,
+            )
+
+            target = validate_native_namespace(self._host, namespace)
+            router = self._api.command_router
+            bridge = getattr(router, "unreal", None) if self._host == "unreal" else None
+            if bridge is None and hasattr(router, "_host_bridge_for_operation"):
+                bridge = router._host_bridge_for_operation(self._host)
+            if bridge is None:
+                raise RuntimeError(f"No connected {self._host} bridge is available.")
+            source = native_catalog_source(target, limit=limit)
+            if self._host == "unreal":
+                if not hasattr(bridge, "execute_python"):
+                    raise RuntimeError("The Unreal bridge does not support Python discovery.")
+                response = bridge.execute_python(source, timeout=30.0, reset_globals=True)
+                if not response.get("ok"):
+                    raise RuntimeError(str(response.get("error") or "Unreal discovery failed."))
+                payload = parse_native_catalog_output(response)
+            else:
+                if not hasattr(bridge, "execute"):
+                    raise RuntimeError(f"The {self._host} bridge does not support Python discovery.")
+                ok, output = bridge.execute(source, timeout=30.0)
+                if not ok:
+                    raise RuntimeError(str(output))
+                payload = parse_native_catalog_output(output)
+            return APIResult(ok=True, result={"host": self._host, **payload}, entitlement=entitlement.to_dict())
+        except Exception as exc:
+            return APIResult(ok=False, error=str(exc))
+
     def resolve(self, name: str) -> str:
         key = _normalize_api_name(name)
         aliases = DCC_API_ALIASES.get(self._host, {})
@@ -2433,6 +2476,49 @@ class DccHostAPINamespace:
             kwargs=kwargs,
             stamp_project_provenance=bool(options.pop("stamp_project_provenance", True)),
         )
+
+    def execute_python(self, source: str, *, timeout: float = 30.0) -> APIResult:
+        """Run one Python script in a connected host, keeping host objects local.
+
+        The script should print a JSON value when the caller needs structured
+        output. Host objects cannot be carried between separate bridge calls.
+        """
+        try:
+            entitlement = self._api._require_unlocked()
+            if not isinstance(source, str) or not source.strip():
+                raise ValueError("A non-empty Python script is required.")
+            if self._host not in {"maya", "unreal", "blender", "houdini", "motionbuilder", "substance_painter", "3dsmax", "gimp"}:
+                raise ValueError(f"Python execution is not configured for {self._host}.")
+            router = self._api.command_router
+            bridge = getattr(router, "unreal", None) if self._host == "unreal" else None
+            if bridge is None and hasattr(router, "_host_bridge_for_operation"):
+                bridge = router._host_bridge_for_operation(self._host)
+            if bridge is None:
+                raise RuntimeError(f"No connected {self._host} bridge is available.")
+            if self._host == "unreal":
+                if not hasattr(bridge, "execute_python"):
+                    raise RuntimeError("The Unreal bridge does not support Python execution.")
+                response = bridge.execute_python(source, timeout=timeout, reset_globals=True)
+                ok = bool(response.get("ok"))
+                output = response
+                error = "" if ok else str(response.get("error") or "Unreal Python execution failed.")
+            else:
+                if not hasattr(bridge, "execute"):
+                    raise RuntimeError(f"The {self._host} bridge does not support Python execution.")
+                ok, output = bridge.execute(source, timeout=timeout)
+                error = "" if ok else str(output)
+            tag = self._api._tag(entitlement, operation=f"dcc.execute_python:{self._host}")
+            if self._api.project_root:
+                write_project_provenance_marker(self._api.project_root, tag)
+            return APIResult(
+                ok=ok,
+                result={"host": self._host, "output": output},
+                error=error,
+                entitlement=entitlement.to_dict(),
+                provenance=tag,
+            )
+        except Exception as exc:
+            return APIResult(ok=False, error=str(exc))
 
     def __getattr__(self, name: str) -> Callable[..., APIResult]:
         if name.startswith("_"):
@@ -2472,6 +2558,16 @@ class DccAPINamespace:
 
         return discover_dcc_api_catalog(aliases=DCC_API_ALIASES)
 
+    def native_catalog(self, host: str, namespace: str = "", *, limit: int = 0) -> APIResult:
+        """Discover official Python callables from a connected DCC host."""
+        return self.host(host).native_catalog(namespace, limit=limit)
+
+    def reference_search(self, query: str, *, host: str = "", limit: int = 50) -> dict[str, Any]:
+        """Search bundled vendor API names offline; results are documentation links."""
+        from tech_connector.services.official_api_reference_service import search_official_api_references
+
+        return search_official_api_references(query, host=host, limit=limit)
+
 
 class DccFunctionCaller:
     """Callable namespace supporting both call_dcc_function(...) and host aliases."""
@@ -2497,7 +2593,7 @@ class DccFunctionCaller:
 
 
 class GameEngineAPINamespace:
-    """High-level namespace for The Kingdom / game-engine operations."""
+    """High-level namespace for Kingdom game-engine operations."""
 
     def __init__(self, api: TechConnectorHeadlessAPI) -> None:
         self._api = api
@@ -2709,6 +2805,61 @@ class GameEngineAPINamespace:
             schema=f"{API_SCHEMA}.game_engine.plan_playtest",
         )
 
+    def audit_runtime(
+        self, runtime: Any, *, determinism_receipt: dict[str, Any] | None = None,
+        minimum_performance_samples: int = 30,
+    ) -> APIResult:
+        """Audit an existing engine runtime and return its readiness receipt."""
+        return self._run(
+            "kingdom.audit_runtime",
+            lambda: self._engine().audit_runtime(
+                runtime, determinism_receipt=determinism_receipt,
+                minimum_performance_samples=minimum_performance_samples,
+            ),
+            schema=f"{API_SCHEMA}.game_engine.audit_runtime",
+        )
+
+    def qualify_runtime(
+        self, runtime: Any, *, ticks: int = 30, repeats: int = 2,
+        minimum_performance_samples: int = 30,
+    ) -> APIResult:
+        """Collect determinism and readiness receipts for an existing runtime."""
+        return self._run(
+            "kingdom.qualify_runtime",
+            lambda: self._engine().qualify_runtime(
+                runtime, ticks=ticks, repeats=repeats,
+                minimum_performance_samples=minimum_performance_samples,
+            ),
+            schema=f"{API_SCHEMA}.game_engine.qualify_runtime",
+        )
+
+    def solve_grounded_animation(
+        self, runtime: Any, limb_settings: Any, bone_positions: Any,
+        ground_query: Any, **options: Any,
+    ) -> APIResult:
+        """Evaluate post-animation ground IK on an existing engine runtime."""
+        return self._run(
+            "kingdom.solve_grounded_animation",
+            lambda: self._engine().solve_grounded_animation(
+                runtime, limb_settings, bone_positions, ground_query, **options,
+            ),
+            schema=f"{API_SCHEMA}.game_engine.solve_grounded_animation",
+        )
+
+    def step_vehicle(
+        self, runtime: Any, wheels: Any, chassis_position: Any,
+        chassis_velocity: Any, controls: Any, ground_query: Any, **options: Any,
+    ) -> APIResult:
+        """Evaluate one vehicle simulation step on an existing engine runtime."""
+        return self._run(
+            "kingdom.step_vehicle",
+            lambda: self._engine().step_vehicle(
+                runtime, wheels, chassis_position, chassis_velocity, controls,
+                ground_query, **options,
+            ),
+            schema=f"{API_SCHEMA}.game_engine.step_vehicle",
+        )
+
     def create_character(self, world: Any, profile: Any) -> APIResult:
         return self._run(
             "kingdom.create_character",
@@ -2858,6 +3009,41 @@ class SceneViewerAPINamespace:
             schema=f"{API_SCHEMA}.scene_viewer.commands",
         )
 
+    def search(self, query: str = "", *, department: str = "", limit: int = 50) -> APIResult:
+        """Find registered scene commands by key, label, subject, or department."""
+        def _search() -> dict[str, Any]:
+            needle = str(query or "").strip().casefold()
+            department_key = str(department or "").strip().casefold()
+            if limit < 1:
+                raise ValueError("limit must be positive")
+            matches = [
+                command for command in self._viewer().commands()
+                if (not department_key or str(command.get("department", "")).casefold() == department_key)
+                and (not needle or needle in " ".join(
+                    str(command.get(key, "")) for key in ("key", "label", "department", "subjects", "notes")
+                ).casefold())
+            ]
+            return {"total": len(matches), "commands": matches[:limit]}
+
+        return self._run(
+            "garden.search", _search,
+            schema=f"{API_SCHEMA}.scene_viewer.search",
+        )
+
+    def describe(self, command: str) -> APIResult:
+        """Return a scene command's target types, hosts, maturity, and gates."""
+        def _describe() -> dict[str, Any]:
+            requested = str(command or "").strip()
+            for item in self._viewer().commands():
+                if item.get("key") == requested:
+                    return item
+            raise KeyError(f"Unknown Garden scene command: {requested}")
+
+        return self._run(
+            "garden.describe", _describe,
+            schema=f"{API_SCHEMA}.scene_viewer.describe",
+        )
+
     def route(self, command: str, command_target: Any, **kwargs: Any) -> APIResult:
         return self._run(
             "garden.route",
@@ -2939,6 +3125,33 @@ class SceneViewerAPINamespace:
         )
 
 
+OPHANIM_EDITOR_ACTIONS: dict[str, str] = {
+    "undo": "History", "redo": "History",
+    "add_new_layer": "Layers", "duplicate_active_layer": "Layers",
+    "delete_active_layer": "Layers", "toggle_active_layer_lock": "Layers",
+    "add_text_layer": "Layers", "edit_active_text": "Layers",
+    "refresh_active_link": "Layers", "align_active_smart_layer": "Layers",
+    "invert_selection": "Selection", "clear_selection": "Selection",
+    "copy_selection_to_new_layer": "Selection", "delete_selected_pixels": "Selection",
+    "paste_image_as_layer": "Selection", "crop_to_selection": "Selection",
+    "invert_active_layer_colors": "Color", "apply_gradient_map": "Color",
+    "apply_brightness_contrast_adjustment": "Color",
+    "apply_curves_levels_adjustment": "Color",
+    "apply_hsv_vibrance_adjustment": "Color",
+    "apply_exposure_gamma_adjustment": "Color",
+    "apply_color_balance_adjustment": "Color",
+    "add_drop_shadow_layer": "Effects",
+    "apply_cel_shaded_filter": "Effects",
+    "apply_notebook_sketch_filter": "Effects",
+    "apply_sepia_vintage_filter": "Effects",
+    "apply_pixel_art_filter": "Effects",
+    "apply_posterize_threshold": "Effects",
+    "flip_normal_map_green_channel": "Textures",
+    "import_pbr_texture_set": "Textures",
+    "export_channel_packed_orm": "Textures",
+}
+
+
 class ImageEditorAPINamespace:
     """High-level namespace for Ophanim image-editor and viewport capture tooling."""
 
@@ -2974,6 +3187,42 @@ class ImageEditorAPINamespace:
         from tech_connector.ui.image_editor_widget import ImageEditorWindow
 
         return ImageEditorWindow
+
+    def actions(self) -> APIResult:
+        """List supported actions on the currently open Ophanim editor tab."""
+        return self._run(
+            "ophanim.actions",
+            lambda: [{"name": name, "category": category, "requires_open_editor": True}
+                     for name, category in sorted(OPHANIM_EDITOR_ACTIONS.items())],
+            schema=f"{API_SCHEMA}.ophanim.actions",
+        )
+
+    def invoke(self, action: str, *args: Any, kwargs: dict[str, Any] | None = None) -> APIResult:
+        """Call an allowlisted action on an open editor tab; never opens a window."""
+        name = str(action or "").strip()
+        if name not in OPHANIM_EDITOR_ACTIONS:
+            return APIResult(ok=False, error=f"Unsupported Ophanim action: {name or '<empty>'}")
+
+        def _invoke() -> dict[str, Any]:
+            from PySide6.QtCore import QThread
+            from PySide6.QtWidgets import QApplication
+
+            application = QApplication.instance()
+            if application is None or QThread.currentThread() != application.thread():
+                raise RuntimeError("Ophanim actions must run on the desktop UI thread.")
+            windows = list(getattr(self._editor(), "_instances", ()))
+            window = next((item for item in reversed(windows) if item.isVisible()), None)
+            if window is None:
+                raise RuntimeError("No open Ophanim window is available.")
+            editor = window.current_editor()
+            if editor is None:
+                raise RuntimeError("No active Ophanim document is available.")
+            method = getattr(editor, name, None)
+            if not callable(method):
+                raise RuntimeError(f"The open editor does not support {name}.")
+            return {"action": name, "value": method(*args, **dict(kwargs or {}))}
+
+        return self._run("ophanim.invoke", _invoke, schema=f"{API_SCHEMA}.ophanim.invoke")
 
     def capture_viewport(self, dcc_name: str = "Autodesk Maya", *, as_data_url: bool = True, return_path: bool = False) -> APIResult:
         def _capture() -> dict[str, Any]:

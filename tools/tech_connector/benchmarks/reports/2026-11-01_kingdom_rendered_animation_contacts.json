@@ -1,0 +1,510 @@
+{
+  "schema": "kingdom.rendered-animation-review.v1",
+  "date": "2026-11-01",
+  "renderer": "NVIDIA GeForce RTX 3060 Ti",
+  "hardware_rendered_frames": 3720,
+  "simulation_seconds": 62.0,
+  "simulation_rate": 60,
+  "captured_frames": 1240,
+  "video_rate": 20,
+  "python_regression_tests": 480,
+  "native_checks": "passed; legacy, phase lengths, all clips, contacts, capsule origin, heading, reversal, actual displacement speed",
+  "gallery": [
+    {
+      "clip": "tc_idle",
+      "authored_seconds": 2.0,
+      "loop": true,
+      "rendered_frames": 144,
+      "passed": true
+    },
+    {
+      "clip": "tc_walk",
+      "authored_seconds": 0.95,
+      "loop": true,
+      "rendered_frames": 81,
+      "passed": true
+    },
+    {
+      "clip": "tc_walk_forward_right",
+      "authored_seconds": 0.95,
+      "loop": true,
+      "rendered_frames": 81,
+      "passed": true
+    },
+    {
+      "clip": "tc_walk_right",
+      "authored_seconds": 0.95,
+      "loop": true,
+      "rendered_frames": 81,
+      "passed": true
+    },
+    {
+      "clip": "tc_walk_backward_right",
+      "authored_seconds": 0.95,
+      "loop": true,
+      "rendered_frames": 81,
+      "passed": true
+    },
+    {
+      "clip": "tc_walk_backward",
+      "authored_seconds": 0.95,
+      "loop": true,
+      "rendered_frames": 81,
+      "passed": true
+    },
+    {
+      "clip": "tc_walk_backward_left",
+      "authored_seconds": 0.95,
+      "loop": true,
+      "rendered_frames": 81,
+      "passed": true
+    },
+    {
+      "clip": "tc_walk_left",
+      "authored_seconds": 0.95,
+      "loop": true,
+      "rendered_frames": 81,
+      "passed": true
+    },
+    {
+      "clip": "tc_walk_forward_left",
+      "authored_seconds": 0.95,
+      "loop": true,
+      "rendered_frames": 81,
+      "passed": true
+    },
+    {
+      "clip": "tc_run",
+      "authored_seconds": 0.8,
+      "loop": true,
+      "rendered_frames": 72,
+      "passed": true
+    },
+    {
+      "clip": "tc_jump",
+      "authored_seconds": 1.0,
+      "loop": false,
+      "rendered_frames": 84,
+      "passed": true
+    },
+    {
+      "clip": "tc_jump_start",
+      "authored_seconds": 0.125,
+      "loop": false,
+      "rendered_frames": 32,
+      "passed": true
+    },
+    {
+      "clip": "tc_jump_loop",
+      "authored_seconds": 1.0,
+      "loop": true,
+      "rendered_frames": 84,
+      "passed": true
+    },
+    {
+      "clip": "tc_land",
+      "authored_seconds": 0.5,
+      "loop": false,
+      "rendered_frames": 54,
+      "passed": true
+    },
+    {
+      "clip": "tc_start_forward",
+      "authored_seconds": 0.5833333333333334,
+      "loop": false,
+      "rendered_frames": 59,
+      "passed": true
+    },
+    {
+      "clip": "tc_stop_forward",
+      "authored_seconds": 0.6666666666666666,
+      "loop": false,
+      "rendered_frames": 64,
+      "passed": true
+    },
+    {
+      "clip": "tc_pivot_left",
+      "authored_seconds": 0.75,
+      "loop": false,
+      "rendered_frames": 69,
+      "passed": true
+    },
+    {
+      "clip": "tc_pivot_right",
+      "authored_seconds": 0.75,
+      "loop": false,
+      "rendered_frames": 69,
+      "passed": true
+    },
+    {
+      "clip": "tc_crouch_idle",
+      "authored_seconds": 2.0,
+      "loop": true,
+      "rendered_frames": 144,
+      "passed": true
+    },
+    {
+      "clip": "tc_crouch_walk",
+      "authored_seconds": 0.8333333333333334,
+      "loop": true,
+      "rendered_frames": 74,
+      "passed": true
+    },
+    {
+      "clip": "tc_crawl_idle",
+      "authored_seconds": 1.0,
+      "loop": true,
+      "rendered_frames": 84,
+      "passed": true
+    },
+    {
+      "clip": "tc_crawl_walk",
+      "authored_seconds": 1.0,
+      "loop": true,
+      "rendered_frames": 84,
+      "passed": true
+    },
+    {
+      "clip": "tc_fall",
+      "authored_seconds": 1.0,
+      "loop": true,
+      "rendered_frames": 84,
+      "passed": true
+    },
+    {
+      "clip": "tc_run_forward_right",
+      "authored_seconds": 0.8,
+      "loop": true,
+      "rendered_frames": 72,
+      "passed": true
+    },
+    {
+      "clip": "tc_run_right",
+      "authored_seconds": 0.8,
+      "loop": true,
+      "rendered_frames": 72,
+      "passed": true
+    },
+    {
+      "clip": "tc_run_backward_right",
+      "authored_seconds": 0.8,
+      "loop": true,
+      "rendered_frames": 72,
+      "passed": true
+    },
+    {
+      "clip": "tc_run_backward",
+      "authored_seconds": 0.8,
+      "loop": true,
+      "rendered_frames": 72,
+      "passed": true
+    },
+    {
+      "clip": "tc_run_backward_left",
+      "authored_seconds": 0.8,
+      "loop": true,
+      "rendered_frames": 72,
+      "passed": true
+    },
+    {
+      "clip": "tc_run_left",
+      "authored_seconds": 0.8,
+      "loop": true,
+      "rendered_frames": 72,
+      "passed": true
+    },
+    {
+      "clip": "tc_run_forward_left",
+      "authored_seconds": 0.8,
+      "loop": true,
+      "rendered_frames": 72,
+      "passed": true
+    }
+  ],
+  "jump_landing_segments": [
+    {
+      "clip": "tc_jump_start",
+      "first_frame": 2761,
+      "last_frame": 2767,
+      "observed_seconds": 0.11666666666666667
+    },
+    {
+      "clip": "tc_jump_loop",
+      "first_frame": 2768,
+      "last_frame": 2799,
+      "observed_seconds": 0.5333333333333333
+    },
+    {
+      "clip": "tc_fall",
+      "first_frame": 2800,
+      "last_frame": 2838,
+      "observed_seconds": 0.65
+    },
+    {
+      "clip": "tc_land",
+      "first_frame": 2839,
+      "last_frame": 2867,
+      "observed_seconds": 0.48333333333333334
+    },
+    {
+      "clip": "tc_idle",
+      "first_frame": 2868,
+      "last_frame": 2880,
+      "observed_seconds": 0.21666666666666667
+    }
+  ],
+  "heading_checks": [
+    {
+      "frames": [
+        3160,
+        3220
+      ],
+      "expected_world_heading": 22.5,
+      "max_error_degrees": 7.000000010748408e-07
+    },
+    {
+      "frames": [
+        3280,
+        3340
+      ],
+      "expected_world_heading": 67.5,
+      "max_error_degrees": 2.9999999640040187e-07
+    },
+    {
+      "frames": [
+        3400,
+        3460
+      ],
+      "expected_world_heading": 90,
+      "max_error_degrees": 0.0
+    },
+    {
+      "frames": [
+        3520,
+        3580
+      ],
+      "expected_world_heading": 90,
+      "max_error_degrees": 0.0
+    },
+    {
+      "frames": [
+        3640,
+        3660
+      ],
+      "expected_world_heading": 90,
+      "max_error_degrees": 0.0
+    },
+    {
+      "frames": [
+        3680,
+        3720
+      ],
+      "expected_world_heading": 90,
+      "max_error_degrees": 0.0
+    }
+  ],
+  "contact_metrics": {
+    "rendered_frames": 3720,
+    "observed_clips": [
+      "tc_crawl_idle",
+      "tc_crawl_walk",
+      "tc_crouch_idle",
+      "tc_crouch_walk",
+      "tc_fall",
+      "tc_idle",
+      "tc_jump_loop",
+      "tc_jump_start",
+      "tc_land",
+      "tc_run",
+      "tc_run_backward",
+      "tc_run_backward_left",
+      "tc_run_backward_right",
+      "tc_run_forward_left",
+      "tc_run_forward_right",
+      "tc_run_left",
+      "tc_run_right",
+      "tc_walk",
+      "tc_walk_backward",
+      "tc_walk_backward_left",
+      "tc_walk_backward_right",
+      "tc_walk_forward_left",
+      "tc_walk_forward_right",
+      "tc_walk_left",
+      "tc_walk_right"
+    ],
+    "foot_contact_events": 133,
+    "landing_contact_events": 1,
+    "contact_metrics": {
+      "tc_walk": {
+        "samples": 101,
+        "median_slide_m_s": 0.00014254199287297913,
+        "p95_slide_m_s": 0.0005970599701474838,
+        "max_slide_m_s": 0.0015723599213970424,
+        "ankle_height_min_m": 0.0697662082,
+        "ankle_height_max_m": 0.0699983675
+      },
+      "tc_walk_forward_right": {
+        "samples": 204,
+        "median_slide_m_s": 0.0001690989244916326,
+        "p95_slide_m_s": 0.0011001484806550776,
+        "max_slide_m_s": 1.9900824239057742,
+        "ankle_height_min_m": 0.0697049219,
+        "ankle_height_max_m": 0.0699992357
+      },
+      "tc_walk_right": {
+        "samples": 101,
+        "median_slide_m_s": 0.00014826599259742203,
+        "p95_slide_m_s": 0.0007533599623151628,
+        "max_slide_m_s": 0.0015806999209506726,
+        "ankle_height_min_m": 0.0697645525,
+        "ankle_height_max_m": 0.0699996237
+      },
+      "tc_walk_backward_right": {
+        "samples": 101,
+        "median_slide_m_s": 0.0001720174350394292,
+        "p95_slide_m_s": 0.000564398464030127,
+        "max_slide_m_s": 0.0015548004554451114,
+        "ankle_height_min_m": 0.0697693164,
+        "ankle_height_max_m": 0.069999156
+      },
+      "tc_walk_backward": {
+        "samples": 102,
+        "median_slide_m_s": 0.00014984699250263512,
+        "p95_slide_m_s": 0.0007794599610247356,
+        "max_slide_m_s": 0.002134679893271501,
+        "ankle_height_min_m": 0.0697053325,
+        "ankle_height_max_m": 0.0699996912
+      },
+      "tc_walk_backward_left": {
+        "samples": 101,
+        "median_slide_m_s": 0.00013349892759895144,
+        "p95_slide_m_s": 0.0007605781591354931,
+        "max_slide_m_s": 0.0012483970181657504,
+        "ankle_height_min_m": 0.0697944784,
+        "ankle_height_max_m": 0.0699982226
+      },
+      "tc_walk_left": {
+        "samples": 101,
+        "median_slide_m_s": 0.00014315999285657532,
+        "p95_slide_m_s": 0.0007145999642968789,
+        "max_slide_m_s": 0.002136839893195671,
+        "ankle_height_min_m": 0.0697050592,
+        "ankle_height_max_m": 0.0699991024
+      },
+      "tc_walk_forward_left": {
+        "samples": 102,
+        "median_slide_m_s": 0.00017893972763926755,
+        "p95_slide_m_s": 0.0007760637956765576,
+        "max_slide_m_s": 0.00212819331676261,
+        "ankle_height_min_m": 0.0697061132,
+        "ankle_height_max_m": 0.0699651125
+      },
+      "tc_run": {
+        "samples": 59,
+        "median_slide_m_s": 0.004723760763810345,
+        "p95_slide_m_s": 0.0097187995140404,
+        "max_slide_m_s": 1.7814247566731216,
+        "ankle_height_min_m": 0.0689374956,
+        "ankle_height_max_m": 0.0699895263
+      },
+      "tc_crouch_walk": {
+        "samples": 247,
+        "median_slide_m_s": 8.711999560480544e-05,
+        "p95_slide_m_s": 0.0002152319892385212,
+        "max_slide_m_s": 0.0002564639870804451,
+        "ankle_height_min_m": 0.0699306357,
+        "ankle_height_max_m": 0.069998869
+      },
+      "tc_crawl_walk": {
+        "samples": 247,
+        "median_slide_m_s": 0.0001483739924943766,
+        "p95_slide_m_s": 0.0004334883984185224,
+        "max_slide_m_s": 0.000546623972706156,
+        "ankle_height_min_m": 0.0698950692,
+        "ankle_height_max_m": 0.0699995057
+      },
+      "tc_run_forward_right": {
+        "samples": 82,
+        "median_slide_m_s": 0.005007574433920263,
+        "p95_slide_m_s": 0.009707869936824556,
+        "max_slide_m_s": 0.01095281762830705,
+        "ankle_height_min_m": 0.0689522024,
+        "ankle_height_max_m": 0.0699817377
+      },
+      "tc_run_right": {
+        "samples": 41,
+        "median_slide_m_s": 0.004962779751718515,
+        "p95_slide_m_s": 0.009704993514760783,
+        "max_slide_m_s": 0.010877459456158674,
+        "ankle_height_min_m": 0.0690381298,
+        "ankle_height_max_m": 0.0699800564
+      },
+      "tc_run_backward_right": {
+        "samples": 40,
+        "median_slide_m_s": 0.005291574359824693,
+        "p95_slide_m_s": 0.009973790147287801,
+        "max_slide_m_s": 1.5643963602283564,
+        "ankle_height_min_m": 0.0689462831,
+        "ankle_height_max_m": 0.0699519339
+      },
+      "tc_run_backward": {
+        "samples": 54,
+        "median_slide_m_s": 0.004895282755247381,
+        "p95_slide_m_s": 0.008849459557520338,
+        "max_slide_m_s": 0.009886823505632695,
+        "ankle_height_min_m": 0.0689497651,
+        "ankle_height_max_m": 0.0699938402
+      },
+      "tc_run_backward_left": {
+        "samples": 41,
+        "median_slide_m_s": 0.005600628232280348,
+        "p95_slide_m_s": 0.010545036241982159,
+        "max_slide_m_s": 1.447085498964191,
+        "ankle_height_min_m": 0.0689474409,
+        "ankle_height_max_m": 0.0699825614
+      },
+      "tc_run_left": {
+        "samples": 43,
+        "median_slide_m_s": 0.005786333710683041,
+        "p95_slide_m_s": 0.010455599477305523,
+        "max_slide_m_s": 2.454848479882976,
+        "ankle_height_min_m": 0.0689443015,
+        "ankle_height_max_m": 0.0699982502
+      },
+      "tc_run_forward_left": {
+        "samples": 42,
+        "median_slide_m_s": 0.004462120752062256,
+        "p95_slide_m_s": 0.009621884333229688,
+        "max_slide_m_s": 0.009986263510430755,
+        "ankle_height_min_m": 0.0689697671,
+        "ankle_height_max_m": 0.0699879662
+      }
+    },
+    "limitations": [
+      "Ankle contact proxy; this does not measure the deformed sole surface.",
+      "Transition frames excluded from steady stance slip; assess transitions separately."
+    ]
+  },
+  "source_and_evidence_hashes": {
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\contact_pass\\fixtures\\qualified_package\\TCPlayer.exe": "14784e4dd16f678d16bbf473b6f4d8f55d83094cd422dac33c7f17931c2cf51a",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\contact_pass\\fixtures\\qualified_package\\tc_graph_runtime.dll": "57623fd9ce255e74f3cc1d38954cc6cd8e33c315c286071ef3d5be1cdbbb750c",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\contact_pass\\fixtures\\qualified_package\\Content\\main.tcruntime": "1f1f538d9c8194513330b5e4fe4312dcfa13c54c3a6853c45b349e9e42599ba9",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\contact_pass\\accepted_frames.jsonl": "18892b5e404aaf39f0ce286486d6b9b0298b0b2e52f3a333fe93f524d08e8448",
+    "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\kingdom_animation_20261101\\contact_pass\\visual_review\\default_animation_player.mp4": "7623a45f789aa2e30acffbd28d3dc3186b71896bba1808b72d242dc42fbcb2ae",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\assets\\locomotion_service.py": "90779b49b670dda6f1e93edaa779418e7aacdc5ed7e0d36ab56007a1f241d27f",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\assets\\starter_character_service.py": "be2d9cd0338ce615d7eea0d3b2ec6a8250f0ba0a4c6d6afe9e28caf4c9b60916",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\authoring\\game_template_service.py": "a244b2a6dd37f1702243fbcbd68bcf87676cade7ffc9c215f48232850ac07526",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\native\\include\\tc_runtime_core.h": "d118e20e1dc00811ebcddae4c55518c576c783af3b4e52dc5e8af443f5cd0452",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\native\\src\\tc_player.cpp": "6378e88a3f217a05713373dc7d518a5b9cf07fa107f41dfeeb010e1714822efc",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\native\\src\\tc_runtime_core.cpp": "54dc41e4553e6e213ccd9a50770c3e38f483ff37ecc6220f55a9137be20b37d9",
+    "C:\\depot\\tools\\tech_connector\\game_engine\\runtime\\tc_player_build_service.py": "4f16d5479a6a5097771072f2563ee41f6dd2df6675fbe80b26dca06e4ed5ed7d"
+  },
+  "limitations": [
+    "Flat ground, one generated starter mannequin; not terrain, arbitrary imported characters or root motion qualification.",
+    "Contact metric measures world-space ankle proxy during steady stance; transition frames are excluded. Sole deformation, hand contacts and perceptual equivalence remain unqualified.",
+    "Procedural starter motion is improved, but Unreal/Unity visual parity is not established.",
+    "480 checks are the benchmark test folder, not an all-engine test claim.",
+    "The video samples actual D3D11 backbuffers at 20fps from 60Hz simulation; no frame interpolation or invented UI imagery.",
+    "Capture-heavy hidden-window runs are not end-user FPS benchmarks."
+  ]
+}

@@ -9,16 +9,20 @@ from __future__ import annotations
 
 import time
 import sys
+from pathlib import Path
 from typing import Callable
 
-from PySide6.QtCore import Qt, QTimer
-from PySide6.QtGui import QAction, QIcon, QPixmap
-from PySide6.QtWidgets import QApplication, QMenu, QMenuBar, QMessageBox, QProgressDialog
+from PySide6.QtCore import Qt, QTimer, QUrl
+from PySide6.QtGui import QAction, QDesktopServices, QIcon, QPixmap
+from PySide6.QtWidgets import QApplication, QFileDialog, QMenu, QMenuBar, QMessageBox, QProgressDialog
 
-from tech_connector.models.constants import APP_ROOT, LOGO_PATH
+from tech_connector.models.constants import APP_ROOT, APP_VERSION, LOGO_PATH
 
 THE_GARDEN_DCC_VIEWER_NAME = "The Garden"
 THE_GARDEN_DCC_VIEWER_WINDOW_TITLE = "The Garden - Adaptive DCC Scene"
+COMMUNITY_LOGIN_URL = "https://theentireworld.net/wp-login.php?redirect_to=https%3A%2F%2Ftheentireworld.net%2Fcommunity%2F"
+COMMUNITY_SHARE_URL = "https://theentireworld.net/community-share/"
+COMMUNITY_ACCOUNT_URL = "https://license.theentireworld.net/portal"
 
 
 def _call_if_present(window, method_name: str) -> Callable:
@@ -41,6 +45,23 @@ def _add_if_present(menu, label: str, window, method_name: str):
     if not callable(fn):
         return None
     return menu.addAction(label, fn)
+
+
+def _add_workspace_reopen_actions(menu: QMenu, window) -> dict[str, QAction]:
+    """Add working commands for feature tabs that users may close."""
+
+    actions: dict[str, QAction] = {}
+    for label, method_name, shortcut in (
+        ("Editor", "open_editor_workspace_tab", "Ctrl+Shift+E"),
+        ("Search / Symbols", "open_search_symbols_workspace_tab", ""),
+        ("Pipelines", "open_pipelines_workspace_tab", ""),
+    ):
+        action = menu.addAction(label)
+        if shortcut:
+            action.setShortcut(shortcut)
+        action.triggered.connect(_call_if_present(window, method_name))
+        actions[label] = action
+    return actions
 
 
 def _add_checkable_attr_action(menu, label: str, window, attr: str):
@@ -144,6 +165,102 @@ def _open_image_editor_window(window, image_path: str = ""):
         return None
 
 
+def _open_ui_documentation(window):
+    from tech_connector.ui.documentation_browser import show_ui_documentation
+
+    return show_ui_documentation(window)
+
+
+def _open_online_ui_documentation(window):
+    from tech_connector.ui.documentation_browser import open_online_ui_documentation
+
+    return open_online_ui_documentation(window)
+
+
+def _open_community_login(window):
+    if not QDesktopServices.openUrl(QUrl(COMMUNITY_LOGIN_URL)):
+        QMessageBox.warning(window, "Community sign-in unavailable", "Could not open the Community sign-in page in your browser.")
+
+
+def _open_community_share(window):
+    if not QDesktopServices.openUrl(QUrl(COMMUNITY_SHARE_URL)):
+        QMessageBox.warning(window, "Community sharing unavailable", "Could not open the Community share page in your browser.")
+
+
+def _open_community_account(window):
+    if not QDesktopServices.openUrl(QUrl(COMMUNITY_ACCOUNT_URL)):
+        QMessageBox.warning(window, "License portal unavailable", "Could not open the Tech Connector license portal in your browser.")
+
+
+def _export_community_workflow_bundle(window):
+    from tech_connector.community_share_bundle import export_workflow_bundle, review_workflow
+
+    workflow_list = getattr(window, "workflows_list", None)
+    selected = workflow_list.selectedItems() if workflow_list is not None else []
+    if not selected:
+        QMessageBox.information(window, "Select a pipeline", "Select a pipeline in the Pipelines tab first.")
+        return
+    source = Path(selected[0].data(Qt.UserRole))
+    try:
+        review = review_workflow(source)
+    except Exception as exc:
+        QMessageBox.warning(window, "Cannot package pipeline", str(exc))
+        return
+    details = "\n".join(f"• {item['name']} ({item['size']} bytes)" for item in review["files"])
+    notices = "\n".join(review["notices"])
+    decision = QMessageBox.question(
+        window, "Review Community bundle",
+        f"This bundle will contain exactly:\n{details}\n\n"
+        + (f"Review these items before posting:\n{notices}\n\n" if notices else "")
+        + "The receiving app will not execute its script. Export this bundle?",
+        QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+    )
+    if decision != QMessageBox.Yes:
+        return
+    destination, _ = QFileDialog.getSaveFileName(
+        window, "Export Community workflow bundle", str(source.with_name(review["name"] + ".tcshare")),
+        "Tech Connector Share (*.tcshare)",
+    )
+    if not destination:
+        return
+    try:
+        export_workflow_bundle(source, Path(destination))
+    except Exception as exc:
+        QMessageBox.warning(window, "Bundle export failed", str(exc))
+        return
+    QMessageBox.information(window, "Bundle ready", "The bundle was saved. Use Share Files to Community to review and publish it.")
+
+
+def _import_community_workflow_bundle(window):
+    from tech_connector.community_share_bundle import import_workflow_bundle, inspect_workflow_bundle
+
+    source, _ = QFileDialog.getOpenFileName(window, "Inspect Community workflow bundle", "", "Tech Connector Share (*.tcshare)")
+    if not source:
+        return
+    try:
+        manifest = inspect_workflow_bundle(Path(source))
+    except Exception as exc:
+        QMessageBox.warning(window, "Bundle rejected", str(exc))
+        return
+    files = "\n".join(f"• {item['name']} ({item['size']} bytes)" for item in manifest["files"])
+    choice = QMessageBox.question(
+        window, "Review Community workflow", f"Workflow: {manifest['name']}\n{files}\n\n"
+        "The script will be saved but not executed. Choose an import folder?",
+        QMessageBox.Yes | QMessageBox.No, QMessageBox.No,
+    )
+    if choice != QMessageBox.Yes:
+        return
+    folder = QFileDialog.getExistingDirectory(window, "Import workflow into folder")
+    if not folder:
+        return
+    try:
+        import_workflow_bundle(Path(source), Path(folder))
+    except Exception as exc:
+        QMessageBox.warning(window, "Bundle import failed", str(exc))
+        return
+    QMessageBox.information(window, "Workflow imported", "The workflow files were saved. Review them before using the pipeline.")
+
+
 def _open_mesh_painter_window(window):
     loading = None
     if "tech_connector.ui.three_d_mesh_painter_widget" not in sys.modules:
@@ -239,9 +356,11 @@ def _open_terminal(window, command: str = ""):
 def _show_about_dialog(window) -> None:
     box = QMessageBox(window)
     box.setWindowTitle("About Tech Connector")
-    box.setText("The Entire World Tech Connector v6.7")
+    box.setText(f"The Entire World Tech Connector {APP_VERSION}")
     box.setInformativeText(
-        "Created and owned by The Entire World.\n\n"
+        "© 2026 The Entire World, LLC. All rights reserved.\n"
+        "Tech Connector is governed by its Community Source License.\n"
+        "Third-party components and marks retain their own terms.\n\n"
         "Maya - Unreal - Blender - MotionBuilder - Root System Index - Branching Assistant\n\n"
         "Website:\n"
         "https://theentireworld.net\n\n"
@@ -319,6 +438,7 @@ def _populate_connected_applications_menu(menu, window) -> None:
     _add_if_present(services_group, "Add Integration Package...", window, "show_add_integration_package_dialog")
     _add_if_present(services_group, "GitHub Login...", window, "show_github_login_dialog")
     _add_if_present(services_group, "Atlassian Settings...", window, "show_atlassian_settings_dialog")
+    _add_if_present(services_group, "ClickUp Settings...", window, "show_clickup_settings_dialog")
     _add_if_present(services_group, "Create Jira Task from Prompt...", window, "show_create_jira_task_from_prompt_dialog")
     _add_if_present(services_group, "Upload to Confluence...", window, "show_upload_to_confluence_dialog")
     _add_if_present(messaging_group, "Slack Login...", window, "show_slack_login_dialog")
@@ -520,9 +640,7 @@ def build_main_menu_bar(window) -> QMenuBar:
 
     tools_menu = _add_top_menu(menu_bar, "Tools")
 
-    tools_menu.addAction("Editor", lambda: _call_if_present(window, "open_editor_workspace_tab"))
-    tools_menu.addAction("Search / Symbols", lambda: _call_if_present(window, "open_search_symbols_workspace_tab"))
-    tools_menu.addAction("Pipelines", lambda: _call_if_present(window, "open_pipelines_workspace_tab"))
+    _add_workspace_reopen_actions(tools_menu, window)
     tools_menu.addSeparator()
 
     garden_action = QAction(f"{THE_GARDEN_DCC_VIEWER_NAME} (World Editor)...", window)
@@ -552,16 +670,19 @@ def build_main_menu_bar(window) -> QMenuBar:
     terminal_tools_menu.addAction("Stage Selection in Terminal", _call_if_present(window, "run_selection_in_terminal"))
     terminal_tools_menu.addAction("Stage Current File Command", _call_if_present(window, "run_current_file_in_terminal"))
 
+    mobile_menu = tools_menu.addMenu("Mobile")
+    mobile_menu.setToolTip("Pair, install, and manage the Tech Connector mobile control surface.")
+    _add_if_present(mobile_menu, "Pair Mobile Device...", window, "start_mobile_second_screen")
+    _add_if_present(mobile_menu, "Download Mobile App...", window, "open_mobile_download_qr")
+    mobile_menu.addSeparator()
+    _add_if_present(mobile_menu, "Stop Mobile Connection", window, "stop_mobile_second_screen")
+
     studio_menu = tools_menu.addMenu("Tech Connector Tools")
     _add_if_present(studio_menu, "License & Activation...", window, "show_license_management_dialog")
     studio_menu.addSeparator()
     _add_if_present(studio_menu, "Install Components", window, "install_components")
     _add_if_present(studio_menu, "Diagnostics / Health Check", window, "health_check")
     _add_if_present(studio_menu, "Add Missing Docstrings", window, "add_docstrings_to_current_file")
-    studio_menu.addSeparator()
-    _add_if_present(studio_menu, "Start Mobile Second Screen", window, "start_mobile_second_screen")
-    _add_if_present(studio_menu, "Open Mobile Download QR", window, "open_mobile_download_qr")
-    _add_if_present(studio_menu, "Stop Mobile Second Screen", window, "stop_mobile_second_screen")
     studio_menu.addSeparator()
     _add_if_present(studio_menu, "VCS Accounts / Login", window, "show_vcs_accounts_dialog")
     _add_if_present(studio_menu, "Backend Operation Log...", window, "show_backend_log_dialog")
@@ -584,6 +705,12 @@ def build_main_menu_bar(window) -> QMenuBar:
     _add_if_present(updates_menu, "Update from Git Ref...", window, "update_app_from_git_ref")
 
     community_menu = _add_top_menu(menu_bar, "Community")
+    community_menu.addAction("Log in to Community...", lambda: _open_community_login(window))
+    community_menu.addAction("Share Files to Community...", lambda: _open_community_share(window))
+    community_menu.addAction("Connect Community Account...", lambda: _open_community_account(window))
+    community_menu.addAction("Export Selected Workflow Bundle...", lambda: _export_community_workflow_bundle(window))
+    community_menu.addAction("Inspect & Import Workflow Bundle...", lambda: _import_community_workflow_bundle(window))
+    community_menu.addSeparator()
     community_tools = community_menu.addMenu("Community Tools")
     community_tools.setToolTip(
         "Discover, install, share, and launch tools created outside the Tech Connector core. "
@@ -619,6 +746,11 @@ def build_main_menu_bar(window) -> QMenuBar:
     )
 
     help_menu = _add_top_menu(menu_bar, "Help")
+    help_menu.addAction("UI Guide & Hotkeys...", lambda: _open_ui_documentation(window))
+    help_menu.addAction(
+        "Open UI Guide Online...",
+        lambda: _open_online_ui_documentation(window),
+    )
     _add_if_present(help_menu, "Health Check", window, "health_check")
     _add_if_present(help_menu, "Model Provider Setup", window, "show_model_provider_setup")
     help_menu.addSeparator()

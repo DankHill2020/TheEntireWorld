@@ -8,7 +8,7 @@ import copy
 import re
 
 from PySide6.QtCore import QPointF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFontMetrics, QKeySequence, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QApplication,
     QGraphicsEllipseItem,
@@ -20,12 +20,14 @@ from PySide6.QtWidgets import (
     QGraphicsView,
     QDialog,
     QDialogButtonBox,
+    QHBoxLayout,
     QInputDialog,
     QLabel,
     QListWidget,
     QListWidgetItem,
     QLineEdit,
     QMenu,
+    QPushButton,
     QSizePolicy,
     QStyle,
     QTextEdit,
@@ -36,6 +38,7 @@ from PySide6.QtWidgets import (
 
 from tech_connector.ui.pipeline_node_types import (
     FLOW_PORT,
+    display_param_default,
     display_output_type,
     display_param_type,
     infer_package,
@@ -446,6 +449,8 @@ def public_tool_symbols(symbols: list[dict[str, Any]] | None) -> list[dict[str, 
             str(symbol.get("file_path") or ""),
             str(symbol.get("module") or ""),
             str(symbol.get("function_path") or ""),
+            str(symbol.get("qualified_name") or symbol.get("qualname") or ""),
+            str(symbol.get("class_name") or ""),
         )
         if key in seen:
             continue
@@ -560,6 +565,22 @@ def tool_menu_label(symbol: dict[str, Any]) -> str:
     return str(symbol.get("function_display_name") or symbol.get("display_name") or symbol.get("name") or "unnamed")
 
 
+def pipeline_node_title(symbol: dict[str, Any]) -> str:
+    """Return a callable-oriented title instead of an execution-stage identifier."""
+    explicit = str(symbol.get("function_display_name") or symbol.get("display_name") or "").strip()
+    if explicit:
+        return explicit
+    name = str(symbol.get("name") or "").strip()
+    function_path = str(symbol.get("function_path") or symbol.get("qualified_name") or "").strip()
+    if function_path and (not name or re.fullmatch(r"stage_\d+_.+", name)):
+        parts = [part for part in function_path.split(".") if part]
+        if len(parts) >= 2:
+            return ".".join(parts[-2:])
+        if parts:
+            return parts[-1]
+    return name or "step"
+
+
 def compact_tool_label(symbol: dict[str, Any]) -> str:
     provider = provider_metadata(symbol)
     category = tool_category(symbol, provider)
@@ -640,6 +661,8 @@ def add_owned_menu(parent: QMenu, title: str) -> QMenu:
 
 
 class ContextPatternDialog(QDialog):
+    sourceRequested = Signal(dict)
+
     def __init__(self, parent: QWidget, symbol: dict[str, Any], plans: list[dict[str, Any]]):
         super().__init__(parent)
         self.setWindowTitle(f"Add Context: {tool_menu_label(symbol)}")
@@ -661,16 +684,25 @@ class ContextPatternDialog(QDialog):
         self.details.setStyleSheet("QTextEdit { background:#0b0f14; color:#d7dde5; border:1px solid #1e9bff; }")
         layout.addWidget(self.details, 1)
 
-        for plan in plans[:3]:
+        for plan in plans[:12]:
             item = QListWidgetItem(plan.get("title") or "Usage pattern")
             item.setData(Qt.UserRole, plan)
             self.list_widget.addItem(item)
+
+        action_row = QHBoxLayout()
+        self.view_source_button = QPushButton("View Source", self)
+        self.view_source_button.setEnabled(False)
+        self.view_source_button.setToolTip("Open the selected context's evidence file at the observed line.")
+        self.view_source_button.clicked.connect(self._view_source)
+        action_row.addWidget(self.view_source_button)
+        action_row.addStretch(1)
 
         self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, self)
         self.buttons.button(QDialogButtonBox.Ok).setText("Add Selected Context")
         self.buttons.accepted.connect(self.accept)
         self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
+        action_row.addWidget(self.buttons)
+        layout.addLayout(action_row)
 
         self.list_widget.currentItemChanged.connect(self._update_details)
         if self.list_widget.count():
@@ -681,6 +713,7 @@ class ContextPatternDialog(QDialog):
         self.selected_plan = plan if isinstance(plan, dict) else None
         if not self.selected_plan:
             self.details.clear()
+            self.view_source_button.setEnabled(False)
             return
         lines = [
             self.selected_plan.get("summary") or "",
@@ -699,8 +732,46 @@ class ContextPatternDialog(QDialog):
             lines.extend(f"- {name}" for name in self.selected_plan.get("missing", []))
         if self.selected_plan.get("evidence"):
             lines.extend(["", "Evidence:"])
-            lines.extend(f"- {item}" for item in self.selected_plan.get("evidence", []))
+            for item in self.selected_plan.get("evidence", []):
+                if isinstance(item, dict):
+                    location = f"{item.get('file', '')}:{item.get('line', '')}".rstrip(":")
+                    owner = str(item.get("owner") or "")
+                    lines.append(f"- {location}" + (f" — {owner}" if owner else ""))
+                else:
+                    lines.append(f"- {item}")
+        if self.selected_plan.get("project_contexts"):
+            lines.extend(["", "Project / UI entrypoints:"])
+            for item in self.selected_plan.get("project_contexts", []):
+                if isinstance(item, dict):
+                    lines.append(
+                        f"- {item.get('handler') or 'UI workflow'} — {item.get('file') or ''}"
+                        f" ({item.get('confidence') or 'medium'})"
+                    )
         self.details.setPlainText("\n".join(line for line in lines if line is not None))
+        self.view_source_button.setEnabled(self._source_location() is not None)
+
+    def _source_location(self) -> dict[str, Any] | None:
+        if not self.selected_plan:
+            return None
+        candidates = [
+            *list(self.selected_plan.get("evidence") or []),
+            *list(self.selected_plan.get("project_contexts") or []),
+        ]
+        for item in candidates:
+            if not isinstance(item, dict) or not item.get("file"):
+                continue
+            line = int(item.get("line") or 0)
+            if not line:
+                signals = item.get("signals") or []
+                if signals and isinstance(signals[0], dict):
+                    line = int(signals[0].get("line") or 0)
+            return {"path": str(item["file"]), "line": max(1, line)}
+        return None
+
+    def _view_source(self) -> None:
+        location = self._source_location()
+        if location:
+            self.sourceRequested.emit(location)
 
 
 def grouped_tool_symbols(symbols: list[dict[str, Any]], *, per_group_limit: int = 14) -> dict[str, dict[str, list[dict[str, Any]]]]:
@@ -811,7 +882,7 @@ class PipelinePortItem(QGraphicsEllipseItem):
 class PipelineNodeItem(QGraphicsRectItem):
     WIDTH = 350
     HEADER = 54
-    ROW = 23
+    ROW = 36
 
     def __init__(self, view, graph_node: PipelineGraphNode):
         rows = max(len(graph_node.params), len(graph_node.outputs), 1)
@@ -822,6 +893,8 @@ class PipelineNodeItem(QGraphicsRectItem):
         self.input_ports: dict[str, PipelinePortItem] = {}
         self.output_ports: dict[str, PipelinePortItem] = {}
         self.literal_labels: dict[str, QGraphicsSimpleTextItem] = {}
+        self.literal_value_labels: dict[str, QGraphicsSimpleTextItem] = {}
+        self._input_text_widths: dict[str, int] = {}
         self._validation_messages: list[str] = []
 
         package = infer_package(graph_node.symbol)
@@ -835,7 +908,8 @@ class PipelineNodeItem(QGraphicsRectItem):
         self.setFlag(QGraphicsItem.ItemSendsGeometryChanges, True)
         self.setFlag(QGraphicsItem.ItemIsSelectable, True)
 
-        title = QGraphicsSimpleTextItem(str(graph_node.symbol.get("name") or "step")[:36], self)
+        title_text = pipeline_node_title(graph_node.symbol)
+        title = QGraphicsSimpleTextItem(title_text, self)
         title.setBrush(QColor("#ffffff"))
         title.setPos(10, 8)
 
@@ -854,6 +928,7 @@ class PipelineNodeItem(QGraphicsRectItem):
         badge_bg.setPen(QPen(QColor(color), 1))
         badge.setParentItem(self)
         badge.setPos(self.WIDTH - bw - 2, 10)
+        self._set_label_text(title, title_text, self.WIDTH - bw - 30)
 
         # Flow ports are order-of-operations only. They never pass data.
         flow_y = self.HEADER + 8
@@ -872,6 +947,8 @@ class PipelineNodeItem(QGraphicsRectItem):
         flow_out_lbl.setPos(self.WIDTH - flow_out_lbl.boundingRect().width() - 13, flow_y - 8)
 
         y0 = self.HEADER + 38
+        input_rows: list[tuple[str, QGraphicsSimpleTextItem]] = []
+        output_labels: list[QGraphicsSimpleTextItem] = []
         for idx, param in enumerate(graph_node.params):
             name = param.get("name") or f"input_{idx + 1}"
             annotation = display_param_type(param)
@@ -879,10 +956,14 @@ class PipelineNodeItem(QGraphicsRectItem):
             port = PipelinePortItem(self, name, "input", annotation)
             port.setPos(0, y)
             self.input_ports[name] = port
-            label = QGraphicsSimpleTextItem(self._literal_label_text(name, annotation), self)
+            label = QGraphicsSimpleTextItem("", self)
             label.setBrush(QColor("#ff9f1c") if self._input_is_missing(name) else QColor("#d7dde5"))
             label.setPos(13, y - 8)
             self.literal_labels[name] = label
+            value_label = QGraphicsSimpleTextItem("", self)
+            value_label.setPos(13, y + 9)
+            self.literal_value_labels[name] = value_label
+            input_rows.append((name, label))
 
         if graph_node.outputs:
             for idx, output in enumerate(graph_node.outputs):
@@ -892,14 +973,50 @@ class PipelineNodeItem(QGraphicsRectItem):
                 port = PipelinePortItem(self, name, "output", annotation)
                 port.setPos(self.WIDTH, y)
                 self.output_ports[name] = port
-                label = QGraphicsSimpleTextItem(f"{name}: {annotation}"[:38], self)
+                label = QGraphicsSimpleTextItem("", self)
                 label.setBrush(QColor("#5bd000"))
+                self._set_label_text(label, f"{name}: {annotation}", int((self.WIDTH - 26) * 0.45))
                 label.setPos(self.WIDTH - label.boundingRect().width() - 13, y - 8)
+                output_labels.append(label)
         else:
             label = QGraphicsSimpleTextItem("no data return", self)
             label.setBrush(QColor("#777777"))
             label.setPos(self.WIDTH - label.boundingRect().width() - 13, y0 - 8)
+            output_labels.append(label)
+        # The name shares the port line with the output; its value gets a full line below.
+        for idx, (name, label) in enumerate(input_rows):
+            right_edge = output_labels[idx].pos().x() - 12 if idx < len(output_labels) else self.WIDTH - 13
+            max_width = max(24, int(right_edge - 13))
+            self._input_text_widths[name] = max_width
+            param = graph_node.params[idx]
+            self._set_literal_row(name, display_param_type(param))
         self._apply_visual_state()
+
+    @staticmethod
+    def _set_label_text(label: QGraphicsSimpleTextItem, text: str, max_width: int, elide_mode=Qt.ElideRight) -> None:
+        full_text = str(text)
+        preview = full_text[:2048]
+        single_line = " ".join(preview.split())
+        shortened = single_line[:512] + ("…" if len(single_line) > 512 else "")
+        label.setText(QFontMetrics(label.font()).elidedText(shortened, elide_mode, max_width))
+        label.setToolTip(preview + ("…" if len(full_text) > 2048 else ""))
+
+    def _set_literal_row(self, name: str, annotation: str) -> None:
+        full_text = self._literal_label_text(name, annotation)
+        _, separator, value = full_text.partition(": ")
+        name_label = self.literal_labels[name]
+        value_label = self.literal_value_labels[name]
+        self._set_label_text(name_label, f"{name}:", self._input_text_widths.get(name, self.WIDTH - 26))
+        self._set_label_text(
+            value_label,
+            value if separator else full_text,
+            self.WIDTH - 26,
+            Qt.ElideMiddle if "path" in name.lower() else Qt.ElideRight,
+        )
+        value_label.setToolTip(full_text[:2048] + ("…" if len(full_text) > 2048 else ""))
+        color = QColor("#ff9f1c") if self._input_is_missing(name) else QColor("#d7dde5")
+        name_label.setBrush(color)
+        value_label.setBrush(color)
 
     def set_validation_messages(self, messages: list[str] | None) -> None:
         self._validation_messages = [str(msg) for msg in (messages or []) if str(msg).strip()]
@@ -936,16 +1053,16 @@ class PipelineNodeItem(QGraphicsRectItem):
                 ((source_node.symbol if source_node else {}) or {}).get("name")
                 or connection.from_step
             )
-            return f"{name}: <- {source_name}.{connection.from_output}"[:40]
+            return f"{name}: <- {source_name}.{connection.from_output}"
         step_data = self.graph_node.step_data
         literals = step_data.get("literal_values") or {}
         param = next((row for row in self.graph_node.params if row.get("name") == name), {})
         if self._input_is_missing(name):
-            return f"{name}: ! MISSING ({annotation or 'Any'})"[:40]
+            return f"{name}: ! MISSING ({annotation or 'Any'})"
         if name not in literals:
             if "default" in param:
-                return f"{name}: <function default>"[:40]
-            return f"{name}: <optional / unset>"[:40]
+                return f"{name}: {display_param_default(param)}"
+            return f"{name}: <optional / unset>"
         literal = literals.get(name)
         if literal in (None, "", [], {}):
             display_value = "<automatic / empty>"
@@ -961,7 +1078,7 @@ class PipelineNodeItem(QGraphicsRectItem):
                 display_value = str(literal)
         else:
             display_value = literal
-        return f"{name}: {display_value}"[:40]
+        return f"{name}: {display_value}"
 
     def _input_is_missing(self, name: str) -> bool:
         if self.view.input_connection(self.graph_node.step_id, name) is not None:
@@ -971,6 +1088,8 @@ class PipelineNodeItem(QGraphicsRectItem):
         if detail.get("missing"):
             return True
         param = next((row for row in self.graph_node.params if row.get("name") == name), {})
+        if "default" in param:
+            return False
         if not bool(param.get("required")):
             return False
         literals = step_data.get("literal_values") or {}
@@ -1082,8 +1201,7 @@ class PipelineNodeItem(QGraphicsRectItem):
         if not label:
             return
         param = next((p for p in self.graph_node.params if (p.get("name") or "") == name), {})
-        label.setText(self._literal_label_text(name, display_param_type(param)))
-        label.setBrush(QColor("#ff9f1c") if self._input_is_missing(name) else QColor("#d7dde5"))
+        self._set_literal_row(name, display_param_type(param))
         self._apply_visual_state()
 
 
@@ -1159,6 +1277,7 @@ class PipelineNodeView(QGraphicsView):
     nodeDeleted = Signal(list)
     nodeSelected = Signal(dict)
     toolNodeRequested = Signal(dict)
+    sourceLocationRequested = Signal(dict)
     graphInteractionRequested = Signal()
     statusMessage = Signal(str)
 
@@ -1166,6 +1285,7 @@ class PipelineNodeView(QGraphicsView):
         super().__init__(parent)
         self.scene_obj = QGraphicsScene(self)
         self.setScene(self.scene_obj)
+        self.setFocusPolicy(Qt.StrongFocus)
         self.setRenderHints(QPainter.Antialiasing)
         self.setViewportUpdateMode(QGraphicsView.MinimalViewportUpdate)
         self.setDragMode(QGraphicsView.RubberBandDrag)
@@ -1212,7 +1332,10 @@ class PipelineNodeView(QGraphicsView):
         self.scene_obj.addItem(self.empty)
 
     def set_tool_symbols(self, symbols: list[dict[str, Any]]) -> None:
-        self.tool_symbols = [dict(symbol) for symbol in (symbols or []) if isinstance(symbol, dict)]
+        # The discovery inventory is immutable after publication. Keep the
+        # existing symbol dictionaries rather than copying tens of thousands
+        # of them on the UI thread when a pipeline is opened.
+        self.tool_symbols = [symbol for symbol in (symbols or []) if isinstance(symbol, dict)]
         self._tool_symbol_search_cache = []
         self._tool_symbol_search_cache_dirty = True
         self._tool_symbol_search_build_source = None
@@ -1220,8 +1343,9 @@ class PipelineNodeView(QGraphicsView):
         self._tool_symbol_search_build_index = 0
         if len(self.tool_symbols) <= 500:
             self._prepare_tool_symbol_search_cache()
-        else:
-            self._schedule_tool_symbol_search_cache_build()
+        # Large catalogs are prepared only when the Add Node search is opened.
+        # Eagerly chunking them after every pipeline load competes with graph
+        # painting and makes the whole application feel intermittently stuck.
 
     def _schedule_tool_symbol_search_cache_build(self) -> None:
         if not self._tool_symbol_search_cache_dirty or self._tool_symbol_search_cache_build_scheduled:
@@ -1242,8 +1366,6 @@ class PipelineNodeView(QGraphicsView):
         source = self._tool_symbol_search_build_source
         stop = min(len(source), self._tool_symbol_search_build_index + 200)
         for symbol in source[self._tool_symbol_search_build_index:stop]:
-            if not is_studio_search_symbol(symbol):
-                continue
             provider = provider_metadata(symbol)
             category = tool_category(symbol, provider)
             label = tool_menu_label(symbol)
@@ -1285,8 +1407,6 @@ class PipelineNodeView(QGraphicsView):
     def _build_tool_symbol_search_cache(self) -> list[dict[str, Any]]:
         cache: list[dict[str, Any]] = []
         for symbol in public_tool_symbols(self.tool_symbols):
-            if not is_studio_search_symbol(symbol):
-                continue
             provider = provider_metadata(symbol)
             category = tool_category(symbol, provider)
             label = tool_menu_label(symbol)
@@ -1565,8 +1685,12 @@ class PipelineNodeView(QGraphicsView):
                 "summary": summary or f"Uses {', '.join(predecessors) or 'registered context'} before {symbol.get('name')}.",
                 "usage": usage,
                 "predecessors": predecessors,
-                "evidence": [str(item) for item in evidence],
+                "evidence": [copy.deepcopy(item) for item in evidence],
                 "rank": int(pattern.get("rank") or pattern.get("confidence_rank") or index + 1),
+                "project_contexts": copy.deepcopy(
+                    pattern.get("project_contexts") or symbol.get("project_contexts") or []
+                ),
+                "context_id": str(pattern.get("context_id") or ""),
             }
             for key in (
                 "literal_values",
@@ -1599,12 +1723,17 @@ class PipelineNodeView(QGraphicsView):
                 "evidence": ["Current graph provider/type/name compatibility"],
                 "rank": 1,
             })
-        return sorted(patterns, key=lambda item: int(item.get("rank") or 999))[:3]
+        return sorted(patterns, key=lambda item: int(item.get("rank") or 999))[:12]
 
     def _node_matches_function(self, node: PipelineGraphNode, function_name: str, provider_id: str) -> bool:
         symbol = node.symbol or {}
+        identities = {
+            str(symbol.get("name") or "").casefold(),
+            str(symbol.get("qualified_name") or "").casefold(),
+            str(symbol.get("function_path") or "").casefold(),
+        }
         return (
-            str(symbol.get("name") or "").lower() == function_name.lower()
+            function_name.casefold() in identities
             and provider_metadata(symbol)["id"] == provider_id
         )
 
@@ -1616,13 +1745,26 @@ class PipelineNodeView(QGraphicsView):
         return None
 
     def _find_registered_context_symbol(self, function_name: str, provider_id: str) -> dict[str, Any] | None:
-        for candidate in public_tool_symbols(self.tool_symbols):
-            if str(candidate.get("name") or "").lower() != function_name.lower():
-                continue
-            if provider_metadata(candidate)["id"] != provider_id:
-                continue
-            return candidate
-        return None
+        reference = function_name.casefold()
+        candidates = [
+            candidate for candidate in public_tool_symbols(self.tool_symbols)
+            if provider_metadata(candidate)["id"] == provider_id
+        ]
+        exact = [
+            candidate for candidate in candidates
+            if reference in {
+                str(candidate.get("function_path") or "").casefold(),
+                str(candidate.get("qualified_name") or "").casefold(),
+            }
+        ]
+        if len(exact) == 1:
+            return exact[0]
+        short = reference.rsplit(".", 1)[-1]
+        named = [
+            candidate for candidate in candidates
+            if str(candidate.get("name") or "").casefold() == short
+        ]
+        return named[0] if len(named) == 1 else None
 
     def context_addition_plan(self, symbol: dict[str, Any], pattern: dict[str, Any] | None = None) -> dict[str, Any]:
         provider_id = provider_metadata(symbol)["id"]
@@ -1636,17 +1778,56 @@ class PipelineNodeView(QGraphicsView):
             "reuse": [],
             "available": [],
             "missing": [],
+            "dependencies": [],
         }
-        for name in names:
+        visited: set[str] = set()
+        visiting: set[str] = set()
+        dependency_keys: set[tuple[str, str]] = set()
+
+        def add_dependency(source_name: str, target_name: str) -> None:
+            key = (source_name.casefold(), target_name.casefold())
+            if not source_name or key in dependency_keys:
+                return
+            dependency_keys.add(key)
+            plan["dependencies"].append({"from": source_name, "to": target_name})
+
+        def visit(name: str, dependent_name: str) -> None:
+            name = str(name or "").strip()
+            key = name.casefold()
+            if not key:
+                return
+            if key in visiting:
+                # Cyclic metadata must not turn an advisory context action into
+                # a recursive graph mutation. The existing graph validator will
+                # still report any independently authored flow cycle.
+                return
+            if key in visited:
+                add_dependency(name, dependent_name)
+                return
+            visiting.add(key)
             existing = self._find_existing_context_node(name, provider_id)
+            candidate = self._find_registered_context_symbol(name, provider_id)
+            dependency_symbol = (existing.symbol or {}) if existing is not None else candidate
+            if dependency_symbol is not None:
+                dependency_patterns = self.usage_patterns_for_symbol(dependency_symbol)
+                predecessor_names = list(
+                    (dependency_patterns[0] if dependency_patterns else {}).get("predecessors") or []
+                ) or self._context_pattern_predecessor_names(dependency_symbol)
+                for predecessor in predecessor_names:
+                    visit(predecessor, name)
             if existing is not None:
                 plan["reuse"].append({"name": name, "step_id": existing.step_id})
-                continue
-            candidate = self._find_registered_context_symbol(name, provider_id)
-            if candidate is not None:
+            elif candidate is not None:
                 plan["available"].append(candidate)
             else:
                 plan["missing"].append(name)
+            visiting.discard(key)
+            visited.add(key)
+            add_dependency(name, dependent_name)
+
+        target_name = str(symbol.get("name") or "")
+        for name in names:
+            visit(name, target_name)
         return plan
 
     def context_addition_plans(self, symbol: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1663,7 +1844,8 @@ class PipelineNodeView(QGraphicsView):
             return fallback_plan
         if len(actionable) == 1:
             return actionable[0]
-        dialog = ContextPatternDialog(self, symbol, actionable[:3])
+        dialog = ContextPatternDialog(self, symbol, actionable[:12])
+        dialog.sourceRequested.connect(self.sourceLocationRequested.emit)
         if dialog.exec() == QDialog.Accepted:
             return dialog.selected_plan
         return None
@@ -1708,18 +1890,6 @@ class PipelineNodeView(QGraphicsView):
             for param in (symbol.get("params") or [])
             if isinstance(param, dict) and str(param.get("name") or "")
         }
-
-        for param in symbol.get("params") or []:
-            if not isinstance(param, dict):
-                continue
-            name = str(param.get("name") or "")
-            if not name or "default" not in param:
-                continue
-            default = param.get("default")
-            if default in {"", None}:
-                continue
-            values[name] = default
-            provenance[name] = "function_default"
 
         for key, source in (
             ("literal_values", "registered_literal"),
@@ -1866,7 +2036,8 @@ class PipelineNodeView(QGraphicsView):
                     source_name, _, output_name = binding[1:].partition(".")
                 elif isinstance(binding, dict):
                     source_name = str(
-                        binding.get("node") or binding.get("function")
+                        binding.get("producer") or binding.get("producer_path")
+                        or binding.get("node") or binding.get("function")
                         or binding.get("from_node") or ""
                     )
                     output_name = str(
@@ -1880,6 +2051,8 @@ class PipelineNodeView(QGraphicsView):
                         continue
                     candidate_names = {
                         str((source_node.symbol or {}).get("name") or ""),
+                        str((source_node.symbol or {}).get("qualified_name") or ""),
+                        str((source_node.symbol or {}).get("function_path") or ""),
                         str((source_node.symbol or {}).get("function_path") or "").rsplit(".", 1)[-1],
                     }
                     if source_name not in candidate_names:
@@ -1931,16 +2104,13 @@ class PipelineNodeView(QGraphicsView):
                     break
         return suggestions
 
-    def add_tool_node_with_existing_context(self, symbol: dict[str, Any], suggestions: list[dict[str, str]]) -> None:
-        before_ids = set(self.nodes)
-        step_data = self.add_pipeline_step({"symbol": dict(symbol)}, symbol.get("params") or [], symbol.get("outputs") or [])
-        target_step = step_data.get("graph_step_id") if isinstance(step_data, dict) else ""
-        if not target_step:
-            new_ids = [step_id for step_id in self.nodes if step_id not in before_ids]
-            target_step = new_ids[-1] if new_ids else ""
-        if not target_step:
-            return
-        existing_inputs = {(link.to_step, link.to_input) for link in self.links if link.link_type == "data"}
+    def _connect_context_suggestions(self, target_step: str, suggestions: list[dict[str, str]]) -> int:
+        """Connect grounded suggestions without replacing an existing input."""
+        existing_inputs = {
+            (link.to_step, link.to_input)
+            for link in self.links
+            if link.link_type == "data"
+        }
         created = 0
         for suggestion in suggestions:
             to_input = suggestion.get("to_input") or ""
@@ -1956,8 +2126,67 @@ class PipelineNodeView(QGraphicsView):
             if not link.from_step or not link.from_output or not link.to_input:
                 continue
             self.links.append(link)
+            existing_inputs.add((target_step, to_input))
             created += 1
             self.linkCreated.emit(self._link_payload(link))
+        return created
+
+    def _add_context_flow_dependencies(
+        self,
+        dependencies: list[dict[str, str]],
+        step_ids_by_name: dict[str, str],
+    ) -> int:
+        """Record context ordering while preserving every existing flow link."""
+        existing = {
+            (link.from_step, link.to_step)
+            for link in self.links
+            if link.link_type == "flow"
+        }
+
+        def reaches(start: str, target: str) -> bool:
+            pending = [start]
+            seen: set[str] = set()
+            while pending:
+                current = pending.pop()
+                if current == target:
+                    return True
+                if current in seen:
+                    continue
+                seen.add(current)
+                pending.extend(dst for src, dst in existing if src == current)
+            return False
+
+        created = 0
+        for dependency in dependencies:
+            source_step = step_ids_by_name.get(str(dependency.get("from") or "").casefold(), "")
+            target_step = step_ids_by_name.get(str(dependency.get("to") or "").casefold(), "")
+            if not source_step or not target_step or source_step == target_step:
+                continue
+            if (source_step, target_step) in existing:
+                continue
+            if reaches(target_step, source_step):
+                # Preserve authored order rather than creating a flow cycle.
+                continue
+            link = PipelineGraphLink(source_step, FLOW_PORT, target_step, FLOW_PORT, "flow")
+            self.links.append(link)
+            existing.add((source_step, target_step))
+            created += 1
+            self.linkCreated.emit(self._link_payload(link))
+        return created
+
+    def add_tool_node_with_existing_context(self, symbol: dict[str, Any], suggestions: list[dict[str, str]]) -> dict[str, Any] | None:
+        before_ids = set(self.nodes)
+        step_data = {"symbol": dict(symbol)}
+        self.add_pipeline_step(step_data, symbol.get("params") or [], symbol.get("outputs") or [])
+        target_step = step_data.get("graph_step_id")
+        if not target_step:
+            new_ids = [step_id for step_id in self.nodes if step_id not in before_ids]
+            target_step = new_ids[-1] if new_ids else ""
+            if target_step:
+                step_data = self.nodes[target_step].step_data
+        if not target_step:
+            return None
+        created = self._connect_context_suggestions(target_step, suggestions)
         if created:
             self.refresh_links(rebuild=True)
             self.graphChanged.emit()
@@ -1980,25 +2209,63 @@ class PipelineNodeView(QGraphicsView):
                 "evidence": sorted({suggestion.get("evidence", "") for suggestion in suggestions if suggestion.get("evidence")}),
             }
             self.nodeSelected.emit(step_data)
+        return step_data if isinstance(step_data, dict) else None
 
     def add_tool_node_with_context(self, symbol: dict[str, Any], plan: dict[str, Any]) -> None:
         added_names = []
         pattern = dict(plan.get("pattern") or {})
+        step_ids_by_name: dict[str, str] = {}
+
+        def register_step(reference: str, step_id: str, step_symbol: dict[str, Any]) -> None:
+            for value in (
+                reference,
+                step_symbol.get("name"),
+                step_symbol.get("qualified_name"),
+                step_symbol.get("function_path"),
+            ):
+                key = str(value or "").casefold()
+                if key:
+                    step_ids_by_name[key] = step_id
+
+        for item in plan.get("reuse") or []:
+            step_id = str(item.get("step_id") or "")
+            node = self.nodes.get(step_id)
+            if step_id:
+                register_step(str(item.get("name") or ""), step_id, (node.symbol or {}) if node else {})
         for producer in plan.get("available") or []:
-            if self._find_existing_context_node(str(producer.get("name") or ""), provider_metadata(producer)["id"]):
+            producer_name = str(producer.get("name") or "")
+            producer_ref = str(
+                producer.get("function_path")
+                or producer.get("qualified_name")
+                or producer_name
+            )
+            existing = self._find_existing_context_node(producer_ref, provider_metadata(producer)["id"])
+            if existing:
+                register_step(producer_ref, existing.step_id, existing.symbol or producer)
                 continue
+            # Resolve this producer against context that is already present.
+            # Doing this before insertion prevents a same-shaped node from
+            # accidentally wiring one of its own outputs back into itself.
+            producer_suggestions = self.context_connection_suggestions(producer)
             producer_step = {"symbol": dict(producer)}
             self.add_pipeline_step(producer_step, producer.get("params") or [], producer.get("outputs") or [])
             self.apply_configured_literals_to_step(producer_step, producer, pattern)
-            added_names.append(str(producer.get("name") or "context"))
+            producer_step_id = str(producer_step.get("graph_step_id") or "")
+            register_step(producer_ref, producer_step_id, producer)
+            self._connect_context_suggestions(producer_step_id, producer_suggestions)
+            added_names.append(producer_name or "context")
         suggestions = self.context_connection_suggestions(symbol)
-        self.add_tool_node_with_existing_context(symbol, suggestions)
-        target_step = None
-        for step_id in reversed(self.execution_order()):
-            node = self.nodes.get(step_id)
-            if node and (node.symbol or {}).get("name") == symbol.get("name"):
-                target_step = node.step_data
-                break
+        target_step = self.add_tool_node_with_existing_context(symbol, suggestions)
+        target_step_id = str((target_step or {}).get("graph_step_id") or "")
+        register_step(str(symbol.get("name") or ""), target_step_id, symbol)
+        flow_connections = self._add_context_flow_dependencies(
+            list(plan.get("dependencies") or []),
+            step_ids_by_name,
+        )
+        if flow_connections:
+            self.refresh_links(rebuild=True)
+            self.graphChanged.emit()
+            self.orderChanged.emit(self.execution_order())
         if isinstance(target_step, dict):
             self.apply_configured_literals_to_step(target_step, symbol, pattern)
             target_step["context_addition_details"] = {
@@ -2013,6 +2280,7 @@ class PipelineNodeView(QGraphicsView):
                     for suggestion in suggestions
                     if suggestion.get("from_label") and suggestion.get("to_input")
                 ],
+                "flow_connections": flow_connections,
                 "missing": list(plan.get("missing") or []),
                 "evidence": list(plan.get("evidence") or []),
             }
@@ -2080,6 +2348,10 @@ class PipelineNodeView(QGraphicsView):
         filter_edit.setStyleSheet("QLineEdit { background:#000711; border:1px solid #1e9bff; color:#d7dde5; padding:4px; }")
         layout.addWidget(filter_edit)
 
+        result_status = QLabel("Search every indexed package and utility node.", picker)
+        result_status.setStyleSheet("color:#8fb9c9;")
+        layout.addWidget(result_status)
+
         result_list = _ToolPickerListWidget(picker)
         result_list.setMinimumHeight(240)
         result_list.setMaximumHeight(360)
@@ -2097,10 +2369,41 @@ class PipelineNodeView(QGraphicsView):
         )
         layout.addWidget(result_list)
 
+        selected_detail = QLabel("Select a result to see what it does.", picker)
+        selected_detail.setWordWrap(True)
+        selected_detail.setMinimumHeight(44)
+        selected_detail.setMaximumHeight(72)
+        selected_detail.setStyleSheet("color:#b6c9d3;")
+        layout.addWidget(selected_detail)
+
+        button_row = QHBoxLayout()
+        add_button = QPushButton("Add", picker)
+        configured_button = QPushButton("Add Configured", picker)
+        context_button = QPushButton("Add with Context", picker)
+        add_button.setToolTip("Add the selected function as a node.")
+        configured_button.setToolTip("Add the function with grounded defaults or registered call-site values.")
+        context_button.setToolTip("Connect available context functions; use a configured node if none are available.")
+        for button in (add_button, configured_button, context_button):
+            button.setEnabled(False)
+            button.setStyleSheet(
+                "QPushButton { background:#10283a; border:1px solid #3478a0; color:#e9f7ff; padding:5px; }"
+                "QPushButton:hover { background:#18435e; }"
+                "QPushButton:disabled { background:#0b141b; border-color:#34434d; color:#70818b; }"
+            )
+            button_row.addWidget(button)
+        layout.addLayout(button_row)
+
+        activation_hint = QLabel("Double-click or press Enter to add the selected function.", picker)
+        activation_hint.setStyleSheet("color:#8fb9c9;")
+        layout.addWidget(activation_hint)
+
         picker_action = QWidgetAction(add_tool_menu)
         picker_action.setDefaultWidget(picker)
         picker_action.setData("tool-filter")
         add_tool_menu.addAction(picker_action)
+        add_tool_menu.aboutToShow.connect(
+            lambda: QTimer.singleShot(0, lambda: filter_edit.setFocus(Qt.PopupFocusReason))
+        )
 
         refresh_timer = QTimer(picker)
         refresh_timer.setSingleShot(True)
@@ -2110,10 +2413,12 @@ class PipelineNodeView(QGraphicsView):
             text = (value or "").strip()
             if not text:
                 result_list.clear()
+                result_status.setText("Search every indexed package and utility node.")
                 return
-            matches = self._filtered_tool_symbols_for_context_menu(text, require_query=True, limit=5)
+            matches = self._filtered_tool_symbols_for_context_menu(text, require_query=True, limit=31)
             if self._tool_symbol_search_cache_dirty and not matches:
                 result_list.clear()
+                result_status.setText("Preparing the full function index…")
                 item = QListWidgetItem("Preparing function search...")
                 item.setFlags(item.flags() & ~Qt.ItemIsEnabled)
                 result_list.addItem(item)
@@ -2123,8 +2428,11 @@ class PipelineNodeView(QGraphicsView):
             self._populate_context_tool_list(
                 result_list,
                 matches,
-                max_rows=5,
-                show_more_message=False,
+                max_rows=30,
+            )
+            result_status.setText(
+                "Showing the first 30 matches; refine your search."
+                if len(matches) > 30 else f"{len(matches)} matching function(s)"
             )
 
         def schedule_refresh(_value: str) -> None:
@@ -2141,9 +2449,28 @@ class PipelineNodeView(QGraphicsView):
             root_menu.close()
 
         def add_selected(item: QListWidgetItem) -> None:
-            symbol = item.data(Qt.UserRole)
+            symbol = item.data(Qt.UserRole) if item is not None else None
             if isinstance(symbol, dict):
                 add_symbol(symbol, "plain")
+
+        def update_selection(current: QListWidgetItem, _previous: QListWidgetItem) -> None:
+            symbol = current.data(Qt.UserRole) if current is not None else None
+            selected = isinstance(symbol, dict)
+            for button in (add_button, configured_button, context_button):
+                button.setEnabled(selected)
+            if selected:
+                description = str(symbol.get("description") or symbol.get("docstring") or "No description available.")
+                selected_detail.setText(description[:220] + ("…" if len(description) > 220 else ""))
+                selected_detail.setToolTip(tool_tooltip(symbol))
+            else:
+                selected_detail.setText("Select a result to see what it does.")
+                selected_detail.setToolTip("")
+
+        def add_current(mode: str) -> None:
+            item = result_list.currentItem()
+            symbol = item.data(Qt.UserRole) if item is not None else None
+            if isinstance(symbol, dict):
+                add_symbol(symbol, mode)
 
         refresh_timer.timeout.connect(lambda: refresh(filter_edit.text()))
         def on_filter_changed(value: str) -> None:
@@ -2155,7 +2482,10 @@ class PipelineNodeView(QGraphicsView):
         filter_edit.textChanged.connect(on_filter_changed)
         result_list.symbolActivatedWithMode.connect(add_symbol)
         result_list.itemActivated.connect(add_selected)
-        result_list.itemClicked.connect(add_selected)
+        result_list.currentItemChanged.connect(update_selection)
+        add_button.clicked.connect(lambda: add_current("plain"))
+        configured_button.clicked.connect(lambda: add_current("configured"))
+        context_button.clicked.connect(lambda: add_current("workflow_context"))
 
         def close_picker() -> None:
             add_tool_menu.close()
@@ -2447,9 +2777,10 @@ class PipelineNodeView(QGraphicsView):
     def _param_has_default(self, param: dict[str, Any]) -> bool:
         if not isinstance(param, dict):
             return False
-        if "default" not in param:
-            return False
-        return param.get("default") is not None
+        # An optional parameter with a None default is already configured:
+        # Maya's HumanIK transfer uses None to auto-detect source slots and
+        # T-pose settings. Required inputs must still be bound explicitly.
+        return "default" in param and not bool(param.get("required"))
 
     def validate_data_flow(self) -> list[dict[str, str]]:
         issues: list[dict[str, str]] = []
@@ -2939,13 +3270,32 @@ class PipelineNodeView(QGraphicsView):
         node.step_data["outputs"] = node.outputs
         self.rebuild_node(node.step_data)
 
-    def refresh_node_literals(self, step_data, *, emit_signal: bool = True):
+    def refresh_node_literals(
+        self,
+        step_data,
+        *,
+        emit_signal: bool = True,
+        validate: bool = True,
+    ):
         step_id = step_data.get("graph_step_id") if isinstance(step_data, dict) else None
         item = self.node_items.get(step_id) if step_id else None
         if not item:
             return
         for name in list(getattr(item, "literal_labels", {}).keys()):
             item.refresh_literal_label(name)
+        if validate:
+            self._apply_node_readiness_issues(self.validate_data_flow())
+        if emit_signal:
+            self.graphChanged.emit()
+
+    def refresh_all_node_literals(self, *, emit_signal: bool = True) -> None:
+        """Refresh a restored graph with one readiness validation pass."""
+
+        for step_id, item in self.node_items.items():
+            if step_id not in self.nodes:
+                continue
+            for name in list(getattr(item, "literal_labels", {}).keys()):
+                item.refresh_literal_label(name)
         self._apply_node_readiness_issues(self.validate_data_flow())
         if emit_signal:
             self.graphChanged.emit()
@@ -3003,6 +3353,10 @@ class PipelineNodeView(QGraphicsView):
             self.orderChanged.emit(self.execution_order())
 
     def keyPressEvent(self, event):
+        if event.key() == Qt.Key_F and event.modifiers() == Qt.NoModifier:
+            self.focus_selection()
+            event.accept()
+            return
         if event.matches(QKeySequence.Undo):
             self.undo_last_change()
             return
@@ -3060,8 +3414,11 @@ class PipelineNodeView(QGraphicsView):
         actions = {}
         for category, items in utility_node_menu_items().items():
             sub = menu.addMenu(category)
+            sub.setToolTipsVisible(True)
             for kind, label in items:
-                actions[sub.addAction(label)] = kind
+                utility_action = sub.addAction(label)
+                utility_action.setToolTip(UTILITY_NODE_REGISTRY[kind].description)
+                actions[utility_action] = kind
         
         action = menu.exec(event.globalPos())
         if action == undo_action:
@@ -3273,6 +3630,12 @@ class PipelineNodeView(QGraphicsView):
             for item in self.link_items:
                 item.update_path()
         if rebuild:
+            for link in self.links:
+                if link.link_type != "data" or not link.to_input:
+                    continue
+                target_item = self.node_items.get(link.to_step)
+                if target_item is not None:
+                    target_item.refresh_literal_label(link.to_input)
             self._apply_node_readiness_issues(self.validate_data_flow())
 
     def schedule_node_geometry_refresh(self, step_id: str) -> None:

@@ -6,6 +6,7 @@ import ast
 import hashlib
 import json
 import math
+import os
 import re
 import textwrap
 from dataclasses import replace
@@ -22,20 +23,20 @@ REPAIR_STAGE_KEYS = {
 MAX_FUNCTION_REPAIR_CHARS = 8000
 MAX_CLASS_REPAIR_CHARS = 11000
 
-ATOMIC_REPAIR_SYSTEM_PROMPT = """You repair one exact Python owner from supplied evidence.
-Return raw Python only: no Markdown, diff, imports, siblings, or explanation.
-Write a complete declaration from its first line; never continue from the
-middle of the supplied source, docstring, or body.
-Output only executable implementation and any required docstring: no scratch-work
-comments, TODOs, placeholder `pass`, or narrated requirement-by-requirement trace.
-Preserve parameters, defaults, and decorators unless the approved contract explicitly
-requires a change. Correct annotations when a listed failure requires type hints.
-Use only verified names and interfaces in the envelope.
-Implement every listed failure while preserving unrelated established behavior.
-The stated pure-Python input and output contracts plus Python builtins and standard
-library are sufficient evidence for their implementation; do not return the
-rejected owner unchanged when those contracts specify the needed behavior.
-Never invent an external host or project API that the evidence does not verify.
+ATOMIC_REPAIR_SYSTEM_PROMPT = """Repair only the exact named Python owner from the supplied contract.
+Return its complete raw Python declaration with required annotations and concrete
+docstrings. No Markdown, imports, siblings, explanations or placeholder bodies.
+Preserve the approved signature and unrelated working behavior. Implement ALL
+owner requirements, not merely the first failure. Interpret informal wording
+with the same authority as formal clauses. Use only evidenced project interfaces,
+Python builtins and standard-library capabilities.
+When callers must be left alone, never assign into caller-owned containers.
+A requested new container must have distinct identity; preserve inputs on success
+and rejection. Apply requested normalization before validation and identity checks.
+Trace the result and side effects against every owner requirement before returning.
+Do not invent input restrictions, defaults, API names or exception precedence.
+Write docstring summaries describing actual validation, state changes and returned
+values rather than repeating the callable name.
 """
 
 ATOMIC_CLASS_SET_REPAIR_SYSTEM_PROMPT = """You repair exactly the named Python classes from supplied evidence.
@@ -113,7 +114,8 @@ def validate_repair_response(stage: Any, response: str) -> str:
     try:
         tree = ast.parse(text)
     except SyntaxError as exc:
-        return f"repair response is not valid Python: {exc.msg}"
+        from tech_connector.services.source_syntax_diagnostic_service import syntax_repair_diagnostic
+        return "repair response is not valid Python: " + syntax_repair_diagnostic(exc)
     extracted_nodes: list[ast.AST] | None = None
     if key == "function_repair":
         matching_callables = [
@@ -163,6 +165,34 @@ def validate_repair_response(stage: Any, response: str) -> str:
             + ", ".join(sorted(expected_names))
         )
     node = owned_nodes[0]
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        from tech_connector.services.eager_comprehension_binding_service import eager_comprehension_binding_errors
+        binding_errors = eager_comprehension_binding_errors(node)
+        from tech_connector.services.local_callable_shadowing_service import local_callable_shadowing_errors
+        binding_errors.extend(local_callable_shadowing_errors(node))
+        if binding_errors:
+            return "generated callable has a definite local binding error: " + " | ".join(binding_errors)
+        from tech_connector.services.traversal_source_contract_service import missing_leaf_return_errors
+        repair_metadata=dict(getattr(stage,"metadata",{}) or {})
+        capsule=(repair_metadata.get('canonical_repair_contract') or {}).get('atomic_owner_capsule_payload') or repair_metadata.get('atomic_owner_capsule_payload') or {}
+        clauses=[str(row.get('text') or '') for row in capsule.get('requirements',[]) if isinstance(row,dict)]
+        clauses.extend((repair_metadata.get('canonical_repair_contract') or {}).get('shared_input_validation_clauses') or [])
+        from tech_connector.services.reference_contract_guard_service import reference_contract_guard_errors
+        canonical=repair_metadata.get('canonical_repair_contract') or {}
+        verified_helpers=set()
+        for signature in canonical.get('sibling_signatures') or []:
+            match=re.search(r'(?:def\s+)?([A-Za-z_]\w*)\s*\(',str(signature))
+            if match:verified_helpers.add(match.group(1))
+        source_findings=reference_contract_guard_errors(node,clauses,delegated_names=verified_helpers)
+        source_errors=[error for error in source_findings if any(marker in error for marker in ('explicit bool exclusion', 'Explicitly permitted negative input', 'Forbidden floating-point arithmetic', 'Nonterminating iterator exhaustion', 'Missing numeric value return', 'Explicit inclusive iteration boundary', 'Explicit nonpositive boundary', 'Unrequested record numeric type rejection', 'Explicit single-pass validation consumes input', 'Explicit mapping value shape mismatch')) or (not canonical.get('owner_class') and any(marker in error for marker in ('directly mutates input','prepopulates the returned per-item sequence','fixed-length nonempty sequence')))]
+        if not canonical.get('owner_class'):
+            from tech_connector.services.discarded_delegate_result_service import discarded_delegate_result_errors, missing_verified_delegate_errors
+            dependencies=list(canonical.get('verified_dependency_contracts') or [])
+            source_errors.extend(discarded_delegate_result_errors(node,clauses,dependencies))
+            source_errors.extend(missing_verified_delegate_errors(node,clauses,dependencies))
+        if source_errors:return 'generated callable contradicts the original source contract: '+' | '.join(error.replace('Independent reference','The proposed callable') for error in source_errors)
+        traversal_errors=missing_leaf_return_errors(node,clauses)
+        if traversal_errors:return "generated callable contradicts an explicit traversal contract: "+" | ".join(traversal_errors)
     if key == "artifact_missing_symbol" and isinstance(
         node,
         (ast.FunctionDef, ast.AsyncFunctionDef),
@@ -324,10 +354,36 @@ def normalize_repair_response(stage: Any, response: str) -> tuple[str, bool]:
             if not isinstance(node, (ast.Import, ast.ImportFrom))
         ]
         if len(retained) != len(tree.body):
+            # The response boundary owns one function, not its surrounding module.
+            # Keep explicitly authored numerical stdlib imports in that function
+            # instead of silently deleting a binding its body still references.
+            if key == "function_repair" and len(retained) == 1 and isinstance(retained[0], (ast.FunctionDef, ast.AsyncFunctionDef)):
+                function = retained[0]
+                safe_roots = {"math", "cmath", "decimal", "fractions", "statistics", "itertools", "functools", "operator"}
+                imports = [node for node in tree.body if isinstance(node, (ast.Import, ast.ImportFrom))]
+                annotations = [arg.annotation for arg in function.args.posonlyargs + function.args.args + function.args.kwonlyargs if arg.annotation is not None]
+                if function.returns is not None: annotations.append(function.returns)
+                early_names = {node.id for expression in [*annotations, *function.decorator_list, *function.args.defaults, *[v for v in function.args.kw_defaults if v is not None]] for node in ast.walk(expression) if isinstance(node, ast.Name)}
+                local_imports = []
+                for node in imports:
+                    roots = {alias.name.split('.')[0] for alias in node.names} if isinstance(node, ast.Import) else {(node.module or '').split('.')[0]}
+                    bound = {alias.asname or (alias.name.split('.')[0] if isinstance(node, ast.Import) else alias.name) for alias in node.names}
+                    if roots <= safe_roots and not bound & early_names and not getattr(node, 'level', 0): local_imports.append(node)
+                insertion = 1 if function.body and isinstance(function.body[0], ast.Expr) and isinstance(function.body[0].value, ast.Constant) and isinstance(function.body[0].value.value, str) else 0
+                function.body[insertion:insertion] = local_imports
             tree.body = retained
             ast.fix_missing_locations(tree)
             text = ast.unparse(tree).strip()
             changed = True
+    if key == 'function_repair':
+        from tech_connector.services.literal_context_echo_service import normalize_literal_context_echo
+        contract=(getattr(stage,'metadata',{}) or {}).get('canonical_repair_contract') or {}
+        text,trimmed=normalize_literal_context_echo(text,str(contract.get('callable_name') or '').rsplit('.',1)[-1],contract.get('generated_interfaces') or [])
+        changed=changed or trimmed
+        if os.environ.get('TECH_CONNECTOR_VERIFIED_DEPENDENCY_ECHO') == '1' and not contract.get('owner_class'):
+            from tech_connector.services.verified_dependency_echo_service import normalize_verified_dependency_echo
+            text,selected=normalize_verified_dependency_echo(text,str(contract.get('callable_name') or '').rsplit('.',1)[-1],list(contract.get('verified_dependency_contracts') or []))
+            changed=changed or selected
     return text, changed
 
 
@@ -474,6 +530,7 @@ def enforce_repair_prompt(stage: Any) -> tuple[Any, dict[str, Any]]:
     )
     requirements = list(dict.fromkeys([
         *[value for value in owner_requirements if value],
+        *[str(value) for value in canonical_contract.get("shared_input_validation_clauses") or []],
         *requirements,
         *[
             str(value)
@@ -506,19 +563,22 @@ def enforce_repair_prompt(stage: Any) -> tuple[Any, dict[str, Any]]:
     objective = str(
         canonical_contract.get("full_objective")
         or metadata.get("full_objective")
+        or canonical_contract.get("objective")
         or ""
     ).strip() or _section_text(
         user_prompt,
         ("Original objective:",),
         max_chars=len(user_prompt),
     )
-    if key == "function_repair" and len(objective) > 600:
-        objective = objective[:600].rstrip() + "\n[full objective retained by orchestration]"
     evidence = _evidence_sections(
         user_prompt,
         max_chars=600 if key == "function_repair" else len(user_prompt),
     )
     canonical_evidence = {
+        # Preserve the exact consumer binding before inventories can exhaust
+        # this bounded evidence window.
+        "module_imports": list(canonical_contract.get("module_imports") or []),
+        "verified_dependency_contracts": list(canonical_contract.get("verified_dependency_contracts") or []),
         # The approved sibling interface is the essential cross-file repair
         # boundary. A large module inventory must not consume the bounded
         # evidence window before the model sees that callable signature.
@@ -532,7 +592,6 @@ def enforce_repair_prompt(stage: Any) -> tuple[Any, dict[str, Any]]:
             canonical_contract.get("callsite_excerpts")
             or []
         ),
-        "module_imports": list(canonical_contract.get("module_imports") or []),
         "module_symbols": list(canonical_contract.get("module_symbols") or []),
         "state_context": list(canonical_contract.get("state_context") or []),
     }
@@ -599,9 +658,18 @@ def enforce_repair_prompt(stage: Any) -> tuple[Any, dict[str, Any]]:
         requirement_rows = _bound_atomic_requirement_rows(
             requirement_rows,
             max_chars=5000,
+            protected_failures=[
+                *owner_requirements,
+                *(str(value) for value in canonical_contract.get("full_requirements") or []),
+                *(str(value) for value in canonical_contract.get("requirements") or []),
+            ],
         )
         algorithmic_guidance = _algorithmic_repair_guidance(
-            [objective, *(str(row.get("failure") or "") for row in requirement_rows)]
+            owner_requirements or [objective, *(str(row.get("failure") or "") for row in requirement_rows)]
+        )
+        algorithmic_guidance += _initial_state_validation_guidance(
+            owner_requirements,
+            [*requirements, str(canonical_contract.get('full_objective') or objective)],
         )
     compact_prompt = "\n".join(
         [
@@ -615,6 +683,9 @@ def enforce_repair_prompt(stage: Any) -> tuple[Any, dict[str, Any]]:
             "",
             "Original objective:",
             objective or f"Repair {symbol}.",
+            "",
+            "Advisory clause interpretations (original requirements remain authoritative):",
+            json.dumps(canonical_contract.get('owner_clause_interpretations') or [], ensure_ascii=True),
             "",
             "Failed requirements:",
             json.dumps(requirement_rows, indent=2),
@@ -667,7 +738,7 @@ def enforce_repair_prompt(stage: Any) -> tuple[Any, dict[str, Any]]:
                 "- Include only imports newly required by the owned classes; do not "
                 "return unrelated symbols, a diff, Markdown, or explanation."
                 if key == "class_set_repair"
-                else "- Do not return imports, unrelated symbols, a diff, Markdown, or explanation."
+                else "- Do not return module-level imports, unrelated symbols, a diff, Markdown, or explanation. If an unverified standard-library name is required, put its import INSIDE the owned function; never prepend imports before the def."
             ),
         ]
     ).strip()
@@ -781,18 +852,21 @@ def _bound_atomic_requirement_rows(
     rows: list[dict[str, str]],
     *,
     max_chars: int,
+    protected_failures: list[str] | None = None,
 ) -> list[dict[str, str]]:
     """Bound repeated owner failures while preserving each distinct contract.
 
     :param rows: Canonical owner-specific failure rows.
     :param max_chars: Maximum serialized character budget.
-    :return: Deduplicated, length-bounded failure rows.
+    :param protected_failures: Authoritative clauses retained verbatim beyond the soft budget.
+    :return: Exact clauses plus bounded secondary diagnostics.
     """
 
+    protected = {value.strip() for value in protected_failures or []}
     candidates: list[dict[str, str]] = []
     seen: set[str] = set()
     for row in rows:
-        failure = re.sub(r"\s+", " ", str(row.get("failure") or "")).strip()
+        failure = str(row.get("failure") or "").strip()
         if not failure:
             continue
         stable_failure = re.sub(
@@ -800,14 +874,14 @@ def _bound_atomic_requirement_rows(
             "",
             failure,
         )
-        key = stable_failure.casefold()
+        key = stable_failure
         if key in seen:
             continue
         seen.add(key)
         candidates.append({
             "id": str(row.get("id") or f"REPAIR-{len(candidates) + 1:03d}"),
             "owner": str(row.get("owner") or ""),
-            "failure": stable_failure[:360].rstrip(),
+            "failure": stable_failure,
         })
     if not candidates:
         return []
@@ -816,16 +890,38 @@ def _bound_atomic_requirement_rows(
     consumed = 0
     for candidate in candidates:
         bounded = dict(candidate)
-        bounded["failure"] = str(candidate["failure"])[:per_row_budget].rstrip()
+        authoritative = candidate["failure"] in protected
+        if not authoritative:
+            bounded["failure"] = str(candidate["failure"])[:per_row_budget].rstrip()
         rendered = json.dumps(bounded, ensure_ascii=True)
-        if consumed + len(rendered) > max_chars:
+        if not authoritative and consumed + len(rendered) > max_chars:
             continue
         retained.append(bounded)
         consumed += len(rendered)
     return retained
 
 
-def _algorithmic_repair_guidance(failures: list[str]) -> str:
+def _initial_state_validation_guidance(owned_requirements: list[str], context_requirements: list[str]) -> str:
+    """Carry explicit input-domain constraints across empty-iteration validation.
+
+    :param owned_requirements: Clauses owned by the current callable.
+    :param context_requirements: Verified request clauses available to the repair.
+    :return: Generic validation guidance; no generated implementation or examples.
+    """
+    owned = ' '.join(owned_requirements).lower()
+    context = ' '.join(context_requirements).lower()
+    if (re.search(r'\bvalidat\w*\b[^.!?]*\binitial\b', owned)
+            and re.search(r'\b(?:no|empty|zero)\b', owned)
+            and re.search(r'\bintegers?\b[^.!?]*\bexcluding\s+bool\b', context)):
+        return ('\n- Validate initial state with the same requested strict integer domain BEFORE '
+                'any comparison or iteration, even if the iterable is empty. Reject bool, '
+                'non-integers and negative values with the requested validation exception. '
+                'A negative-only comparison or a helper call inside the loop does not validate '
+                'the initial state when there are no items; annotations do not enforce runtime types.')
+    return ''
+
+
+def _algorithmic_repair_guidance(failures: list[str], *, include_documentation: bool = True) -> str:
     """Derive compact standard-algorithm invariants from approved requirements.
 
     :param failures: Owner-specific requirement and validation text.
@@ -833,10 +929,65 @@ def _algorithmic_repair_guidance(failures: list[str]) -> str:
     """
 
     text = " ".join(failures).casefold()
-    guidance: list[str] = []
+    from tech_connector.services.prompt_clause_semantics_service import explicit_none_rejection_clarifications
+    sentinel_clarifications = explicit_none_rejection_clarifications(failures)
+    suffix_budget = 'suffix sum' in text and 'lowest index' in text and 'budget' in text
+    guidance: list[str] = ["- " + item for item in sentinel_clarifications]
+    if 'bool' in text and re.search(r"exclud|reject|doesn.?t count|don.?t count|not (?:an? )?(?:integer|int)|no bool", text):
+        guidance.append('- Apply every requested integer exclusion to EACH named scalar and EACH collection value. In Python bool is an int subclass; a plain isinstance(value, int) admits it. Check type before arithmetic or numeric comparisons, then enforce the stated bounds and named exception.')
+    if re.search(r'non[- ]?negative|not negative|zero or (?:greater|positive)', text):
+        guidance.append('- A nonnegative input contract applies before computing or clamping the result. Zero is valid; a negative input is not made valid by a nonnegative output. Validate every argument to which the original clause applies.')
+    if re.search(r'empty|no (?:items|entries|hits)', text) and re.search(r'validat|reject|raise|check', text):
+        guidance.append('- Scalar preconditions that apply on empty input must execute before entering a collection loop or returning an empty result. A helper called only inside the loop cannot establish them for empty input. Preserve the exact required exception.')
+    if re.search(r'all|every|each|later', text) and re.search(r'validat|reject|raise', text):
+        guidance.append('- Do not return early after a successful item if later inputs still require validation. Validate all required entries and preserve the original ordering and single-pass iterable contract.')
+    guidance.append('- Check Python binding order: a comprehension or eager all/any call cannot read a loop variable before its loop binds it. Do not swallow a required exception and then read a result that was never assigned.')
+    if re.search(r'\breturn\b[^.!?\n]*\bafter\s+(?:each|every)\b', text):
+        guidance.append(
+            '- A per-item result has exactly one output for each processed input. Initialize its result collection empty, append only after processing an item, and return an empty collection for empty input. The initial seed is not an output item.'
+        )
+    if include_documentation and 'docstring' in text:
+        guidance.append(
+            '- Document every new nested helper as well as the public owner: use a concrete behavioral summary, :param name: fields for its arguments, and a :return: field. Preserve all helper behavior while adding documentation.'
+        )
+    if re.search(r'\bdepth[- ]first\b', text) and 'cycle' in text:
+        guidance.extend([
+            '- Depth-first cycle detection needs separate active-path and completed-node sets. Check active-path membership before skipping completed nodes; an active node is a back edge, including a self edge.',
+            '- Add a node to the active path before visiting dependencies, remove it after visiting them, then mark it completed and append it. A single visited set cannot distinguish a cycle from a shared dependency.',
+            '- Start traversal only from the supplied roots, preserving their order and dependency order. Do not scan unrelated graph entries when only reachable cycles must be rejected.',
+        ])
+    if 'missing' in text and 'leaf' in text:
+        guidance.append(
+            '- A missing adjacency entry means the reachable node has zero outgoing edges. '
+            'It still belongs in the output as a leaf. Do not skip the node or return before '
+            'recording it merely because its adjacency entry is absent. Resolve absent adjacency '
+            'as an empty iterable without adding a key to the caller graph, then finish '
+            'the normal node-recording path. Preserve the ordered output append; '
+            'completed-node tracking is not itself a returned result.'
+        )
+    schema_rename=re.search(r'version\s+(\d+)\s+uses\s+(\w+)\s+instead of\s+(\w+)',text)
+    if schema_rename:
+        old_version,old_key,new_key=schema_rename.groups()
+        guidance.extend([
+            f'- Select the source schema BEFORE validating the payload: version {old_version} reads {old_key}; other supported versions read {new_key}. Never require {new_key} in version {old_version} input.',
+            f'- Require the selected source key, validate that selected value, then assign it to output key {new_key}. Do not sum {old_key} and {new_key}, and do not validate both source keys unconditionally.',
+            '- Validate a strict integer version by type before enum membership; True and 1.0 can compare equal to integer version 1.',
+            '- Reject a non-mapping container before key lookup. Validate nonblank strings after stripping and validate every list member before copying; do not filter malformed members out.',
+        ])
+    if suffix_budget:
+        guidance.extend([
+            '- Materialize the input iterable once, then validate every size and the budget before searching. If bool is excluded, use strict integer checks for both element values and the budget.',
+            '- At index i, the running total must equal sum(values[i:]), including values[i]. Test that total against budget BEFORE subtracting values[i] for the next iteration.',
+            '- Return the first fitting index. If no suffix fits, including empty input or zero budget with positive sizes, return None. Do not return an index after checking an empty suffix.',
+        ])
     dependency_graph = (
         "depend" in text
-        and any(token in text for token in ("batch", "topolog", "runnable", "cycle"))
+        and bool(re.search(
+            r'\b(?:topological|runnable|ready)\s+(?:batches|layers)\b'
+            r'|\b(?:batches|layers)\s+of\s+(?:runnable|ready|independent)\b',
+            text,
+        ))
+        and not re.search(r'\bdepth[- ]first\b|\bpreserv\w*\s+root\s+and\s+dependency\s+order\b', text)
     )
     if dependency_graph:
         guidance.extend([
@@ -861,13 +1012,14 @@ def _algorithmic_repair_guidance(failures: list[str]) -> str:
             "- Iterate patch members on that base. A None member deletes only that key; every other member, including falsey values and nested mappings, recursively patches the base member.",
             "- Return the fresh base. Never update the caller's document or retain nested references to either input.",
         ])
-    if re.search(r"\b(?:falsey|falsy)\b", text) and re.search(
+    if re.search(r"\b(?:falsey|falsy|false)\b", text) and re.search(
         r"\b(?:payload|value|field|key)s?\b", text
     ):
         guidance.extend([
-            "- Test required mapping keys with `key in mapping` before reading values; `mapping.get(key)` cannot distinguish absent keys from a present None.",
-            "- Never reject a present value merely because it is None, False, zero, empty text, or an empty collection when falsey values are approved.",
-            "- Replace any `if not value` or `if value is None` missing-key guard with a key-presence check, while retaining all other validation.",
+            "- Preserve every explicitly allowed falsey value; truthiness alone does not establish invalidity.",
+            "- None has its own contract: allowing False, zero or empty collections does not implicitly allow None. Retain every explicit None rejection and its named exception.",
+            "- Use key-presence checks only when the request distinguishes an absent mapping key from a present value. A key-presence check cannot replace a required rejection of a None argument.",
+            "- Do not invent a rejection of None when the request explicitly allows it as data.",
         ])
     if "canonical" in text and "json" in text and "compact" in text:
         guidance.append(
@@ -883,7 +1035,7 @@ def _algorithmic_repair_guidance(failures: list[str]) -> str:
         guidance.append(
             "- For an exact JSON object schema, first require a mapping and then compare `set(obj) == required_keys`; `issubset` or individual key-presence checks admit unknown keys."
         )
-    if re.search(r"\binteger\s+(?:other\s+than|excluding)\s+bool\b", text):
+    if re.search(r"\bintegers?\s+(?:other\s+than|excluding)\s+bool\b", text):
         guidance.append(
             "- Use `type(value) is int` (or explicitly reject bool) for integer-only fields; `isinstance(True, int)` is True. Then enforce the stated numeric bound."
         )
@@ -892,7 +1044,29 @@ def _algorithmic_repair_guidance(failures: list[str]) -> str:
             "- Check string type and `value.strip()` so whitespace-only strings are rejected."
         )
     if (
-        "case-insensitive duplicate" in text
+        "step" in text
+        and ("end_frame" in text or "end frame" in text)
+        and (
+            "off the step grid" in text
+            or "off-grid" in text
+            or "always including end_frame" in text
+            or "always including end frame" in text
+        )
+    ):
+        guidance.append(
+            "- Build the stepped frame sequence first. If its last value is not "
+            "`end_frame`, append `end_frame` exactly once; a range with an "
+            "inclusive stop alone omits an off-grid end. Check any frame-count "
+            "limit after the final append."
+        )
+    if (
+        (
+            "case-insensitive duplicate" in text
+            or (
+                re.search(r"\b(?:case[- ]insensitiv\w*|casefold\w*)\b", text)
+                and re.search(r"\bdeduplicat\w*\b", text)
+            )
+        )
         and "first" in text
         and "spelling" in text
     ):

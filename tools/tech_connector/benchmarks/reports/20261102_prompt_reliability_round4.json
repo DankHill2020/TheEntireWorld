@@ -1,0 +1,1195 @@
+{
+  "scope": "Fresh official project-edit workflow attempts; failed earlier profiles retained. Hidden passing alone is not completion. Profiles span source revisions and must not be pooled as a causal speed comparison.",
+  "latest_profile": "scoped_fixture_verified",
+  "retained_profile": "source_contract_verified plus professional_source_verified, sidecar v46",
+  "reverted_experiment": "scoped_fixture_verified, sidecar v47; not promoted",
+  "configuration": {
+    "local_worker_proof": "ollama:qwen2.5-coder:7b",
+    "local_preparation_final": "ollama:qwen3.5:4b",
+    "cloud": "openai:gpt-6.1-sol",
+    "local_depth": "balanced",
+    "cloud_depth": "fast",
+    "experimental_flags": "SINGLE_BODY_PROOFS=1 EXECUTABLE_REFERENCES=1 CONTRACT_FIRST_CODE=1 OWNER_PROOF_SUITES=0 NATIVE_REFERENCE_SOURCE=1 PREPARE_SENTINEL_RULES=1 INTERPRET_OWNER_CLAUSES=0",
+    "defaults_changed": false
+  },
+  "runs": [
+    {
+      "profile": "bound_rows_fix",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 76.757062,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "model_calls": 11,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 12.7377,
+        "focused_function_repair": 3.5258,
+        "focused_documentation_repair": 3.2117,
+        "independent_executable_reference": 4.693,
+        "ephemeral_behavior_harness_shard": 6.1161,
+        "ephemeral_behavior_harness_singleton": 16.9229,
+        "ephemeral_behavior_harness": 5.9711,
+        "ephemeral_behavior_harness_focused_audit": 17.1698,
+        "ephemeral_behavior_harness_runtime_audit": 4.641
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\bound_rows_fix_local\\report.json"
+    },
+    {
+      "profile": "bound_rows_fix",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 95.696017,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "model_calls": 13,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 6.9172,
+        "focused_function_repair": 3.286,
+        "focused_documentation_repair": 2.8988,
+        "independent_executable_reference": 4.1155,
+        "ephemeral_behavior_harness_shard": 5.4789,
+        "ephemeral_behavior_harness_singleton": 19.7997,
+        "ephemeral_behavior_harness": 16.9725,
+        "ephemeral_behavior_harness_focused_audit": 4.8335,
+        "ephemeral_behavior_harness_runtime_audit": 28.7896
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\bound_rows_fix_local\\report.json"
+    },
+    {
+      "profile": "bound_rows_fix",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 43.778125,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 43.1026
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\bound_rows_fix_cloud\\report.json"
+    },
+    {
+      "profile": "bound_rows_fix",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 38.201503,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 37.5013
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\bound_rows_fix_cloud\\report.json"
+    },
+    {
+      "profile": "prompt_contract_fix",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 29.742957,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "model_calls": 5,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 12.964,
+        "focused_function_repair": 3.5881,
+        "focused_documentation_repair": 3.0074,
+        "independent_executable_reference": 8.9198
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\prompt_contract_fix_local\\report.json"
+    },
+    {
+      "profile": "prompt_contract_fix",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 22.555949,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "model_calls": 5,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 6.5001,
+        "focused_function_repair": 3.3132,
+        "focused_documentation_repair": 2.8141,
+        "independent_executable_reference": 8.7739
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\prompt_contract_fix_local\\report.json"
+    },
+    {
+      "profile": "prompt_contract_fix",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 33.120862,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 32.4987
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\prompt_contract_fix_cloud\\report.json"
+    },
+    {
+      "profile": "prompt_contract_fix",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 30.262213,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 29.6002
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\prompt_contract_fix_cloud\\report.json"
+    },
+    {
+      "profile": "native_reference_matrix",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 24.793899,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "model_calls": 5,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 6.9792,
+        "focused_function_repair": 3.464,
+        "focused_documentation_repair": 2.7996,
+        "independent_executable_reference": 10.2485
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\native_reference_matrix_local\\report.json"
+    },
+    {
+      "profile": "native_reference_matrix",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 24.378468,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "model_calls": 5,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 6.6751,
+        "focused_function_repair": 3.3468,
+        "focused_documentation_repair": 2.8791,
+        "independent_executable_reference": 10.0575
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\native_reference_matrix_local\\report.json"
+    },
+    {
+      "profile": "native_reference_matrix",
+      "route": "local",
+      "case": "gameplay_spawn_budget",
+      "repeat": 1,
+      "completed": false,
+      "status": "symbol_repair_stalled",
+      "seconds": 96.717286,
+      "hidden_passed": 8,
+      "hidden_total": 8,
+      "model_calls": 14,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 10.4113,
+        "focused_function_repair": 17.7756,
+        "independent_executable_reference": 5.1309,
+        "ephemeral_behavior_harness_shard": 9.5191,
+        "ephemeral_behavior_harness_singleton": 30.6319,
+        "ephemeral_behavior_harness": 9.1158,
+        "ephemeral_behavior_harness_runtime_audit": 3.6553,
+        "focused_function_repair_plan": 7.0367
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\native_reference_matrix_local\\report.json"
+    },
+    {
+      "profile": "native_reference_matrix",
+      "route": "local",
+      "case": "gameplay_spawn_budget",
+      "repeat": 2,
+      "completed": false,
+      "status": "symbol_repair_stalled",
+      "seconds": 72.772476,
+      "hidden_passed": 8,
+      "hidden_total": 8,
+      "model_calls": 12,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 9.7663,
+        "focused_function_repair": 17.3883,
+        "independent_executable_reference": 4.8582,
+        "ephemeral_behavior_harness_shard": 9.2722,
+        "ephemeral_behavior_harness_singleton": 9.5996,
+        "ephemeral_behavior_harness": 9.0062,
+        "ephemeral_behavior_harness_runtime_audit": 3.3186,
+        "focused_function_repair_plan": 6.4273
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\native_reference_matrix_local\\report.json"
+    },
+    {
+      "profile": "native_reference_matrix",
+      "route": "local",
+      "case": "game_multifile_damage_professional",
+      "repeat": 1,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 127.449656,
+      "hidden_passed": 8,
+      "hidden_total": 11,
+      "model_calls": 19,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 10.2477,
+        "focused_function_repair": 8.1593,
+        "focused_documentation_repair": 2.92,
+        "independent_executable_reference": 9.3661,
+        "ephemeral_behavior_harness_shard": 20.2993,
+        "ephemeral_behavior_harness_singleton": 53.0971,
+        "ephemeral_behavior_harness": 14.8303,
+        "ephemeral_behavior_harness_focused_audit": 5.3214
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\native_reference_matrix_local\\report.json"
+    },
+    {
+      "profile": "native_reference_matrix",
+      "route": "local",
+      "case": "game_multifile_damage_professional",
+      "repeat": 2,
+      "completed": false,
+      "status": "symbol_repair_stalled",
+      "seconds": 147.15137,
+      "hidden_passed": 8,
+      "hidden_total": 11,
+      "model_calls": 25,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 10.0793,
+        "focused_function_repair": 16.7846,
+        "focused_documentation_repair": 2.8465,
+        "independent_executable_reference": 8.9498,
+        "ephemeral_behavior_harness_shard": 23.4441,
+        "ephemeral_behavior_harness_singleton": 55.5212,
+        "ephemeral_behavior_harness": 9.7523,
+        "ephemeral_behavior_harness_focused_audit": 6.4737,
+        "ephemeral_behavior_harness_runtime_audit": 3.4713,
+        "focused_function_repair_plan": 5.7537
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\native_reference_matrix_local\\report.json"
+    },
+    {
+      "profile": "native_reference_matrix",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 33.642901,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 33.031
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\native_reference_matrix_cloud\\report.json"
+    },
+    {
+      "profile": "native_reference_matrix",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 38.826005,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 38.2366
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\native_reference_matrix_cloud\\report.json"
+    },
+    {
+      "profile": "native_reference_matrix",
+      "route": "cloud",
+      "case": "gameplay_spawn_budget",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 35.318529,
+      "hidden_passed": 8,
+      "hidden_total": 8,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 34.7591
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\native_reference_matrix_cloud\\report.json"
+    },
+    {
+      "profile": "native_reference_matrix",
+      "route": "cloud",
+      "case": "gameplay_spawn_budget",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 31.56908,
+      "hidden_passed": 8,
+      "hidden_total": 8,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 30.9865
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\native_reference_matrix_cloud\\report.json"
+    },
+    {
+      "profile": "native_reference_matrix",
+      "route": "cloud",
+      "case": "game_multifile_damage_professional",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 50.920506,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 50.2996
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\native_reference_matrix_cloud\\report.json"
+    },
+    {
+      "profile": "native_reference_matrix",
+      "route": "cloud",
+      "case": "game_multifile_damage_professional",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 46.155194,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 45.5752
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\native_reference_matrix_cloud\\report.json"
+    },
+    {
+      "profile": "boundary_verified",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 24.320027,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 5,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 7.246,
+        "focused_function_repair": 4.0989,
+        "focused_documentation_repair": 3.3187,
+        "independent_executable_reference": 8.4805
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\boundary_verified_local\\report.json"
+    },
+    {
+      "profile": "boundary_verified",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 23.674105,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "model_calls": 5,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 6.8582,
+        "focused_function_repair": 4.6278,
+        "focused_documentation_repair": 2.8049,
+        "independent_executable_reference": 8.2167
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\boundary_verified_local\\report.json"
+    },
+    {
+      "profile": "boundary_verified",
+      "route": "local",
+      "case": "gameplay_spawn_budget",
+      "repeat": 1,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 75.216671,
+      "hidden_passed": 7,
+      "hidden_total": 8,
+      "model_calls": 24,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 8.4328,
+        "focused_function_repair": 5.9902,
+        "focused_function_repair_plan": 9.5143,
+        "independent_executable_reference": 3.5497,
+        "ephemeral_behavior_harness_shard": 28.7526,
+        "ephemeral_behavior_harness_singleton": 16.8055
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\boundary_verified_local\\report.json"
+    },
+    {
+      "profile": "boundary_verified",
+      "route": "local",
+      "case": "gameplay_spawn_budget",
+      "repeat": 2,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 87.27207,
+      "hidden_passed": 8,
+      "hidden_total": 8,
+      "model_calls": 23,
+      "model_stage_seconds": {
+        "owner_requirement_interpretation": 8.2885,
+        "focused_function_repair": 2.964,
+        "independent_executable_reference": 5.0606,
+        "ephemeral_behavior_harness_shard": 44.2127,
+        "ephemeral_behavior_harness_singleton": 24.3779
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\boundary_verified_local\\report.json"
+    },
+    {
+      "profile": "boundary_verified",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 32.107435,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 31.4435
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\boundary_verified_cloud\\report.json"
+    },
+    {
+      "profile": "boundary_verified",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 39.031239,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 38.3828
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\boundary_verified_cloud\\report.json"
+    },
+    {
+      "profile": "boundary_verified",
+      "route": "cloud",
+      "case": "gameplay_spawn_budget",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 31.774872,
+      "hidden_passed": 8,
+      "hidden_total": 8,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 31.1159
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\boundary_verified_cloud\\report.json"
+    },
+    {
+      "profile": "boundary_verified",
+      "route": "cloud",
+      "case": "gameplay_spawn_budget",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 37.101894,
+      "hidden_passed": 8,
+      "hidden_total": 8,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 36.4985
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\boundary_verified_cloud\\report.json"
+    },
+    {
+      "profile": "prepared_parameters",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 73.50486,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "model_calls": 19,
+      "model_stage_seconds": {
+        "explicit_rejection_preparation": 5.4539,
+        "focused_function_repair": 4.7513,
+        "focused_documentation_repair": 3.0939,
+        "independent_executable_reference": 4.9655,
+        "ephemeral_behavior_harness_shard": 28.2951,
+        "ephemeral_behavior_harness_singleton": 24.8141
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\prepared_parameters_local\\report.json"
+    },
+    {
+      "profile": "prepared_parameters",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 54.522732,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "model_calls": 18,
+      "model_stage_seconds": {
+        "explicit_rejection_preparation": 1.6595,
+        "focused_function_repair": 4.0059,
+        "focused_documentation_repair": 2.8212,
+        "independent_executable_reference": 4.3099,
+        "ephemeral_behavior_harness_shard": 26.7458,
+        "ephemeral_behavior_harness_singleton": 12.8575
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\prepared_parameters_local\\report.json"
+    },
+    {
+      "profile": "prepared_parameters",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 33.241917,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 32.5951
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\prepared_parameters_cloud\\report.json"
+    },
+    {
+      "profile": "prepared_parameters",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 38.392075,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 37.7676
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\prepared_parameters_cloud\\report.json"
+    },
+    {
+      "profile": "role_prepared_parameters",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 74.551913,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 21,
+      "model_stage_seconds": {
+        "explicit_rejection_preparation": 2.4111,
+        "focused_function_repair": 10.3862,
+        "focused_documentation_repair": 2.8542,
+        "independent_executable_reference": 5.0107,
+        "ephemeral_behavior_harness_shard": 27.485,
+        "ephemeral_behavior_harness_singleton": 23.9405
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\role_prepared_parameters_local\\report.json"
+    },
+    {
+      "profile": "role_prepared_parameters",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 64.788355,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 19,
+      "model_stage_seconds": {
+        "explicit_rejection_preparation": 7.8032,
+        "focused_function_repair": 9.228,
+        "focused_documentation_repair": 2.8344,
+        "independent_executable_reference": 4.9742,
+        "ephemeral_behavior_harness_shard": 21.932,
+        "ephemeral_behavior_harness_singleton": 15.8443
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\role_prepared_parameters_local\\report.json"
+    },
+    {
+      "profile": "role_prepared_parameters",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 31.691055,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 31.0758
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\role_prepared_parameters_cloud\\report.json"
+    },
+    {
+      "profile": "role_prepared_parameters",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 37.663405,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 37.1373
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\role_prepared_parameters_cloud\\report.json"
+    },
+    {
+      "profile": "retained_parameter_context",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 58.56249,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 17,
+      "model_stage_seconds": {
+        "explicit_rejection_preparation": 8.1325,
+        "focused_function_repair": 9.0288,
+        "focused_documentation_repair": 2.8478,
+        "independent_executable_reference": 4.997,
+        "ephemeral_behavior_harness_shard": 23.3701,
+        "ephemeral_behavior_harness_singleton": 7.8506
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\retained_parameter_context_local\\report.json"
+    },
+    {
+      "profile": "retained_parameter_context",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 63.609829,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 19,
+      "model_stage_seconds": {
+        "explicit_rejection_preparation": 8.4287,
+        "focused_function_repair": 8.84,
+        "focused_documentation_repair": 2.849,
+        "independent_executable_reference": 5.0035,
+        "ephemeral_behavior_harness_shard": 23.3262,
+        "ephemeral_behavior_harness_singleton": 13.1606
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\retained_parameter_context_local\\report.json"
+    },
+    {
+      "profile": "retained_parameter_context",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 26.341809,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 25.8231
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\retained_parameter_context_cloud\\report.json"
+    },
+    {
+      "profile": "retained_parameter_context",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 38.504315,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 37.919
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\retained_parameter_context_cloud\\report.json"
+    },
+    {
+      "profile": "source_contract_verified",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 50.565037,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 15,
+      "model_stage_seconds": {
+        "explicit_rejection_preparation": 7.5353,
+        "focused_function_repair": 8.8197,
+        "focused_documentation_repair": 2.8386,
+        "independent_executable_reference": 5.0144,
+        "ephemeral_behavior_harness_shard": 17.6937,
+        "ephemeral_behavior_harness_singleton": 6.5132
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\source_contract_verified_local\\report.json"
+    },
+    {
+      "profile": "source_contract_verified",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 51.904822,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 15,
+      "model_stage_seconds": {
+        "explicit_rejection_preparation": 7.4698,
+        "focused_function_repair": 9.1104,
+        "focused_documentation_repair": 2.8689,
+        "independent_executable_reference": 5.0216,
+        "ephemeral_behavior_harness_shard": 17.7661,
+        "ephemeral_behavior_harness_singleton": 7.5579
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\source_contract_verified_local\\report.json"
+    },
+    {
+      "profile": "source_contract_verified",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 31.900444,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 31.2898
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\source_contract_verified_cloud\\report.json"
+    },
+    {
+      "profile": "source_contract_verified",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 28.97381,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 28.4379
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\source_contract_verified_cloud\\report.json"
+    },
+    {
+      "profile": "professional_source_verified",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_professional",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 65.576534,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 17,
+      "model_stage_seconds": {
+        "focused_function_repair": 8.9382,
+        "independent_executable_reference": 5.4813,
+        "ephemeral_behavior_harness_shard": 34.0624,
+        "ephemeral_behavior_harness_singleton": 14.6513
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\professional_source_verified_local\\report.json"
+    },
+    {
+      "profile": "professional_source_verified",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_professional",
+      "repeat": 2,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 61.250476,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 19,
+      "model_stage_seconds": {
+        "focused_function_repair": 5.8751,
+        "independent_executable_reference": 5.6905,
+        "ephemeral_behavior_harness_shard": 27.7658,
+        "ephemeral_behavior_harness_singleton": 19.9908
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\professional_source_verified_local\\report.json"
+    },
+    {
+      "profile": "professional_source_verified",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_professional",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 31.730846,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 31.07
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\professional_source_verified_cloud\\report.json"
+    },
+    {
+      "profile": "professional_source_verified",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_professional",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 29.1429,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 28.5036
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\professional_source_verified_cloud\\report.json"
+    },
+    {
+      "profile": "scoped_fixture_verified",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_professional",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 53.121118,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 18,
+      "model_stage_seconds": {
+        "focused_function_repair": 9.043,
+        "independent_executable_reference": 5.4401,
+        "ephemeral_behavior_harness_shard": 23.2249,
+        "ephemeral_behavior_harness_singleton": 12.9282
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\scoped_fixture_verified_local\\report.json"
+    },
+    {
+      "profile": "scoped_fixture_verified",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_professional",
+      "repeat": 2,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 56.318007,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 19,
+      "model_stage_seconds": {
+        "focused_function_repair": 5.331,
+        "independent_executable_reference": 5.1503,
+        "ephemeral_behavior_harness_shard": 24.8773,
+        "ephemeral_behavior_harness_singleton": 19.2377
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\scoped_fixture_verified_local\\report.json"
+    },
+    {
+      "profile": "scoped_fixture_verified",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 76.153605,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 19,
+      "model_stage_seconds": {
+        "explicit_rejection_preparation": 7.712,
+        "focused_function_repair": 9.1409,
+        "focused_documentation_repair": 2.8945,
+        "independent_executable_reference": 5.0175,
+        "ephemeral_behavior_harness_shard": 23.6187,
+        "ephemeral_behavior_harness_singleton": 19.4627,
+        "ephemeral_behavior_harness": 6.4265
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\scoped_fixture_verified_local\\report.json"
+    },
+    {
+      "profile": "scoped_fixture_verified",
+      "route": "local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": false,
+      "status": "behavioral_proof_deferred",
+      "seconds": 70.684837,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 19,
+      "model_stage_seconds": {
+        "explicit_rejection_preparation": 7.9493,
+        "focused_function_repair": 8.7352,
+        "focused_documentation_repair": 2.855,
+        "independent_executable_reference": 4.9729,
+        "ephemeral_behavior_harness_shard": 23.4605,
+        "ephemeral_behavior_harness_singleton": 14.4186,
+        "ephemeral_behavior_harness": 6.4159
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\scoped_fixture_verified_local\\report.json"
+    },
+    {
+      "profile": "scoped_fixture_verified",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_professional",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 31.636922,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 31.079
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\scoped_fixture_verified_cloud\\report.json"
+    },
+    {
+      "profile": "scoped_fixture_verified",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_professional",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 38.616545,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 38.0474
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\scoped_fixture_verified_cloud\\report.json"
+    },
+    {
+      "profile": "scoped_fixture_verified",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 32.481789,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 31.8376
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\scoped_fixture_verified_cloud\\report.json"
+    },
+    {
+      "profile": "scoped_fixture_verified",
+      "route": "cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "completed": true,
+      "status": "preview_ok",
+      "seconds": 32.710642,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "model_calls": 1,
+      "model_stage_seconds": {
+        "codex_single_turn_preview": 32.1281
+      },
+      "raw_report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration4\\scoped_fixture_verified_cloud\\report.json"
+    }
+  ],
+  "final_source_sha256": {
+    "project_edit_workflow_runner_attempt_prepare.py": "beb21ff9f5136321a09104c43ce5c6eb08f289938657b4c292623efe51fc69ec",
+    "project_edit_workflow_part_06.py": "786ae6e919f196aad81211fa796d0d5449314ab32f94cb4122c442ac5999e24a",
+    "project_edit_workflow_part_07.py": "929d2dd86424f980cd019eadbb19d03403f9640562bb2546968db787d56ba407",
+    "repair_prompt_enforcement_service.py": "b04ab9fd01b1e6c6f276040d51b3d74addcd8dfd205ca8c57c26325c6d974cdd",
+    "prompt_clause_semantics_service.py": "a54115c79be4fc7c2a02f87eebe452b8c56f6a504b3ea3ef8592e6622f78010c",
+    "owner_clause_interpretation_service.py": "cf65b6a883a2df412061c8089000beb74d9be93d73d07a6ecad203f3e7d2b9b0",
+    "rejection_parameter_preparation_service.py": "f2bb1831479ab9452a5388be685853f084f804420988fab31efb84557ec5e531",
+    "executable_reference_service.py": "88b4dfa00317ab15fb31f6db1471e6c9f0191993e7e9005ddefeb1b737c29979",
+    "reference_fixture_preflight_service.py": "3ec098f499b09d98dd0f762c05af566c6bfd82195f01fa37779e9560b8049e33",
+    "proof_collaborator_service.py": "9dd2983bd74bf732d46169ad1a896dc446c6980af5228ee3699fa777978271da",
+    "reference_boundary_preflight_service.py": "50df28cf49a1e8bbfc9e67ed69972f1af9dcc1e001a06f4bbad5016d2172ba66",
+    "source_api_contract_service.py": "9e8b5b1fd9a1457ad24c4c08b01b1b49d01c84ca1fc384dba08d2c2c6d0bf64f"
+  },
+  "original_prompts": {
+    "debug_pipeline_falsey_step_result_rough": "hey fix pipeline/results.py only pls. nodes returning 0 arent missing!! keep record_step(results, node_name, value). prev results is a map. give me a NEW dict with that name + value, leave the old map and value alone. false / 0 / empty text / empty tuple / empty dict are all legit, only None is missing (ValueError). trim spaces off names; blank or just spaces should ValueError. if the trimmed name is already there KeyError, dont overwrite it. also proper type hints and helpful docstring with :param results:, :param node_name:, :param value:, :return:.",
+    "gameplay_spawn_budget": "Implement allocate_spawns(requests, capacity) in game/task.py. Capacity must be a nonnegative integer excluding bool; reject invalid capacity with ValueError. Requests is an iterable of (name, cost) pairs; names must be nonblank strings and costs positive integers excluding bool. Validate all rows even after capacity is exhausted. Reject malformed rows with ValueError. Greedily accept each affordable request in input order, subtract its cost, skip unaffordable requests, and return a tuple of accepted names. Preserve name spelling and do not mutate requests. Modify only that file. Add type hints and a useful docstring with :param and :return: fields.",
+    "game_multifile_damage_professional": "Fix the combat bug across game/combat.py and game/replay.py. In combat.py change apply_hit to apply_hit(health, damage, armor=0): health, damage and armor must be nonnegative integers excluding bool, otherwise raise ValueError. Return max(0, health - max(0, damage - armor)). Keep DEFAULT_HEALTH unchanged. In replay.py update simulate_hits(health, hits) to accept an iterable of (damage, armor) pairs, apply apply_hit in order, and return a tuple of health after every hit. Validate initial health even for no hits. Validate malformed pairs and invalid damage/armor with ValueError, including hits after health reaches zero. Keep inputs unchanged and consume generators once. Use the imported combat helper rather than duplicating its calculation. Modify only those two files. Keep both public function names, add type hints and useful :param and :return: docstrings.",
+    "debug_pipeline_falsey_step_result_professional": "Debug pipeline/results.py; modify only that file. A successful node returning zero is reported as missing because record_step uses 'if not value'. Keep record_step(results, node_name, value) public. results is a mapping of previous node results. Return a fresh dict with node_name mapped to value when value is not None, including 0, False, empty strings, empty tuples and empty dictionaries. Reject None with ValueError. Reject a blank or whitespace-only node_name with ValueError and strip surrounding whitespace from valid names. Reject an existing node_name with KeyError; never overwrite previous results. Do not mutate results or value. Add useful type hints and a project-style docstring with :param results:, :param node_name:, :param value:, and :return:."
+  },
+  "profile_source_snapshots": {
+    "boundary_verified_source_sha256.json": {
+      "project_edit_workflow_part_06.py": "42582d37730f29cf179dc819c5dfc8090ce451c0527b943b20e3bf1b4387da56",
+      "project_edit_workflow_part_08.py": "e8f2719f489fe774034a10ad278ba15cfe0862d6a8fe69d066fe2272f3541125",
+      "project_edit_workflow_runner_attempt_prepare.py": "70ae961d07454d3d73bf7873dde3239c47d2082480bf15e10b2f5b945348ff70",
+      "project_edit_workflow_runner_attempt_finalize.py": "2769565f32b45ae4503cfab08145ca174adbb50ec7549a48e4a78c8a38db0860",
+      "repair_prompt_enforcement_service.py": "b04ab9fd01b1e6c6f276040d51b3d74addcd8dfd205ca8c57c26325c6d974cdd",
+      "owner_clause_interpretation_service.py": "72b585121d2f4e12e2b6cbcfbba8d2899968d4b9e39e2700c5c64a4f8809b822",
+      "proof_clause_intent_service.py": "36e7eeaf9d3a53f7296f588a1c8f1a4426e0e61c6032fc0ed5051dea3c016ad4",
+      "helper_documentation_service.py": "539b7bb3ae4c9913cda3c82fb1f8c0464c73b09d572b804676baa25649a13f54",
+      "executable_reference_service.py": "f9937f88f7f4552ab8915488204435c3c09d2cb6bfb4e0fcba02ece6da15412a"
+    },
+    "bound_rows_fix_source_sha256.json": {
+      "project_edit_workflow_part_06.py": "2b1fa26bd21d3c7f7aee919278df03fbce12b94e28c1bb12901b08d8a2d2c674",
+      "project_edit_workflow_part_08.py": "e8f2719f489fe774034a10ad278ba15cfe0862d6a8fe69d066fe2272f3541125",
+      "project_edit_workflow_runner_attempt_prepare.py": "7f5e8d8bfdec9d58c6689fe780c9f421dfba185f0e8cfe87f30b10adb4a8dfdf",
+      "project_edit_workflow_runner_attempt_finalize.py": "2769565f32b45ae4503cfab08145ca174adbb50ec7549a48e4a78c8a38db0860",
+      "repair_prompt_enforcement_service.py": "239fdc96ac217f58e2d0d8cc9f1bea4cb849118613eb98b629ebeb73ce0bacac",
+      "owner_clause_interpretation_service.py": "b6418c92fc329d3a07b367cf9adc50dff29313d63b7dfc4bf8e3d0290ad42add",
+      "proof_clause_intent_service.py": "36e7eeaf9d3a53f7296f588a1c8f1a4426e0e61c6032fc0ed5051dea3c016ad4",
+      "helper_documentation_service.py": "539b7bb3ae4c9913cda3c82fb1f8c0464c73b09d572b804676baa25649a13f54",
+      "executable_reference_service.py": "f12f291e27f52cf3d6bd9f48031b7c74231e95e899cc7109053adc2de3648ac3"
+    },
+    "native_reference_matrix_source_sha256.json": {
+      "project_edit_workflow_part_06.py": "42582d37730f29cf179dc819c5dfc8090ce451c0527b943b20e3bf1b4387da56",
+      "project_edit_workflow_part_08.py": "e8f2719f489fe774034a10ad278ba15cfe0862d6a8fe69d066fe2272f3541125",
+      "project_edit_workflow_runner_attempt_prepare.py": "ecbd586fb8291aeb0cfd13ab3615eb9555f8ee27509dfcb0d44cc868875acf20",
+      "project_edit_workflow_runner_attempt_finalize.py": "2769565f32b45ae4503cfab08145ca174adbb50ec7549a48e4a78c8a38db0860",
+      "repair_prompt_enforcement_service.py": "f5c36a93942f9791d2e91ef32c24ba2eb5b31559cfd484e8852f4a3d11fb8833",
+      "owner_clause_interpretation_service.py": "b6418c92fc329d3a07b367cf9adc50dff29313d63b7dfc4bf8e3d0290ad42add",
+      "proof_clause_intent_service.py": "36e7eeaf9d3a53f7296f588a1c8f1a4426e0e61c6032fc0ed5051dea3c016ad4",
+      "helper_documentation_service.py": "539b7bb3ae4c9913cda3c82fb1f8c0464c73b09d572b804676baa25649a13f54",
+      "executable_reference_service.py": "f9937f88f7f4552ab8915488204435c3c09d2cb6bfb4e0fcba02ece6da15412a"
+    },
+    "prepared_parameters_source_sha256.json": {
+      "project_edit_workflow_part_06.py": "42582d37730f29cf179dc819c5dfc8090ce451c0527b943b20e3bf1b4387da56",
+      "project_edit_workflow_part_08.py": "e8f2719f489fe774034a10ad278ba15cfe0862d6a8fe69d066fe2272f3541125",
+      "project_edit_workflow_runner_attempt_prepare.py": "9cd4336b37f2c67fa743cc9df87c98c712536e0aa06661192d19a76e5b6861df",
+      "project_edit_workflow_runner_attempt_finalize.py": "2769565f32b45ae4503cfab08145ca174adbb50ec7549a48e4a78c8a38db0860",
+      "repair_prompt_enforcement_service.py": "b04ab9fd01b1e6c6f276040d51b3d74addcd8dfd205ca8c57c26325c6d974cdd",
+      "owner_clause_interpretation_service.py": "cf65b6a883a2df412061c8089000beb74d9be93d73d07a6ecad203f3e7d2b9b0",
+      "proof_clause_intent_service.py": "36e7eeaf9d3a53f7296f588a1c8f1a4426e0e61c6032fc0ed5051dea3c016ad4",
+      "helper_documentation_service.py": "539b7bb3ae4c9913cda3c82fb1f8c0464c73b09d572b804676baa25649a13f54",
+      "executable_reference_service.py": "88b4dfa00317ab15fb31f6db1471e6c9f0191993e7e9005ddefeb1b737c29979"
+    },
+    "professional_source_verified_source_sha256.json": {
+      "project_edit_workflow_part_06.py": "786ae6e919f196aad81211fa796d0d5449314ab32f94cb4122c442ac5999e24a",
+      "project_edit_workflow_part_08.py": "e8f2719f489fe774034a10ad278ba15cfe0862d6a8fe69d066fe2272f3541125",
+      "project_edit_workflow_runner_attempt_prepare.py": "beb21ff9f5136321a09104c43ce5c6eb08f289938657b4c292623efe51fc69ec",
+      "project_edit_workflow_runner_attempt_finalize.py": "2769565f32b45ae4503cfab08145ca174adbb50ec7549a48e4a78c8a38db0860",
+      "repair_prompt_enforcement_service.py": "b04ab9fd01b1e6c6f276040d51b3d74addcd8dfd205ca8c57c26325c6d974cdd",
+      "owner_clause_interpretation_service.py": "cf65b6a883a2df412061c8089000beb74d9be93d73d07a6ecad203f3e7d2b9b0",
+      "proof_clause_intent_service.py": "36e7eeaf9d3a53f7296f588a1c8f1a4426e0e61c6032fc0ed5051dea3c016ad4",
+      "helper_documentation_service.py": "539b7bb3ae4c9913cda3c82fb1f8c0464c73b09d572b804676baa25649a13f54",
+      "executable_reference_service.py": "88b4dfa00317ab15fb31f6db1471e6c9f0191993e7e9005ddefeb1b737c29979"
+    },
+    "prompt_contract_fix_source_sha256.json": {
+      "project_edit_workflow_part_06.py": "42582d37730f29cf179dc819c5dfc8090ce451c0527b943b20e3bf1b4387da56",
+      "project_edit_workflow_part_08.py": "e8f2719f489fe774034a10ad278ba15cfe0862d6a8fe69d066fe2272f3541125",
+      "project_edit_workflow_runner_attempt_prepare.py": "0b8238d706abe2ac8812a4a80934e7769d07adee23194e6838c3b8b8ddce6f7a",
+      "project_edit_workflow_runner_attempt_finalize.py": "2769565f32b45ae4503cfab08145ca174adbb50ec7549a48e4a78c8a38db0860",
+      "repair_prompt_enforcement_service.py": "f5c36a93942f9791d2e91ef32c24ba2eb5b31559cfd484e8852f4a3d11fb8833",
+      "owner_clause_interpretation_service.py": "b6418c92fc329d3a07b367cf9adc50dff29313d63b7dfc4bf8e3d0290ad42add",
+      "proof_clause_intent_service.py": "36e7eeaf9d3a53f7296f588a1c8f1a4426e0e61c6032fc0ed5051dea3c016ad4",
+      "helper_documentation_service.py": "539b7bb3ae4c9913cda3c82fb1f8c0464c73b09d572b804676baa25649a13f54",
+      "executable_reference_service.py": "f12f291e27f52cf3d6bd9f48031b7c74231e95e899cc7109053adc2de3648ac3"
+    },
+    "retained_parameter_context_source_sha256.json": {
+      "project_edit_workflow_part_06.py": "b683c1f81e4a5ed02a46255020d0d475eb7d3e8960b16b31858ffb35d99d0669",
+      "project_edit_workflow_part_08.py": "e8f2719f489fe774034a10ad278ba15cfe0862d6a8fe69d066fe2272f3541125",
+      "project_edit_workflow_runner_attempt_prepare.py": "813498539152a24e18998197c6920550e83c8737ad04578c73ba648aab2f77f2",
+      "project_edit_workflow_runner_attempt_finalize.py": "2769565f32b45ae4503cfab08145ca174adbb50ec7549a48e4a78c8a38db0860",
+      "repair_prompt_enforcement_service.py": "b04ab9fd01b1e6c6f276040d51b3d74addcd8dfd205ca8c57c26325c6d974cdd",
+      "owner_clause_interpretation_service.py": "cf65b6a883a2df412061c8089000beb74d9be93d73d07a6ecad203f3e7d2b9b0",
+      "proof_clause_intent_service.py": "36e7eeaf9d3a53f7296f588a1c8f1a4426e0e61c6032fc0ed5051dea3c016ad4",
+      "helper_documentation_service.py": "539b7bb3ae4c9913cda3c82fb1f8c0464c73b09d572b804676baa25649a13f54",
+      "executable_reference_service.py": "88b4dfa00317ab15fb31f6db1471e6c9f0191993e7e9005ddefeb1b737c29979"
+    },
+    "role_prepared_parameters_source_sha256.json": {
+      "project_edit_workflow_part_06.py": "42582d37730f29cf179dc819c5dfc8090ce451c0527b943b20e3bf1b4387da56",
+      "project_edit_workflow_part_08.py": "e8f2719f489fe774034a10ad278ba15cfe0862d6a8fe69d066fe2272f3541125",
+      "project_edit_workflow_runner_attempt_prepare.py": "4b8c084ad7330d706634e5ded7f8d9989e82c892f084de9ba76b0f22de322caa",
+      "project_edit_workflow_runner_attempt_finalize.py": "2769565f32b45ae4503cfab08145ca174adbb50ec7549a48e4a78c8a38db0860",
+      "repair_prompt_enforcement_service.py": "b04ab9fd01b1e6c6f276040d51b3d74addcd8dfd205ca8c57c26325c6d974cdd",
+      "owner_clause_interpretation_service.py": "cf65b6a883a2df412061c8089000beb74d9be93d73d07a6ecad203f3e7d2b9b0",
+      "proof_clause_intent_service.py": "36e7eeaf9d3a53f7296f588a1c8f1a4426e0e61c6032fc0ed5051dea3c016ad4",
+      "helper_documentation_service.py": "539b7bb3ae4c9913cda3c82fb1f8c0464c73b09d572b804676baa25649a13f54",
+      "executable_reference_service.py": "88b4dfa00317ab15fb31f6db1471e6c9f0191993e7e9005ddefeb1b737c29979"
+    },
+    "scoped_fixture_verified_source_sha256.json": {
+      "project_edit_workflow_part_06.py": "af038f550e59c754dcf2cd66003acc43232879228b0d7b332ef0dc81101a1b2a",
+      "project_edit_workflow_part_08.py": "e8f2719f489fe774034a10ad278ba15cfe0862d6a8fe69d066fe2272f3541125",
+      "project_edit_workflow_runner_attempt_prepare.py": "794dc83d700e93dc2552943f71f5ea34a9a5c6601c111aaabfc59e2959391d8b",
+      "project_edit_workflow_runner_attempt_finalize.py": "2769565f32b45ae4503cfab08145ca174adbb50ec7549a48e4a78c8a38db0860",
+      "repair_prompt_enforcement_service.py": "b04ab9fd01b1e6c6f276040d51b3d74addcd8dfd205ca8c57c26325c6d974cdd",
+      "owner_clause_interpretation_service.py": "cf65b6a883a2df412061c8089000beb74d9be93d73d07a6ecad203f3e7d2b9b0",
+      "proof_clause_intent_service.py": "36e7eeaf9d3a53f7296f588a1c8f1a4426e0e61c6032fc0ed5051dea3c016ad4",
+      "helper_documentation_service.py": "539b7bb3ae4c9913cda3c82fb1f8c0464c73b09d572b804676baa25649a13f54",
+      "executable_reference_service.py": "88b4dfa00317ab15fb31f6db1471e6c9f0191993e7e9005ddefeb1b737c29979"
+    },
+    "source_contract_verified_source_sha256.json": {
+      "project_edit_workflow_part_06.py": "786ae6e919f196aad81211fa796d0d5449314ab32f94cb4122c442ac5999e24a",
+      "project_edit_workflow_part_08.py": "e8f2719f489fe774034a10ad278ba15cfe0862d6a8fe69d066fe2272f3541125",
+      "project_edit_workflow_runner_attempt_prepare.py": "beb21ff9f5136321a09104c43ce5c6eb08f289938657b4c292623efe51fc69ec",
+      "project_edit_workflow_runner_attempt_finalize.py": "2769565f32b45ae4503cfab08145ca174adbb50ec7549a48e4a78c8a38db0860",
+      "repair_prompt_enforcement_service.py": "b04ab9fd01b1e6c6f276040d51b3d74addcd8dfd205ca8c57c26325c6d974cdd",
+      "owner_clause_interpretation_service.py": "cf65b6a883a2df412061c8089000beb74d9be93d73d07a6ecad203f3e7d2b9b0",
+      "proof_clause_intent_service.py": "36e7eeaf9d3a53f7296f588a1c8f1a4426e0e61c6032fc0ed5051dea3c016ad4",
+      "helper_documentation_service.py": "539b7bb3ae4c9913cda3c82fb1f8c0464c73b09d572b804676baa25649a13f54",
+      "executable_reference_service.py": "88b4dfa00317ab15fb31f6db1471e6c9f0191993e7e9005ddefeb1b737c29979"
+    }
+  },
+  "retained_source_matches_previous_measured_profile": {
+    "project_edit_workflow_part_06.py": true,
+    "project_edit_workflow_runner_attempt_prepare.py": true,
+    "repair_prompt_enforcement_service.py": true,
+    "owner_clause_interpretation_service.py": true,
+    "executable_reference_service.py": true
+  },
+  "regressions": {
+    "full_suite_passed": 694,
+    "full_suite_seconds": 48.386,
+    "after_revert_focused_passed": 17,
+    "ui_callback_tracebacks_in_full_suite": true
+  }
+}

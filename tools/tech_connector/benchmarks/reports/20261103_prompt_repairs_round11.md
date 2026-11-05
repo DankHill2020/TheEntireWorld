@@ -1,0 +1,235 @@
+# Prompt reliability repair round eleven
+
+Local reliability and whole-product demo readiness remain unproven. Original failures and original hidden checkers are retained.
+
+- Rejected oracle repairs now receive exact forbidden-call locations and executable context with model-written docstrings removed; production documentation stays intact.
+- User evidence is preserved verbatim rather than deduplicating repeated Python or JSON lines.
+- Valid closures declared inside conditional/try blocks retain enclosing scope in static validation; real undefined names remain errors.
+- Path API findings catch invented methods before reference execution.
+- Opt-in findings-only reference reviews avoid unrequested source echoes; scoped repairs and independent proofs remain mandatory.
+- Opt-in rejection fixtures use named rejection groups and homogeneous arrays. Transport probes showed prefixItems and tuple additionalItems were ignored; affected older profiles are retained as protocol diagnostics, not reliable model comparisons.
+- Opt-in initial-class clause plans remain advisory, with no substitution for runtime checks.
+- Stateful callback assertions are not differentially replayed on shared closures; independent fresh-process reference preflight retained.
+- Code and reference syntax errors include bounded exact source line, column and literal-escaping feedback.
+- Opt-in shared-class repair recognizes shared AST instance state within approved class scope; not promoted.
+- The narrow explicit existing-class planning shortcut is now enabled by default with an off switch; ambiguous modules retain reasoning.
+- Reference-backed local shards cannot be replaced with an unchecked whole test module that drives production repairs.
+- Sphinx :return: labels no longer trigger runtime return-verb matching; mixed runtime clauses remain eligible.
+- Callable proof authoring explicitly supports Mock side_effect fixtures and prohibits invalid lambda raise syntax.
+- Structured docstring requests now require return fields for None-returning public methods; surface repair adds documentation only.
+- An incomplete exception condition retains its immediately following same-owner exception action in the proof context; no source algorithm is synthesized.
+- Complete timeout snapshots can finish normal local proof and quality verification without a second model turn; interrupted agent state remains explicit.
+- Native proofs prioritize staged namespace packages and ignore stale bytecode; real subprocess regressions cover collisions and rapid same-size changes.
+- Opt-in callable fixture data constructs fresh independent callbacks and compares reference-derived outputs, call traces, original causes, and requested input ownership.
+- Default proof budgets reserve the required initial batches while respecting explicit user limits; larger per-owner batches remain experimental.
+- A one-token transport probe isolated an unsupported regex schema; removed it while retaining JSON and AST/reference validation.
+
+## Current paired results
+
+- boolguard_round11_cloud: 4/4 strict completions; finished=True; aborted=False; timing_valid=True; median=65.1711555 seconds.
+  - debug_optional_export_range: preview_ok; 11/11 checks; 48.85s.
+  - debug_optional_export_range: preview_ok; 11/11 checks; 64.88s.
+  - holdout_painter_export_manifest: preview_ok; 15/15 checks; 79.85s.
+  - holdout_painter_export_manifest: preview_ok; 15/15 checks; 65.46s.
+- boolguard_round11_local: 0/4 strict completions; finished=True; aborted=False; timing_valid=True; median=41.241378000000005 seconds.
+  - debug_optional_export_range: symbol_repair_stalled; 0/11 checks; 9.82s.
+  - debug_optional_export_range: symbol_repair_stalled; 0/11 checks; 9.97s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 72.51s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 75.01s.
+- callable_batch_round11_local: 2/2 strict completions; finished=True; aborted=False; timing_valid=True; median=44.9672345 seconds.
+  - edge_callback_execution: preview_ok; 13/13 checks; 46.64s.
+  - edge_callback_execution: preview_ok; 13/13 checks; 43.30s.
+- callable_fixed_round11_local: 0/2 strict completions; finished=True; aborted=False; timing_valid=True; median=21.1983885 seconds.
+  - edge_callback_execution: worker_error; 2/13 checks; 15.75s.
+  - edge_callback_execution: worker_error; 2/13 checks; 26.65s.
+- callable_grammar_round11_local: 0/2 strict completions; finished=True; aborted=False; timing_valid=True; median=47.2274175 seconds.
+  - edge_callback_execution: behavioral_proof_deferred; 13/13 checks; 49.29s.
+  - edge_callback_execution: behavioral_proof_deferred; 13/13 checks; 45.17s.
+- callable_round11_cloud: 2/2 strict completions; finished=True; aborted=False; timing_valid=True; median=81.18965399999999 seconds.
+  - edge_callback_execution: preview_ok; 13/13 checks; 94.18s.
+  - edge_callback_execution: preview_ok; 13/13 checks; 68.20s.
+- callable_round11_local: 0/2 strict completions; finished=True; aborted=False; timing_valid=True; median=46.145853 seconds.
+  - edge_callback_execution: behavioral_proof_deferred; 13/13 checks; 51.74s.
+  - edge_callback_execution: behavioral_proof_deferred; 13/13 checks; 40.55s.
+- callable_transport_round11_local: 0/2 strict completions; finished=True; aborted=False; timing_valid=True; median=27.097773 seconds.
+  - edge_callback_execution: worker_error; 2/13 checks; 27.33s.
+  - edge_callback_execution: worker_error; 2/13 checks; 26.87s.
+- checklist_round11_local7b: 0/5 strict completions; finished=False; aborted=True; timing_valid=False; median=71.000485 seconds.
+  - debug_optional_export_range: behavioral_proof_deferred; 9/11 checks; 42.61s.
+  - debug_optional_export_range: behavioral_proof_deferred; 9/11 checks; 42.10s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 105.90s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 91.55s.
+  - prompt_priority_job_queue: symbol_repair_stalled; 12/18 checks; 71.00s.
+- classfirst_round11_local: 0/2 strict completions; finished=True; aborted=False; timing_valid=True; median=172.3104545 seconds.
+  - prompt_priority_job_queue: timeout; 0/18 checks; 300.03s.
+  - prompt_priority_job_queue: behavioral_proof_deferred; 12/18 checks; 44.59s.
+- compact_round11_local35: 0/4 strict completions; finished=True; aborted=False; timing_valid=True; median=35.021632 seconds.
+  - debug_optional_export_range: behavioral_proof_deferred; 11/11 checks; 35.07s.
+  - debug_optional_export_range: behavioral_proof_deferred; 11/11 checks; 34.97s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 35.15s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 28.96s.
+- compact_round11_local4b: 0/4 strict completions; finished=True; aborted=False; timing_valid=True; median=16.031964 seconds.
+  - debug_optional_export_range: symbol_repair_stalled; 0/11 checks; 9.84s.
+  - debug_optional_export_range: symbol_repair_stalled; 0/11 checks; 10.32s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 23.42s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 21.74s.
+- consequence_round11_cloud: 2/2 strict completions; finished=True; aborted=False; timing_valid=True; median=73.2150455 seconds.
+  - edge_callback_execution: preview_ok; 13/13 checks; 78.66s.
+  - edge_callback_execution: preview_ok; 13/13 checks; 67.77s.
+- consequence_round11_local: 0/2 strict completions; finished=True; aborted=False; timing_valid=True; median=67.2263325 seconds.
+  - edge_callback_execution: symbol_repair_stalled; 13/13 checks; 80.10s.
+  - edge_callback_execution: behavioral_proof_deferred; 13/13 checks; 54.35s.
+- counterexample_round11_local7b: 0/2 strict completions; finished=True; aborted=False; timing_valid=False; median=104.5782075 seconds.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 110.28s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 98.88s.
+- coverage_round11_cloud: 8/8 strict completions; finished=True; aborted=False; timing_valid=True; median=69.5017345 seconds.
+  - debug_optional_export_range: preview_ok; 11/11 checks; 64.45s.
+  - debug_optional_export_range: preview_ok; 11/11 checks; 47.68s.
+  - game_multifile_asset_dependencies_rough: preview_ok; 10/10 checks; 111.01s.
+  - game_multifile_asset_dependencies_rough: preview_ok; 10/10 checks; 92.91s.
+  - holdout_painter_export_manifest: preview_ok; 15/15 checks; 74.55s.
+  - holdout_painter_export_manifest: preview_ok; 15/15 checks; 111.41s.
+  - maya_animation_bake_samples: preview_ok; 13/13 checks; 37.55s.
+  - maya_animation_bake_samples: preview_ok; 13/13 checks; 47.02s.
+- coverage_round11_local: 0/8 strict completions; finished=True; aborted=False; timing_valid=True; median=28.4311115 seconds.
+  - debug_optional_export_range: behavioral_proof_deferred; 11/11 checks; 23.88s.
+  - debug_optional_export_range: behavioral_proof_deferred; 11/11 checks; 27.99s.
+  - game_multifile_asset_dependencies_rough: plan_correction_required; 2/10 checks; 5.02s.
+  - game_multifile_asset_dependencies_rough: plan_correction_required; 2/10 checks; 4.96s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 31.98s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 28.87s.
+  - maya_animation_bake_samples: behavioral_proof_deferred; 0/13 checks; 48.80s.
+  - maya_animation_bake_samples: behavioral_proof_deferred; 0/13 checks; 47.85s.
+- deep9b_round11_local: 0/4 strict completions; finished=True; aborted=False; timing_valid=True; median=167.118863 seconds.
+  - maya_blender_unreal_handoff_manifest: symbol_repair_stalled; 3/12 checks; 96.72s.
+  - maya_blender_unreal_handoff_manifest: symbol_repair_stalled; 3/12 checks; 84.31s.
+  - prompt_priority_job_queue: symbol_repair_unmapped; 0/18 checks; 237.52s.
+  - prompt_priority_job_queue: timeout; 0/18 checks; 300.07s.
+- default_round11_cloud: 1/2 strict completions; finished=True; aborted=False; timing_valid=True; median=195.60377699999998 seconds.
+  - prompt_priority_job_queue: preview_ok; 18/18 checks; 91.17s.
+  - prompt_priority_job_queue: timeout; 0/18 checks; 300.04s.
+- diagnostic_review_round11_local: 0/2 strict completions; finished=True; aborted=False; timing_valid=True; median=90.272118 seconds.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 88.06s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 92.49s.
+- diagnostic_round11_local: 0/2 strict completions; finished=True; aborted=False; timing_valid=True; median=25.320032 seconds.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 21.92s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 28.72s.
+- docgate_round11_cloud: 2/2 strict completions; finished=True; aborted=False; timing_valid=True; median=85.7545615 seconds.
+  - prompt_priority_job_queue: preview_ok; 18/18 checks; 69.69s.
+  - prompt_priority_job_queue: preview_ok; 18/18 checks; 101.82s.
+- grouped_round11_local7b: 0/7 strict completions; finished=False; aborted=True; timing_valid=False; median=69.333079 seconds.
+  - debug_optional_export_range: behavioral_proof_deferred; 9/11 checks; 46.61s.
+  - debug_optional_export_range: behavioral_proof_deferred; 9/11 checks; 45.39s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 102.87s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 103.55s.
+  - maya_blender_unreal_handoff_manifest: symbol_repair_stalled; 3/12 checks; 82.25s.
+  - prompt_priority_job_queue: symbol_repair_stalled; 12/18 checks; 69.33s.
+  - prompt_priority_job_queue: repair_analysis_failed; 0/18 checks; 66.37s.
+- jsoninputs_round11_local: 0/1 strict completions; finished=False; aborted=True; timing_valid=False; median=300.063542 seconds.
+  - holdout_painter_export_manifest: timeout; 2/15 checks; 300.06s.
+- ordered_round11_cloud: 8/8 strict completions; finished=True; aborted=False; timing_valid=True; median=82.462222 seconds.
+  - debug_optional_export_range: preview_ok; 11/11 checks; 47.19s.
+  - debug_optional_export_range: preview_ok; 11/11 checks; 48.02s.
+  - holdout_painter_export_manifest: preview_ok; 15/15 checks; 66.65s.
+  - holdout_painter_export_manifest: preview_ok; 15/15 checks; 105.16s.
+  - maya_blender_unreal_handoff_manifest: preview_ok; 12/12 checks; 91.17s.
+  - maya_blender_unreal_handoff_manifest: preview_ok; 12/12 checks; 73.76s.
+  - prompt_priority_job_queue: preview_ok; 18/18 checks; 101.40s.
+  - prompt_priority_job_queue: preview_ok; 18/18 checks; 114.78s.
+- ordered_round11_local7b: 0/8 strict completions; finished=True; aborted=False; timing_valid=False; median=34.274597 seconds.
+  - debug_optional_export_range: preview_ok; 0/11 checks; 29.70s.
+  - debug_optional_export_range: preview_ok; 0/11 checks; 27.71s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 22.76s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 20.83s.
+  - maya_blender_unreal_handoff_manifest: symbol_repair_stalled; 3/12 checks; 74.49s.
+  - maya_blender_unreal_handoff_manifest: symbol_repair_stalled; 3/12 checks; 75.61s.
+  - prompt_priority_job_queue: preview_ok; 12/18 checks; 38.85s.
+  - prompt_priority_job_queue: timeout; 0/18 checks; 300.06s.
+- postfix_round11_cloud: 7/8 strict completions; finished=True; aborted=False; timing_valid=True; median=75.522182 seconds.
+  - edge_callback_execution: preview_ok; 13/13 checks; 68.52s.
+  - edge_callback_execution: preview_ok; 13/13 checks; 66.16s.
+  - holdout_painter_export_manifest: preview_ok; 15/15 checks; 67.90s.
+  - holdout_painter_export_manifest: preview_ok; 15/15 checks; 60.67s.
+  - maya_blender_unreal_handoff_manifest: preview_ok; 12/12 checks; 114.30s.
+  - maya_blender_unreal_handoff_manifest: preview_ok; 12/12 checks; 82.53s.
+  - prompt_priority_job_queue: preview_ok; 17/18 checks; 94.85s.
+  - prompt_priority_job_queue: preview_ok; 18/18 checks; 101.71s.
+- postfix_round11_local: 0/8 strict completions; finished=True; aborted=False; timing_valid=True; median=70.259734 seconds.
+  - edge_callback_execution: behavioral_proof_deferred; 13/13 checks; 69.22s.
+  - edge_callback_execution: behavioral_proof_deferred; 13/13 checks; 41.60s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 69.51s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 71.00s.
+  - maya_blender_unreal_handoff_manifest: behavioral_proof_deferred; 8/12 checks; 113.78s.
+  - maya_blender_unreal_handoff_manifest: behavioral_proof_deferred; 10/12 checks; 103.51s.
+  - prompt_priority_job_queue: repair_analysis_failed; 0/18 checks; 100.94s.
+  - prompt_priority_job_queue: symbol_repair_stalled; 0/18 checks; 60.22s.
+- regeneration_round11_local7b: 0/2 strict completions; finished=True; aborted=False; timing_valid=True; median=100.354125 seconds.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 101.70s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 99.01s.
+- repair_round11_cloud: 8/8 strict completions; finished=True; aborted=False; timing_valid=True; median=82.992648 seconds.
+  - edge_callback_execution: preview_ok; 13/13 checks; 63.96s.
+  - edge_callback_execution: preview_ok; 13/13 checks; 69.48s.
+  - holdout_painter_export_manifest: preview_ok; 15/15 checks; 81.73s.
+  - holdout_painter_export_manifest: preview_ok; 15/15 checks; 84.26s.
+  - maya_blender_unreal_handoff_manifest: preview_ok; 12/12 checks; 90.71s.
+  - maya_blender_unreal_handoff_manifest: preview_ok; 12/12 checks; 71.63s.
+  - prompt_priority_job_queue: preview_ok; 18/18 checks; 194.72s.
+  - prompt_priority_job_queue: preview_ok; 18/18 checks; 165.82s.
+- repair_round11_local: 0/8 strict completions; finished=True; aborted=False; timing_valid=True; median=105.70108450000001 seconds.
+  - edge_callback_execution: behavioral_proof_deferred; 13/13 checks; 67.11s.
+  - edge_callback_execution: behavioral_proof_deferred; 13/13 checks; 94.78s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 74.65s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 30.73s.
+  - maya_blender_unreal_handoff_manifest: behavioral_proof_deferred; 8/12 checks; 116.62s.
+  - maya_blender_unreal_handoff_manifest: behavioral_proof_deferred; 8/12 checks; 125.94s.
+  - prompt_priority_job_queue: symbol_repair_stalled; 0/18 checks; 159.48s.
+  - prompt_priority_job_queue: symbol_repair_stalled; 0/18 checks; 127.53s.
+- repair_round11_local14b: 0/1 strict completions; finished=False; aborted=True; timing_valid=False; median=300.013543 seconds.
+  - prompt_priority_job_queue: timeout; 0/18 checks; 300.01s.
+- repair_round11_local7b_coherent: 0/8 strict completions; finished=True; aborted=False; timing_valid=True; median=56.504230500000006 seconds.
+  - edge_callback_execution: behavioral_proof_deferred; 11/13 checks; 36.23s.
+  - edge_callback_execution: behavioral_proof_deferred; 11/13 checks; 36.51s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 57.27s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 55.19s.
+  - maya_blender_unreal_handoff_manifest: symbol_repair_stalled; 3/12 checks; 87.05s.
+  - maya_blender_unreal_handoff_manifest: symbol_repair_stalled; 3/12 checks; 70.80s.
+  - prompt_priority_job_queue: repair_analysis_failed; 0/18 checks; 79.79s.
+  - prompt_priority_job_queue: preview_ok; 12/18 checks; 55.73s.
+- serial14b_round11_local: 0/3 strict completions; finished=False; aborted=True; timing_valid=False; median=300.05789 seconds.
+  - maya_blender_unreal_handoff_manifest: symbol_repair_stalled; 3/12 checks; 275.23s.
+  - prompt_priority_job_queue: timeout; 0/18 checks; 300.06s.
+  - prompt_priority_job_queue: timeout; 0/18 checks; 300.07s.
+- snapshot_round11_cloud: 2/2 strict completions; finished=True; aborted=False; timing_valid=True; median=83.33827 seconds.
+  - prompt_priority_job_queue: preview_ok; 18/18 checks; 91.18s.
+  - prompt_priority_job_queue: preview_ok; 18/18 checks; 75.50s.
+- verdict_round11_cloud: 4/4 strict completions; finished=True; aborted=False; timing_valid=True; median=57.061364499999996 seconds.
+  - debug_optional_export_range: preview_ok; 11/11 checks; 47.36s.
+  - debug_optional_export_range: preview_ok; 11/11 checks; 45.86s.
+  - holdout_painter_export_manifest: preview_ok; 15/15 checks; 71.03s.
+  - holdout_painter_export_manifest: preview_ok; 15/15 checks; 66.77s.
+- verdict_round11_local4b: 0/4 strict completions; finished=True; aborted=False; timing_valid=True; median=60.99855650000001 seconds.
+  - debug_optional_export_range: symbol_repair_stalled; 0/11 checks; 23.38s.
+  - debug_optional_export_range: symbol_repair_unmapped; 8/11 checks; 58.00s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 83.24s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 64.00s.
+- verdict_round11_local7b: 0/4 strict completions; finished=True; aborted=False; timing_valid=True; median=45.552597500000005 seconds.
+  - debug_optional_export_range: preview_ok; 0/11 checks; 21.31s.
+  - debug_optional_export_range: preview_ok; 0/11 checks; 19.96s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 76.36s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 69.79s.
+- witness_round11_local7b: 0/2 strict completions; finished=True; aborted=False; timing_valid=True; median=99.3795865 seconds.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 99.44s.
+  - holdout_painter_export_manifest: behavioral_proof_deferred; 15/15 checks; 99.32s.
+
+## Recorded failure repair replays (not fresh prompt completions)
+
+- io_repair_replay_after_context_01.json: 1 real repair calls; 1.594s; 0 remaining reference errors.
+- io_repair_replay_after_context_02.json: 1 real repair calls; 1.344s; 0 remaining reference errors.
+- io_repair_replay_after_context_03.json: 1 real repair calls; 1.266s; 0 remaining reference errors.
+- io_repair_replay_before_context_compaction.json: 2 real repair calls; 12.219s; 1 remaining reference errors.
+
+Replay timing caveat: initial recorded model outputs are reused, and the earlier failing replay had a larger cold-start delay. These are repair diagnostics, not end-to-end speed or benchmark pass-rate claims.
+
+Infrastructure regression suite: passed; 983 tests in 48.238 seconds. These are infrastructure tests, not model prompt completions.
+
+Timing caveats: historical routes overlapped and the 14B download was active during earlier cohorts. The download is now complete. Aborted overlap cohorts are retained but invalid for timing comparisons. The serial14B cohort holds an exclusive local-device lease; its 14B model uses automatic CPU/GPU offloading (observed 49% CPU / 51% GPU at 16384 context on the 8GB GPU). Only stage-specific evidence supports planning-path savings. Timeout-snapshot usage totals may be incomplete; zero captured tokens does not mean no model call. The serial14B cohort was stopped at user request after slow failed attempts. Partial results are retained and are not a completed model comparison; 14B is not a default route.

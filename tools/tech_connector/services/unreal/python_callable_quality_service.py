@@ -22,26 +22,31 @@ _PLACEHOLDER_TEXT_PATTERNS = (
 def inspect_python_function_quality(
     source: str,
     function_name: str,
+    *,
+    function_node: ast.FunctionDef | ast.AsyncFunctionDef | None = None,
+    source_lines: list[str] | None = None,
 ) -> dict[str, Any]:
     """Return fail-closed implementation evidence for one top-level function."""
-    try:
-        tree = ast.parse(source)
-    except SyntaxError as exc:
-        return {
-            "implemented": False,
-            "state": "syntax_error",
-            "reasons": [str(exc)],
-        }
-
-    node = next(
-        (
-            item
-            for item in tree.body
-            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and item.name == function_name
-        ),
-        None,
-    )
+    if function_node is None:
+        try:
+            tree = ast.parse(source)
+        except SyntaxError as exc:
+            return {
+                "implemented": False,
+                "state": "syntax_error",
+                "reasons": [str(exc)],
+            }
+        node = next(
+            (
+                item
+                for item in tree.body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and item.name == function_name
+            ),
+            None,
+        )
+    else:
+        node = function_node if function_node.name == function_name else None
     if node is None:
         return {
             "implemented": False,
@@ -89,7 +94,17 @@ def inspect_python_function_quality(
         ):
             reasons.append("raises_not_implemented")
 
-    body_text = ast.get_source_segment(source, node) or ""
+    if source_lines is None:
+        body_text = ast.get_source_segment(source, node) or ""
+    else:
+        chunks = list(source_lines[node.lineno - 1:node.end_lineno])
+        if chunks:
+            chunks[0] = chunks[0][node.col_offset:]
+            if len(chunks) == 1:
+                chunks[0] = chunks[0][:node.end_col_offset - node.col_offset]
+            else:
+                chunks[-1] = chunks[-1][:node.end_col_offset]
+        body_text = "".join(chunks)
     for pattern in _PLACEHOLDER_TEXT_PATTERNS:
         if re.search(pattern, body_text, flags=re.I | re.S):
             reasons.append(f"placeholder_text:{pattern}")

@@ -64,18 +64,21 @@ def main() -> None:
     if animation.get_editor_property("skeleton") != skeleton:
         raise RuntimeError("Reopened animation has a different Skeleton")
     tracks = {str(name) for name in unreal.AnimationLibrary.get_animation_track_names(animation)}
+    tracks_by_fold = {name.casefold(): name for name in tracks}
+    if len(tracks_by_fold) != len(tracks):
+        raise RuntimeError("Reopened animation has ambiguous case-insensitive bone names")
     frames = int(unreal.AnimationLibrary.get_num_frames(animation))
     required = set(config["required_bones"])
     if (len(tracks) < config["minimum_track_count"]
             or frames < config["minimum_frame_count"]
-            or not required.issubset(tracks)):
+            or any(name.casefold() not in tracks_by_fold for name in required)):
         raise RuntimeError("Reopened animation failed track/frame/bone gate")
     motion_bones = list(dict.fromkeys(config.get("motion_bones") or ()))
-    if not set(motion_bones).issubset(tracks):
+    if any(name.casefold() not in tracks_by_fold for name in motion_bones):
         raise RuntimeError("Reopened animation is missing a required moving bone")
     minimum_translation = float(config.get("minimum_motion_translation", 0.1))
     minimum_rotation = float(config.get("minimum_motion_rotation_degrees", 1.0))
-    motion_samples = [_sample_motion(unreal, animation, bone, frames)
+    motion_samples = [_sample_motion(unreal, animation, tracks_by_fold[bone.casefold()], frames)
                       for bone in motion_bones]
     for sample in motion_samples:
         if (sample["maximum_translation_delta"] < minimum_translation
@@ -88,7 +91,7 @@ def main() -> None:
         "track_count": len(tracks),
         "frame_count": frames,
         "play_length_seconds": float(animation.get_play_length()),
-        "required_bones_present": sorted(required),
+        "required_bones_present": sorted(tracks_by_fold[name.casefold()] for name in required),
         "motion_samples": motion_samples,
     }
     report.parent.mkdir(parents=True, exist_ok=True)

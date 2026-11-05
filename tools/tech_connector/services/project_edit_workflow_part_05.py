@@ -3162,8 +3162,22 @@ def _repair_explicit_bool_rejections(
             diagnostics,
         )
     }
+    fields_by_function: dict[str, set[str]] = {}
+    for owner, field in re.findall(
+        r"\.py:([A-Za-z_][A-Za-z0-9_]*): field "
+        r"`([A-Za-z_][A-Za-z0-9_]*)` requires a non-bool integer, "
+        r"but isinstance\(\.\.\., int\) allows bool",
+        diagnostics,
+    ):
+        fields_by_function.setdefault(owner, set()).add(field)
+    version_targets: dict[str, set[str]] = {}
+    for path, owner in re.findall(
+        r"(.+?\.py):([A-Za-z_]\w*): approved integer version excludes bool;",
+        diagnostics,
+    ):
+        version_targets.setdefault(str(Path(path).resolve()), set()).add(owner)
     owners.update(parameter_by_owner)
-    if not owners:
+    if not owners and not fields_by_function and not version_targets:
         return generated_files, []
 
     updated = list(generated_files)
@@ -3332,6 +3346,96 @@ def _repair_explicit_bool_rejections(
                     f"{class_node.name}.{function.name}: added explicit bool "
                     f"rejection for {parameter}"
                 )
+        for function in (
+            node for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name in fields_by_function
+        ):
+            fields = fields_by_function[function.name]
+
+            class ExactFieldIntegerTransformer(ast.NodeTransformer):
+                """Preserve an existing guard while excluding bool values."""
+
+                def visit_Call(self, call: ast.Call) -> ast.AST:
+                    call = self.generic_visit(call)
+                    if (
+                        isinstance(call.func, ast.Name)
+                        and call.func.id == "isinstance"
+                        and len(call.args) == 2
+                        and (
+                            isinstance(call.args[0], ast.Name)
+                            and call.args[0].id in fields
+                            or isinstance(call.args[0], ast.Subscript)
+                            and isinstance(call.args[0].slice, ast.Constant)
+                            and call.args[0].slice.value in fields
+                        )
+                        and isinstance(call.args[1], ast.Name)
+                        and call.args[1].id == "int"
+                    ):
+                        return ast.Compare(
+                            left=ast.Call(
+                                func=ast.Name(id="type", ctx=ast.Load()),
+                                args=[call.args[0]],
+                                keywords=[],
+                            ),
+                            ops=[ast.Is()],
+                            comparators=[ast.Name(id="int", ctx=ast.Load())],
+                        )
+                    return call
+
+            ExactFieldIntegerTransformer().visit(function)
+            changed = True
+            repairs.append(
+                f"{function.name}: enforced non-bool integer bounds for "
+                + ", ".join(sorted(fields))
+            )
+        for function in (
+            node for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name in version_targets.get(str(Path(path).resolve()), set())
+        ):
+            version_changed = False
+
+            class VersionBoolGuard(ast.NodeTransformer):
+                """Retain integer subclasses while rejecting bool on version."""
+
+                def visit_Call(self, call: ast.Call) -> ast.AST:
+                    nonlocal changed, version_changed
+                    call = self.generic_visit(call)
+                    if not (
+                        isinstance(call.func, ast.Name)
+                        and call.func.id == "isinstance"
+                        and len(call.args) == 2
+                        and isinstance(call.args[1], ast.Name)
+                        and call.args[1].id == "int"
+                    ):
+                        return call
+                    value = call.args[0]
+                    is_version = (
+                        isinstance(value, ast.Name) and value.id == "version"
+                        or isinstance(value, ast.Attribute) and value.attr == "version"
+                        or isinstance(value, ast.Subscript)
+                        and isinstance(value.slice, ast.Constant)
+                        and value.slice.value == "version"
+                    )
+                    if not is_version:
+                        return call
+                    changed = True
+                    version_changed = True
+                    return ast.BoolOp(op=ast.And(), values=[
+                        call,
+                        ast.UnaryOp(op=ast.Not(), operand=ast.Call(
+                            func=ast.Name(id="isinstance", ctx=ast.Load()),
+                            args=[value, ast.Name(id="bool", ctx=ast.Load())],
+                            keywords=[],
+                        )),
+                    ])
+
+            VersionBoolGuard().visit(function)
+            if version_changed:
+                repairs.append(
+                    f"{function.name}: rejected bool for approved integer version"
+                )
         if changed:
             ast.fix_missing_locations(tree)
             updated[file_index] = (
@@ -3339,6 +3443,84 @@ def _repair_explicit_bool_rejections(
                 original,
                 ast.unparse(tree).rstrip() + "\n",
             )
+    return updated, repairs
+
+
+def _repair_casefold_seen_sets(
+    generated_files: list[tuple[str, str, str]],
+    errors: list[str],
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Store the same canonical key that an approved dedup guard compares."""
+
+    targets: dict[tuple[str, str], tuple[str, str]] = {}
+    for error in errors:
+        match = re.search(
+            r"(.+?\.py):([A-Za-z_]\w*): casefold dedup key for "
+            r"`([A-Za-z_]\w*)` is checked but raw "
+            r"`([A-Za-z_]\w*)` is added; add the casefolded key\.",
+            str(error),
+        )
+        if match:
+            path, owner, seen, name = match.groups()
+            targets[(str(Path(path).resolve()), owner)] = (seen, name)
+    if not targets:
+        return generated_files, []
+
+    updated = list(generated_files)
+    repairs: list[str] = []
+    for file_index, (path, original, source) in enumerate(updated):
+        relevant = {
+            owner: names
+            for (target_path, owner), names in targets.items()
+            if target_path == str(Path(path).resolve())
+        }
+        if not relevant:
+            continue
+        try:
+            tree = ast.parse(source, filename=path)
+        except SyntaxError:
+            continue
+        changed = False
+        for function in (
+            node for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name in relevant
+        ):
+            seen, name = relevant[function.name]
+
+            class CanonicalSetAdd(ast.NodeTransformer):
+                def visit_Call(self, call: ast.Call) -> ast.AST:
+                    nonlocal changed
+                    call = self.generic_visit(call)
+                    if (
+                        isinstance(call.func, ast.Attribute)
+                        and call.func.attr == "add"
+                        and isinstance(call.func.value, ast.Name)
+                        and call.func.value.id == seen
+                        and len(call.args) == 1
+                        and isinstance(call.args[0], ast.Name)
+                        and call.args[0].id == name
+                    ):
+                        call.args[0] = ast.Call(
+                            func=ast.Attribute(
+                                value=ast.Name(id=name, ctx=ast.Load()),
+                                attr="casefold",
+                                ctx=ast.Load(),
+                            ),
+                            args=[],
+                            keywords=[],
+                        )
+                        changed = True
+                    return call
+
+            CanonicalSetAdd().visit(function)
+            if changed:
+                repairs.append(
+                    f"{function.name}: stored casefolded `{name}` in `{seen}`"
+                )
+        if changed:
+            ast.fix_missing_locations(tree)
+            updated[file_index] = (path, original, ast.unparse(tree).rstrip() + "\n")
     return updated, repairs
 
 
@@ -3454,8 +3636,8 @@ def _repair_pre_mutation_rejection_guards(
                     # Also handle a computed next value stored immediately
                     # before its rejection guard. The guard uses the local
                     # candidate, so moving only the store is semantics-safe.
-                    direct_store_index = next((
-                        index
+                    direct_store = next((
+                        (index, guard_index)
                         for index in range(len(statements) - 1)
                         if isinstance(statements[index], ast.Assign)
                         and len(statements[index].targets) == 1
@@ -3464,19 +3646,39 @@ def _repair_pre_mutation_rejection_guards(
                         and isinstance(statements[index].targets[0].value.value, ast.Name)
                         and statements[index].targets[0].value.value.id == "self"
                         and isinstance(statements[index].value, ast.Name)
-                        and isinstance(statements[index + 1], ast.If)
-                        and isinstance(statements[index + 1].test, ast.Compare)
-                        and isinstance(statements[index + 1].test.left, ast.Name)
-                        and statements[index + 1].test.left.id == statements[index].value.id
-                        and len(statements[index + 1].body) == 1
-                        and isinstance(statements[index + 1].body[0], ast.Raise)
-                        and not statements[index + 1].orelse
-                    ), -1)
-                    if direct_store_index >= 0:
-                        statements[direct_store_index:direct_store_index + 2] = [
-                            statements[direct_store_index + 1],
-                            statements[direct_store_index],
-                        ]
+                        for guard_index in range(index + 1, min(index + 4, len(statements)))
+                        if isinstance(statements[guard_index], ast.If)
+                        and isinstance(statements[guard_index].test, ast.Compare)
+                        and isinstance(statements[guard_index].test.left, ast.Name)
+                        and statements[guard_index].test.left.id == statements[index].value.id
+                        and len(statements[guard_index].body) == 1
+                        and isinstance(statements[guard_index].body[0], ast.Raise)
+                        and not statements[guard_index].orelse
+                        and all(
+                            isinstance(between, ast.Assign)
+                            and len(between.targets) == 1
+                            and isinstance(between.targets[0], ast.Name)
+                            and between.targets[0].id != statements[index].value.id
+                            and not any(
+                                isinstance(node, ast.Subscript)
+                                and ast.unparse(node) == ast.unparse(statements[index].targets[0])
+                                for node in ast.walk(between.value)
+                            )
+                            and all(
+                                not isinstance(node, ast.Call)
+                                or (
+                                    isinstance(node.func, ast.Name)
+                                    and node.func.id in {"min", "max", "abs", "round"}
+                                )
+                                for node in ast.walk(between.value)
+                            )
+                            for between in statements[index + 1:guard_index]
+                        )
+                    ), None)
+                    if direct_store is not None:
+                        store_index, guard_index = direct_store
+                        store = statements.pop(store_index)
+                        statements.insert(guard_index, store)
                         changed = True
                         notes.append(
                             f"{class_node.name}.{function.name}: moved the counter "
@@ -3639,167 +3841,6 @@ def _repair_reached_limit_off_by_one(
     return updated, notes
 
 
-def _repair_recursive_mapping_contracts(
-    generated_files: list[tuple[str, str, str]],
-    errors: list[str],
-) -> tuple[list[tuple[str, str, str]], list[str]]:
-    """Repair structurally proven recursive mapping edge cases.
-
-    :param generated_files: Candidate file triples.
-    :param errors: Approved-plan validation findings.
-    :return: Updated files and repair notes.
-    """
-
-    diagnostics = "\n".join(str(error) for error in errors)
-    owners = {
-        (str(Path(path).resolve()).casefold(), owner)
-        for path, owner in re.findall(
-            r"([^\r\n]+?\.py):([A-Za-z_][A-Za-z0-9_]*): "
-            r"(?:mapping patches over non-mapping documents|a None member must|"
-            r"non-mapping replacement returns|mapping member replacement stores)",
-            diagnostics,
-        )
-    }
-    if not owners:
-        return generated_files, []
-    updated = list(generated_files)
-    notes: list[str] = []
-    for index, (path, original, source) in enumerate(updated):
-        target_names = {
-            owner
-            for owner_path, owner in owners
-            if owner_path == str(Path(path).resolve()).casefold()
-        }
-        if not target_names:
-            continue
-        try:
-            tree = ast.parse(source, filename=path)
-        except SyntaxError:
-            continue
-        changed: set[str] = set()
-        for function in [
-            node
-            for node in tree.body
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-            and node.name in target_names
-            and len(node.args.args) >= 2
-        ]:
-            document_name = function.args.args[0].arg
-            patch_name = function.args.args[1].arg
-            function_text = ast.unparse(function)
-            needs_mapping = "mapping patches over non-mapping documents" in diagnostics
-            needs_safe_delete = "a None member must delete only an existing key" in diagnostics
-            needs_detach = "non-mapping replacement returns the input patch" in diagnostics
-            needs_member_detach = (
-                "mapping member replacement stores an input patch value" in diagnostics
-            )
-            patch_member_value_names = {
-                node.target.elts[1].id
-                for node in ast.walk(function)
-                if isinstance(node, ast.For)
-                and isinstance(node.target, (ast.Tuple, ast.List))
-                and len(node.target.elts) >= 2
-                and isinstance(node.target.elts[1], ast.Name)
-                and isinstance(node.iter, ast.Call)
-                and isinstance(node.iter.func, ast.Attribute)
-                and node.iter.func.attr == "items"
-                and isinstance(node.iter.func.value, ast.Name)
-                and node.iter.func.value.id == patch_name
-            }
-
-            class Repair(ast.NodeTransformer):
-                def visit_Assign(self, node: ast.Assign) -> ast.AST:
-                    self.generic_visit(node)
-                    if (
-                        needs_mapping
-                        and isinstance(node.value, ast.Call)
-                        and isinstance(node.value.func, ast.Name)
-                        and node.value.func.id == "deepcopy"
-                        and len(node.value.args) == 1
-                        and isinstance(node.value.args[0], ast.Name)
-                        and node.value.args[0].id == document_name
-                    ):
-                        node.value = ast.IfExp(
-                            test=ast.Call(
-                                func=ast.Name(id="isinstance", ctx=ast.Load()),
-                                args=[
-                                    ast.Name(id=document_name, ctx=ast.Load()),
-                                    ast.Name(id="dict", ctx=ast.Load()),
-                                ],
-                                keywords=[],
-                            ),
-                            body=node.value,
-                            orelse=ast.Dict(keys=[], values=[]),
-                        )
-                    if (
-                        needs_member_detach
-                        and isinstance(node.value, ast.Name)
-                        and node.value.id in patch_member_value_names
-                        and any(
-                            isinstance(target, ast.Subscript)
-                            for target in node.targets
-                        )
-                    ):
-                        node.value = ast.Call(
-                            func=ast.Name(id="deepcopy", ctx=ast.Load()),
-                            args=[node.value],
-                            keywords=[],
-                        )
-                    return node
-
-                def visit_Delete(self, node: ast.Delete) -> ast.AST:
-                    self.generic_visit(node)
-                    if (
-                        needs_safe_delete
-                        and len(node.targets) == 1
-                        and isinstance(node.targets[0], ast.Subscript)
-                    ):
-                        target = node.targets[0]
-                        return ast.copy_location(
-                            ast.Expr(value=ast.Call(
-                                func=ast.Attribute(
-                                    value=target.value,
-                                    attr="pop",
-                                    ctx=ast.Load(),
-                                ),
-                                args=[target.slice, ast.Constant(value=None)],
-                                keywords=[],
-                            )),
-                            node,
-                        )
-                    return node
-
-                def visit_Return(self, node: ast.Return) -> ast.AST:
-                    self.generic_visit(node)
-                    if (
-                        needs_detach
-                        and isinstance(node.value, ast.Name)
-                        and node.value.id == patch_name
-                    ):
-                        node.value = ast.Call(
-                            func=ast.Name(id="deepcopy", ctx=ast.Load()),
-                            args=[node.value],
-                            keywords=[],
-                        )
-                    return node
-
-            Repair().visit(function)
-            if ast.unparse(function) != function_text:
-                changed.add(function.name)
-        if not changed:
-            continue
-        ast.fix_missing_locations(tree)
-        corrected = ast.unparse(tree).rstrip() + "\n"
-        try:
-            compile(corrected, path, "exec")
-        except (SyntaxError, ValueError):
-            continue
-        updated[index] = (path, original, corrected)
-        notes.append(
-            f"{Path(path).name}: repaired detached recursive mapping edges in "
-            + ", ".join(sorted(changed))
-        )
-    return updated, notes
 
 
 def _runtime_test_production_repair_targets(
@@ -3828,6 +3869,12 @@ def _runtime_test_production_repair_targets(
             tree = ast.parse(source, filename=path)
         except SyntaxError:
             continue
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                production_methods.setdefault(node.name, []).append({
+                    "path": path,
+                    "symbol": node.name,
+                })
         for class_node in tree.body:
             if not isinstance(class_node, ast.ClassDef):
                 continue
@@ -3842,6 +3889,13 @@ def _runtime_test_production_repair_targets(
         test_name.removeprefix("test_")
         for test_name in failing_tests
         if test_name.removeprefix("test_") in production_methods
+    ]
+    traceback_names = [
+        name
+        for name in re.findall(
+            r'File "[^"]+", line \d+, in ([A-Za-z_]\w*)', diagnostics
+        )
+        if name in production_methods
     ]
     preferred_names: list[str] = []
     fallback_names: list[str] = []
@@ -3859,11 +3913,15 @@ def _runtime_test_production_repair_targets(
             if node.name not in failing_tests:
                 continue
             methods_in_test = {
-                child.func.attr
+                child.func.attr if isinstance(child.func, ast.Attribute)
+                else child.func.id
                 for child in ast.walk(node)
                 if isinstance(child, ast.Call)
-                and isinstance(child.func, ast.Attribute)
-                and child.func.attr in production_methods
+                and isinstance(child.func, (ast.Attribute, ast.Name))
+                and (
+                    child.func.attr if isinstance(child.func, ast.Attribute)
+                    else child.func.id
+                ) in production_methods
             }
             semantic_method_matches = [
                 method_name
@@ -3937,6 +3995,7 @@ def _runtime_test_production_repair_targets(
     )
     if assertion_only and len(failing_tests) >= 2:
         ordered_names = [
+            *traceback_names,
             *common_state_methods,
             *exact_names,
             *preferred_names,
@@ -3944,6 +4003,7 @@ def _runtime_test_production_repair_targets(
         ]
     else:
         ordered_names = [
+            *traceback_names,
             *exact_names,
             *preferred_names,
             *common_state_methods,

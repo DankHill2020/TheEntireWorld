@@ -79,7 +79,9 @@ that notice is a pre-release draft until counsel approves it for publication.
 
 Architecture notes:
 
-- `docs/UI_FEATURES_GUIDE.md` covers the main UI tabs, menus, settings, and workflow builder.
+- `docs/ui/README.md` is the clickable UI library, covering project setup, menus, tooling, Assets, pipelines, and keyboard shortcuts with real UI captures.
+- `docs/UI_USER_GUIDE.md` is the illustrated desktop guide for project setup, prompting, pipelines, tests, and live runs.
+- `docs/UI_FEATURES_GUIDE.md` is the older UI feature inventory.
 - `docs/BRIDGE_ARCHITECTURE.md` covers adding app bridges.
 - `docs/DIRECT_DCC_BRIDGE.md` covers direct Maya, Unreal, Blender, Substance Painter, Unity, and MotionBuilder calls.
 - `docs/LIVE_SOURCE_INGESTION.md` covers local-only versus live web/GitHub sourcing.

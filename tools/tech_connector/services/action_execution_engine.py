@@ -1881,7 +1881,7 @@ def _handle_github_ingest(action: dict[str, Any], context: ExecutionContext) -> 
         return {"ok": True, "dry_run": True, "repo": repo_url}
     ref = parse_github_repo_reference(str(repo_url))
     target_parent = Path(args.get("target_parent") or context.policy.get("external_tools_dir") or (Path(context.project_root or ".") / "external_tools"))
-    path = download_and_extract_repo(ref.repo, ref.clean_url, target_parent)
+    path = download_and_extract_repo(ref.repo, str(repo_url), target_parent)
     symbols = list_ingested_tools(Path(path))
     manifest = analyze_installed_tool(Path(path), {"full_name": ref.full_name, "html_url": ref.clean_url})
     goal = str(
@@ -1904,6 +1904,9 @@ def _handle_github_ingest(action: dict[str, Any], context: ExecutionContext) -> 
         "ok": True,
         "repository_root": str(path),
         "repo": ref.full_name,
+        "requested_ref": ref.ref or "",
+        "requested_ref_kind": ref.ref_kind,
+        "execution_ready": False,
         "external_tools_dir": str(target_parent),
         "symbol_count": len(symbols),
         "registered_capability_ids": registered,
@@ -1966,7 +1969,8 @@ def _register_ingested_repository(
     repo_url: str = "",
     symbols: list[dict[str, Any]] | None = None,
 ) -> list[str]:
-    symbols = list(symbols or [])
+    from tech_connector.services.external_symbol_grounding_service import grounded_external_symbols
+    symbols, _rejected = grounded_external_symbols(repo_root, list(symbols or []))
     if not symbols:
         return []
     registry = context.service("capability_registry")

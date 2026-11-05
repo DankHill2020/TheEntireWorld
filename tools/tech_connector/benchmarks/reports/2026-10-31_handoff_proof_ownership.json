@@ -1,0 +1,13 @@
+{
+  "date": "2026-10-31",
+  "case": "maya_blender_unreal_handoff_manifest",
+  "model": "ollama:qwen2.5-coder:7b",
+  "hidden_assertions_total": 12,
+  "attempts": [
+    {"result_directory": "2026-10-31_handoff_path_validator", "status": "symbol_repair_stalled", "hidden_passed": 4, "wall_seconds": 457.08, "logged_model_calls": 19, "logged_proof_calls": 15},
+    {"result_directory": "2026-10-31_handoff_repair_ownership", "status": "timeout", "hidden_passed_diagnostic_only": 1, "wall_seconds": 480.10, "logged_model_calls": 20, "logged_proof_calls": 13},
+    {"result_directory": "2026-10-31_handoff_compact_proof", "status": "timeout", "hidden_passed_diagnostic_only": 1, "wall_seconds": 480.07, "logged_model_calls": 15, "logged_proof_calls": 7}
+  ],
+  "verification": {"benchmark_unit_tests_passed": 252, "benchmark_unit_tests_total": 252},
+  "demo_ready": false
+}

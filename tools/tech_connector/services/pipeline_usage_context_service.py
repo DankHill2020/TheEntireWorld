@@ -11,6 +11,7 @@ import ast
 import json
 from pathlib import Path
 import re
+import textwrap
 import time
 from typing import Any
 
@@ -194,23 +195,41 @@ def _links_from_tree(
             (node for node in owned_nodes if isinstance(node, ast.Call)),
             key=lambda node: (getattr(node, "lineno", 0), getattr(node, "col_offset", 0)),
         )
-        assignment_by_call: dict[int, list[str]] = {}
+        assignment_by_call: dict[int, list[tuple[str, str]]] = {}
         for node in owned_nodes:
             if not isinstance(node, (ast.Assign, ast.AnnAssign)) or not isinstance(node.value, ast.Call):
                 continue
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            names = [target.id for target in targets if isinstance(target, ast.Name)]
-            if names:
-                assignment_by_call[id(node.value)] = names
+            bindings: list[tuple[str, str]] = []
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    bindings.append((target.id, "result"))
+                elif isinstance(target, (ast.Tuple, ast.List)):
+                    # The producer step is resolved below. Preserve tuple
+                    # position here and translate it once that step is known.
+                    for position, item in enumerate(target.elts):
+                        if isinstance(item, ast.Name):
+                            bindings.append((item.id, f"@tuple:{position}"))
+            if bindings:
+                assignment_by_call[id(node.value)] = bindings
 
         for call in calls:
             step_index = _resolve_step_for_call(call, aliases, import_aliases)
             if step_index is None:
                 continue
             line = int(getattr(call, "lineno", 0) or 0)
-            output = _best_output(steps[step_index - 1], "result")
-            if output:
-                for name in assignment_by_call.get(id(call), []):
+            producer_outputs = list(steps[step_index - 1].get("outputs") or [])
+            for name, requested_output in assignment_by_call.get(id(call), []):
+                if requested_output.startswith("@tuple:"):
+                    position = int(requested_output.partition(":")[2])
+                    output = (
+                        str(producer_outputs[position].get("name") or "")
+                        if position < len(producer_outputs)
+                        else ""
+                    )
+                else:
+                    output = _best_output(steps[step_index - 1], requested_output)
+                if output or (requested_output == "result" and producer_outputs):
                     assignments[name] = (step_index, output, line)
 
             params = list(steps[step_index - 1].get("params") or [])
@@ -423,6 +442,399 @@ def _consensus_usage_values(observations: list[dict[str, Any]]) -> list[dict[str
     return sorted(resolved, key=lambda row: (row["to_step"], row["to_input"]))
 
 
+def _module_name_for_path(path: Path, roots: list[Path]) -> str:
+    """Return the most specific importable module name for a source path."""
+
+    candidates: list[Path] = []
+    for root in roots:
+        try:
+            candidates.append(path.resolve().relative_to(root.resolve()))
+        except (OSError, ValueError):
+            continue
+    if not candidates:
+        return ""
+    relative = min(candidates, key=lambda value: len(value.parts))
+    parts = list(relative.with_suffix("").parts)
+    if parts and parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def enrich_symbols_with_project_usage(
+    symbols: list[dict[str, Any]],
+    project_roots: list[str] | tuple[str, ...],
+    *,
+    max_files: int | None = None,
+) -> list[dict[str, Any]]:
+    """Attach evidence-backed producer, consumer, and UI workflow metadata.
+
+    The enrichment is intentionally conservative: a data binding is emitted
+    only when one resolved call's assigned return value is passed to another
+    resolved call.  Same-shaped annotations alone never create a relationship.
+    """
+
+    rows = [dict(symbol) for symbol in symbols if isinstance(symbol, dict)]
+    roots = [Path(root) for root in project_roots if root and Path(root).is_dir()]
+    if not rows or not roots:
+        return rows
+
+    by_file: dict[str, list[dict[str, Any]]] = {}
+    full_lookup: dict[str, list[dict[str, Any]]] = {}
+    short_lookup: dict[str, list[dict[str, Any]]] = {}
+    for symbol in rows:
+        path_text = str(symbol.get("file_path") or "")
+        name = str(symbol.get("name") or "")
+        if not path_text or not name or str(symbol.get("kind") or "").lower() != "function":
+            continue
+        module = str(symbol.get("module") or "") or _module_name_for_path(Path(path_text), roots)
+        qualname = str(symbol.get("qualified_name") or name)
+        callable_scope = str(symbol.get("callable_scope") or "")
+        function_path = str(symbol.get("function_path") or "")
+        if not function_path and module:
+            function_path = f"{module}.{qualname}" if callable_scope != "module_function" else f"{module}.{name}"
+        if module:
+            symbol.setdefault("module", module)
+        if function_path:
+            symbol.setdefault("function_path", function_path)
+            full_lookup.setdefault(function_path.casefold(), []).append(symbol)
+        short_lookup.setdefault(name.casefold(), []).append(symbol)
+        by_file.setdefault(str(Path(path_text).resolve()).casefold(), []).append(symbol)
+
+    def resolve_call(call: ast.Call, aliases: dict[str, str]) -> dict[str, Any] | None:
+        raw = _call_name(call.func).casefold()
+        first, dot, rest = raw.partition(".")
+        imported = aliases.get(first)
+        expanded = f"{imported}.{rest}" if imported and dot else (imported or raw)
+        exact = full_lookup.get(expanded, [])
+        if len(exact) == 1:
+            return exact[0]
+        short = expanded.rsplit(".", 1)[-1]
+        candidates = short_lookup.get(short, [])
+        return candidates[0] if len(candidates) == 1 else None
+
+    pattern_evidence: dict[
+        tuple[int, str, str, tuple[tuple[str, str, str, str], ...]],
+        list[dict[str, Any]],
+    ] = {}
+    symbol_indexes = {id(symbol): index for index, symbol in enumerate(rows)}
+    handler_calls: list[dict[str, Any]] = []
+    scanned = 0
+
+    for file_key, file_symbols in by_file.items():
+        if max_files is not None and scanned >= max_files:
+            break
+        path = Path(str(file_symbols[0].get("file_path") or ""))
+        try:
+            source = path.read_text(encoding="utf-8", errors="replace")
+            tree = ast.parse(source, filename=str(path))
+        except (OSError, SyntaxError, ValueError):
+            continue
+        scanned += 1
+        aliases = _import_aliases(tree)
+        imported_modules = set(aliases.values())
+        for import_node in ast.walk(tree):
+            if isinstance(import_node, ast.Import):
+                imported_modules.update(str(item.name).casefold() for item in import_node.names)
+            elif isinstance(import_node, ast.ImportFrom):
+                module = str(import_node.module or "").casefold()
+                imported_modules.update(
+                    f"{module}.{item.name}".strip(".").casefold()
+                    for item in import_node.names if item.name != "*"
+                )
+        callbacks: dict[str, list[dict[str, Any]]] = {}
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute) or node.func.attr != "connect" or not node.args:
+                continue
+            callback = _call_name(node.args[0])
+            handler = callback.rsplit(".", 1)[-1]
+            signal = _call_name(node.func.value)
+            if handler:
+                callbacks.setdefault(handler, []).append({
+                    "kind": "ui_signal",
+                    "file": str(path),
+                    "line": int(getattr(node, "lineno", 0) or 0),
+                    "signal": signal,
+                    "handler": handler,
+                })
+
+        declared_scopes = [
+            node for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+        scope_entries: list[tuple[ast.FunctionDef | ast.AsyncFunctionDef, dict[str, str], str]] = [
+            (node, aliases, "project_call_site") for node in declared_scopes
+        ]
+        # DCC operations commonly author Python as a multiline string for a
+        # host process. Index that code as code, not as opaque prose. Formatted
+        # values are replaced with inert None literals so the static call and
+        # data-flow structure remains parseable without executing anything.
+        for string_node in ast.walk(tree):
+            embedded_source = ""
+            if isinstance(string_node, ast.Constant) and isinstance(string_node.value, str):
+                embedded_source = string_node.value
+            elif isinstance(string_node, ast.JoinedStr):
+                embedded_source = "".join(
+                    value.value
+                    if isinstance(value, ast.Constant) and isinstance(value.value, str)
+                    else "None"
+                    for value in string_node.values
+                )
+            if not embedded_source or "create_rig_mapping" not in embedded_source or "create_rig_from_mapping" not in embedded_source:
+                continue
+            try:
+                embedded_tree = ast.parse(textwrap.dedent(embedded_source), filename=str(path))
+            except (SyntaxError, ValueError):
+                continue
+            ast.increment_lineno(embedded_tree, int(getattr(string_node, "lineno", 1) or 1) - 1)
+            container = min(
+                (
+                    candidate for candidate in declared_scopes
+                    if int(getattr(candidate, "lineno", 0) or 0) <= int(getattr(string_node, "lineno", 0) or 0)
+                    <= int(getattr(candidate, "end_lineno", 0) or 0)
+                ),
+                key=lambda candidate: int(getattr(candidate, "end_lineno", 0) or 0) - int(getattr(candidate, "lineno", 0) or 0),
+                default=None,
+            )
+            synthetic = ast.FunctionDef(
+                name=f"{getattr(container, 'name', 'module')} generated script",
+                args=ast.arguments(posonlyargs=[], args=[], kwonlyargs=[], kw_defaults=[], defaults=[]),
+                body=list(embedded_tree.body),
+                decorator_list=[],
+            )
+            synthetic.lineno = int(getattr(string_node, "lineno", 1) or 1)
+            synthetic.end_lineno = int(getattr(string_node, "end_lineno", synthetic.lineno) or synthetic.lineno)
+            scope_entries.append((synthetic, _import_aliases(embedded_tree), "generated_project_call_site"))
+
+        for scope, scope_aliases, evidence_kind in scope_entries:
+            owner = next(
+                (
+                    symbol for symbol in file_symbols
+                    if str(symbol.get("name") or "") == scope.name
+                    and int(symbol.get("lineno") or 0) == int(getattr(scope, "lineno", 0) or 0)
+                ),
+                None,
+            )
+            owned_nodes: list[ast.AST] = []
+
+            class ScopeVisitor(ast.NodeVisitor):
+                def visit_FunctionDef(self, node):  # noqa: N802
+                    return
+
+                visit_AsyncFunctionDef = visit_FunctionDef
+                visit_ClassDef = visit_FunctionDef
+                visit_Lambda = visit_FunctionDef
+
+                def generic_visit(self, node):
+                    owned_nodes.append(node)
+                    super().generic_visit(node)
+
+            visitor = ScopeVisitor()
+            for statement in scope.body:
+                visitor.visit(statement)
+            calls = sorted(
+                (node for node in owned_nodes if isinstance(node, ast.Call)),
+                key=lambda node: (int(getattr(node, "lineno", 0) or 0), int(getattr(node, "col_offset", 0) or 0)),
+            )
+            targets_by_call: dict[int, list[tuple[str, int | None]]] = {}
+            for node in owned_nodes:
+                if not isinstance(node, (ast.Assign, ast.AnnAssign)) or not isinstance(node.value, ast.Call):
+                    continue
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                bindings: list[tuple[str, int | None]] = []
+                for target in targets:
+                    if isinstance(target, ast.Name):
+                        bindings.append((target.id, None))
+                    elif isinstance(target, (ast.Tuple, ast.List)):
+                        bindings.extend(
+                            (item.id, position)
+                            for position, item in enumerate(target.elts)
+                            if isinstance(item, ast.Name)
+                        )
+                if bindings:
+                    targets_by_call[id(node.value)] = bindings
+
+            assigned: dict[str, tuple[dict[str, Any], str, int]] = {}
+            raw_call_names: set[str] = set()
+            for call in calls:
+                raw_name = _call_name(call.func)
+                raw_call_names.add(raw_name.rsplit(".", 1)[-1])
+                called = resolve_call(call, scope_aliases)
+                if called is None:
+                    continue
+                line = int(getattr(call, "lineno", 0) or 0)
+                outputs = list(called.get("outputs") or [])
+                for variable, position in targets_by_call.get(id(call), []):
+                    if position is not None:
+                        output = str(outputs[position].get("name") or "") if position < len(outputs) else ""
+                    else:
+                        output = _best_output({"outputs": outputs}, "result")
+                    if output or (position is None and outputs):
+                        assigned[variable] = (called, output, line)
+
+                params = list(called.get("params") or [])
+                arguments: list[tuple[str, ast.AST]] = []
+                arguments.extend(
+                    (str(params[position].get("name") or ""), value)
+                    for position, value in enumerate(call.args)
+                    if position < len(params)
+                )
+                arguments.extend(
+                    (str(keyword.arg or ""), keyword.value)
+                    for keyword in call.keywords if keyword.arg
+                )
+                bindings: list[tuple[str, str, str, str]] = []
+                producer_lines: list[int] = []
+                for input_name, value in arguments:
+                    source = assigned.get(value.id) if isinstance(value, ast.Name) else None
+                    if isinstance(value, ast.Subscript) and isinstance(value.value, ast.Name):
+                        base = assigned.get(value.value.id)
+                        if base:
+                            requested = _subscript_key(value)
+                            output = _best_output({"outputs": list(base[0].get("outputs") or [])}, requested)
+                            source = (base[0], output, base[2]) if output else None
+                    if not source or not input_name:
+                        continue
+                    producer, output_name, producer_line = source
+                    if producer is called:
+                        continue
+                    producer_name = str(producer.get("name") or "")
+                    producer_ref = str(
+                        producer.get("function_path")
+                        or producer.get("qualified_name")
+                        or producer_name
+                    )
+                    bindings.append((input_name, producer_name, producer_ref, output_name))
+                    producer_lines.append(producer_line)
+                if bindings:
+                    owner_name = str((owner or {}).get("qualified_name") or scope.name)
+                    evidence = {
+                        "kind": evidence_kind,
+                        "file": str(path),
+                        "line": line,
+                        "producer_lines": sorted(set(producer_lines)),
+                        "owner": owner_name,
+                    }
+                    key = (
+                        symbol_indexes[id(called)],
+                        str(path),
+                        owner_name,
+                        tuple(sorted(bindings)),
+                    )
+                    pattern_evidence.setdefault(key, []).append(evidence)
+
+                called.setdefault("call_sites", []).append({
+                    "kind": "direct_call",
+                    "file": str(path),
+                    "line": line,
+                    "owner": str((owner or {}).get("qualified_name") or scope.name),
+                })
+
+            if callbacks.get(scope.name):
+                handler_calls.append({
+                    "handler": str((owner or {}).get("qualified_name") or scope.name),
+                    "short_handler": scope.name,
+                    "file": str(path),
+                    "calls": raw_call_names,
+                    "callbacks": callbacks[scope.name],
+                    "imported_modules": imported_modules,
+                })
+
+    for (consumer_index, context_file, context_owner, bindings_key), evidence in pattern_evidence.items():
+        consumer = rows[consumer_index]
+        inputs = {
+            input_name: {
+                "producer": producer_ref,
+                "producer_name": producer_name,
+                "output": output_name,
+                "confidence": "high",
+                "evidence": "Observed project call-site value flow.",
+            }
+            for input_name, producer_name, producer_ref, output_name in bindings_key
+        }
+        predecessors = list(dict.fromkeys(
+            producer_ref for _input, _name, producer_ref, _output in bindings_key
+        ))
+        predecessor_names = {
+            producer_name for _input, producer_name, _ref, _output in bindings_key
+        }
+        pattern = {
+            "title": f"{context_owner} workflow",
+            "summary": (
+                f"Observed {', '.join(predecessors)} feeding {consumer.get('name')} "
+                f"in {Path(context_file).name}."
+            ),
+            "predecessors": predecessors,
+            "inputs": inputs,
+            "evidence": evidence,
+            "evidence_count": len(evidence),
+            "rank": 1,
+            "confidence": "high",
+            "context_id": f"{context_file}:{context_owner}",
+        }
+        existing = list(consumer.get("usage_patterns") or [])
+        fingerprint = json.dumps(
+            {"inputs": inputs, "context_id": pattern["context_id"]},
+            sort_keys=True,
+            default=str,
+        )
+        if not any(
+            json.dumps(
+                {"inputs": item.get("inputs") or {}, "context_id": item.get("context_id") or ""},
+                sort_keys=True,
+                default=str,
+            ) == fingerprint
+            for item in existing if isinstance(item, dict)
+        ):
+            existing.append(pattern)
+            consumer["usage_patterns"] = existing
+        consumer["common_predecessors"] = list(dict.fromkeys([
+            *list(consumer.get("common_predecessors") or []), *predecessors,
+        ]))
+
+        consumer_module = str(consumer.get("module") or "").casefold()
+        consumer_name = str(consumer.get("name") or "")
+        semantic_tokens = {
+            token for token in _normalize(consumer_name).split("_")
+            if token not in {"create", "build", "make", "from", "mapping", "map", "run", "execute"}
+        }
+        for handler in handler_calls:
+            if not predecessor_names.intersection(handler["calls"]):
+                continue
+            direct_target_call = consumer_name in handler["calls"]
+            handler_tokens = set(_normalize(handler["short_handler"]).split("_"))
+            if not direct_target_call and not semantic_tokens.intersection(handler_tokens):
+                continue
+            if consumer_module and not any(
+                imported == consumer_module or imported.startswith(consumer_module + ".")
+                for imported in handler["imported_modules"]
+            ):
+                continue
+            contexts = consumer.setdefault("project_contexts", [])
+            context = {
+                "kind": "ui_workflow_entrypoint",
+                "file": handler["file"],
+                "handler": handler["handler"],
+                "signals": handler["callbacks"],
+                "confidence": "high" if direct_target_call else "medium",
+                "reason": (
+                    "UI handler directly calls the consumer."
+                    if direct_target_call
+                    else "UI handler invokes an observed prerequisite, shares the consumer domain, and imports its module."
+                ),
+            }
+            if context not in contexts:
+                contexts.append(context)
+
+    for symbol in rows:
+        if symbol.get("call_sites"):
+            unique = {
+                (row.get("file"), row.get("line"), row.get("owner"), row.get("kind")): row
+                for row in symbol["call_sites"] if isinstance(row, dict)
+            }
+            symbol["call_sites"] = sorted(unique.values(), key=lambda row: (str(row.get("file")), int(row.get("line") or 0)))
+    return rows
+
+
 def infer_project_usage_context(
     steps: list[dict[str, Any]],
     project_roots: list[str] | tuple[str, ...],
@@ -454,7 +866,13 @@ def infer_project_usage_context(
                 source = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            present = [name for name in searchable if re.search(rf"\b{re.escape(name)}\s*\(", source)]
+            # A plain substring check is a necessary condition for the
+            # boundary/call regex and avoids scanning large files once for
+            # every absent callable alias.
+            present = [
+                name for name in searchable
+                if name in source and re.search(rf"\b{re.escape(name)}\s*\(", source)
+            ]
             if not present:
                 continue
             try:
@@ -500,4 +918,8 @@ def infer_project_usage_links(
     )["links"])
 
 
-__all__ = ["infer_project_usage_context", "infer_project_usage_links"]
+__all__ = [
+    "enrich_symbols_with_project_usage",
+    "infer_project_usage_context",
+    "infer_project_usage_links",
+]

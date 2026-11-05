@@ -230,6 +230,54 @@ def _summarize_errors(report: dict[str, Any], limit: int = 5) -> list[str]:
     return errors[:limit]
 
 
+def _github_ingest_receipts(plan: dict[str, Any], report: dict[str, Any]) -> list[str]:
+    """Describe downloaded/indexed source separately from runtime validation."""
+    receipts=[]
+    for action in plan.get("actions") or []:
+        kind=action.get("type")
+        if kind not in {"github_ingest", "index_repository"}:continue
+        result=(report.get("results") or {}).get(action.get("id")) or {}
+        payload=result.get("raw_result") or {}
+        if result.get("ok") is False or result.get("success") is False or not payload.get("ok") or payload.get("dry_run"):continue
+        if not payload.get("repository_root"):continue
+        verification=payload.get("pipeline_import_verification") or {}
+        count=int(verification.get("candidate_count") or 0)
+        label="Downloaded" if kind=="github_ingest" else "Indexed"
+        ref=str(payload.get("requested_ref") or "")
+        receipts.append(label+" repository source: `"+str(payload.get("repository_root"))+"`"+("; requested ref `"+ref+"`." if ref else "."))
+        receipts.append(str(count)+" source-verified pipeline candidate(s). Runtime import and execution have not been verified.")
+    return receipts
+
+
+
+def _dcc_execution_receipts(plan: dict[str, Any], report: dict[str, Any]) -> list[str]:
+    """Report only successful host execution receipts, never planned calls."""
+    if report.get("status") in {"dry_run", "approval_required", "rejected", "preflight_failed"}:
+        return []
+    receipts = []
+    for action in plan.get("actions") or []:
+        if action.get("type") != "execute_dcc":
+            continue
+        result = (report.get("results") or {}).get(action.get("id")) or {}
+        raw = result.get("raw_result") or {}
+        if not result.get("ok") or not raw.get("ok") or raw.get("dry_run"):
+            continue
+        host, operation = str(raw.get("host") or ""), str(raw.get("operation") or "")
+        if not host or not operation or raw.get("status") != "completed":
+            continue
+        payload = raw.get("result") or {}
+        detail = []
+        if isinstance(payload, dict):
+            path = payload.get("filepath") or payload.get("fbx_path") or payload.get("output_path")
+            if path:
+                detail.append("returned file `" + str(path) + "`")
+            objects = payload.get("objects")
+            if isinstance(objects, list):
+                detail.append("reported " + str(len(objects)) + " object(s): " + ", ".join(str(value) for value in objects[:5]))
+        receipts.append("Ran `" + host + ":" + operation + "`" + ("; " + "; ".join(detail) if detail else "") + ".")
+    return receipts
+
+
 def format_action_plan_chat_report(
     plan: dict[str, Any],
     report: dict[str, Any],
@@ -238,6 +286,8 @@ def format_action_plan_chat_report(
 ) -> str:
     """Turn an action graph execution report into readable chat text."""
     actions = list(plan.get("actions") or [])
+    receipts = _github_ingest_receipts(plan, report)
+    host_receipts = _dcc_execution_receipts(plan, report)
     status = str(report.get("status") or "unknown")
     goal = str(plan.get("goal") or "").strip()
     counts = report.get("status_counts") or {}
@@ -253,18 +303,21 @@ def format_action_plan_chat_report(
                 f"I've put together a plan with {len(actions)} steps, but before I execute any changes, I'll need your go-ahead. "
                 f"Specifically, {len(mutating)} of these steps will modify files or tools in your project.{detail}"
             )
-        if status in {"completed", "dry_run"}:
-            return f"All done! The plan was executed successfully (status: `{status}`). I completed {completed} out of {len(actions)} steps."
+        if status == "dry_run":
+            return "Dry run finished. No files or connected hosts were changed; live execution remains unverified."
+        if status == "completed":
+            if receipts or host_receipts:return "\n".join([*receipts, *host_receipts])
+            return f"The plan completed {completed} out of {len(actions)} steps."
         errors = _summarize_errors(report, limit=2)
         tail = f" The first issue was: {errors[0]}" if errors else ""
-        return f"The plan finished with status `{status}`.{tail}"
+        return f"The plan finished with status `{status}`.{tail}" + ("\n" + "\n".join(host_receipts) if host_receipts else "")
 
     if status == "approval_required":
         lead = "I've mapped out the necessary steps to achieve this, pausing right before any modifications are applied."
     elif status == "completed":
         lead = "Success! I've executed the plan and completed all the steps."
     elif status == "dry_run":
-        lead = "I've performed a dry run to validate the plan, and everything looks good to go."
+        lead = "Dry run finished. No files or connected hosts were changed; live execution remains unverified."
     elif status == "rejected":
         lead = "I couldn't run the plan because it didn't pass validation."
     elif status == "preflight_failed":
@@ -316,6 +369,10 @@ def format_action_plan_chat_report(
         count_bits = ", ".join(f"{key}: {value}" for key, value in sorted(counts.items()))
         lines.append(f"- Step states: {count_bits}")
 
+    if receipts:
+        lines.extend(["", "**Repository results**", *receipts])
+    if host_receipts:
+        lines.extend(["", "**Host execution receipts**", *host_receipts])
     errors = _summarize_errors(report)
     if errors:
         lines.extend(["", "**What Needs Attention**"])

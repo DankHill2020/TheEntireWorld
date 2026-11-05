@@ -1,8 +1,21 @@
 """Project-edit workflow phase: _run_generation_phase."""
 
 from __future__ import annotations
+from typing import Any
 from tech_connector.services import project_edit_workflow_runner_dependencies as _deps
 from tech_connector.services.project_edit_workflow_runner_control import _WorkflowReturn
+
+
+def _meaningful_dependency_corrections(rows: list[Any]) -> list[Any]:
+    """Drop explicit no-dependency rows while retaining malformed rows for audit."""
+
+    return [
+        row for row in rows
+        if not (
+            isinstance(row, dict)
+            and row.get("depends_on_chunk_ids") == []
+        )
+    ]
 
 
 class _ProjectEditGenerationPhase:
@@ -1120,7 +1133,9 @@ class _ProjectEditGenerationPhase:
                     )
                 )
             self.dependency_corrections.extend(
-                self.dependency_audit.get("dependency_corrections") or []
+                _meaningful_dependency_corrections(
+                    self.dependency_audit.get("dependency_corrections") or []
+                )
             )
         self.dependency_correction_errors: list[str] = []
         for self.correction in self.dependency_corrections:
@@ -1604,6 +1619,14 @@ class _ProjectEditGenerationPhase:
             )
         # Small approved edits can use a bounded read/search/propose loop.
         # Unvalidated proposals fall through to the full synthesis workflow.
+        from tech_connector.services.project_edit_codex_preview_service import (
+            try_codex_cloud_preview,
+        )
+
+        from tech_connector.services.codex_proof_repair_service import remaining_cloud_preview
+        codex_preview = remaining_cloud_preview(self)
+        if codex_preview is not None:
+            raise _WorkflowReturn(codex_preview)
         from tech_connector.services.project_edit_tool_loop_service import (
             try_focused_edit,
         )
@@ -1620,6 +1643,16 @@ class _ProjectEditGenerationPhase:
         self.early_restored_workflow_state = _deps._load_workflow_checkpoint_state(
             self.root, self.prompt, self.selected_model, self.approval_id
         )
+        self.local_joint_draft_owners = []
+        if not self.early_restored_files:
+            from tech_connector.services.local_joint_owner_draft_service import try_local_joint_owner_draft
+            try:
+                joint_draft = try_local_joint_owner_draft(self, _deps._query_stage)
+            except Exception as error:
+                self.timings.append({'stage':'local_joint_owner_draft_setup','model':'deterministic','elapsed_ms':0.0,'draft_rejected':type(error).__name__+': '+str(error)[:500]})
+                joint_draft = None
+            if joint_draft is not None:
+                self.early_restored_files, self.local_joint_draft_owners = joint_draft
         self.chunk_stages = _deps.build_project_edit_artifact_chunk_stages(
             self.plan,
             self.manifest,
@@ -1676,8 +1709,15 @@ class _ProjectEditGenerationPhase:
                 ]
             if self.status_callback:
                 self.status_callback(
-                    f"Resuming {len(self.early_restored_files)} checkpointed candidate file(s) before generation; all current validators will run again."
+                    (f"Verifying {len(self.early_restored_files)} jointly drafted candidate file(s); all current validators and behavior proofs remain required."
+                     if self.local_joint_draft_owners else f"Resuming {len(self.early_restored_files)} checkpointed candidate file(s) before generation; all current validators will run again.")
                 )
+        if self.local_joint_draft_owners:
+            accepted={(str(_deps.Path(path).resolve()),owner) for path,owner in self.local_joint_draft_owners}
+            accepted_chunks={str(chunk.get('chunk_id') or '') for chunk in self.implementation_plan.get('chunks') or [] if (str(_deps.Path(str(chunk.get('path') or '')).resolve()),str(chunk.get('owner') or '')) in accepted}
+            for row in self.chunk_coverage:
+                if str(row.get('chunk_id') or '') in accepted_chunks:
+                    row.update(implemented=True,assembled=True,validated=False,resolution='model_joint_owner_draft_unverified')
         self.validated_chunks: list[tuple[str, str, str]] = []
         self.generated_chunk_sources: dict[str, str] = {}
         self.rejected_file_candidates: dict[str, str] = {}

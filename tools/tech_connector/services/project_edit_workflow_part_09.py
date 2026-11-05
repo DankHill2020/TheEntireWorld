@@ -457,7 +457,7 @@ def _callable_behavior_fingerprint(source: str, symbol: str) -> str:
         return ""
     owner_name, separator, callable_name = symbol.partition(".")
     callable_node: ast.FunctionDef | ast.AsyncFunctionDef | None = None
-    for node in tree.body:
+    for node in reversed(tree.body):
         if (
             not separator
             and isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -469,7 +469,7 @@ def _callable_behavior_fingerprint(source: str, symbol: str) -> str:
             callable_node = next(
                 (
                     child
-                    for child in node.body
+                    for child in reversed(node.body)
                     if isinstance(
                         child,
                         (ast.FunctionDef, ast.AsyncFunctionDef),
@@ -1458,7 +1458,7 @@ def _explicit_path_requested_file_manifest(
         ]
         function_symbols = [
             *re.findall(
-                r"\b(?:function|def)\s+(?:named\s+)?"
+                r"\b(?:function|def|keep|preserve|retain)\s+(?:named\s+)?"
                 r"([a-z_][A-Za-z0-9_]*)\s*\(",
                 owned_text,
                 flags=re.IGNORECASE,
@@ -1770,7 +1770,8 @@ def _fallback_requested_file_manifest(
         requirement_ledger=requirement_ledger,
     )
     if explicit_manifest:
-        return explicit_manifest
+        from .explicit_edit_scope_service import narrow_explicit_edit_manifest
+        return narrow_explicit_edit_manifest(prompt,explicit_manifest)
 
     filenames = list(dict.fromkeys(
         Path(match.group(0)).name

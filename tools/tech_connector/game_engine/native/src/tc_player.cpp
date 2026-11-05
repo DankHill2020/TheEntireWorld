@@ -69,6 +69,8 @@ struct Options {
     std::filesystem::path save_dir;
     int frames{0};
     int screenshot_frame{2};
+    int capture_every{0};
+    std::filesystem::path capture_directory;
     int break_frame{-1};
     std::optional<double> break_player_x;
     int window_width{1280};
@@ -81,6 +83,8 @@ struct Options {
     bool scripted_input{false};
     bool scripted_dpi_change{false};
     bool scripted_motion_demo{false};
+    bool scripted_animation_baseline{false};
+    bool scripted_terrain_review{false};
     bool scripted_reverse_into_canopy{false};
     bool scripted_motion_soak{false};
     bool scripted_debug_step{false};
@@ -133,6 +137,8 @@ Options parse_options(const std::vector<std::string>& args) {
         else if (value == "--frames" && index + 1 < args.size()) options.frames = std::stoi(args[++index]);
         else if (value == "--screenshot" && index + 1 < args.size()) options.screenshot = argument_path(args[++index]);
         else if (value == "--screenshot-frame" && index + 1 < args.size()) options.screenshot_frame = std::max(1, std::stoi(args[++index]));
+        else if (value == "--capture-every" && index + 1 < args.size()) options.capture_every = std::max(0,std::stoi(args[++index]));
+        else if (value == "--capture-dir" && index + 1 < args.size()) options.capture_directory = argument_path(args[++index]);
         else if (value == "--break-frame" && index + 1 < args.size()) options.break_frame = std::max(1, std::stoi(args[++index]));
         else if (value == "--break-player-x" && index + 1 < args.size()) {
             try {
@@ -169,6 +175,8 @@ Options parse_options(const std::vector<std::string>& args) {
         else if (value == "--scripted-input") options.scripted_input = true;
         else if (value == "--scripted-dpi-change") options.scripted_dpi_change = true;
         else if (value == "--scripted-motion-demo") options.scripted_motion_demo = true;
+        else if (value == "--scripted-animation-baseline") options.scripted_animation_baseline = true;
+        else if (value == "--scripted-terrain-review") options.scripted_terrain_review = true;
         else if (value == "--scripted-reverse-into-canopy") options.scripted_reverse_into_canopy = true;
         else if (value == "--scripted-motion-soak") options.scripted_motion_soak = true;
         else if (value == "--scripted-debug-step") options.scripted_debug_step = true;
@@ -217,6 +225,8 @@ Options parse_options(const std::vector<std::string>& args) {
         else if (options.scene.empty() && !value.starts_with("--")) options.scene = argument_path(value);
         else if (value.starts_with("--")) options.option_error = "Unknown option '" + value + "'.";
     }
+    if(options.capture_every>0&&(options.capture_directory.empty()||options.headless))
+        options.option_error="Periodic frame capture requires a rendered player and --capture-dir.";
     if (options.benchmark_unsynced && (options.frames <= 0 || options.headless))
         options.option_error = "--benchmark-unsynced requires a finite windowed --frames run.";
     if (options.cpu_skinning_diagnostic && (options.frames <= 0 || options.headless))
@@ -255,6 +265,8 @@ void print_usage() {
         << "  --scripted-input               Drive the windowed Player for acceptance testing.\n"
         << "  --scripted-dpi-change          Simulate a DPI change during scripted input.\n"
         << "  --scripted-load-then-save      Load an existing save, then save the restored state.\n"
+        << "  --scripted-animation-baseline  Exercise all default locomotion directions and jump phases.\n"
+        << "  --capture-every N --capture-dir <path> Capture rendered BMP frames for animation review.\n"
         << "  --scripted-motion-demo         Exercise traversal, jump, and extended reverse travel.\n"
         << "  --scripted-reverse-into-canopy Probe reverse collision after the motion demo.\n"
         << "  --scripted-motion-soak         Repeat bounded movement and stance actions after the motion demo.\n"
@@ -314,10 +326,12 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
                     double simulation_delta_seconds = 0.0, double render_wall_ms = 0.0) {
     if (options.log.empty()) return;
     std::ofstream stream(options.log, std::ios::app);
+    stream << std::setprecision(9);
     const auto& profile = runtime.profile();
     stream << "{\"type\":\"frame\",\"frame\":" << frame
            << ",\"frame_ms\":" << profile.frame_ms
            << ",\"graph_ms\":" << profile.graph_ms
+           << ",\"foot_placement_ms\":" << profile.foot_placement_ms
            << ",\"physics_ms\":" << profile.physics_ms
            << ",\"physics_integration_ms\":" << profile.physics_integration_ms
            << ",\"physics_joint_ms\":" << profile.physics_joint_ms
@@ -348,14 +362,17 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
                 bool first_ankle = true;
                 for (const auto name : {"l_ankle", "r_ankle"}) {
                     const auto joint = std::find_if(skeleton->second.joints.begin(), skeleton->second.joints.end(),
-                        [name](const auto& item) { return item.name == name; });
+                        [name](const auto& item) { return item.name == name || item.name == std::string("tc_")+name; });
                     if (joint == skeleton->second.joints.end()) continue;
                     if (!first_ankle) stream << ',';
                     first_ankle = false;
                     append_json_string(stream, name);
                     stream << ":[" << joint->world[12] << ',' << joint->world[13] << ',' << joint->world[14] << ']';
                 }
-                stream << "},\"player_visual_scale\":[" << found->second.scale.x << ','
+                const auto hips=std::find_if(skeleton->second.joints.begin(),skeleton->second.joints.end(),[](const auto& item){return item.name=="tc_hips";});
+                stream << '}';
+                if(hips!=skeleton->second.joints.end())stream << ",\"pelvis_world_y\":" << hips->world[13]*found->second.scale.y+found->second.position.y;
+                stream << ",\"player_visual_scale\":[" << found->second.scale.x << ','
                        << found->second.scale.y << ',' << found->second.scale.z << ']'
                        << ",\"player_visual_rotation_degrees\":[" << found->second.rotation.x << ','
                        << found->second.rotation.y << ',' << found->second.rotation.z << ']';
@@ -364,6 +381,22 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
     }
     stream << ",\"active_animation\":";
     append_json_string(stream, runtime.active_animation_id());
+    const auto foot_events=std::count_if(runtime.world().events.begin(),runtime.world().events.end(),[](const auto& event){return event.find(":foot_contact_")!=std::string::npos;});
+    const auto land_events=std::count_if(runtime.world().events.begin(),runtime.world().events.end(),[](const auto& event){return event.find(":land_contact")!=std::string::npos;});
+    stream << ",\"foot_contact_events\":" << foot_events << ",\"landing_contact_events\":" << land_events
+           << ",\"animation_blend_alpha\":" << runtime.animation_blend_alpha();
+    stream << ",\"locomotion_world_heading_degrees\":" << runtime.locomotion_heading_degrees();
+    stream << ",\"animation_time_seconds\":" << runtime.animation_time_seconds()
+           << ",\"animation_playback_speed\":" << runtime.animation_playback_speed();
+    stream << ",\"sole_contacts\":[";
+    bool first_sole=true;
+    for(const auto& sole:runtime.foot_contacts()){
+        if(!first_sole)stream << ',';first_sole=false;
+        stream << "{\"side\":";append_json_string(stream,sole.side);
+        stream << ",\"vertices\":" << sole.sole_vertices << ",\"center\":[" << sole.sole_center.x << ',' << sole.sole_center.y << ',' << sole.sole_center.z << ']'
+               << ",\"minimum_gap\":" << sole.minimum_gap << ",\"maximum_gap\":" << sole.maximum_gap << ",\"planted\":" << (sole.planted?"true":"false") << ",\"maximum_penetration\":" << sole.maximum_penetration << ",\"maximum_vertex_speed\":" << sole.maximum_vertex_speed << ",\"reach_limit\":" << sole.reach_limit << ",\"pelvis_drop\":" << sole.pelvis_drop << ",\"ik_correction\":" << sole.correction << '}';
+    }
+    stream << ']';
     stream << ",\"motion_match_searches\":" << runtime.motion_match_searches();
     stream << ",\"contact_pairs\":[";
     bool first_contact=true;
@@ -1676,7 +1709,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             state->options.scripted_motion_soak || state->options.scripted_gamepad_demo;
         // Scripted acceptance routes must cover the same world path even when
         // Present pacing differs between the vsynced and GPU-work probes.
-        const float delta = state->options.scripted_input ? (1.0F / 60.0F) :
+        const float delta = (state->options.scripted_input || state->options.scripted_terrain_review || state->options.scripted_animation_baseline) ? (1.0F / 60.0F) :
             deterministic_motion_demo ? (state->frame == 0 ? 0.066F : 0.025F) :
             std::clamp(static_cast<float>(frame_interval_ms / 1000.0), 0.0F, 0.066F);
         state->previous = now;
@@ -2000,10 +2033,42 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         if (gamepad.connected && state->frame == 0 && state->options.scripted_gamepad_demo)
             std::cout << "TC_GAMEPAD_INPUT source=simulated index=0\n";
         const bool ui_active = state->focused_ui_button >= 0;
+        if(state->options.scripted_terrain_review){
+            const int frame=state->frame;
+            // Walk up, settle, walk down, settle, then reverse at a jog.
+            const float axis=(frame>=60&&frame<600)?0.3F:(frame>=660&&frame<1200)?-0.3F:(frame>=1260&&frame<1320)?0.7F:(frame>=1320&&frame<1380)?-0.7F:0.0F;
+            state->runtime.set_input_axis(0.0F,axis);
+            state->runtime.set_stance_pressed(false,false);
+            state->runtime.set_jump_pressed(false);
+        }else if(state->options.scripted_animation_baseline){
+            const int frame=state->frame;
+            float test_x=0.0F,test_y=0.0F;
+            if(frame>=120&&frame<2040){
+                const bool run=frame>=1080;
+                const int sector=(frame-(run?1080:120))/120;
+                const double angle=sector*3.14159265358979323846/4.0;
+                const double magnitude=run?1.0:0.3;
+                test_x=static_cast<float>(std::sin(angle)*magnitude);
+                test_y=static_cast<float>(std::cos(angle)*magnitude);
+            }
+            if(frame>=2280&&frame<2400)test_y=0.6F;
+            if(frame>=2520&&frame<2640)test_y=1.0F;
+            if(frame>=2880&&frame<2940)test_y=1.0F;
+            if(frame>=2940&&frame<3000)test_y=-1.0F;
+            if(frame>=3120&&frame<3240){test_x=0.3F*0.3826834324F;test_y=0.3F*0.9238795325F;}
+            if(frame>=3240&&frame<3360){test_x=0.9238795325F;test_y=0.3826834324F;}
+            if(frame>=3360&&frame<3480)test_x=0.6F;
+            if(frame>=3480&&frame<3600)test_x=1.0F;
+            if(frame==3660)state->runtime.set_camera_orbit(45.0F,0.0F);
+            state->runtime.set_input_axis(test_x,test_y);
+            state->runtime.set_jump_pressed(frame==2760);
+            state->runtime.set_stance_pressed((frame>=2160&&frame<2400)||(frame>=3360&&frame<3480),(frame>=2400&&frame<2640)||(frame>=3480&&frame<3600));
+        }else{
         state->runtime.set_input_axis(ui_active ? 0.0F : x, ui_active ? 0.0F : y);
         state->runtime.set_jump_pressed(!ui_active && (held(bound_key("jump")) || gamepad.jump));
         state->runtime.set_stance_pressed(!ui_active && (held(bound_key("crouch")) || gamepad.crouch),
                                           !ui_active && (held(bound_key("crawl")) || gamepad.crawl));
+        }
         state->runtime.tick(delta);
         if (state->debug_step_pending) {
             state->debug_step_pending = false;
@@ -2087,7 +2152,15 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         if (state->gpu.ready()) {
             const bool capture_this_frame = !state->options.screenshot.empty() &&
                 !state->screenshot_written && state->frame >= state->options.screenshot_frame;
-            const auto* capture_path = capture_this_frame ? &state->options.screenshot : nullptr;
+            std::filesystem::path periodic_capture;
+            const std::filesystem::path* capture_path = capture_this_frame ? &state->options.screenshot : nullptr;
+            if(!capture_path&&state->options.capture_every>0&&!state->options.capture_directory.empty()&&state->frame%state->options.capture_every==0){
+                std::error_code directory_error;
+                std::filesystem::create_directories(state->options.capture_directory,directory_error);
+                if(directory_error){state->render_failed=true;DestroyWindow(window);return 0;}
+                std::ostringstream name;name<<"frame_"<<std::setw(6)<<std::setfill('0')<<state->frame<<".bmp";
+                periodic_capture=state->options.capture_directory/name.str();capture_path=&periodic_capture;
+            }
             if (!state->gpu.render(state->runtime.world(), renderer_error, capture_path)) {
                 std::cerr << "error: renderer frame failed: " << renderer_error << '\n';
                 state->render_failed = true;
@@ -2345,7 +2418,7 @@ int run_windowed(const Options& options, HINSTANCE instance) {
     if (!options.save_dir.empty()) state.save_dir = std::filesystem::absolute(options.save_dir);
     else if (options.scripted_input || options.scripted_keyboard_ui ||
              options.scripted_focus_loss_rebind ||
-             options.scripted_motion_demo || options.scripted_motion_soak ||
+             options.scripted_motion_demo || options.scripted_terrain_review || options.scripted_animation_baseline || options.scripted_motion_soak ||
              options.scripted_gamepad_demo || options.scripted_gamepad_ui ||
              options.scripted_gamepad_load_ui ||
              options.scripted_gamepad_disconnect_ui ||
@@ -2359,7 +2432,7 @@ int run_windowed(const Options& options, HINSTANCE instance) {
     if (!options.input_profile.empty()) state.input_profile = std::filesystem::absolute(options.input_profile);
     else if (!options.scripted_input && !options.scripted_keyboard_ui &&
              !options.scripted_focus_loss_rebind &&
-             !options.scripted_motion_demo &&
+             !options.scripted_motion_demo && !options.scripted_terrain_review && !options.scripted_animation_baseline &&
              !options.scripted_motion_soak &&
              !options.scripted_gamepad_demo && !options.scripted_gamepad_ui &&
              !options.scripted_gamepad_load_ui &&
@@ -2402,7 +2475,7 @@ int run_windowed(const Options& options, HINSTANCE instance) {
     if (!options.audio_profile.empty()) state.audio_profile = std::filesystem::absolute(options.audio_profile);
     else if (!options.scripted_input && !options.scripted_keyboard_ui &&
              !options.scripted_focus_loss_rebind &&
-             !options.scripted_motion_demo &&
+             !options.scripted_motion_demo && !options.scripted_terrain_review && !options.scripted_animation_baseline &&
              !options.scripted_motion_soak &&
              !options.scripted_gamepad_demo && !options.scripted_gamepad_ui &&
              !options.scripted_gamepad_load_ui &&

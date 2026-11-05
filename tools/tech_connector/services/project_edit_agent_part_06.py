@@ -1,5 +1,6 @@
 """Shared imports and constants for project edit agent implementation."""
 from __future__ import annotations
+from tech_connector.services.requirement_runtime_text_service import requires_structured_return_field
 
 import ast
 import builtins
@@ -1867,11 +1868,22 @@ def _validate_candidate_changes(
                 + ", ".join(unverifiable_api_contracts),
             ))
         if not _is_test_path(path):
+            explicit_contract_targets = set(re.findall(
+                r"\b(?:type hints?|annotations?|docstrings?)\b[^.!?\n]{0,120}"
+                r"\b(?:on|for)\s+([A-Za-z_][A-Za-z0-9_.]*)\b",
+                request_prompt,
+                flags=re.IGNORECASE,
+            ))
             docstring_scope = (
                 changed_public_definitions
                 if "docstring" in request_prompt.lower()
                 else introduced
             )
+            if explicit_contract_targets:
+                docstring_scope = {
+                    name: node for name, node in docstring_scope.items()
+                    if name in explicit_contract_targets or name in introduced
+                }
             missing_docs = sorted(
                 name for name, node in docstring_scope.items()
                 if not ast.get_docstring(node)
@@ -1888,7 +1900,8 @@ def _validate_candidate_changes(
                 issue
                 for name, node in docstring_scope.items()
                 if ast.get_docstring(node)
-                for issue in _generated_docstring_contract_issues(name, node)
+                for issue in _generated_docstring_contract_issues(name, node,
+                    require_return_field=requires_structured_return_field(request_prompt))
             )
             results.append(_quality_result(
                 not docstring_contract_issues,
@@ -1936,7 +1949,7 @@ def _validate_candidate_changes(
             ))
             if "docstring" in request_prompt.lower():
                 undocumented = sorted(
-                    name for name, node in changed_public_definitions.items()
+                    name for name, node in docstring_scope.items()
                     if not ast.get_docstring(node)
                 )
                 results.append(_quality_result(
@@ -1957,6 +1970,10 @@ def _validate_candidate_changes(
             incomplete_type_hints = _incomplete_generated_type_hints(
                 after_tree,
                 reject_public_object=concrete_type_request,
+                only_names=(
+                    explicit_contract_targets | set(introduced)
+                    if explicit_contract_targets else None
+                ),
             )
             results.append(_quality_result(
                 not incomplete_type_hints,
@@ -2026,6 +2043,7 @@ def _validate_candidate_changes(
                 identifier
                 for identifier in removed_identifiers
                 if _tree_uses_identifier(after_tree, identifier)
+                or any(isinstance(node,(ast.FunctionDef,ast.AsyncFunctionDef,ast.ClassDef)) and node.name==identifier for node in ast.walk(after_tree))
             )
             remaining_renamed = sorted(
                 source_name

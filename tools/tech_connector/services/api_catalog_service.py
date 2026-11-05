@@ -12,6 +12,7 @@ from tech_connector.services.tool_discovery_service import extract_symbols_from_
 
 
 DCC_HOST_PACKAGES = {
+    "3dsmax": ("max_tools",),
     "maya": ("maya_tools",),
     "unreal": ("unreal_tools",),
     "blender": ("blender_tools",),
@@ -19,6 +20,11 @@ DCC_HOST_PACKAGES = {
     "substance_painter": ("substance_painter_tools",),
     "houdini": ("houdini_tools",),
     "unity": ("unity_tools",),
+    # Photoshop currently has registered operations but no bundled Python
+    # function package. Its bridge is development-only; do not count bridge
+    # implementation helpers as user-callable DCC wrappers.
+    "photoshop": (),
+    "gimp": (),
 }
 
 KNOWN_DCC_API_DEPENDENCIES = {
@@ -96,10 +102,12 @@ def _markdown_file_link(path_with_line: str) -> str:
 
 
 def _api_call_for_item(item: dict[str, Any]) -> str:
+    host = str(item["host"])
+    namespace = f"api.dcc.{host}" if host.isidentifier() else f'api.dcc.host("{host}")'
     api_names = item.get("api_names") or []
     if api_names:
-        return f"api.dcc.{item['host']}.{api_names[0]}(...)"
-    return f"api.dcc.{item['host']}.call({item['entry_point']!r}, ...)"
+        return f"{namespace}.{api_names[0]}(...)"
+    return f"{namespace}.call({item['entry_point']!r}, ...)"
 
 
 def _is_module_level_function(symbol: dict[str, Any]) -> bool:
@@ -262,8 +270,10 @@ def resolve_dcc_api_name(host: str, name: str, *, aliases: dict[str, dict[str, s
         return matches[0]["entry_point"]
     if len(unique) > 1:
         options = ", ".join(sorted(unique)[:8])
-        raise ValueError(f"Ambiguous DCC API function {host}.{name}; use api.dcc.{host}.call(full_path, ...). Options: {options}")
-    raise ValueError(f"Unknown DCC API function {host}.{name}; use api.dcc.{host}.call(full_path, ...) or regenerate the API catalog.")
+        namespace = f"api.dcc.{host}" if host.isidentifier() else f'api.dcc.host("{host}")'
+        raise ValueError(f"Ambiguous DCC API function {host}.{name}; use {namespace}.call(full_path, ...). Options: {options}")
+    namespace = f"api.dcc.{host}" if host.isidentifier() else f'api.dcc.host("{host}")'
+    raise ValueError(f"Unknown DCC API function {host}.{name}; use {namespace}.call(full_path, ...) or regenerate the API catalog.")
 
 
 def render_api_function_catalog_markdown(catalog: dict[str, Any], *, max_functions_per_host: int | None = None) -> str:
@@ -272,8 +282,9 @@ def render_api_function_catalog_markdown(catalog: dict[str, Any], *, max_functio
         "",
         "This file is generated from the current DCC tool source. Friendly calls use",
         "`api.dcc.<host>.<function>(...)` when the function name is unique or has an",
-        "official alias. Ambiguous functions are still callable with",
-        "`api.dcc.<host>.call(\"full.package.path\", ...)`.",
+        "official alias. For 3ds Max, use `api.dcc.host(\"3dsmax\")` because the host",
+        "name cannot be a Python attribute. Ambiguous functions use the full",
+        "target path through the host namespace's `.call(...)` method.",
         "",
         "## DCC Index",
         "",

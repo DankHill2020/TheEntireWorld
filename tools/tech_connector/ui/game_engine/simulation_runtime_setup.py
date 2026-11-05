@@ -219,6 +219,7 @@ class SimulationRuntimeSetupDialog(QDialog):
         if self.feature_tree.topLevelItemCount() and self.feature_tree.currentItem() is None:
             self.feature_tree.setCurrentItem(self.feature_tree.topLevelItem(0))
         text = self.plan["summary"]
+        text += "\n" + self.plan["qualification"]
         if self.advanced_check.isChecked():
             controls = ", ".join(value.replace("_", " ") for value in self.plan["visible_controls"])
             text += f"\nAvailable technical controls: {controls}"

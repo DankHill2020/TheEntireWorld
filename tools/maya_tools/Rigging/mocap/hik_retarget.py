@@ -188,6 +188,9 @@ def retarget_fbx_hik(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     if reset_scene:
         cmds.file(new=True, force=True)
+    # The FBX importer may encounter HIKCharacterNode before auto-loading the
+    # HumanIK plug-in. Load it first so embedded definitions import cleanly.
+    cmds.loadPlugin("mayaHIK", quiet=True)
     cmds.loadPlugin("fbxmaya", quiet=True)
     target_before = set(cmds.ls(type="HIKCharacterNode") or [])
     _import_fbx(target_path)

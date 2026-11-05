@@ -680,6 +680,10 @@ class MayaExecutionAdapter(WindowDccExecutionAdapter):
             return self._query_maya_ls(request, context)
         if request.target_identifier == "scene.list_joints":
             return self._query_maya_joints(request, context)
+        if request.target_identifier == "animation.inspect_range":
+            result = self._execute_known_maya_operation("animation.inspect_range", request, context)
+            if result is not None:
+                return result
         if _window(context) is None and request.mutation_scope == "read_only":
             key = (request.target_identifier or request.callable_name or "").lower()
             if "selection" in key or "selected" in key:

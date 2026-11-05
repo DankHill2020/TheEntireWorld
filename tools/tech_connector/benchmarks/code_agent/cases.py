@@ -3,6 +3,11 @@
 from __future__ import annotations
 
 from .holdout_cases import holdout_cases
+from .cleanup_cases import cleanup_cases
+from .debug_cases import debug_cases
+from .extended_dcc_cases import extended_dcc_cases
+from .extended_general_cases import extended_general_cases
+from .extended_workflow_cases import extended_workflow_cases
 from .models import BenchmarkCase
 
 
@@ -624,12 +629,29 @@ def benchmark_cases() -> tuple[BenchmarkCase, ...]:
     :return: Ordered benchmark cases.
     """
 
-    return (
+    from .game_dev_cases import game_dev_cases
+    from .prompt_wording_cases import prompt_wording_cases
+    from .edge_cases import edge_cases
+    from .data.development_cases import development_cases
+    from .data.expanded_game_cases_1104 import expanded_game_cases
+    from .data.larger_game_cases_1104 import larger_game_cases
+    base = (
+        *larger_game_cases(),
+        *expanded_game_cases(),
+        *development_cases(),
+        *game_dev_cases(),
         _dcc_falsey_case(),
         _shared_path_case(),
         _image_cache_case(),
         _command_registry_case(),
         _operation_contract_case(),
         _priority_queue_case(),
+        *cleanup_cases(),
+        *debug_cases(),
+        *extended_dcc_cases(),
+        *extended_general_cases(),
+        *extended_workflow_cases(),
         *holdout_cases(),
+        *edge_cases(),
     )
+    return base + prompt_wording_cases(base)

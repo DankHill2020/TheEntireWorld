@@ -106,14 +106,15 @@ def verify_maya_unreal_animation_prompt_proof(report_path: str | Path) -> dict:
                     and float(row["maximum_rotation_delta_degrees"]) < rotation_limit)):
             raise ValueError("Motion sample does not prove nontrivial bone motion")
         sampled_bones.append(row["bone"])
-    if len(set(sampled_bones)) != len(sampled_bones):
+    if len({bone.casefold() for bone in sampled_bones}) != len(sampled_bones):
         raise ValueError("Duplicate motion samples cannot prove distinct bones")
     expected_bones = gate.get("moving_bones")
     if expected_bones is not None and (
         not isinstance(expected_bones, list) or not expected_bones
         or any(not isinstance(bone, str) or not bone for bone in expected_bones)
-        or set(sampled_bones) != set(expected_bones)
-        or len(expected_bones) != len(set(expected_bones))
+        or {bone.casefold() for bone in sampled_bones}
+           != {bone.casefold() for bone in expected_bones}
+        or len(expected_bones) != len({bone.casefold() for bone in expected_bones})
     ):
         raise ValueError("Motion samples do not match the requested gate")
     asset = _unreal_asset_file(expected_inputs["project"], animation).resolve()

@@ -1,0 +1,11 @@
+# Coolaid Maya → Blender clean rig prompt proof (2026-10-25)
+
+Prompt: “Take the rig in the current Maya file, export its skeleton and mesh to …/official_full_prompt.fbx, import that FBX into the active Blender session, and remake the official rig controls in Blender.”
+
+The route is `pipeline_graph`, subject `skeletal_mesh`, with four ordered actions: Maya `animation.export` → Blender `io.import_fbx` → Blender `io.clean_imported_skeletal_fbx` → Blender `rigging.build_control_rig_from_import`. The rig action consumes the clean stage's `armatures` output. A live run through `ActionExecutionEngine` completed all four actions, including automatic Maya scope resolution from an empty selection: `origin` and 19 mesh transforms. The source Maya scene remained open and unsaved.
+
+The clean FBX reimport check returned exactly one armature (269 bones), 19 meshes, and zero extra node types. All 19 meshes received armature modifiers and vertex groups. The generated rig has 210 constraints and 217 direct target controls (222 control objects in the scene). In the full pipeline session, moving `origin_ctrl` 0.03 m moved a weighted body vertex 0.03 m. The left-hand IK and FK switch each reached influence 1.0 in their respective mode. A separate Blender restart opened the saved deliverable and repeated the 0.03 m deformation check. A deliberately nonexistent armature caused a specific failure instead of a false success.
+
+Deliverables: `C:/Users/Aaron/Documents/ChatGPT/TechConnect/rig_transfer_live/coolaid_skeleton_mesh_clean.fbx` and `C:/Users/Aaron/Documents/ChatGPT/TechConnect/rig_transfer_live/Coolaid_Blender_Control_Rig.blend`. Test artifacts and raw reports are under `rig_transfer_live/test_artifacts/`, including `full_prompt_engine_report.json`, `full_engine_behavior.json`, `validation_report.json`, `saved_blend_validation.json`, and `prompt_error_flow_report.json`.
+
+Limit: this is a functional Blender reconstruction of the deform rig, not an exact copy of every Maya animator control. The Maya file has 276 curve controls; the Blender build has 222 control objects. Control shapes, some face behavior, and studio-specific space switching still need direct artist comparison before calling it an exact “official rig” match. The first Maya FBX may include hierarchy/rig nodes; the delivered `_clean.fbx` is the skeleton-and-mesh-only handoff.

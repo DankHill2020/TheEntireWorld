@@ -118,9 +118,12 @@ def parse_slots(slots_text: str) -> dict:
             continue
         key, value = line.split(separator, 1)
         key = key.strip()
-        value = value.strip().strip("'\"")
+        value = value.strip()
         if key:
-            slots[key] = value
+            try:
+                slots[key] = ast.literal_eval(value)
+            except (SyntaxError, ValueError):
+                slots[key] = value.strip("'\"")
     return slots
 
 
@@ -841,7 +844,17 @@ def _discover_symbols(project_roots: list[str]) -> list[dict[str, Any]]:
 
     seen: set[tuple[str, str, int]] = set()
     symbols: list[dict[str, Any]] = []
-    for symbol in list_internal_functions(project_roots):
+    discovered = list_internal_functions(project_roots)
+    try:
+        from tech_connector.services.pipeline_usage_context_service import (
+            enrich_symbols_with_project_usage,
+        )
+        discovered = enrich_symbols_with_project_usage(discovered, project_roots)
+    except Exception:
+        # Discovery must remain usable for malformed third-party source. The
+        # planner will report unresolved inputs instead of inventing links.
+        pass
+    for symbol in discovered:
         key = (
             str(symbol.get("file_path", "")),
             str(symbol.get("name", "")),
@@ -890,6 +903,10 @@ def _resolve_scope_paths(prompt: str, roots: list[str]) -> list[Path]:
         normalized = token.lstrip("@").replace("\\", "/").strip("/")
         candidates: list[Path] = []
         raw = Path(token.lstrip("@"))
+        # File references in prompts are often FBX, scene, or output assets.
+        # Only Python source files can narrow the callable symbol search.
+        if raw.suffix and raw.suffix.lower() != ".py" and not raw.is_dir():
+            continue
         if raw.is_absolute():
             candidates.append(raw)
         else:
@@ -908,7 +925,7 @@ def _resolve_scope_paths(prompt: str, roots: list[str]) -> list[Path]:
                 candidate = candidate.resolve()
             except Exception:
                 continue
-            if candidate.exists() and candidate not in resolved:
+            if candidate.exists() and (candidate.is_dir() or candidate.suffix.lower() == ".py") and candidate not in resolved:
                 resolved.append(candidate)
                 break
     return resolved
@@ -952,7 +969,8 @@ def _discover_scoped_symbol_pools(scope_paths: list[Path]) -> tuple[list[dict[st
     dependency_roots: list[str] = []
     for scope in scope_paths:
         if scope.is_file():
-            target_symbols.extend(extract_symbols_from_file(scope))
+            if scope.suffix.lower() == ".py":
+                target_symbols.extend(extract_symbols_from_file(scope))
             dependency_roots.append(str(scope.parent))
         elif scope.is_dir():
             dependency_roots.append(str(scope))

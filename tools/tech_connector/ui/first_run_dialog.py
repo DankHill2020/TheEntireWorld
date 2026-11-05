@@ -19,7 +19,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from tech_connector.models.constants import ASSUMED_DIRS, LOGO_PATH
+from tech_connector.models.constants import LOGO_PATH, TOOLS_ROOT
+from tech_connector.models.project import normalize_project_path
 from tech_connector.services.settings_service import save_settings
 from tech_connector.ui.design_system import set_ui_role
 from tech_connector.ui.icons import configure_button
@@ -55,7 +56,7 @@ class FirstRunDialog(QDialog):
         layout.addWidget(step)
 
         info = QLabel(
-            "The current project is included automatically. Add another folder only when its files should be used "
+            "The tools/ folder (including tech_connector/) and the current project are included automatically. Add another folder only when its files should be used "
             "for search, code understanding, or answers. This does not upload, modify, or execute those files."
         )
         info.setWordWrap(True)
@@ -71,13 +72,21 @@ class FirstRunDialog(QDialog):
         self.dir_list.setToolTip(
             "Folders Tech Connector can index for project-aware search. Default folders cannot be removed here."
         )
-        for d in ASSUMED_DIRS:
+        default_roots = [normalize_project_path(str(TOOLS_ROOT))]
+        active_project = normalize_project_path(self.settings.get("active_project", ""))
+        if active_project and active_project.casefold() not in {root.casefold() for root in default_roots}:
+            default_roots.insert(0, active_project)
+        for d in default_roots:
             item = QListWidgetItem("[default] " + d)
             item.setFlags(item.flags() & ~Qt.ItemIsEditable)
             self.dir_list.addItem(item)
 
+        seen = {root.casefold() for root in default_roots}
         for d in self.settings.get("extra_dirs", []):
-            self.dir_list.addItem("[extra] " + d)
+            normalized = normalize_project_path(d)
+            if normalized and normalized.casefold() not in seen:
+                self.dir_list.addItem("[extra] " + normalized)
+                seen.add(normalized.casefold())
 
         layout.addWidget(self.dir_list, 1)
 

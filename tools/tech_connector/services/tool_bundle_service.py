@@ -13,6 +13,7 @@ from tech_connector.licensing.products import (
     ProductAccessDecision,
     evaluate_product_access,
 )
+from tech_connector.models.project import non_overlapping_roots
 
 
 TOOL_BUNDLE_MANIFEST = "official_tools_bundle.json"
@@ -230,4 +231,4 @@ def compose_project_roots_with_bundles(
             value = str(path)
             if value not in output:
                 output.append(value)
-    return tuple(output)
+    return tuple(non_overlapping_roots(output))

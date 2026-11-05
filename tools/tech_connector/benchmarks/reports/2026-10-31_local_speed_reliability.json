@@ -1,0 +1,304 @@
+{
+  "date": "2026-10-31",
+  "model": "ollama:qwen2.5-coder:7b",
+  "pipeline_successes": 3,
+  "pipeline_trials": 3,
+  "pipeline_median_seconds": 88.237,
+  "runs": {
+    "pipeline_before": {
+      "result_directory": "2026-10-31_pipeline_proof_prompt_rerun",
+      "status": "repair_analysis_failed",
+      "wall_seconds": 243.462,
+      "hidden_assertions_passed": 11,
+      "hidden_assertions_total": 11,
+      "out_of_scope_files": [],
+      "input_tokens": 70423,
+      "output_tokens": 6318,
+      "stages": {
+        "project_edit_plan": {
+          "calls": 2,
+          "seconds": 0.0
+        },
+        "plan_symbol_evidence": {
+          "calls": 2,
+          "seconds": 0.01
+        },
+        "implementation_plan_semantic_audit": {
+          "calls": 2,
+          "seconds": 0.0
+        },
+        "final_quality_review": {
+          "calls": 1,
+          "seconds": 0.01
+        },
+        "focused_function_repair": {
+          "calls": 1,
+          "seconds": 7.695
+        },
+        "ephemeral_behavior_harness_shard": {
+          "calls": 7,
+          "seconds": 32.838
+        },
+        "ephemeral_behavior_harness_singleton": {
+          "calls": 1,
+          "seconds": 2.619
+        },
+        "focused_repair_validation": {
+          "calls": 2,
+          "seconds": 36.212
+        },
+        "runtime_causal_owner_resolution": {
+          "calls": 10,
+          "seconds": 59.308
+        },
+        "runtime_snapshot_repair_analysis": {
+          "calls": 19,
+          "seconds": 109.252
+        }
+      }
+    },
+    "pipeline_success_1": {
+      "result_directory": "2026-10-31_pipeline_duplicate_proof_rerun",
+      "status": "preview_ok",
+      "wall_seconds": 97.188,
+      "hidden_assertions_passed": 11,
+      "hidden_assertions_total": 11,
+      "out_of_scope_files": [],
+      "input_tokens": 21780,
+      "output_tokens": 1452,
+      "stages": {
+        "project_edit_plan": {
+          "calls": 2,
+          "seconds": 0.0
+        },
+        "plan_symbol_evidence": {
+          "calls": 2,
+          "seconds": 0.011
+        },
+        "implementation_plan_semantic_audit": {
+          "calls": 2,
+          "seconds": 0.0
+        },
+        "final_quality_review": {
+          "calls": 1,
+          "seconds": 0.011
+        },
+        "focused_function_repair": {
+          "calls": 1,
+          "seconds": 3.517
+        },
+        "ephemeral_behavior_harness_shard": {
+          "calls": 6,
+          "seconds": 59.933
+        },
+        "ephemeral_behavior_harness_singleton": {
+          "calls": 1,
+          "seconds": 6.664
+        },
+        "focused_repair_validation": {
+          "calls": 1,
+          "seconds": 67.094
+        }
+      }
+    },
+    "pipeline_success_2": {
+      "result_directory": "2026-10-31_pipeline_repeat_b",
+      "status": "preview_ok",
+      "wall_seconds": 87.957,
+      "hidden_assertions_passed": 11,
+      "hidden_assertions_total": 11,
+      "out_of_scope_files": [],
+      "input_tokens": 24046,
+      "output_tokens": 1591,
+      "stages": {
+        "project_edit_plan": {
+          "calls": 2,
+          "seconds": 0.0
+        },
+        "plan_symbol_evidence": {
+          "calls": 2,
+          "seconds": 0.011
+        },
+        "implementation_plan_semantic_audit": {
+          "calls": 2,
+          "seconds": 0.0
+        },
+        "final_quality_review": {
+          "calls": 1,
+          "seconds": 0.01
+        },
+        "focused_function_repair": {
+          "calls": 1,
+          "seconds": 7.608
+        },
+        "ephemeral_behavior_harness_shard": {
+          "calls": 7,
+          "seconds": 49.966
+        },
+        "ephemeral_behavior_harness_singleton": {
+          "calls": 1,
+          "seconds": 5.02
+        },
+        "focused_repair_validation": {
+          "calls": 1,
+          "seconds": 55.482
+        }
+      }
+    },
+    "pipeline_success_3": {
+      "result_directory": "2026-10-31_pipeline_repeat_c",
+      "status": "preview_ok",
+      "wall_seconds": 88.237,
+      "hidden_assertions_passed": 11,
+      "hidden_assertions_total": 11,
+      "out_of_scope_files": [],
+      "input_tokens": 24042,
+      "output_tokens": 1582,
+      "stages": {
+        "project_edit_plan": {
+          "calls": 2,
+          "seconds": 0.0
+        },
+        "plan_symbol_evidence": {
+          "calls": 2,
+          "seconds": 0.01
+        },
+        "implementation_plan_semantic_audit": {
+          "calls": 2,
+          "seconds": 0.0
+        },
+        "final_quality_review": {
+          "calls": 1,
+          "seconds": 0.01
+        },
+        "focused_function_repair": {
+          "calls": 1,
+          "seconds": 7.784
+        },
+        "ephemeral_behavior_harness_shard": {
+          "calls": 7,
+          "seconds": 50.082
+        },
+        "ephemeral_behavior_harness_singleton": {
+          "calls": 1,
+          "seconds": 4.808
+        },
+        "focused_repair_validation": {
+          "calls": 1,
+          "seconds": 55.39
+        }
+      }
+    },
+    "handoff_before": {
+      "result_directory": "2026-10-31_handoff_pathlib_rerun",
+      "status": "symbol_repair_stalled",
+      "wall_seconds": 261.134,
+      "hidden_assertions_passed": 9,
+      "hidden_assertions_total": 12,
+      "out_of_scope_files": [],
+      "input_tokens": 54351,
+      "output_tokens": 7372,
+      "stages": {
+        "project_edit_plan": {
+          "calls": 2,
+          "seconds": 0.0
+        },
+        "plan_symbol_evidence": {
+          "calls": 2,
+          "seconds": 0.011
+        },
+        "implementation_plan_requirement_completion": {
+          "calls": 1,
+          "seconds": 7.941
+        },
+        "implementation_plan_semantic_audit": {
+          "calls": 2,
+          "seconds": 0.0
+        },
+        "final_quality_review": {
+          "calls": 1,
+          "seconds": 0.011
+        },
+        "focused_repair_validation": {
+          "calls": 2,
+          "seconds": 100.55
+        },
+        "focused_function_repair": {
+          "calls": 3,
+          "seconds": 37.19
+        },
+        "ephemeral_behavior_harness_shard": {
+          "calls": 11,
+          "seconds": 88.732
+        },
+        "ephemeral_behavior_harness_singleton": {
+          "calls": 3,
+          "seconds": 10.841
+        },
+        "focused_function_repair_plan": {
+          "calls": 1,
+          "seconds": 8.54
+        }
+      }
+    },
+    "handoff_socket_failure": {
+      "result_directory": "2026-10-31_handoff_followup",
+      "status": "worker_error",
+      "wall_seconds": 219.88,
+      "hidden_assertions_passed": 1,
+      "hidden_assertions_total": 12,
+      "out_of_scope_files": [],
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "stages": {}
+    },
+    "handoff_after_socket_fix": {
+      "result_directory": "2026-10-31_handoff_socket_retry",
+      "status": "symbol_repair_stalled",
+      "wall_seconds": 402.077,
+      "hidden_assertions_passed": 9,
+      "hidden_assertions_total": 12,
+      "out_of_scope_files": [],
+      "input_tokens": 69032,
+      "output_tokens": 7976,
+      "stages": {
+        "project_edit_plan": {
+          "calls": 2,
+          "seconds": 0.0
+        },
+        "plan_symbol_evidence": {
+          "calls": 2,
+          "seconds": 0.012
+        },
+        "implementation_plan_requirement_completion": {
+          "calls": 1,
+          "seconds": 8.479
+        },
+        "implementation_plan_semantic_audit": {
+          "calls": 2,
+          "seconds": 0.0
+        },
+        "final_quality_review": {
+          "calls": 1,
+          "seconds": 0.011
+        },
+        "focused_repair_validation": {
+          "calls": 2,
+          "seconds": 320.776
+        },
+        "focused_function_repair": {
+          "calls": 3,
+          "seconds": 22.58
+        },
+        "ephemeral_behavior_harness_shard": {
+          "calls": 13,
+          "seconds": 249.911
+        },
+        "ephemeral_behavior_harness_singleton": {
+          "calls": 7,
+          "seconds": 69.761
+        }
+      }
+    }
+  }
+}

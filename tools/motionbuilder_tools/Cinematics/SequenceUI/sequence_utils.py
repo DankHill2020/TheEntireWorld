@@ -4,6 +4,7 @@ import os
 import sys
 
 from utilities.safe_serialization import parse_literal_collection
+from utilities.sequence_workspace import get_shot_name_from_path
 
 _callbacks = {}
 
@@ -208,26 +209,6 @@ def find_top_joint(model):
     return False
 
 
-def get_shot_name_from_path(export_path):
-    """
-    Extracts the shot name from the export path.
-
-    If the 'shot' part does not contain digits, appends the next part.
-
-    :param export_path: The export path (e.g., '/Game/Cinematics/Shot_Animation_01.fbx').
-    :return: The shot name (e.g., 'Shot_Animation' or 'Shot_01').
-    """
-    parts = os.path.basename(export_path).split('_')
-    for i, part in enumerate(parts):
-        if 'shot' in part.lower():
-            if any(char.isdigit() for char in part):
-                return part
-            elif any(char.isdigit() for char in parts[i+1]):
-                return f"{part}_{parts[i + 1]}"
-            else:
-                return part
-
-    return 'Unknown_Shot'
 
 
 def generate_sequence_dict_from_anim_dict(anim_dict):

@@ -1,0 +1,13 @@
+# Skeleton pose update options — 2026-11-02
+
+Skeleton editor: Hierarchy > Update Pose from Asset… opens a scrollable dialog. Select an animation clip or local-pose preset assigned to this skeleton; select fractional animation frame, reference/retarget target, translation/rotation/scale channels, optional comma-separated bones and partial-match behavior. Preview lists updated, unchanged and ignored bones. Any option change invalidates the preview. Stage Pose Update changes only editor working values; existing Undo/Redo and Save are used. Dialogs are released after staging/canceling.
+
+Public TCEditorAPI methods: create_pose_asset, preview_skeleton_pose_update and update_skeleton_pose_from_asset. Pose presets use tc.data with pose_schema=tech_connector.local_pose.v1, space=local, skeleton_id and a bones map. They are presets, not a new runtime asset type. Preset creation validates vectors and bone membership, and registers a skeleton dependency.
+
+Supported animation tracks use {bone, space:local, keys:[{time, translation:[x,y,z], rotation:[x,y,z], scale:[x,y,z]}]}; time is seconds and rotation is local Euler degrees. Frame/sample_rate selects time. Translation/scale interpolate linearly; Euler components follow shortest angular deltas. Channels can be sparse and endpoint values clamp within clip duration. Unsupported/quaternion/mesh-space formats require explicit conversion/baking. Additive clips, mismatched skeleton assignments, out-of-range frames, nonfinite vectors and duplicate key times reject rather than guessing a pose.
+
+Reference pose updates merge selected channels and preserve hierarchy, unselected channels/bones, sockets and other settings. The compatibility reference_translation field updates when present. Retarget pose updates leave reference bones untouched. Neither operation rebinds skinned meshes or changes inverse bind matrices. Reference updates carry that warning in the API receipt and dialog.
+
+Verification: 547/547 full benchmark tests passed in 44.927s. Nine focused checks cover interpolation, shortest rotation, pose presets, channel selection, strict matching, invalid inputs, additive/skeleton rejection, unchanged skin payload, UI preview invalidation and actual editor stage/Undo/Redo/Save. Focused final rerun after dialog lifecycle cleanup: 9/9 in 1.356s. Tests run offscreen without stealing desktop focus. No live native-player deformation was validated. Known temporary-database UI timer cleanup traces and expected model failure-path diagnostics remain in full.log.
+
+Evidence: C:/Users/Aaron/Documents/ChatGPT/TechConnect/pose_update_20261102/; tests under benchmarks/tests/test_reference_pose_update.py. Existing repository changes preserved.

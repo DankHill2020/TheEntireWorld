@@ -15,6 +15,7 @@ from pathlib import Path
 import secrets
 import socket
 import threading
+import time
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -24,6 +25,7 @@ from tech_connector.services.qr_code_service import qr_svg
 
 
 MOBILE_APP_DIR = Path(__file__).resolve().parent.parent / "mobile_app"
+MOBILE_APK_DIR = Path(__file__).resolve().parent.parent / "mobile_apk"
 CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
     ".css": "text/css; charset=utf-8",
@@ -34,6 +36,7 @@ CONTENT_TYPES = {
     ".svg": "image/svg+xml",
     ".mp4": "video/mp4",
     ".ico": "image/x-icon",
+    ".apk": "application/vnd.android.package-archive",
 }
 
 
@@ -384,6 +387,8 @@ class RemoteMobileServer:
         host: str = "127.0.0.1",
         port: int = 8765,
         token: str = "",
+        mobile_apk_path: str | Path = "",
+        public_mobile_apk_url: str = "",
     ):
         self.command_service = command_service
         self.host = host
@@ -391,6 +396,21 @@ class RemoteMobileServer:
         self.token = token or secrets.token_urlsafe(18)
         self._server: ThreadingHTTPServer | None = None
         self._thread: threading.Thread | None = None
+        self._auth_lock = threading.RLock()
+        self._pairing_code = ""
+        self._pairing_code_expires_at = 0.0
+        self._session_tokens: dict[str, float] = {}
+        self.pairing_target_url = ""
+        self._mobile_apk_path = Path(mobile_apk_path).resolve() if mobile_apk_path else None
+        public_apk = urlparse(str(public_mobile_apk_url or "").strip())
+        self._public_mobile_apk_url = (
+            public_apk.geturl()
+            if public_apk.scheme == "https"
+            and public_apk.netloc
+            and not public_apk.username
+            and not public_apk.password
+            else ""
+        )
 
     @property
     def is_running(self) -> bool:
@@ -399,17 +419,42 @@ class RemoteMobileServer:
     @property
     def base_url(self) -> str:
         display_host = lan_ip() if self.host in {"0.0.0.0", ""} else self.host
-        return f"http://{display_host}:{self.port}/?token={self.token}"
+        return f"http://{display_host}:{self.port}/"
+
+    @property
+    def pairing_url(self) -> str:
+        display_host = lan_ip() if self.host in {"0.0.0.0", ""} else self.host
+        return f"http://{display_host}:{self.port}/?pair={self._ensure_pairing_code()}"
 
     @property
     def pairing_qr_url(self) -> str:
         display_host = lan_ip() if self.host in {"0.0.0.0", ""} else self.host
-        return f"http://{display_host}:{self.port}/pair.svg?token={self.token}"
+        return f"http://{display_host}:{self.port}/pair?token={self.token}"
 
     @property
     def download_qr_url(self) -> str:
+        if not self._public_mobile_apk_url and self.official_mobile_apk_path is None:
+            return ""
         display_host = lan_ip() if self.host in {"0.0.0.0", ""} else self.host
         return f"http://{display_host}:{self.port}/download.svg?token={self.token}"
+
+    @property
+    def download_apk_url(self) -> str:
+        if self._public_mobile_apk_url:
+            return self._public_mobile_apk_url
+        if self.official_mobile_apk_path is None:
+            return ""
+        display_host = lan_ip() if self.host in {"0.0.0.0", ""} else self.host
+        return f"http://{display_host}:{self.port}/download/TechConnector-Mobile.apk?token={self.token}"
+
+    @property
+    def official_mobile_apk_path(self) -> Path | None:
+        candidates = [self._mobile_apk_path] if self._mobile_apk_path else []
+        candidates.append(MOBILE_APK_DIR / "TechConnector-Mobile.apk")
+        for candidate in candidates:
+            if candidate is not None and candidate.is_file():
+                return candidate
+        return None
 
     def start(self) -> str:
         if self._server is not None:
@@ -429,9 +474,53 @@ class RemoteMobileServer:
             server.server_close()
         self._thread = None
 
+    def _ensure_pairing_code(self) -> str:
+        with self._auth_lock:
+            if not self._pairing_code or time.time() >= self._pairing_code_expires_at:
+                self._pairing_code = secrets.token_urlsafe(20)
+                self._pairing_code_expires_at = time.time() + 300
+            return self._pairing_code
+
+    def exchange_pairing_code(self, code: str) -> dict[str, Any]:
+        candidate = str(code or "").strip()
+        with self._auth_lock:
+            expected = self._pairing_code
+            if (
+                not candidate
+                or not expected
+                or time.time() >= self._pairing_code_expires_at
+                or not secrets.compare_digest(candidate, expected)
+            ):
+                return {"ok": False, "error": "This pairing code is invalid or has expired."}
+            # One scan creates one session. A fresh QR is required for another device.
+            self._pairing_code = ""
+            self._pairing_code_expires_at = 0.0
+            session_token = secrets.token_urlsafe(32)
+            self._session_tokens[session_token] = time.time() + (30 * 24 * 60 * 60)
+        return {
+            "ok": True,
+            "token": session_token,
+            "expires_in": 30 * 24 * 60 * 60,
+            "workstation": socket.gethostname(),
+        }
+
+    def is_authorized_token(self, candidate: str) -> bool:
+        value = str(candidate or "")
+        if not value:
+            return not self.token
+        if self.token and secrets.compare_digest(value, self.token):
+            return True
+        now = time.time()
+        with self._auth_lock:
+            expired = [key for key, expiry in self._session_tokens.items() if expiry <= now]
+            for key in expired:
+                self._session_tokens.pop(key, None)
+            return any(secrets.compare_digest(value, key) for key in self._session_tokens)
+
     def _handler_class(self):
         command_service = self.command_service
         token = self.token
+        mobile_server = self
 
         class Handler(BaseHTTPRequestHandler):
             server_version = "TechConnectorMobile/0.2"
@@ -452,11 +541,17 @@ class RemoteMobileServer:
                 if parsed.path in {"/app.css", "/app.js", "/manifest.webmanifest", "/sw.js", "/tech_connector_logo.png", "/tech_connector_logo.mp4", "/qr_code.svg", "/pairing_qr.svg"}:
                     self._send_mobile_asset(parsed.path.lstrip("/"))
                     return
+                if parsed.path == "/pair":
+                    if not self._authorized(parsed):
+                        self._send_json({"ok": False, "error": "Unauthorized"}, 401)
+                        return
+                    self._send_html(command_service_pairing_page())
+                    return
                 if parsed.path == "/pair.svg":
                     if not self._authorized(parsed):
                         self._send_json({"ok": False, "error": "Unauthorized"}, 401)
                         return
-                    self._send_svg(qr_svg(command_service_url()))
+                    self._send_svg(qr_svg(command_service_pairing_url()))
                     return
                 if parsed.path == "/download.svg":
                     if not self._authorized(parsed):
@@ -464,11 +559,26 @@ class RemoteMobileServer:
                         return
                     self._send_svg(qr_svg(command_service_download_url()))
                     return
+                if parsed.path == "/download/TechConnector-Mobile.apk":
+                    if not self._authorized(parsed):
+                        self._send_json({"ok": False, "error": "Unauthorized"}, 401)
+                        return
+                    self._send_official_apk()
+                    return
                 if parsed.path == "/download/mobile-app.zip":
                     if not self._authorized(parsed):
                         self._send_json({"ok": False, "error": "Unauthorized"}, 401)
                         return
                     self._send_mobile_zip()
+                    return
+                if parsed.path == "/api/discovery":
+                    self._send_json({
+                        "ok": True,
+                        "service": "tech-connector",
+                        "name": socket.gethostname(),
+                        "pairing_required": True,
+                        "version": "0.3",
+                    })
                     return
                 if not self._authorized(parsed):
                     self._send_json({"ok": False, "error": "Unauthorized"}, 401)
@@ -558,6 +668,10 @@ class RemoteMobileServer:
             
             def do_POST(self) -> None:
                 parsed = urlparse(self.path)
+                if parsed.path == "/api/pairing/exchange":
+                    result = mobile_server.exchange_pairing_code(self._read_json().get("pairing_code", ""))
+                    self._send_json(result, 200 if result.get("ok") else 401)
+                    return
                 if parsed.path == "/api/slack/events":
                     if not self._authorized(parsed):
                         self._send_json({"ok": False, "error": "Unauthorized"}, 401)
@@ -613,7 +727,7 @@ class RemoteMobileServer:
                     return True
                 query_token = parse_qs(parsed.query).get("token", [""])[0]
                 header_token = self.headers.get("X-AI-Studio-Token", "")
-                return secrets.compare_digest(query_token or header_token, token)
+                return mobile_server.is_authorized_token(query_token or header_token)
 
             def _read_json(self) -> dict[str, Any]:
                 try:
@@ -692,6 +806,21 @@ class RemoteMobileServer:
                 self.end_headers()
                 self.wfile.write(data)
 
+            def _send_official_apk(self) -> None:
+                path = mobile_server.official_mobile_apk_path
+                if path is None:
+                    self._send_json({"ok": False, "error": "Official mobile APK is unavailable."}, 404)
+                    return
+                data = path.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.android.package-archive")
+                self.send_header("Content-Disposition", 'attachment; filename="TechConnector-Mobile.apk"')
+                self.send_header("Cache-Control", "no-store")
+                self._send_cors_headers()
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                self.wfile.write(data)
+
             def _send_json(self, data: dict[str, Any], status: int = 200) -> None:
                 raw = json.dumps(data, ensure_ascii=True).encode("utf-8")
                 self.send_response(status)
@@ -709,11 +838,64 @@ class RemoteMobileServer:
                 self.send_header("Referrer-Policy", "no-referrer")
                 self.send_header("X-Content-Type-Options", "nosniff")
 
-        def command_service_url() -> str:
-            return self.base_url
+        def command_service_pairing_url() -> str:
+            return self.pairing_target_url or self.pairing_url
+
+        def command_service_pairing_page() -> str:
+            target = command_service_pairing_url()
+            safe_target = html.escape(target, quote=True)
+            safe_token = html.escape(token, quote=True)
+            workstation = html.escape(socket.gethostname())
+            remote_pairing = target.startswith("https://") and (
+                "relay_session=" in target or "/m.html#p=" in target
+            )
+            ready_label = "ANY-NETWORK PAIRING READY" if remote_pairing else "LOCAL PAIRING CODE READY"
+            network_instruction = (
+                f"Your phone and <strong>{workstation}</strong> may use different Wi-Fi or cellular connections."
+                if remote_pairing else
+                f"Keep the phone and <strong>{workstation}</strong> on the same Wi-Fi for local pairing."
+            )
+            return f"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Pair Tech Connector Mobile</title>
+  <style>
+    *{{box-sizing:border-box}} body{{margin:0;min-height:100vh;display:grid;place-items:center;padding:28px;background:#070911;color:#f7f8ff;font:15px/1.5 system-ui,sans-serif}}
+    .shell{{width:min(100%,560px)}} .brand{{display:flex;align-items:center;gap:10px;margin:0 0 16px;color:#aaa2ff;font-size:12px;font-weight:800;letter-spacing:.12em}}
+    .mark{{width:12px;height:12px;border-radius:4px;background:#735fff;box-shadow:0 0 18px #735fff}}
+    .card{{padding:28px;border:1px solid #292e42;border-radius:24px;background:linear-gradient(155deg,#151825,#0d0f18);box-shadow:0 28px 80px #0009;text-align:center}}
+    .status{{display:inline-flex;align-items:center;gap:8px;padding:7px 11px;border:1px solid #2b594b;border-radius:999px;color:#79e5b7;background:#11241f;font-size:12px;font-weight:700}}
+    .dot{{width:7px;height:7px;border-radius:50%;background:#53e5a4;box-shadow:0 0 10px #53e5a4}}
+    h1{{margin:16px 0 6px;font-size:clamp(28px,6vw,40px);line-height:1.05;letter-spacing:-.04em}} .lede{{margin:0 auto 20px;max-width:38ch;color:#9ca4ba}}
+    .qr{{display:block;width:min(100%,360px);aspect-ratio:1;margin:0 auto;padding:14px;border-radius:20px;background:#fff}}
+    .steps{{display:grid;gap:8px;margin:20px 0 0;text-align:left;color:#c8cce0}} .step{{display:flex;gap:11px;align-items:flex-start;padding:11px 12px;border:1px solid #252a3a;border-radius:12px;background:#0b0d15}}
+    .step b{{display:grid;place-items:center;flex:0 0 24px;height:24px;border-radius:8px;background:#5f4bd8;color:white;font-size:12px}}
+    .meta{{display:flex;justify-content:space-between;gap:12px;margin-top:15px;color:#747d95;font-size:12px}} .timer{{color:#aaa2ff;font-variant-numeric:tabular-nums}}
+    button{{width:100%;min-height:46px;margin-top:15px;border:1px solid #7869f5;border-radius:12px;background:#6652e7;color:#fff;font-weight:750;cursor:pointer}}
+    #copied{{min-height:18px;margin:7px 0 0;color:#79e5b7;font-size:12px}}
+  </style>
+</head>
+<body><main class="shell">
+  <div class="brand"><span class="mark"></span>TECH CONNECTOR · MOBILE PAIRING</div>
+  <section class="card">
+    <div class="status"><span class="dot"></span>{ready_label}</div>
+    <h1>Scan this pairing code</h1>
+    <p class="lede">Open Tech Connector Mobile on your phone, tap <b>Scan workstation code</b>, and point it at this screen.</p>
+    <img class="qr" src="/pair.svg?token={safe_token}" alt="One-time Tech Connector pairing QR code">
+    <div class="steps"><div class="step"><b>1</b><span>{network_instruction}</span></div><div class="step"><b>2</b><span>This code works once and expires automatically.</span></div></div>
+    <button id="copy" type="button">Copy pairing link</button><p id="copied" role="status"></p>
+    <div class="meta"><span>One-time authenticated connection</span><span class="timer" id="timer">Expires in 5:00</span></div>
+  </section>
+</main>
+<script>
+  const target={json.dumps(target)}; let remaining=300;
+  document.getElementById('copy').onclick=async()=>{{try{{await navigator.clipboard.writeText(target);document.getElementById('copied').textContent='Pairing link copied.'}}catch(_e){{document.getElementById('copied').textContent='Copy was blocked. Scan the QR instead.'}}}};
+  setInterval(()=>{{remaining=Math.max(0,remaining-1);const m=Math.floor(remaining/60),s=String(remaining%60).padStart(2,'0');document.getElementById('timer').textContent=remaining?`Expires in ${{m}}:${{s}}`:'Expired — reopen Mobile Second Screen';}},1000);
+</script></body></html>"""
 
         def command_service_download_url() -> str:
-            display_host = lan_ip() if self.host in {"0.0.0.0", ""} else self.host
-            return f"http://{display_host}:{self.port}/download/mobile-app.zip?token={token}"
+            return self.download_apk_url
 
         return Handler

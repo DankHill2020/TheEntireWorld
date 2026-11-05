@@ -1,0 +1,49 @@
+{
+  "schema": "tech_connector.benchmark_report.v1",
+  "area": "Prompt-bound FBX to HumanIK to Maya control-rig bake",
+  "result": "two_live_synthetic_paths_verified",
+  "host": "Maya 2023 mayapy",
+  "fixture": "Disposable 17-joint HIK skeleton, matching animation FBX, and referenced FK control rig generated under the task tests subfolder.",
+  "cases": [
+    {
+      "source_characterization": "companion_hik",
+      "prompt_bound": true,
+      "independent_receipt_verified": true,
+      "matched_hik_slots": 17,
+      "copied_animated_joints": 1,
+      "keyed_animator_controls_after_reopen": 17,
+      "sampled_frames": 21,
+      "worst_translation_error": 0.0000163,
+      "worst_rotation_error_degrees": 0.0000025,
+      "raw_receipt": "C:/Users/Aaron/.codex/visualizations/2026/10/01/01a0f839-117d-7b30-b2aa-00b0cd771d17/tests/maya_hik_live_20261024/output/prompt_bound_report.json"
+    },
+    {
+      "source_characterization": "embedded",
+      "prompt_bound": true,
+      "independent_receipt_verified": true,
+      "source_hik_slots": 17,
+      "keyed_animator_controls_after_reopen": 17,
+      "sampled_frames": 21,
+      "worst_translation_error": 0.0000204,
+      "worst_rotation_error_degrees": 0.0000025,
+      "raw_receipt": "C:/Users/Aaron/.codex/visualizations/2026/10/01/01a0f839-117d-7b30-b2aa-00b0cd771d17/tests/maya_hik_live_20261024/output/embedded_prompt_bound_report.json"
+    },
+    {
+      "source_characterization": "embedded",
+      "prompt_bound": true,
+      "independent_receipt_verified": true,
+      "keyed_animator_controls_after_reopen": 17,
+      "hik_unknown_node_warning": false,
+      "change": "Load mayaHIK before FBX import in the retarget stage.",
+      "raw_receipt": "C:/Users/Aaron/.codex/visualizations/2026/10/01/01a0f839-117d-7b30-b2aa-00b0cd771d17/tests/maya_hik_live_20261024/output/embedded_hik_plugin_report.json"
+    }
+  ],
+  "verification": "Each saved Maya scene was reopened; one rig reference, 17 keyed animator controls, and sampled source/deform pose agreement were checked. The independent prompt-proof verifier passed both receipts and confirmed selected-input hashes.",
+  "limitations": [
+    "Synthetic skeleton and simple FK controls only; not Aaron's production rig.",
+    "Only Hips translateX was authored in the source clips, so broad body-motion quality is not established.",
+    "Engine re-export and Unreal import were not exercised in these two cases.",
+    "The initial runs emitted a nonfatal HIKCharacterNode warning; loading mayaHIK before FBX import removed it in the third run. Maya still emits a separate scene-selection warning during reopen.",
+    "No claim of demo readiness or Codex-level parity."
+  ]
+}

@@ -28,6 +28,19 @@ _STATUS_CACHE: dict[str, tuple[float, ProviderAccountStatus]] = {}
 _STATUS_TTL_SECONDS = 15.0
 
 
+def _provider_environment(provider_id: str) -> dict[str, str]:
+    """Keep account checks, login, and requests on one persistent CLI home."""
+
+    environment = os.environ.copy()
+    if provider_id == "openai" and not environment.get("CODEX_HOME"):
+        # A restricted child process can have a different Windows known-folder
+        # profile even while USERPROFILE still points at the signed-in user.
+        # Codex then reports a false logout unless its home is explicit.
+        profile = environment.get("USERPROFILE") if os.name == "nt" else None
+        environment["CODEX_HOME"] = str(Path(profile or Path.home()) / ".codex")
+    return environment
+
+
 def _configured_executable(provider_id: str) -> str:
     try:
         from tech_connector.services.settings_service import load_settings
@@ -154,6 +167,7 @@ def provider_account_status(
     try:
         completed = subprocess.run(
             _build_cmd(executable, _status_args(provider_id)),
+            env=_provider_environment(provider_id),
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
@@ -196,6 +210,7 @@ def begin_provider_login(provider_id: str, *, cwd: str | None = None, device_aut
         subprocess.Popen(
             command,
             cwd=cwd or os.getcwd(),
+            env=_provider_environment(pid),
             creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
             shell=False,
         )
@@ -219,6 +234,14 @@ def _combined_prompt(
     parts.append("Do not edit files or run tools. Return only the requested response.")
     if response_format == "json" or isinstance(response_format, dict):
         parts.append("Return valid JSON only, without a Markdown fence.")
+    if isinstance(response_format, dict):
+        # The CLI transport does not receive the router's structured-output
+        # parameter. Include its contract in the prompt so required fields are
+        # visible to the account-backed model as well as local Ollama.
+        parts.append(
+            "Required JSON schema (include every required property):\n"
+            + json.dumps(response_format, separators=(",", ":"), ensure_ascii=True)
+        )
     parts.append(f"User request:\n{prompt}")
     return "\n\n".join(parts)
 
@@ -247,6 +270,7 @@ def _run_provider(
     prompt_input: str | None,
     timeout: int,
     cwd: str | Path | None = None,
+    env: dict[str, str] | None = None,
 ) -> str:
     if command:
         command = _build_cmd(command[0], command[1:])
@@ -259,6 +283,7 @@ def _run_provider(
         errors="strict",
         timeout=max(1, timeout),
         cwd=cwd,
+        env=env,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         check=False,
     )
@@ -307,6 +332,7 @@ def query_account_provider(
     if not executable:
         raise FileNotFoundError("Official command-line client is not installed or configured.")
     combined = _combined_prompt(prompt, system, response_format)
+    environment = _provider_environment(provider_id)
 
     if provider_id == "openai":
         effort = str(reasoning_effort or "").strip().lower()
@@ -331,6 +357,7 @@ def query_account_provider(
         with tempfile.TemporaryDirectory(prefix="tc_codex_prompt_") as temporary_root:
             return _run_provider(
                 command, prompt_input=combined, timeout=timeout, cwd=temporary_root,
+                env=environment,
             )
     if provider_id == "anthropic":
         command = [
@@ -344,7 +371,7 @@ def query_account_provider(
             "plan",
             "--no-session-persistence",
         ]
-        return _run_provider(command, prompt_input=combined, timeout=timeout)
+        return _run_provider(command, prompt_input=combined, timeout=timeout, env=environment)
     if provider_id == "x":
         command = [
             executable,
@@ -357,7 +384,7 @@ def query_account_provider(
             model,
             "--no-plan",
         ]
-        return _run_provider(command, prompt_input=None, timeout=timeout)
+        return _run_provider(command, prompt_input=None, timeout=timeout, env=environment)
     if provider_id == "google":
         command = [
             executable,
@@ -370,5 +397,5 @@ def query_account_provider(
             "--mode",
             "plan",
         ]
-        return _run_provider(command, prompt_input=None, timeout=timeout)
+        return _run_provider(command, prompt_input=None, timeout=timeout, env=environment)
     raise ValueError(f"Unsupported account provider: {provider_id}")

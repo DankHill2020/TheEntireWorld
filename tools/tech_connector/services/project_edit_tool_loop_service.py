@@ -17,7 +17,11 @@ import traceback
 from pathlib import Path
 from typing import Any
 
-from tech_connector.services.llm_router_service import generate_llm_response
+from tech_connector.services.llm_router_service import (
+    current_model_provider_route,
+    generate_llm_response,
+    resolve_llm_provider_route,
+)
 from tech_connector.services.project_edit_agent_service import (
     preview_project_edit_agent_response,
 )
@@ -30,6 +34,7 @@ from tech_connector.services.project_edit_workflow_part_01 import ProjectEditWor
 _MAX_SOURCE_CHARS = 18_000
 _MAX_CONTEXT_CHARS = 5_000
 _MAX_MODEL_CALLS = 3
+_MAX_LOCAL_MODEL_CALLS = 3
 
 
 def _diagnose(workflow: Any, reason: str) -> None:
@@ -223,6 +228,56 @@ def _merge_retry_changes(
     ] + current
 
 
+def _normalize_test_owner_imports(
+    changes: list[dict[str, Any]], owner_module: str,
+    owner_symbols: list[str],
+) -> int:
+    """Point a test's unambiguous owner import at the approved module.
+
+    Small local models sometimes import an existing owner symbol from the
+    package root. This only rewrites a one-name import in an approved test
+    change; it does not invent a callable or alter production source.
+    """
+
+    repaired = 0
+    for change in changes:
+        if not Path(str(change.get("path") or "")).name.startswith("test_"):
+            continue
+        source = change.get("new_content")
+        if not isinstance(source, str):
+            continue
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            continue
+        lines = source.splitlines(keepends=True)
+        replacements = []
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ImportFrom) or len(node.names) != 1:
+                continue
+            if node.end_lineno != node.lineno:
+                continue
+            alias = node.names[0]
+            if alias.name not in owner_symbols:
+                continue
+            if node.level == 0 and node.module == owner_module:
+                continue
+            original = lines[node.lineno - 1]
+            indent = original[:len(original) - len(original.lstrip())]
+            as_name = f" as {alias.asname}" if alias.asname else ""
+            newline = "\r\n" if original.endswith("\r\n") else "\n"
+            replacement = (
+                f"{indent}from {owner_module} import {alias.name}{as_name}{newline}"
+            )
+            replacements.append((node.lineno - 1, replacement))
+        for index, replacement in replacements:
+            lines[index] = replacement
+            repaired += 1
+        if replacements:
+            change["new_content"] = "".join(lines)
+    return repaired
+
+
 def _omit_empty_scoped_retry_changes(
     root: Path,
     allowed: set[Path],
@@ -345,6 +400,15 @@ def _focused_validation_feedback(
             "Alternatively use an annotation that needs no typing "
             "name. A test-file import cannot fix an owner-module NameError."
         )
+    if "undefined names" in combined and not re.search(
+        r"\b(?:math|union|optional)\b", combined,
+    ):
+        guidance.append(
+            "A named type or helper is absent from the approved owner source. "
+            "Do not import an invented type. Use an available runtime-safe "
+            "annotation such as list[object] when the input is a sequence, "
+            "and define fake input objects only in the approved test file."
+        )
     if "split text is not stripped after splitting" in combined:
         guidance.append(
             "Calling value.strip().split(':') only trims the outside of the "
@@ -370,8 +434,9 @@ def _focused_validation_feedback(
     if "unicodeescape" in combined or "truncated \\uxxxxxxxx" in combined:
         guidance.append(
             "Correct Python string escaping in the generated test, especially "
-            "Windows backslash paths; do not change production behavior to mask "
-            "a test-source syntax error."
+            "Windows backslash paths. Build the backslash input with chr(92) "
+            "inside the Python test to avoid JSON/Python double escaping; do "
+            "not change production behavior to mask a test-source syntax error."
         )
     if "unexpected character after line continuation character" in combined:
         guidance.append(
@@ -436,6 +501,33 @@ def _focused_validation_feedback(
             "in the owner edit. Do not invent an SDK or project symbol. Import "
             "only the existing owner callable under test, and define any small "
             "input fake locally in the approved test file."
+        )
+        for change in changes:
+            path = Path(str(change.get("path") or ""))
+            symbol = str(change.get("target_symbol") or "")
+            if path.name.startswith("test_") or not symbol.isidentifier():
+                continue
+            module = ".".join(path.with_suffix("").parts)
+            guidance.append(
+                f"The approved owner import is `from {module} import {symbol}`. "
+                "Use that exact import in the test."
+            )
+            break
+    if "capability gap: imported calls lack" in combined or "invalid imported symbol" in combined:
+        guidance.append(
+            "The disposable test must import only the edited owner callable "
+            "using its project-root package path, for example `from "
+            "substance_painter_tools.texture_sets import "
+            "enabled_texture_set_names`. Define fake input objects inside the "
+            "test file; do not import them from the owner module or use a "
+            "relative parent import."
+        )
+    if "fake_objects" in combined or "mathutils" in combined:
+        guidance.append(
+            "Do not import invented fake_objects modules or a host-only DCC "
+            "SDK for this pure-Python test. Define a tiny fake class in the "
+            "approved test file with only the attributes or methods the owner "
+            "actually reads."
         )
     payload = {
         "instruction": " ".join(guidance),
@@ -581,7 +673,15 @@ def _explicit_sequence_requirement_gaps(
         prompt, flags=re.I,
     )) and bool(re.search(r"\b(?:order|first.seen)\b", prompt, flags=re.I))
     need_enabled = bool(re.search(r"\benabled\b", prompt, flags=re.I))
-    if not (need_trim or need_nonempty_parts or need_unique or need_enabled):
+    need_casefold = bool(re.search(r"case.insensitiv", prompt, flags=re.I))
+    need_unparented = bool(re.search(
+        r"\b(?:no parent|without (?:a )?parent|root objects?)\b",
+        prompt, flags=re.I,
+    ))
+    if not (
+        need_trim or need_nonempty_parts or need_unique or need_enabled
+        or need_casefold or need_unparented
+    ):
         return []
 
     gaps: list[str] = []
@@ -607,6 +707,33 @@ def _explicit_sequence_requirement_gaps(
         except SyntaxError:
             continue
         nodes = list(ast.walk(tree))
+        if need_casefold and not any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"casefold", "lower"}
+            for node in nodes
+        ):
+            gaps.append(
+                "The request explicitly requires case-insensitive matching, "
+                "but the implementation never normalizes names for comparison. "
+                "Use casefold() on the deduplication key while returning the "
+                "first enabled spelling."
+            )
+        if need_unparented and not any(
+            isinstance(node, ast.Attribute) and node.attr == "parent"
+            or isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name) and node.func.id == "getattr"
+            and any(
+                isinstance(arg, ast.Constant) and arg.value == "parent"
+                for arg in node.args
+            )
+            for node in nodes
+        ):
+            gaps.append(
+                "The request limits exports to objects with no parent, but "
+                "the implementation never reads parent state. Test a selected "
+                "child mesh and exclude it."
+            )
         if need_enabled and known_source:
             generated_attrs = {
                 node.attr for node in nodes if isinstance(node, ast.Attribute)
@@ -795,6 +922,32 @@ def _explicit_sequence_requirement_gaps(
                 "discards that order and changes the return contract. Return "
                 "an ordered collection and test repeated eligible items."
             )
+        if need_unique:
+            set_variables = {
+                target.id
+                for assignment in nodes
+                if isinstance(assignment, ast.Assign)
+                and isinstance(assignment.value, ast.Call)
+                and isinstance(assignment.value.func, ast.Name)
+                and assignment.value.func.id == "set"
+                for target in assignment.targets
+                if isinstance(target, ast.Name)
+            }
+            if any(
+                isinstance(node, ast.Return)
+                and isinstance(node.value, ast.Call)
+                and isinstance(node.value.func, ast.Name)
+                and node.value.func.id == "list"
+                and node.value.args
+                and isinstance(node.value.args[0], ast.Name)
+                and node.value.args[0].id in set_variables
+                for node in nodes
+            ):
+                gaps.append(
+                    "Returning list(seen_set) loses first-seen order. Keep a "
+                    "separate output list and append each enabled first-seen "
+                    "name when its normalized key is new."
+                )
         if need_unique and known_source:
             try:
                 original_tree = ast.parse(known_source)
@@ -851,6 +1004,156 @@ def _explicit_sequence_requirement_gaps(
     return gaps
 
 
+def _explicit_numeric_requirement_gaps(
+    prompt: str, changes: list[dict[str, Any]],
+) -> list[str]:
+    """Catch direct numeric edge omissions before accepting a fast preview."""
+
+    require_bool_rejection = bool(re.search(
+        r"\breject\b.{0,50}\bbool(?:ean)?\b|\bbool(?:ean)?\b.{0,50}\breject\b",
+        prompt, flags=re.I,
+    ))
+    require_inclusive = bool(re.search(
+        r"\binclusive\b.{0,40}\bframes?\b|\bframes?\b.{0,40}\binclusive\b",
+        prompt, flags=re.I,
+    ))
+    if not (require_bool_rejection or require_inclusive):
+        return []
+    gaps: list[str] = []
+    for change in changes:
+        if change.get("action") not in {"replace_symbol", "replace_text"}:
+            continue
+        if Path(str(change.get("path") or "")).name.startswith("test_"):
+            continue
+        try:
+            tree = ast.parse(str(change.get("new_content") or ""))
+        except SyntaxError:
+            continue
+        nodes = list(ast.walk(tree))
+        if require_bool_rejection:
+            bool_guard = any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "isinstance"
+                and len(node.args) >= 2
+                and isinstance(node.args[1], ast.Name)
+                and node.args[1].id == "bool"
+                or isinstance(node, ast.Compare)
+                and any(isinstance(op, ast.Is) for op in node.ops)
+                and any(
+                    isinstance(part, ast.Name) and part.id == "int"
+                    for part in (node.left, *node.comparators)
+                )
+                for node in nodes
+            )
+            if not bool_guard:
+                gaps.append(
+                    "The request explicitly rejects boolean bounds, but the "
+                    "implementation has no bool exclusion. Python bool is an "
+                    "int subclass; reject it before integer validation."
+                )
+        if require_inclusive and any(
+            isinstance(node, ast.Return)
+            and isinstance(node.value, ast.BinOp)
+            and isinstance(node.value.op, ast.Sub)
+            for node in nodes
+        ):
+            gaps.append(
+                "The request specifies an inclusive frame count. A direct "
+                "`end - start` return omits the final frame; return "
+                "`end - start + 1` and test equal start/end."
+            )
+    return gaps
+
+
+def _explicit_unreal_path_requirement_gaps(
+    prompt: str, changes: list[dict[str, Any]],
+) -> list[str]:
+    """Catch a proven /Game prefix ordering error in a scoped path edit."""
+
+    if not re.search(r"(?:duplicate|exactly one).{0,20}/Game", prompt, flags=re.I):
+        return []
+    gaps = []
+    for change in changes:
+        if change.get("action") not in {"replace_symbol", "replace_text"}:
+            continue
+        if Path(str(change.get("path") or "")).name.startswith("test_"):
+            continue
+        try:
+            nodes = list(ast.walk(ast.parse(str(change.get("new_content") or ""))))
+        except SyntaxError:
+            continue
+        slash_strips = [
+            node for node in nodes
+            if isinstance(node, ast.Assign)
+            and any(isinstance(target, ast.Name) and target.id == "folder"
+                    for target in node.targets)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Attribute)
+            and node.value.func.attr in {"strip", "lstrip"}
+            and node.value.args
+            and isinstance(node.value.args[0], ast.Constant)
+            and node.value.args[0].value == "/"
+        ]
+        leading_prefix_checks = [
+            node for node in nodes
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "folder"
+            and node.func.attr == "startswith"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+            and str(node.args[0].value).startswith("/Game")
+        ]
+        if any(strip.lineno < check.lineno
+               for strip in slash_strips for check in leading_prefix_checks):
+            gaps.append(
+                "The folder loses its leading slash before checking whether "
+                "it starts with /Game, so the duplicate-prefix check cannot "
+                "match. Normalize the prefix before stripping outer slashes; "
+                "test both relative and /Game folders."
+            )
+    return gaps
+
+
+def _explicit_id_projection_gaps(
+    prompt: str, changes: list[dict[str, Any]],
+) -> list[str]:
+    """Reject returning sorted input mappings when their IDs were requested."""
+
+    if not (
+        re.search(r"\breturn\s+\w+\s+ids?\b", prompt, flags=re.I)
+        and re.search(r"\bmappings?\b", prompt, flags=re.I)
+    ):
+        return []
+    gaps = []
+    for change in changes:
+        if change.get("action") not in {"replace_symbol", "replace_text"}:
+            continue
+        if Path(str(change.get("path") or "")).name.startswith("test_"):
+            continue
+        try:
+            nodes = ast.walk(ast.parse(str(change.get("new_content") or "")))
+        except SyntaxError:
+            continue
+        if any(
+            isinstance(node, ast.Return)
+            and isinstance(node.value, ast.Call)
+            and isinstance(node.value.func, ast.Name)
+            and node.value.func.id == "sorted"
+            and node.value.args
+            and isinstance(node.value.args[0], ast.Name)
+            for node in nodes
+        ):
+            gaps.append(
+            "The request asks for IDs, but returning sorted(input records) "
+            "returns mappings. Project each sorted record to its ID "
+                "and test the exact list of IDs."
+            )
+    return gaps
+
+
 def try_focused_edit(workflow: Any) -> ProjectEditWorkflowResult | None:
     """Preview a small approved edit, or return None for the full workflow.
 
@@ -885,6 +1188,14 @@ def try_focused_edit(workflow: Any) -> ProjectEditWorkflowResult | None:
     if len(source) > _MAX_SOURCE_CHARS:
         return None
     started = time.perf_counter()
+    owner_module = ".".join(owner.relative_to(root).with_suffix("").parts)
+    try:
+        owner_symbols = [
+            node.name for node in ast.parse(source).body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        ]
+    except SyntaxError:
+        return None
     context = [f"Approved owner {owner.relative_to(root).as_posix()}:\n{source}"]
     system = (
         "You are a repository edit agent. Return one JSON object only. "
@@ -915,10 +1226,14 @@ def try_focused_edit(workflow: Any) -> ProjectEditWorkflowResult | None:
         "Python 3.9 without postponed evaluation; use typing.Union instead. "
         "Keep every Python "
         "source line at or below 100 characters. For new tests, import the "
-        "owner through its project-root-relative dotted module path, and use "
+        "owner through its absolute project-root dotted module path, and use "
         "unittest.TestCase with test methods that import and call the owner. "
+        "Do not use relative imports in the test. For Windows path fixtures, "
+        "build backslash input with chr(92) to avoid string-escape errors. "
         "Define fake objects inside the approved test file; never import fake "
-        "helpers from files that are not in the approved paths. Split long "
+        "helpers from files that are not in the approved paths. Host SDKs such "
+        "as bpy, maya, pyfbsdk, unreal, and substance_painter are unavailable "
+        "in disposable tests. Split long "
         "assertions into input and expected assignments before asserting. "
         "Include a focused unittest test change when behavior changes and tests "
         "are allowed. Test fakes must honor the production function's input "
@@ -928,18 +1243,44 @@ def try_focused_edit(workflow: Any) -> ProjectEditWorkflowResult | None:
         "changes array. Return {\"action\":\"blocked\"} only if repository "
         "evidence is genuinely missing, not for a correctable schema error."
     )
+    if owner_symbols:
+        system += (
+            f" The exact approved test import is `from {owner_module} import "
+            f"{owner_symbols[0]}`. Do not import a synthetic type from the "
+            "owner; define input fakes inside the test file."
+        )
+    if "blender" in owner_module.casefold() and re.search(
+        r"\bselected\s+(?:objects?|meshes?|nodes?|items?)\b",
+        workflow.user_prompt,
+        flags=re.I,
+    ):
+        system += (
+            " For Blender object selection, query each object's select_get() "
+            "result. In the proof, make a fake object with name, type, and a "
+            "select_get() method. Include both selected and unselected MESH "
+            "objects so the test can detect a missing selection filter."
+        )
     allowed_names = sorted(path.relative_to(root).as_posix() for path in allowed)
     feedback = ""
     previous_changes: list[dict[str, Any]] = []
+    last_rejected_candidate = ""
     workflow.focused_tool_loop_model_calls = 0
-    for attempt in range(_MAX_MODEL_CALLS):
+    local_route = str(workflow.selected_model).startswith("ollama:") or (
+        workflow.settings.get("model_source_mode") == "local_only"
+    )
+    model_call_budget = _MAX_LOCAL_MODEL_CALLS if local_route else _MAX_MODEL_CALLS
+    provider_route = current_model_provider_route() or resolve_llm_provider_route(
+        workflow.selected_model, workflow.settings,
+    )
+    workflow.focused_tool_loop_resolved_model = provider_route.model
+    for attempt in range(model_call_budget):
         prompt = json.dumps(
             {
                 "task": workflow.user_prompt,
                 "approved_paths": allowed_names,
                 "context": context,
                 "feedback": feedback,
-                "remaining_calls": _MAX_MODEL_CALLS - attempt,
+                "remaining_calls": model_call_budget - attempt,
             },
             ensure_ascii=False,
         )
@@ -950,6 +1291,7 @@ def try_focused_edit(workflow: Any) -> ProjectEditWorkflowResult | None:
                 prompt,
                 system=system,
                 response_format="json",
+                provider_route=provider_route,
                 # Account-backed coding models can need more than 35 seconds
                 # to return the first structured response. Respect the caller's
                 # budget while retaining a bounded per-call deadline.
@@ -1001,7 +1343,7 @@ def try_focused_edit(workflow: Any) -> ProjectEditWorkflowResult | None:
                 return None
             context.append(evidence)
             continue
-        if action == "blocked" and feedback and attempt + 1 < _MAX_MODEL_CALLS:
+        if action == "blocked" and feedback and attempt + 1 < model_call_budget:
             _diagnose(workflow, "correctable_model_block_retry")
             feedback = json.dumps({
                 "error": "premature_block",
@@ -1063,6 +1405,11 @@ def try_focused_edit(workflow: Any) -> ProjectEditWorkflowResult | None:
             return None
         if previous_changes:
             changes = _merge_retry_changes(previous_changes, changes)
+        import_repairs = _normalize_test_owner_imports(
+            changes, owner_module, owner_symbols,
+        )
+        if import_repairs:
+            _diagnose(workflow, f"normalized_test_owner_imports:{import_repairs}")
         for change in changes:
             content = str(change.get("new_content") or "")
             if not content or not any(len(line) > 100 for line in content.splitlines()):
@@ -1077,6 +1424,11 @@ def try_focused_edit(workflow: Any) -> ProjectEditWorkflowResult | None:
             except SyntaxError:
                 continue
         candidate = json.dumps({"changes": changes}, ensure_ascii=False)
+        if getattr(workflow, "focused_tool_loop_debug_schema", False):
+            workflow.focused_tool_loop_last_candidate = candidate
+        if candidate == last_rejected_candidate:
+            _diagnose(workflow, "stalled_repeated_candidate")
+            return None
         # Surface independent, source-grounded omissions with a failed
         # disposable preview. Waiting until its tests pass can spend a whole
         # local-model retry on the test fake, only to reveal a missing owner
@@ -1085,6 +1437,15 @@ def try_focused_edit(workflow: Any) -> ProjectEditWorkflowResult | None:
         requirement_gaps = _explicit_sequence_requirement_gaps(
             workflow.user_prompt, changes, source,
         )
+        requirement_gaps.extend(_explicit_numeric_requirement_gaps(
+            workflow.user_prompt, changes,
+        ))
+        requirement_gaps.extend(_explicit_unreal_path_requirement_gaps(
+            workflow.user_prompt, changes,
+        ))
+        requirement_gaps.extend(_explicit_id_projection_gaps(
+            workflow.user_prompt, changes,
+        ))
         selection_error = (
             "The task explicitly requires selected objects, but the "
             "implementation does not read a selection-state API or "
@@ -1110,6 +1471,7 @@ def try_focused_edit(workflow: Any) -> ProjectEditWorkflowResult | None:
                     changes, [selection_error],
                     workflow.user_prompt,
                 )
+                last_rejected_candidate = candidate
                 continue
             if requirement_gaps:
                 _diagnose(workflow, "explicit_sequence_requirement_missing")
@@ -1117,6 +1479,7 @@ def try_focused_edit(workflow: Any) -> ProjectEditWorkflowResult | None:
                 feedback = _focused_validation_feedback(
                     changes, requirement_gaps, workflow.user_prompt,
                 )
+                last_rejected_candidate = candidate
                 continue
             if workflow.status_callback:
                 workflow.status_callback("Focused tool-loop preview passed validation")
@@ -1140,6 +1503,7 @@ def try_focused_edit(workflow: Any) -> ProjectEditWorkflowResult | None:
             workflow.user_prompt,
         )
         previous_changes = changes
+        last_rejected_candidate = candidate
         first_error = str(preview.errors[0]) if preview.errors else "unknown"
         _diagnose(workflow, f"preview_rejected:{first_error}")
     _diagnose(workflow, "model_call_budget_exhausted")

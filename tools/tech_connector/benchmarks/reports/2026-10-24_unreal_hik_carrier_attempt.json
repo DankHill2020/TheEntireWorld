@@ -1,0 +1,17 @@
+{
+  "schema": "tech_connector.benchmark_report.v1",
+  "area": "Fresh Unreal Skeleton bootstrap for Maya HIK animation handoff",
+  "result": "incomplete_no_unreal_asset_proof",
+  "completed_checks": {
+    "maya_carrier_fbx_created": true,
+    "carrier_joint_count": 17,
+    "carrier_fbx_bytes": 51760,
+    "generic_root_hierarchy_unit_tests": "3 passed"
+  },
+  "attempt": "Launched a disposable UE 5.8 project to import the skinned carrier. The editor stopped making progress during startup before executing the Python import script; the attempt was stopped without an Unreal asset receipt.",
+  "carrier_fbx": "C:/Users/Aaron/.codex/visualizations/2026/10/01/01a0f839-117d-7b30-b2aa-00b0cd771d17/tests/maya_hik_live_20261024/assets/unreal_skeleton_carrier.fbx",
+  "unreal_project": "C:/Users/Aaron/.codex/visualizations/2026/10/01/01a0f839-117d-7b30-b2aa-00b0cd771d17/tests/maya_hik_live_20261024/unreal_handoff/UnrealHIKProof.uproject",
+  "unreal_log": "C:/Users/Aaron/.codex/visualizations/2026/10/01/01a0f839-117d-7b30-b2aa-00b0cd771d17/tests/maya_hik_live_20261024/unreal_handoff/Saved/Logs/UnrealHIKProof.log",
+  "next_check": "Diagnose Unreal startup in the disposable project, then require a saved Skeleton, a saved AnimSequence with the intended motion, and an independent reopen receipt before claiming an engine handoff.",
+  "superseded_by": "2026-10-24_maya_hik_unreal_live_synthetic.json"
+}

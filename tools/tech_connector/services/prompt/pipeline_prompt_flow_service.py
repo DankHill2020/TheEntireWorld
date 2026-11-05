@@ -185,6 +185,12 @@ def resolve_pipeline_prompt_flow(
                     }
                     for item in verdict.get("missing") or []
                 )
+                if not verdict.get("missing"):
+                    action_graph.setdefault("capability_gaps", []).append({
+                        "kind": "semantic_plan_mismatch", "request_fragment": original_prompt,
+                        "reason": str(verdict.get("reason") or "The requirement critic did not confirm the requested behavior."),
+                        "required_capability": "semantic_plan_critic",
+                    })
             elif not requirement_verification.get("verification_available"):
                 action_graph.setdefault("capability_gaps", []).append(
                     {
@@ -232,6 +238,8 @@ def resolve_pipeline_prompt_flow(
                 capability_gaps=list(action_graph.get("capability_gaps") or []),
             )
 
+        if action_graph.get("capability_gaps"):
+            action_graph["execution_ready"] = False
         started = perf_counter()
         emit("WORKFLOW_MATERIALIZATION", "Building nodes and data links", "running")
         workflow_plan = workflow_plan_from_action_graph(action_graph)

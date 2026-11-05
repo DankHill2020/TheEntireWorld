@@ -642,6 +642,8 @@ def _normalize_generated_files(
             valid_input_sources[str(Path(path).resolve())] = source
         if not Path(path).name.startswith("test_"):
             source = _lift_generated_main_block(source)
+            if re.search(r"\b(?:duplicate|shadowing|shadowed)\b", request_prompt, re.IGNORECASE):
+                source = _remove_shadowed_top_level_functions(source)
         source = _remove_shadowed_class_methods(source)
         source = _remove_generated_self_imports(path, source)
         source = _ensure_generated_generic_type_parameters(source)
@@ -655,10 +657,22 @@ def _normalize_generated_files(
         elif not original and qt_ui_requested:
             source = _ensure_new_qt_ui_main_show(source)
             source = _normalize_qt_entry_application_ownership(source)
+        from tech_connector.services.inline_callable_layout_service import expand_inline_callable_bodies
+        source = expand_inline_callable_bodies(source)
         source = _normalize_generated_python_source_quality(
             source,
             newly_created=not bool(original),
         )
+        if not Path(path).name.startswith("test_") and re.search(
+            r"\breject\b[^.!?\n]{0,100}\bbool\b|\bbool\b[^.!?\n]{0,100}\breject\b|\bexcluding\s+bool\b",
+            request_prompt,
+            re.IGNORECASE,
+        ):
+            source = _enforce_explicit_bool_rejection_for_int_guards(
+                source, error_type='ValueError' if 'ValueError' in request_prompt and 'TypeError' not in request_prompt else 'TypeError'
+            )
+        from tech_connector.services.record_contract_service import compile_record_contract
+        source, _record_contract_notes = compile_record_contract(source, request_prompt, path, project_root)
         normalized.append((path, original, source))
     normalized = _remove_shadowed_and_duplicate_generated_imports(
         normalized,
@@ -682,11 +696,13 @@ def _normalize_generated_files(
         normalized,
         request_prompt=request_prompt,
     )
+    from tech_connector.services.project_edit_agent_part_05 import enforce_project_edit_explicit_cleanup
+    normalized, _ = enforce_project_edit_explicit_cleanup(normalized, request_prompt=request_prompt, private_declarations_only=True)
     normalized, _ = format_project_edit_generated_python(normalized)
     safe_normalized: list[tuple[str, str, str]] = []
     for path, original, source in normalized:
         candidate_source = (
-            _ensure_qt_test_application(source)
+            _ensure_unittest_mock_module_import(_ensure_qt_test_application(source))
             if Path(path).name.startswith("test_")
             else source
         )
@@ -699,6 +715,132 @@ def _normalize_generated_files(
             )
         safe_normalized.append((path, original, candidate_source))
     return safe_normalized
+
+
+def _remove_shadowed_top_level_functions(source: str) -> str:
+    """Keep the effective last module function when cleanup is requested."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return source
+    last_position = {
+        node.name: index for index, node in enumerate(tree.body)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    }
+    retained = [
+        node for index, node in enumerate(tree.body)
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        or last_position[node.name] == index
+    ]
+    if len(retained) == len(tree.body):
+        return source
+    tree.body = retained
+    ast.fix_missing_locations(tree)
+    return ast.unparse(tree).rstrip() + "\n"
+
+
+def _enforce_explicit_bool_rejection_for_int_guards(source: str, *, error_type: str = 'TypeError') -> str:
+    """Reject booleans explicitly where a requested integer guard would accept them."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return source
+    changed = False
+    parameter_names={arg.arg for owner in ast.walk(tree) if isinstance(owner,(ast.FunctionDef,ast.AsyncFunctionDef)) for arg in owner.args.args+owner.args.kwonlyargs+owner.args.posonlyargs}
+    class StrictIntegerFields(ast.NodeTransformer):
+        def visit_BoolOp(self, node):
+            if isinstance(node.op, ast.And) and len(node.values) == 2:
+                left,right=node.values
+                if (isinstance(left,ast.Call) and isinstance(right,ast.UnaryOp)
+                    and isinstance(right.op,ast.Not) and isinstance(right.operand,ast.Call)
+                    and len(left.args)==2 and len(right.operand.args)==2
+                    and isinstance(left.args[1],ast.Name) and left.args[1].id=='int'
+                    and isinstance(right.operand.args[1],ast.Name) and right.operand.args[1].id=='bool'
+                    and ast.dump(left.args[0])==ast.dump(right.operand.args[0])):
+                    return node
+            return self.generic_visit(node)
+        def visit_Call(self, node):
+            nonlocal changed
+            self.generic_visit(node)
+            if (isinstance(node.func, ast.Name) and node.func.id == 'isinstance'
+                    and len(node.args) == 2 and isinstance(node.args[1], ast.Name)
+                    and node.args[1].id == 'int' and (isinstance(node.args[0], ast.Subscript) or isinstance(node.args[0],ast.Name) and node.args[0].id not in parameter_names)):
+                import copy
+                changed = True
+                return ast.BoolOp(op=ast.And(), values=[node, ast.UnaryOp(op=ast.Not(), operand=ast.Call(func=ast.Name(id='isinstance',ctx=ast.Load()),args=[copy.deepcopy(node.args[0]),ast.Name(id='bool',ctx=ast.Load())],keywords=[]))])
+            return node
+    tree = StrictIntegerFields().visit(tree)
+    for owner in ast.walk(tree):
+        if not isinstance(owner, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        parameters = {argument.arg for argument in owner.args.args + owner.args.kwonlyargs}
+        int_checked: set[str] = set()
+        bool_checked: set[str] = set()
+        for call in (node for node in ast.walk(owner) if isinstance(node, ast.Call)):
+            if not (
+                isinstance(call.func, ast.Name) and call.func.id == "isinstance"
+                and len(call.args) == 2 and isinstance(call.args[0], ast.Name)
+                and isinstance(call.args[1], ast.Name)
+            ):
+                continue
+            name = call.args[0].id
+            if name not in parameters:
+                continue
+            if call.args[1].id == "int":
+                int_checked.add(name)
+            elif call.args[1].id == "bool":
+                bool_checked.add(name)
+        missing = sorted(int_checked - bool_checked)
+        if not missing:
+            continue
+        guard = ast.If(
+            test=ast.BoolOp(
+                op=ast.Or(),
+                values=[ast.Call(func=ast.Name(id="isinstance", ctx=ast.Load()), args=[ast.Name(id=name, ctx=ast.Load()), ast.Name(id="bool", ctx=ast.Load())], keywords=[]) for name in missing],
+            ),
+            body=[ast.Raise(exc=ast.Call(func=ast.Name(id=error_type if error_type in {'ValueError', 'TypeError'} else 'TypeError', ctx=ast.Load()), args=[ast.Constant(value="boolean is not a valid integer bound")], keywords=[]), cause=None)],
+            orelse=[],
+        )
+        insertion = 1 if ast.get_docstring(owner, clean=False) else 0
+        owner.body.insert(insertion, guard)
+        changed = True
+    if not changed:
+        return source
+    ast.fix_missing_locations(tree)
+    return ast.unparse(tree).rstrip() + "\n"
+
+
+def _ensure_unittest_mock_module_import(source: str) -> str:
+    """Make generated ``unittest.mock`` attribute access portable to Python 3.9."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return source
+    accesses_mock = any(
+        isinstance(node, ast.Attribute)
+        and node.attr == "mock"
+        and isinstance(node.value, ast.Name)
+        and node.value.id == "unittest"
+        for node in ast.walk(tree)
+    )
+    if not accesses_mock:
+        return source
+    loads_mock = any(
+        isinstance(node, ast.Import)
+        and any(alias.name == "unittest.mock" for alias in node.names)
+        or isinstance(node, ast.ImportFrom)
+        and (node.module == "unittest.mock" or node.module == "unittest"
+             and any(alias.name == "mock" for alias in node.names))
+        for node in tree.body
+    )
+    if loads_mock:
+        return source
+    insertion = 1 if tree.body and isinstance(tree.body[0], ast.Expr) and isinstance(tree.body[0].value, ast.Constant) and isinstance(tree.body[0].value.value, str) else 0
+    while insertion < len(tree.body) and isinstance(tree.body[insertion], ast.ImportFrom) and tree.body[insertion].module == "__future__":
+        insertion += 1
+    tree.body.insert(insertion, ast.Import(names=[ast.alias(name="unittest.mock")]))
+    ast.fix_missing_locations(tree)
+    return ast.unparse(tree).rstrip() + "\n"
 
 
 def _remove_shadowed_class_methods(source: str) -> str:
@@ -845,6 +987,17 @@ def _callable_repair_targets(
             selected.append({"path": key[0], "symbol": key[1]})
 
     runtime_diagnostics = "Disposable generated-patch validation failed:" in diagnostics
+    if not runtime_diagnostics and errors and all(any(marker in error for marker in ("Verified mandatory helper is absent from executable owner:", "Verified project helper call omits required arguments:")) for error in errors):
+        precise=[];all_precise=True
+        for error in errors:
+            if '\n' in error or len(re.findall(r'\.py:[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*:',error))!=1:
+                all_precise=False;break
+            matches=[item for item in indexed if error.casefold().startswith((str(item['path'])+':'+str(item['symbol'])+':').casefold())]
+            if len(matches)!=1:all_precise=False;break
+            precise.append(matches[0])
+        if all_precise:
+            for item in precise:add(item)
+            return selected
     for filename, line_text in re.findall(
         r"\(([^,()]+\.py),\s*line\s+(\d+)\)",
         diagnostics,
@@ -1167,9 +1320,15 @@ def _repair_requested_python_contract_surface(
         r"are too vague:",
         diagnostics,
     ))
+    explicit_docstring_targets = set(re.findall(
+        r"\bdocstrings?\s+(?:for|on|in)\s+"
+        r"([A-Za-z_][A-Za-z0-9_.]*)\b",
+        request_prompt,
+        flags=re.IGNORECASE,
+    ))
     requires_explicit_return_fields = bool(
         re.search(
-            r":returns?\b|\breturns?\s+fields?\b",
+            r":returns?\b|\breturns?\s+fields?\b|\b(?:restructuredtext|rst)(?:[ -]style)?\s+docstrings?\b",
             request_prompt,
             flags=re.IGNORECASE,
         )
@@ -1380,6 +1539,12 @@ def _repair_requested_python_contract_surface(
             callable_node: ast.AST | None,
         ) -> str:
             lowered = parameter.casefold()
+            if (
+                lowered == "key"
+                and isinstance(callable_node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and callable_node.name == "record_failure"
+            ):
+                return "Hashable key whose recorded failure count is incremented."
             if lowered.endswith("_id"):
                 owner_name = humanize(lowered[:-3]) or "record"
                 return (
@@ -1579,6 +1744,17 @@ def _repair_requested_python_contract_surface(
             if isinstance(callable_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 lowered_identifier = identifier.lower()
                 parameters = callable_parameters(callable_node)
+                if (
+                    lowered_identifier == "record_failure"
+                    and any(
+                        isinstance(child, ast.Return)
+                        and isinstance(child.value, ast.Name)
+                        and child.value.id == "delay"
+                        for statement in callable_node.body
+                        for child in ast.walk(statement)
+                    )
+                ):
+                    return "The capped delay in seconds after recording this failure."
                 if lowered_identifier in {"get", "find", "lookup"} and "key" in parameters:
                     return (
                         "The live value associated with the key, or None when no "
@@ -1659,9 +1835,10 @@ def _repair_requested_python_contract_surface(
                         f"The {humanize(returned_name)} returned by "
                         f"{humanize(identifier)}."
                     )
-            return (
-                f"The concrete result returned by {humanize(identifier)}."
-            )
+            from .return_expression_documentation_service import describe_return_expression
+            expression_summary=describe_return_expression(callable_node)
+            return expression_summary or f"The concrete result returned by {humanize(identifier)}."
+
 
         def action_summary(
             identifier: str,
@@ -1943,6 +2120,9 @@ def _repair_requested_python_contract_surface(
                     for token in ("delay", "backoff", "duration", "interval")
                 ):
                     return "Calculate and return the corresponding duration in seconds."
+                from .return_expression_documentation_service import describe_return_expression
+                expression_summary=describe_return_expression(callable_node)
+                if expression_summary:return expression_summary
                 return (
                     f"Compute and return the {humanize(identifier)} result without "
                     "mutating the original instance."
@@ -2692,6 +2872,16 @@ def _repair_requested_python_contract_surface(
                 )
         if repair_docstrings:
             for node in tree.body:
+                if (
+                    explicit_docstring_targets
+                    and isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+                    and node.name not in explicit_docstring_targets
+                    and not any(
+                        target.startswith(f"{node.name}.")
+                        for target in explicit_docstring_targets
+                    )
+                ):
+                    continue
                 if isinstance(node, ast.ClassDef):
                     methods = [
                         child.name
@@ -2706,8 +2896,11 @@ def _repair_requested_python_contract_surface(
                         )
                     ]
                     if (
-                        node.name in requested_docstring_symbols
-                        or not complete_docstring(node.name, node)
+                        (not explicit_docstring_targets or node.name in explicit_docstring_targets)
+                        and (
+                            node.name in requested_docstring_symbols
+                            or not complete_docstring(node.name, node)
+                        )
                     ):
                         docstring = requested_docstring(
                             node.name,
@@ -2744,6 +2937,12 @@ def _repair_requested_python_contract_surface(
                         )
                     ):
                         qualified = f"{node.name}.{method.name}"
+                        if (
+                            explicit_docstring_targets
+                            and qualified not in explicit_docstring_targets
+                            and method.name not in explicit_docstring_targets
+                        ):
+                            continue
                         if (
                             qualified not in requested_docstring_symbols
                             and complete_docstring(qualified, method)

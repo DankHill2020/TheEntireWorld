@@ -135,19 +135,25 @@ explicit mapped coordinate frame is supplied.
 ## Approved studio reference atlas
 
 `joint_placement_reference_atlas/` contains normalized full-hierarchy samples
-captured from approved studio `_rig.ma` files. Topology transfer is disabled by
-default and can be enabled as a project-specific refinement with
-`use_topology_reference=True`. When enabled for an approved topology, the solver
-selects the closest approved body proportion and transfers detailed joints
-through a local affine fit of the 32 nearest corresponding vertices. This can
-refine hands, feet, twist chains, facial branches, and correctives beyond the
-detected core landmarks. Otherwise, the solver uses image landmarks,
-normalized reference ranking, and mesh-volume heuristics. Core chains still pass
-through containment, plane, hierarchy, and anatomical validation in both modes.
+captured from approved studio `_rig.ma` files. Topology transfer is opt-in via
+`use_topology_reference=True`. It requires matching vertex and face counts plus
+an exact polygon-connectivity fingerprint; matching counts alone never authorize
+vertex-index transfer. When the fingerprint matches, the solver can transfer
+approved positions and detail through corresponding vertices. For any other
+mesh, placement uses mesh-volume fitting, normalized rig-proportion references,
+and supported geometry-profile predictions instead. Both paths run containment,
+plane, hierarchy, and anatomical validation.
+
+Geometry-profile feature extraction can combine visible mesh shapes under the
+selected body transform. Exact vertex-index transfer abstains when the
+transform has multiple visible mesh shapes because their vertex indices are
+not one shared surface; the placement solver then uses its non-topology mesh
+fitters.
 
 The profile learner in `joint_placement_ml.py` is trained from the same
 approved rig corpus and from later artist-approved captures. It fits separate
-models for spine, shoulders, upper arms, forearms, and hands, evaluates them
+models for spine, shoulders, upper arms, forearms, hands, and face anchors,
+evaluates them
 with rig-family holdouts against the shape-neighbor baseline, and enables each
 region only when its mean and worst-case errors pass the acceptance gates.
 Predictions outside the approved profile range abstain and leave placement to
@@ -156,6 +162,16 @@ re-trains a candidate, and records before/after metrics in
 `training_history.json`; it activates the candidate only when it improves the
 overall holdout and does not regress an already-active region. The topology
 atlas remains a separate high-confidence path for matching production rigs.
+
+For production meshes that share the studio's vertex-index topology, the
+learner also samples a deterministic set of mesh vertices as geometric
+landmarks and trains separate region models directly from those normalized
+surface positions. Those predictions require the exact connectivity fingerprint
+and the learned shape-support range. On different topologies the landmark model
+abstains; the topology-independent profile learner and mesh-fit placement remain
+available. New approved captures store both a connectivity fingerprint and the
+same label-independent vertex samples, so new topology families can gain their
+own correspondence models as the approved corpus grows.
 
 Run `joint_placement_reference_builder.py` with Maya's `mayapy` to regenerate
 the atlas from approved source rigs. Source scenes are opened read-only; the

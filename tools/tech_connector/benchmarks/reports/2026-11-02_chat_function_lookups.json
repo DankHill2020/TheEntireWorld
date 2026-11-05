@@ -1,0 +1,449 @@
+{
+  "project_root": "C:\\depot\\tools",
+  "started_at": "2026-11-02T16:24:26.248115+00:00",
+  "finished_at": "2026-11-02T16:24:51.474566+00:00",
+  "rounds": 2,
+  "summary": {
+    "samples": 48,
+    "passed": 48,
+    "first_round_median_seconds": 0.6311,
+    "warm_round_median_seconds": 0.5765,
+    "warm_round_p95_seconds": 0.7357,
+    "warm_round_max_seconds": 0.7488,
+    "model_calls": 0
+  },
+  "cases": [
+    {
+      "round": 1,
+      "case_id": "maya_skeletal_export",
+      "prompt": "Find the Maya export_skeletal_fbx function that publishes a skeleton and mesh to Unreal. Give its file path and signature.",
+      "seconds": 1.2532,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "maya_skeletal_export_description",
+      "prompt": "Which function in Maya exports a skeletal rig and mesh to FBX for Unreal? Give path and signature.",
+      "seconds": 0.6057,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "maya_full_rig_description",
+      "prompt": "Which function in Maya creates a full control rig? Give path and signature.",
+      "seconds": 0.5216,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "blender_fbx_import",
+      "prompt": "Find the Blender import_fbx function for bringing an FBX into the current scene. Give its file path and signature.",
+      "seconds": 1.3677,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "blender_fbx_import_description",
+      "prompt": "What function in Blender imports an FBX and returns imported objects? Give file path and signature.",
+      "seconds": 0.6742,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "blender_fbx_export",
+      "prompt": "Which file has the function export_fbx_file for exporting a Blender object? Give its signature.",
+      "seconds": 0.5714,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "unreal_retarget",
+      "prompt": "Find the Unreal retarget_animation function. Give its file path and signature.",
+      "seconds": 0.6264,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "motionbuilder_fbx_export",
+      "prompt": "Find the MotionBuilder export_fbx function for exporting the selected take. Give its file path and signature.",
+      "seconds": 0.6358,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "motionbuilder_fbx_import_description",
+      "prompt": "Which function imports an FBX in MotionBuilder? Give path and signature.",
+      "seconds": 0.5515,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "substance_texture_export",
+      "prompt": "Find the Substance Painter export_textures function. Give its file path and signature.",
+      "seconds": 0.7176,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "substance_texture_export_description",
+      "prompt": "Where is the function that exports textures from Substance Painter? Give file path and signature.",
+      "seconds": 0.7794,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "cross_package_workflow",
+      "prompt": "Find the review_substance_tech_connector_texture_publish function for the cross-package texture workflow. Give its file path and signature.",
+      "seconds": 1.8962,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "internal_function_lookup",
+      "prompt": "Find the Tech Connector _function_location_rows function used to search symbols. Give its file path and signature.",
+      "seconds": 0.7573,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "maya_hik_fbx_retarget",
+      "prompt": "Find the Maya retarget_fbx_hik function for retargeting an animation FBX with HumanIK. Give path and signature.",
+      "seconds": 0.641,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "maya_fbx_control_bake",
+      "prompt": "Find transfer_fbx_animation_to_control_rig in Maya for baking imported animation onto controls. Give path and signature.",
+      "seconds": 0.0212,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "maya_bridge_fbx_export",
+      "prompt": "Find the Maya bridge_export export_fbx function that exports an FBX for another DCC. Give path and signature.",
+      "seconds": 0.703,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "blender_rebuild_control_rig",
+      "prompt": "Find build_control_rig_from_import in Blender for rebuilding controls on imported skeleton and mesh. Give path and signature.",
+      "seconds": 0.8462,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "blender_clean_skeletal_import",
+      "prompt": "Find clean_imported_skeletal_fbx in Blender for cleaning an imported skeletal FBX. Give path and signature.",
+      "seconds": 0.6728,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "unreal_verified_fbx_import",
+      "prompt": "Find import_fbx_verified in Unreal for importing and verifying an FBX asset. Give path and signature.",
+      "seconds": 0.0095,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "unreal_registry_readback",
+      "prompt": "Find registry_readback in Unreal for checking the imported asset registry. Give path and signature.",
+      "seconds": 0.0069,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "motionbuilder_character_inspection",
+      "prompt": "Find inspect_character in MotionBuilder for reading a characterized actor. Give path and signature.",
+      "seconds": 0.0102,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "unreal_ik_retargeter_search",
+      "prompt": "Find discover_matching_ik_retargeters in Unreal for finding an existing IK retargeter. Give path and signature.",
+      "seconds": 0.0081,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "blender_retarget_bake",
+      "prompt": "Find _op_retarget_bake in Blender's rigging host adapter. Give path and signature.",
+      "seconds": 0.1871,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 1,
+      "case_id": "nonexistent_identifier",
+      "prompt": "Find the project function totally_nonexistent_abcdefg that exports an FBX. Give its file path and signature.",
+      "seconds": 0.5844,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "maya_skeletal_export",
+      "prompt": "Find the Maya export_skeletal_fbx function that publishes a skeleton and mesh to Unreal. Give its file path and signature.",
+      "seconds": 0.3155,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "maya_skeletal_export_description",
+      "prompt": "Which function in Maya exports a skeletal rig and mesh to FBX for Unreal? Give path and signature.",
+      "seconds": 0.4654,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "maya_full_rig_description",
+      "prompt": "Which function in Maya creates a full control rig? Give path and signature.",
+      "seconds": 0.3867,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "blender_fbx_import",
+      "prompt": "Find the Blender import_fbx function for bringing an FBX into the current scene. Give its file path and signature.",
+      "seconds": 0.6977,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "blender_fbx_import_description",
+      "prompt": "What function in Blender imports an FBX and returns imported objects? Give file path and signature.",
+      "seconds": 0.6177,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "blender_fbx_export",
+      "prompt": "Which file has the function export_fbx_file for exporting a Blender object? Give its signature.",
+      "seconds": 0.5591,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "unreal_retarget",
+      "prompt": "Find the Unreal retarget_animation function. Give its file path and signature.",
+      "seconds": 0.5939,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "motionbuilder_fbx_export",
+      "prompt": "Find the MotionBuilder export_fbx function for exporting the selected take. Give its file path and signature.",
+      "seconds": 0.6515,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "motionbuilder_fbx_import_description",
+      "prompt": "Which function imports an FBX in MotionBuilder? Give path and signature.",
+      "seconds": 0.527,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "substance_texture_export",
+      "prompt": "Find the Substance Painter export_textures function. Give its file path and signature.",
+      "seconds": 0.7236,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "substance_texture_export_description",
+      "prompt": "Where is the function that exports textures from Substance Painter? Give file path and signature.",
+      "seconds": 0.6169,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "cross_package_workflow",
+      "prompt": "Find the review_substance_tech_connector_texture_publish function for the cross-package texture workflow. Give its file path and signature.",
+      "seconds": 0.0091,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "internal_function_lookup",
+      "prompt": "Find the Tech Connector _function_location_rows function used to search symbols. Give its file path and signature.",
+      "seconds": 0.6196,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "maya_hik_fbx_retarget",
+      "prompt": "Find the Maya retarget_fbx_hik function for retargeting an animation FBX with HumanIK. Give path and signature.",
+      "seconds": 0.6001,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "maya_fbx_control_bake",
+      "prompt": "Find transfer_fbx_animation_to_control_rig in Maya for baking imported animation onto controls. Give path and signature.",
+      "seconds": 0.0958,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "maya_bridge_fbx_export",
+      "prompt": "Find the Maya bridge_export export_fbx function that exports an FBX for another DCC. Give path and signature.",
+      "seconds": 0.71,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "blender_rebuild_control_rig",
+      "prompt": "Find build_control_rig_from_import in Blender for rebuilding controls on imported skeleton and mesh. Give path and signature.",
+      "seconds": 0.7488,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "blender_clean_skeletal_import",
+      "prompt": "Find clean_imported_skeletal_fbx in Blender for cleaning an imported skeletal FBX. Give path and signature.",
+      "seconds": 0.7378,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "unreal_verified_fbx_import",
+      "prompt": "Find import_fbx_verified in Unreal for importing and verifying an FBX asset. Give path and signature.",
+      "seconds": 0.0095,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "unreal_registry_readback",
+      "prompt": "Find registry_readback in Unreal for checking the imported asset registry. Give path and signature.",
+      "seconds": 0.0073,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "motionbuilder_character_inspection",
+      "prompt": "Find inspect_character in MotionBuilder for reading a characterized actor. Give path and signature.",
+      "seconds": 0.0097,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "unreal_ik_retargeter_search",
+      "prompt": "Find discover_matching_ik_retargeters in Unreal for finding an existing IK retargeter. Give path and signature.",
+      "seconds": 0.0086,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "blender_retarget_bake",
+      "prompt": "Find _op_retarget_bake in Blender's rigging host adapter. Give path and signature.",
+      "seconds": 0.1964,
+      "passed": true,
+      "route": "exact_symbol_lookup",
+      "model_call_count": 0
+    },
+    {
+      "round": 2,
+      "case_id": "nonexistent_identifier",
+      "prompt": "Find the project function totally_nonexistent_abcdefg that exports an FBX. Give its file path and signature.",
+      "seconds": 0.6574,
+      "passed": true,
+      "route": "project_search",
+      "model_call_count": 0
+    }
+  ]
+}

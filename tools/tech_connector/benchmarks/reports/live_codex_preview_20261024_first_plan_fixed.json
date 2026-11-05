@@ -1,0 +1,88 @@
+{
+  "model": "gpt-6.1-sol",
+  "entry_point": "first_time_plan",
+  "workflow_status": "plan_evidence_unresolved",
+  "approval_id": "",
+  "errors": [
+    "Implementation planning could not verify required callable references after internal, installed, plugin, catalog, capability-graph, and official-source resolution. Generation remains blocked; reviewed acquisition actions are attached when available.",
+    "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_kxxvwlna\\blender_tools\\mesh.py:normalized_bevel_segments selected callable  has an unparseable signature: auto_skin_mesh(",
+    "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_kxxvwlna\\blender_tools\\mesh.py:normalized_bevel_segments selected callable  has an unparseable signature: bind_mesh("
+  ],
+  "elapsed_seconds": 16.55,
+  "preview_ok": false,
+  "live_fixture_mutated": false,
+  "changed_paths": [],
+  "timings": [
+    {
+      "stage": "project_edit_plan",
+      "label": "Resolving project edit plan",
+      "model": "deterministic",
+      "elapsed_ms": 0.013399999999996748
+    },
+    {
+      "stage": "artifact_chunk_plan",
+      "label": "Assigning requirements to implementation chunks",
+      "model": "openai:gpt-6.1-sol",
+      "elapsed_ms": 9192.4931,
+      "prompt_chars": 14102,
+      "response_chars": 249,
+      "estimated_response_tokens": 62,
+      "output_chars_per_second": 27.09,
+      "num_ctx": 4096,
+      "model_call_skipped": false,
+      "response_rejected": false,
+      "call_error": "",
+      "time_to_first_token_ms": null,
+      "prompt_ingestion_ms": null,
+      "generation_ms": null,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "tokens_per_second": 0.0,
+      "inference": {},
+      "repair_owner": "",
+      "failure_fingerprint": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "strategy_transition": "",
+      "attempt": 1,
+      "owner": "cloud_requirement_batch",
+      "requirement_count": 2
+    },
+    {
+      "stage": "plan_symbol_evidence",
+      "label": "Resolving chunk symbol and API evidence",
+      "model": "deterministic_federated_evidence",
+      "elapsed_ms": 63.230900000000645
+    },
+    {
+      "stage": "implementation_plan_semantic_audit",
+      "label": "Using fully materialized semantic plan audit",
+      "model": "deterministic_owner_coverage",
+      "elapsed_ms": 0.0
+    },
+    {
+      "stage": "implementation_plan_dependency_audit",
+      "label": "Resolving cross-file declaration contracts",
+      "model": "openai:gpt-6.1-sol",
+      "elapsed_ms": 6691.849699999999,
+      "prompt_chars": 32787,
+      "response_chars": 321,
+      "estimated_response_tokens": 80,
+      "output_chars_per_second": 47.97,
+      "num_ctx": 3072,
+      "model_call_skipped": false,
+      "response_rejected": false,
+      "call_error": "",
+      "time_to_first_token_ms": null,
+      "prompt_ingestion_ms": null,
+      "generation_ms": null,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "tokens_per_second": 0.0,
+      "inference": {},
+      "repair_owner": "",
+      "failure_fingerprint": "40ad4163c6e2",
+      "strategy_transition": ""
+    }
+  ],
+  "hidden_checks": {},
+  "changes": []
+}

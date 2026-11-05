@@ -1,0 +1,513 @@
+{
+  "six_case_goal_achieved": true,
+  "strict_completions": 12,
+  "attempts": 12,
+  "whole_product_demo_ready": false,
+  "profiles": {
+    "taskroles1104": {
+      "strict_completions": 6,
+      "attempts": [
+        {
+          "case": "dev1104_asset_paths_professional",
+          "strict_complete": true,
+          "seconds": 18.03269,
+          "status": "preview_ok",
+          "hidden_checks_passed": 4,
+          "hidden_checks_total": 4,
+          "quality_issues": [],
+          "scope_issues": [],
+          "errors": [],
+          "inference_models": [
+            "qwen2.5-coder:7b"
+          ],
+          "role_routing": [],
+          "checker_sha256": "e1d0b5c0bc3365f1f9e8dbc1e7d3818535367520f27e29cddea255763dcb3015",
+          "original_prompt": "Find and reuse the existing canonical_path helper in devcase/paths.py to repair unique_assets in devcase/catalog.py. Return a tuple of canonical paths in first-seen order, dropping duplicates. Do not mutate inputs. Change only catalog.py.",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\taskroles1104_round11_local7b\\attempts\\dev1104_asset_paths_professional\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "dev1104_asset_paths_rough",
+          "strict_complete": true,
+          "seconds": 27.833617,
+          "status": "preview_ok",
+          "hidden_checks_passed": 4,
+          "hidden_checks_total": 4,
+          "quality_issues": [],
+          "scope_issues": [],
+          "errors": [],
+          "inference_models": [
+            "qwen2.5-coder:7b"
+          ],
+          "role_routing": [],
+          "checker_sha256": "e1d0b5c0bc3365f1f9e8dbc1e7d3818535367520f27e29cddea255763dcb3015",
+          "original_prompt": "hey can you fix this game pipeline thing? Find and reuse the existing canonical_path helper in devcase/paths.py to repair unique_assets in devcase/catalog.py. Return a tuple of canonical paths in first-seen order, dropping duplicates. Do not mutate inputs. Change only catalog.py. please keep the other stuff working",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\taskroles1104_round11_local7b\\attempts\\dev1104_asset_paths_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "dev1104_multifile_tags_professional",
+          "strict_complete": true,
+          "seconds": 60.902421,
+          "status": "preview_ok",
+          "hidden_checks_passed": 4,
+          "hidden_checks_total": 4,
+          "quality_issues": [],
+          "scope_issues": [],
+          "errors": [],
+          "inference_models": [
+            "qwen2.5-coder:7b",
+            "qwen3.5:4b"
+          ],
+          "role_routing": [
+            {
+              "stage": "local_edit_model_role",
+              "model": "qwen3.5:4b",
+              "previous_model": "qwen2.5-coder:7b",
+              "elapsed_ms": 0,
+              "model_call_skipped": true
+            },
+            {
+              "stage": "local_edit_model_role",
+              "model": "qwen3.5:4b",
+              "previous_model": "qwen2.5-coder:7b",
+              "elapsed_ms": 0,
+              "model_call_skipped": true
+            }
+          ],
+          "checker_sha256": "6d927ddcad41290532d14228fbde127c68de9bf4226ce43d35336065e05e1ea2",
+          "original_prompt": "Update devcase/tags.py and devcase/publish.py. clean_tags(values) must strip strings, drop blanks, remove duplicates case-insensitively while retaining first spelling and order, and return a tuple. make_record(name, tags) must return a dict with exactly name and tags, preserving name verbatim and using clean_tags for tags. Do not mutate inputs; reuse the helper across files.",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\taskroles1104_round11_local7b\\attempts\\dev1104_multifile_tags_professional\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "dev1104_multifile_tags_rough",
+          "strict_complete": true,
+          "seconds": 75.678981,
+          "status": "preview_ok",
+          "hidden_checks_passed": 4,
+          "hidden_checks_total": 4,
+          "quality_issues": [],
+          "scope_issues": [],
+          "errors": [],
+          "inference_models": [
+            "qwen2.5-coder:7b",
+            "qwen3.5:4b"
+          ],
+          "role_routing": [
+            {
+              "stage": "local_edit_model_role",
+              "model": "qwen3.5:4b",
+              "previous_model": "qwen2.5-coder:7b",
+              "elapsed_ms": 0,
+              "model_call_skipped": true
+            },
+            {
+              "stage": "local_edit_model_role",
+              "model": "qwen3.5:4b",
+              "previous_model": "qwen2.5-coder:7b",
+              "elapsed_ms": 0,
+              "model_call_skipped": true
+            }
+          ],
+          "checker_sha256": "6d927ddcad41290532d14228fbde127c68de9bf4226ce43d35336065e05e1ea2",
+          "original_prompt": "hey can you fix this game pipeline thing? Update devcase/tags.py and devcase/publish.py. clean_tags(values) must strip strings, drop blanks, remove duplicates case-insensitively while retaining first spelling and order, and return a tuple. make_record(name, tags) must return a dict with exactly name and tags, preserving name verbatim and using clean_tags for tags. Do not mutate inputs; reuse the helper across files. please keep the other stuff working",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\taskroles1104_round11_local7b\\attempts\\dev1104_multifile_tags_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "dev1104_sequence_end_professional",
+          "strict_complete": true,
+          "seconds": 19.809539,
+          "status": "preview_ok",
+          "hidden_checks_passed": 5,
+          "hidden_checks_total": 5,
+          "quality_issues": [],
+          "scope_issues": [],
+          "errors": [],
+          "inference_models": [
+            "qwen2.5-coder:7b"
+          ],
+          "role_routing": [],
+          "checker_sha256": "1f0fa019ca37602c35fe1cce7e641e5728d18e32b0db37cdc980176eec59e4a2",
+          "original_prompt": "Debug devcase/sequence.py: end_frame(start, count) currently returns one past the last frame. Return start+count-1 for positive count, and None for zero count. Negative counts raise ValueError. Signed start frames are allowed. Change only sequence.py.",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\taskroles1104_round11_local7b\\attempts\\dev1104_sequence_end_professional\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "dev1104_sequence_end_rough",
+          "strict_complete": true,
+          "seconds": 21.376199,
+          "status": "preview_ok",
+          "hidden_checks_passed": 5,
+          "hidden_checks_total": 5,
+          "quality_issues": [],
+          "scope_issues": [],
+          "errors": [],
+          "inference_models": [
+            "qwen2.5-coder:7b"
+          ],
+          "role_routing": [],
+          "checker_sha256": "1f0fa019ca37602c35fe1cce7e641e5728d18e32b0db37cdc980176eec59e4a2",
+          "original_prompt": "hey can you fix this game pipeline thing? Debug devcase/sequence.py: end_frame(start, count) currently returns one past the last frame. Return start+count-1 for positive count, and None for zero count. Negative counts raise ValueError. Signed start frames are allowed. Change only sequence.py. please keep the other stuff working",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\taskroles1104_round11_local7b\\attempts\\dev1104_sequence_end_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        }
+      ],
+      "median_seconds": 24.604908000000002,
+      "total_seconds": 223.633447
+    },
+    "confirmroles1104": {
+      "strict_completions": 6,
+      "attempts": [
+        {
+          "case": "dev1104_asset_paths_professional",
+          "strict_complete": true,
+          "seconds": 17.526585,
+          "status": "preview_ok",
+          "hidden_checks_passed": 4,
+          "hidden_checks_total": 4,
+          "quality_issues": [],
+          "scope_issues": [],
+          "errors": [],
+          "inference_models": [
+            "qwen2.5-coder:7b"
+          ],
+          "role_routing": [],
+          "checker_sha256": "e1d0b5c0bc3365f1f9e8dbc1e7d3818535367520f27e29cddea255763dcb3015",
+          "original_prompt": "Find and reuse the existing canonical_path helper in devcase/paths.py to repair unique_assets in devcase/catalog.py. Return a tuple of canonical paths in first-seen order, dropping duplicates. Do not mutate inputs. Change only catalog.py.",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\confirmroles1104_round11_local7b\\attempts\\dev1104_asset_paths_professional\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "dev1104_asset_paths_rough",
+          "strict_complete": true,
+          "seconds": 27.334391,
+          "status": "preview_ok",
+          "hidden_checks_passed": 4,
+          "hidden_checks_total": 4,
+          "quality_issues": [],
+          "scope_issues": [],
+          "errors": [],
+          "inference_models": [
+            "qwen2.5-coder:7b"
+          ],
+          "role_routing": [],
+          "checker_sha256": "e1d0b5c0bc3365f1f9e8dbc1e7d3818535367520f27e29cddea255763dcb3015",
+          "original_prompt": "hey can you fix this game pipeline thing? Find and reuse the existing canonical_path helper in devcase/paths.py to repair unique_assets in devcase/catalog.py. Return a tuple of canonical paths in first-seen order, dropping duplicates. Do not mutate inputs. Change only catalog.py. please keep the other stuff working",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\confirmroles1104_round11_local7b\\attempts\\dev1104_asset_paths_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "dev1104_multifile_tags_professional",
+          "strict_complete": true,
+          "seconds": 60.666906,
+          "status": "preview_ok",
+          "hidden_checks_passed": 4,
+          "hidden_checks_total": 4,
+          "quality_issues": [],
+          "scope_issues": [],
+          "errors": [],
+          "inference_models": [
+            "qwen2.5-coder:7b",
+            "qwen3.5:4b"
+          ],
+          "role_routing": [
+            {
+              "stage": "local_edit_model_role",
+              "model": "qwen3.5:4b",
+              "previous_model": "qwen2.5-coder:7b",
+              "elapsed_ms": 0,
+              "model_call_skipped": true
+            },
+            {
+              "stage": "local_edit_model_role",
+              "model": "qwen3.5:4b",
+              "previous_model": "qwen2.5-coder:7b",
+              "elapsed_ms": 0,
+              "model_call_skipped": true
+            }
+          ],
+          "checker_sha256": "6d927ddcad41290532d14228fbde127c68de9bf4226ce43d35336065e05e1ea2",
+          "original_prompt": "Update devcase/tags.py and devcase/publish.py. clean_tags(values) must strip strings, drop blanks, remove duplicates case-insensitively while retaining first spelling and order, and return a tuple. make_record(name, tags) must return a dict with exactly name and tags, preserving name verbatim and using clean_tags for tags. Do not mutate inputs; reuse the helper across files.",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\confirmroles1104_round11_local7b\\attempts\\dev1104_multifile_tags_professional\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "dev1104_multifile_tags_rough",
+          "strict_complete": true,
+          "seconds": 108.749877,
+          "status": "preview_ok",
+          "hidden_checks_passed": 4,
+          "hidden_checks_total": 4,
+          "quality_issues": [],
+          "scope_issues": [],
+          "errors": [],
+          "inference_models": [
+            "qwen2.5-coder:7b",
+            "qwen3.5:4b"
+          ],
+          "role_routing": [
+            {
+              "stage": "local_edit_model_role",
+              "model": "qwen3.5:4b",
+              "previous_model": "qwen2.5-coder:7b",
+              "elapsed_ms": 0,
+              "model_call_skipped": true
+            },
+            {
+              "stage": "local_edit_model_role",
+              "model": "qwen3.5:4b",
+              "previous_model": "qwen2.5-coder:7b",
+              "elapsed_ms": 0,
+              "model_call_skipped": true
+            }
+          ],
+          "checker_sha256": "6d927ddcad41290532d14228fbde127c68de9bf4226ce43d35336065e05e1ea2",
+          "original_prompt": "hey can you fix this game pipeline thing? Update devcase/tags.py and devcase/publish.py. clean_tags(values) must strip strings, drop blanks, remove duplicates case-insensitively while retaining first spelling and order, and return a tuple. make_record(name, tags) must return a dict with exactly name and tags, preserving name verbatim and using clean_tags for tags. Do not mutate inputs; reuse the helper across files. please keep the other stuff working",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\confirmroles1104_round11_local7b\\attempts\\dev1104_multifile_tags_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "dev1104_sequence_end_professional",
+          "strict_complete": true,
+          "seconds": 19.6011,
+          "status": "preview_ok",
+          "hidden_checks_passed": 5,
+          "hidden_checks_total": 5,
+          "quality_issues": [],
+          "scope_issues": [],
+          "errors": [],
+          "inference_models": [
+            "qwen2.5-coder:7b"
+          ],
+          "role_routing": [],
+          "checker_sha256": "1f0fa019ca37602c35fe1cce7e641e5728d18e32b0db37cdc980176eec59e4a2",
+          "original_prompt": "Debug devcase/sequence.py: end_frame(start, count) currently returns one past the last frame. Return start+count-1 for positive count, and None for zero count. Negative counts raise ValueError. Signed start frames are allowed. Change only sequence.py.",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\confirmroles1104_round11_local7b\\attempts\\dev1104_sequence_end_professional\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "case": "dev1104_sequence_end_rough",
+          "strict_complete": true,
+          "seconds": 21.38162,
+          "status": "preview_ok",
+          "hidden_checks_passed": 5,
+          "hidden_checks_total": 5,
+          "quality_issues": [],
+          "scope_issues": [],
+          "errors": [],
+          "inference_models": [
+            "qwen2.5-coder:7b"
+          ],
+          "role_routing": [],
+          "checker_sha256": "1f0fa019ca37602c35fe1cce7e641e5728d18e32b0db37cdc980176eec59e4a2",
+          "original_prompt": "hey can you fix this game pipeline thing? Debug devcase/sequence.py: end_frame(start, count) currently returns one past the last frame. Return start+count-1 for positive count, and None for zero count. Negative counts raise ValueError. Signed start frames are allowed. Change only sequence.py. please keep the other stuff working",
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\confirmroles1104_round11_local7b\\attempts\\dev1104_sequence_end_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        }
+      ],
+      "median_seconds": 24.3580055,
+      "total_seconds": 255.260479
+    }
+  },
+  "regression_suite": {
+    "passed": true,
+    "tests": 1011,
+    "seconds": 49.257,
+    "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\confirmroles1104_regressions.log"
+  },
+  "all_hidden_checkers_match_initial_baseline": true,
+  "original_prompts_unchanged": true,
+  "routing": {
+    "primary": "qwen2.5-coder:7b",
+    "multifile": "qwen3.5:4b",
+    "proof": "qwen2.5-coder:7b",
+    "criterion": "multiple approved writable Python files; no benchmark name or hidden-result routing"
+  },
+  "configuration": {
+    "cases": [
+      "dev1104_asset_paths_professional",
+      "dev1104_asset_paths_rough",
+      "dev1104_sequence_end_professional",
+      "dev1104_sequence_end_rough",
+      "dev1104_multifile_tags_professional",
+      "dev1104_multifile_tags_rough"
+    ],
+    "model": "ollama:qwen2.5-coder:7b",
+    "repetitions": 1,
+    "case_timeout": 300,
+    "llm_timeout": 90,
+    "environment": {
+      "TECH_CONNECTOR_DEV_LICENSE_BYPASS": "1",
+      "TECH_CONNECTOR_INTERPRET_OWNER_CLAUSES": "1",
+      "TECH_CONNECTOR_SINGLE_BODY_PROOFS": "1",
+      "TECH_CONNECTOR_EXECUTABLE_REFERENCES": "1",
+      "TECH_CONNECTOR_CONTRACT_FIRST_CODE": "1",
+      "TECH_CONNECTOR_OWNER_PROOF_SUITES": "0",
+      "TECH_CONNECTOR_BATCH_BODY_PROOFS": "0",
+      "TECH_CONNECTOR_FIXTURE_PROBE_PROOFS": "1",
+      "TECH_CONNECTOR_LITERAL_FUNCTION_EDITS": "1",
+      "TECH_CONNECTOR_NATIVE_REFERENCE_SOURCE": "1",
+      "TECH_CONNECTOR_PREPARE_SENTINEL_RULES": "1",
+      "TECH_CONNECTOR_SENTINEL_PREPARATION_MODEL": "ollama:qwen2.5-coder:7b",
+      "TECH_CONNECTOR_CONCISE_OWNER_PROMPT": "1",
+      "TECH_CONNECTOR_LINE_OWNER_EDITS": "0",
+      "TECH_CONNECTOR_COMPLETE_VALIDATION_REPAIR": "0",
+      "TECH_CONNECTOR_BENCH_TRACE_STAGES": "1",
+      "TECH_CONNECTOR_BENCH_DISABLE_SOLUTION_COMPILERS": "1",
+      "TECH_CONNECTOR_OWNER_CHECKLIST": "1",
+      "TECH_CONNECTOR_JSON_LITERAL_PROBES": "0",
+      "TECH_CONNECTOR_CALLABLE_FIXTURE_PROBES": "0",
+      "TECH_CONNECTOR_PROOF_BATCH_COVERAGE": "1",
+      "TECH_CONNECTOR_COHERENT_SHARED_STATE_REPAIR": "1",
+      "TECH_CONNECTOR_SINGLE_CLASS_PLAN_EVIDENCE": "1",
+      "TECH_CONNECTOR_CLASS_SURFACE_EVIDENCE": "1",
+      "TECH_CONNECTOR_RESIDENT_LOCAL_CONTEXT": "1",
+      "TECH_CONNECTOR_RAW_OWNER_SOURCE": "1",
+      "TECH_CONNECTOR_CODE_SOURCE_ENVELOPE": "1",
+      "TECH_CONNECTOR_REASONING_OWNER_CODE": "0",
+      "TECH_CONNECTOR_REFERENCE_VERDICT_ONLY": "1",
+      "TECH_CONNECTOR_EXPERIMENTAL_MULTIFILE_MODEL": "ollama:qwen3.5:4b",
+      "TECH_CONNECTOR_FREEZE_REFERENCE_DEPENDENCIES": "1",
+      "TECH_CONNECTOR_ORDERED_REJECTION_PROBES": "1",
+      "TECH_CONNECTOR_CONTRACT_FIRST_CLASSES": "1",
+      "TECH_CONNECTOR_BENCH_CODE_DEPTH": "balanced",
+      "TECH_CONNECTOR_BENCH_OLLAMA_NUM_GPU": "99"
+    },
+    "scope": "Six frozen new dev cases through the official Tech Connector workflow. Explicit opt-in local scope routing: 7B single-file, 4B multi-file, 7B proofs. No cloud or 14B inference, no live DCC, selected solution compilers disabled.",
+    "source_revision": {
+      "saved_unix": 1793742420.2193828,
+      "sha256": {
+        "services/callable_probe_proof_service.py": "a54fb798bca9dfb8ab4135f74df7853db4b75ed9545c745c6a9d9376a28d2061",
+        "services/class_plan_evidence_service.py": "0f867e3f254607c67359d16a183c636ccaa05ff4a2f1c1fbfd9bb186573b5c1e",
+        "services/cloud_timeout_snapshot_service.py": "4404c94a483e6edb2ee362b305f0906657e424b0c37d0dff2fc982ef7d6f2c2f",
+        "services/code_source_envelope_service.py": "46eeedcf896ab4aa52aaa099a54357175dd58ddca27a1fc97eb244d3bffa36aa",
+        "services/condition_consequence_service.py": "5b8bc4b1ffeeeecbdb32d4081bcafe1b24ba1d89b4df356afd7af3cc96a33e55",
+        "services/contract_first_class_service.py": "6d006573903e0146c6d6dd9d6722c928e2ce6c59abdcd50caa72c79ba3e6e660",
+        "services/executable_reference_service.py": "91b21464d9e599397287c033310a1c8af4dadb0d35ccbdc6f5fe994c97d5b1f0",
+        "services/fixture_probe_proof_service.py": "e0c079a5dd44a10ba7741d3d160ed77b11cf18b81c91b65606ebea1b17be2bc7",
+        "services/fixture_query_budget_service.py": "840d8d59c1f34138b46510d5c520871f2bc63a6de0aae8fcc1fc6df9a77c33cd",
+        "services/json_fixture_transport_service.py": "41c54f2e9376fea2084c26960ee00e92687b75d08fa32fa9564f253e7099c73e",
+        "services/native_proof_command_service.py": "4efce410836e39f57fc31a3a5ae98a4c2e77c6975ef778c9a100b8e405bd08eb",
+        "services/project_edit_agent_part_03.py": "84f595bb3f010ce4fcb82b693eed526281db3454c081a6036a22bfdd86292f8a",
+        "services/project_edit_agent_part_06.py": "4b50797c2eeb7fbcfcf57ae2ef043ee4cbbe1780f673c56a930327ca2769b00d",
+        "services/project_edit_codex_preview_service.py": "49c8351eb877ed2cd2e9d5ac0d62fe107ff2a70d9c8044276428c19151599dc6",
+        "services/project_edit_workflow_part_06.py": "e3ad68a439767e8ee2bb4814c347c0e269167f3f4d19f91a9652f454ff6fe719",
+        "services/project_edit_workflow_part_08.py": "d11a72ccb5d46a72c2e58c25d18ba64eb015af29fef34dd144a05e81aa3da26f",
+        "services/project_edit_workflow_runner_attempt_prepare.py": "b84a042d261cbf642ecc7dff8af3ec1e97b7dcfbb95f3f4f66225901f923acf8",
+        "services/project_edit_workflow_runner_attempt_validate.py": "3c265d6ba8f6372043520d971f64f11bd0ad6d2bee95d2a3c1a29b882c73aa99",
+        "services/project_edit_workflow_runner_planning.py": "bd65df0e570d93ef175a96a1b9a1b75736addf07431651ea2afc27dc6ca2f4e2",
+        "services/project_edit_workflow_runner_requirements.py": "9d215cb9c2254e53b96f682a07acaa28e6e62ac53a7320eef84d5104e56d2e06",
+        "services/reference_contract_review_service.py": "03cb601b7905e2cb9e0163d738bea154ea60bbe03fb9ffb2921097dc45998153",
+        "services/reference_diagnostic_edit_service.py": "fe4aef4bf75b0d0a282e718aee6c557a891ec4f1ee4850770837af135549b5a1",
+        "services/requirement_runtime_text_service.py": "4e8471bd5124e8ae6a34fb4a3d5610172f25ff8a85d6cd810b905388d3f4ea0f",
+        "services/source_syntax_diagnostic_service.py": "0a8f31f5c5d4734532b3fb040db341adc6b4bb811be92fc0bb99c91b20a6b132",
+        "services/project_edit_prompt_policy_service.py": "9da75930821506a3e1132c696c797e0164baeb32ccdebe0e917cb76b01286955",
+        "services/reference_contract_guard_service.py": "f2ca6131e35001fe5171a9eb29f5af7ffb489dd319e1cf3c00aa1c0698a1befe",
+        "services/reference_path_api_service.py": "74ec599b6286eea716ceb63dab222454c7fb807c03363fc83ece0423492f2e9a",
+        "services/owner_checklist_service.py": "7a51ccad7a06b5e69a9a91cbd36b907d1f883d5c2963a3e7320a5552069bfe28",
+        "services/reference_repair_context_service.py": "7ae29b4b57eb65c220337acbb4b2e3c80027193fe4062778a78a345d4ae06f2e",
+        "services/fixture_rejection_groups_service.py": "24b3b6b3b841e89773577011bb9f9477ec092263c229b67ca4727142ee5796ee",
+        "services/fixture_condition_guidance_service.py": "621aedf16a61da96bb4187b84551211c33c0f39184751fc334f40f3efebcdf7e",
+        "services/proof_fixture_resolution_service.py": "b99df5ffee58720983243d036156a4a43f25115f79a73c5429f2d69b6998be69"
+      },
+      "model_defaults_changed": false,
+      "narrow_class_planning_default_enabled": true,
+      "shared_state_repair_default_enabled": false,
+      "source_layout_normalization_default_enabled": true,
+      "experimental_callable_fixtures_default_enabled": false,
+      "user_evidence_preserved_verbatim": true,
+      "explicit_bool_rejection_guard_enabled": true,
+      "reference_verdict_only_default_enabled": false,
+      "nested_reference_closure_fix_enabled": true,
+      "ordered_rejection_probes_default_enabled": false,
+      "rejected_reference_runtime_context_compaction_enabled": true,
+      "experimental_rejection_schema": "variable homogeneous groups; tuple extension unsupported",
+      "verified_alias_and_call_time_fixture_checks": true,
+      "counterexample_revision": {
+        "services\\reference_counterexample_service.py": "6982952682f67e892d5775be949ea44e1a8e2d630116f83ed8656425f41dd052",
+        "services\\reference_counterexample_workflow_service.py": "425eba7304a26a45ae4309db78138021bdf98883988ab9843f1ed902763b5ecf"
+      },
+      "regeneration_revision": {
+        "services\\reference_counterexample_service.py": "91299298acb21ba18f15dff33448ad0f22258ca65a5acc1dfa7702bc97fa380f",
+        "services\\reference_counterexample_workflow_service.py": "af281ed484ef45124b4ee2e3a17bb317f4e687b1ead62d1dd9daad8d056f0697"
+      }
+    },
+    "routing": {
+      "primary": "qwen2.5-coder:7b",
+      "multifile": "qwen3.5:4b",
+      "proof": "qwen2.5-coder:7b",
+      "criterion": "multiple approved writable Python files; no benchmark name or hidden-result routing"
+    },
+    "final_source_sha256": {
+      "C:\\depot\\tools\\tech_connector\\services\\project_edit_workflow_part_02.py": "a0565efda1c12ec83962e5bfa0a6fd7203ad2cb7d0689c9a4afb58b275f4660e",
+      "C:\\depot\\tools\\tech_connector\\services\\return_expression_documentation_service.py": "60b73c3fcc9fa649a8dd27e24877185e3cfa3f38bcd875c84fe8cb97dd0e5314",
+      "C:\\depot\\tools\\tech_connector\\services\\explicit_edit_scope_service.py": "779cf3dd92d7d669c3368d7f5e270b936bab49402269781d0066b8ec24f5b5c6",
+      "C:\\depot\\tools\\tech_connector\\services\\project_edit_workflow_part_09.py": "b40154d3bd93a8bab77e8892da71eaa4a5ab38d02889ecc05154b2d2a147a20a",
+      "C:\\depot\\tools\\tech_connector\\services\\read_only_dependency_evidence_service.py": "a07c209a5ab88a71017e8bf8d44ec25caaae80ed72ba0b0a49d90448b6ab2062",
+      "C:\\depot\\tools\\tech_connector\\services\\project_edit_agent_part_02.py": "4959c27526f3b7313bbf2586f32ed85f4e5cb374a052fa65457da960b755dcae",
+      "C:\\depot\\tools\\tech_connector\\services\\verified_callable_import_service.py": "c385a4fc844686f4ebdce71005971efb1a1fc0cb18732df2a0365df1e852d6f2",
+      "C:\\depot\\tools\\tech_connector\\services\\project_edit_workflow_runner_attempt_finalize.py": "d3c2b981bcc0cfd89968d26bacd894decd9e52771a30eb61081687cd7e584e39",
+      "C:\\depot\\tools\\tech_connector\\services\\executable_reference_service.py": "664611bd800cd0ca8095eb6639a436652518bd0385b73fc0617ac263693fb94e",
+      "C:\\depot\\tools\\tech_connector\\services\\frozen_reference_dependency_service.py": "7e33fd9613049ff5b7f2849d4e32831ab4dd1160065bd5c7427f848561f6cc5a",
+      "C:\\depot\\tools\\tech_connector\\services\\file_scope_requirement_service.py": "eafc3ae9af25d37f7416b4a14d95115a83f6d5af610f32e4d302233b31366a20",
+      "C:\\depot\\tools\\tech_connector\\services\\project_edit_agent_part_01.py": "fdfcab2c6eecd555c8758eff7058286e805527c3bbb0c21edffcdaa8d672d9bd",
+      "C:\\depot\\tools\\tech_connector\\services\\project_edit_workflow_part_06.py": "f72f6f2c670a1134b8b1d8d04c1d9c2276bf10dae4fb4b26980905349ad6b368",
+      "C:\\depot\\tools\\tech_connector\\services\\project_edit_workflow_runner_attempt_prepare.py": "44f17a046e562dcc008381e83c17df2de325937dbc29eea14ff64c5aece088d4",
+      "C:\\depot\\tools\\tech_connector\\services\\local_edit_model_role_service.py": "8dba642acb921ac49ea6c2684623bd80de4614a02cce13b806a1fe3bf9aa9ce6",
+      "C:\\depot\\tools\\tech_connector\\services\\project_edit_workflow_runner_planning.py": "f004f71817b16a8102724ca4b6551a82b71460b721e50fad07df379c29eb59ad",
+      "C:\\depot\\tools\\tech_connector\\services\\project_edit_prompt_policy_service.py": "6f76dcece1fa601ea6df53ef07e631f820a671ecd65068c0082472729d17db12"
+    }
+  },
+  "checker_controls": [
+    {
+      "case": "dev1104_asset_paths_professional",
+      "seed_rejected": true,
+      "positive_passed": true,
+      "positive_result": "{\"passed\": 4, \"total\": 4, \"failures\": []}\n",
+      "error": ""
+    },
+    {
+      "case": "dev1104_asset_paths_rough",
+      "seed_rejected": true,
+      "positive_passed": true,
+      "positive_result": "{\"passed\": 4, \"total\": 4, \"failures\": []}\n",
+      "error": ""
+    },
+    {
+      "case": "dev1104_sequence_end_professional",
+      "seed_rejected": true,
+      "positive_passed": true,
+      "positive_result": "{\"passed\": 5, \"total\": 5, \"failures\": []}\n",
+      "error": ""
+    },
+    {
+      "case": "dev1104_sequence_end_rough",
+      "seed_rejected": true,
+      "positive_passed": true,
+      "positive_result": "{\"passed\": 5, \"total\": 5, \"failures\": []}\n",
+      "error": ""
+    },
+    {
+      "case": "dev1104_multifile_tags_professional",
+      "seed_rejected": true,
+      "positive_passed": true,
+      "positive_result": "{\"passed\": 4, \"total\": 4, \"failures\": []}\n",
+      "error": ""
+    },
+    {
+      "case": "dev1104_multifile_tags_rough",
+      "seed_rejected": true,
+      "positive_passed": true,
+      "positive_result": "{\"passed\": 4, \"total\": 4, \"failures\": []}\n",
+      "error": ""
+    }
+  ],
+  "verified_fixes": [
+    "Describe supported return expressions instead of inserting generic placeholder summaries; retain previous fallback for unsupported functions.",
+    "Separate uniquely specified edit targets from mentioned read-only helper files.",
+    "Bind verified helper imports in function-only replacements without changing their algorithm.",
+    "Model immutable helper behavior from original source; model edited dependencies from approved contracts and public signatures, never their broken seed or candidate bodies.",
+    "Link only verified original helper imports into the independent reference namespace; unknown project imports remain rejected.",
+    "Retain general conversational/preservation clauses as structure/quality constraints instead of inventing executable operations.",
+    "Validate plain-string deduplication with string fixtures; keep eligible-record proofs strict for enabled/active/selected contracts.",
+    "Use an explicit opt-in local multi-file model role based only on writable scope; preserve cloud routing and defaults."
+  ],
+  "limitations": [
+    "Six synthetic pure-Python development cases with professional and lightly informal wording; not a live DCC or engine suite.",
+    "The successful role profile is opt-in; these results do not establish reliability of the unchanged default UI model configuration or every prior benchmark.",
+    "No cloud timing comparison and no 14B inference in this suite.",
+    "Twelve passing attempts are useful confirmation, not proof of a zero future failure rate.",
+    "The first set precedes restoration of the unsupported-return documentation fallback; final-source confirmation and full regressions passed.",
+    "Correct completions are compared with the earlier failed baseline only as outcomes, not as like-for-like speed improvements."
+  ]
+}

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import time
 from collections import OrderedDict
 from pathlib import Path
@@ -32,21 +33,42 @@ def _annotation_text(annotation) -> str:
         return ""
 
 
+_MISSING_DEFAULT = object()
+
+
+def _default_value(default: ast.AST):
+    """Return a detached literal default, or its source expression as fallback."""
+
+    try:
+        return ast.literal_eval(default)
+    except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+        try:
+            return ast.unparse(default)
+        except Exception:
+            return "provided"
+
+
 def _function_params(node) -> list[dict]:
     params: list[dict] = []
     positional = list(getattr(node.args, "posonlyargs", [])) + list(node.args.args)
-    positional_defaults = [None] * (len(positional) - len(node.args.defaults)) + list(node.args.defaults)
+    positional_defaults = [_MISSING_DEFAULT] * (len(positional) - len(node.args.defaults)) + list(node.args.defaults)
     keyword = list(node.args.kwonlyargs)
-    keyword_defaults = list(node.args.kw_defaults)
+    keyword_defaults = [
+        _MISSING_DEFAULT if default is None else default
+        for default in node.args.kw_defaults
+    ]
     for arg, default in [*zip(positional, positional_defaults), *zip(keyword, keyword_defaults)]:
         if arg.arg in {"self", "cls"}:
             continue
-        item = {"name": arg.arg, "annotation": _annotation_text(arg.annotation)}
-        if default is not None:
-            try:
-                item["default"] = ast.unparse(default)
-            except Exception:
-                item["default"] = "provided"
+        has_default = default is not _MISSING_DEFAULT
+        item = {
+            "name": arg.arg,
+            "annotation": _annotation_text(arg.annotation),
+            "required": not has_default,
+            "has_default": has_default,
+        }
+        if has_default:
+            item["default"] = _default_value(default)
         params.append(item)
     if node.args.vararg:
         params.append({"name": "*" + node.args.vararg.arg, "annotation": _annotation_text(node.args.vararg.annotation)})
@@ -55,12 +77,42 @@ def _function_params(node) -> list[dict]:
     return params
 
 
+def _owned_nodes(node: ast.AST) -> list[ast.AST]:
+    """Return nodes in one lexical scope, excluding nested definitions."""
+
+    owned: list[ast.AST] = []
+
+    class Visitor(ast.NodeVisitor):
+        def visit_FunctionDef(self, child):  # noqa: N802 - ast visitor API
+            if child is node:
+                for statement in child.body:
+                    self.visit(statement)
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_ClassDef(self, child):  # noqa: N802 - ast visitor API
+            if child is node:
+                for statement in child.body:
+                    self.visit(statement)
+
+        def visit_Lambda(self, child):  # noqa: N802 - ast visitor API
+            if child is node:
+                self.visit(child.body)
+
+        def generic_visit(self, child):
+            owned.append(child)
+            super().generic_visit(child)
+
+    Visitor().visit(node)
+    return owned
+
+
 def _return_names(node) -> list[str]:
     """Extract all returned variable names, unpacking tuples."""
     # Names to skip — these are noise, not real outputs
     _SKIP = {"none", "nonetype", "true", "false", ""}
     names = []
-    for child in ast.walk(node):
+    for child in _owned_nodes(node):
         if isinstance(child, ast.Return) and child.value is not None:
             # Skip bare `return None` / `return True` etc.
             if isinstance(child.value, ast.Constant):
@@ -73,6 +125,15 @@ def _return_names(node) -> list[str]:
                     name = _name_from_ast(elt)
                     if name and name.lower() not in _SKIP and name not in names:
                         names.append(name)
+            elif isinstance(child.value, ast.Dict):
+                # A returned record exposes stable named outputs. Dynamic keys
+                # remain a single result because inventing port names would be
+                # unsafe.
+                for key in child.value.keys:
+                    if isinstance(key, ast.Constant) and isinstance(key.value, (str, int)):
+                        name = str(key.value)
+                        if name and name.lower() not in _SKIP and name not in names:
+                            names.append(name)
             else:
                 name = _name_from_ast(child.value)
                 if name and name.lower() not in _SKIP and name not in names:
@@ -80,13 +141,15 @@ def _return_names(node) -> list[str]:
     return names
 
 
-def _return_outputs(node, return_annotation: str) -> list[dict]:
+def _return_outputs(
+    node, return_annotation: str, returned_names: list[str] | None = None
+) -> list[dict]:
     """Build a structured list of output slot dicts: {name, annotation}.
     
     If the return annotation is a Tuple, we try to match each element type.
     Falls back to labeling all returns with the overall annotation.
     """
-    names = _return_names(node)
+    names = _return_names(node) if returned_names is None else returned_names
     if len(names) == 1 and ("." in names[0] or names[0].lower() in {"dict", "list", "set", "tuple"}):
         names = ["result"]
     
@@ -181,6 +244,8 @@ def _explicit_all_contract(file_path: Path) -> tuple[bool, set[str] | None]:
 def extract_symbols_from_file(file_path: Path) -> list[dict]:
     file_path = Path(file_path).resolve()
     file_path_str = str(file_path)
+    if file_path.suffix.lower() != ".py":
+        return []
     
     try:
         mtime = file_path.stat().st_mtime
@@ -216,7 +281,7 @@ def extract_symbols_from_file(file_path: Path) -> list[dict]:
 
     try:
         tree = ast.parse(content, filename=str(file_path))
-    except SyntaxError:
+    except (SyntaxError, ValueError):
         _SYMBOL_EXTRACTION_ACTIVE.discard(file_path_str)
         return symbols
 
@@ -312,6 +377,34 @@ def extract_symbols_from_file(file_path: Path) -> list[dict]:
                     callable_scope = "instance_method"
                 else:
                     callable_scope = "module_function"
+                returned_names = _return_names(node) if is_func else []
+                return_provenance = []
+                if is_func:
+                    for returned in _owned_nodes(node):
+                        if not isinstance(returned, ast.Return) or returned.value is None:
+                            continue
+                        if isinstance(returned.value, (ast.Tuple, ast.List)):
+                            return_provenance.extend(
+                                {
+                                    "kind": "tuple_position",
+                                    "position": position,
+                                    "name": _name_from_ast(item),
+                                    "line": int(getattr(returned, "lineno", 0) or 0),
+                                }
+                                for position, item in enumerate(returned.value.elts)
+                                if _name_from_ast(item)
+                            )
+                        elif isinstance(returned.value, ast.Dict):
+                            return_provenance.extend(
+                                {
+                                    "kind": "dict_key",
+                                    "key": str(key.value),
+                                    "name": str(key.value),
+                                    "line": int(getattr(returned, "lineno", 0) or 0),
+                                }
+                                for key in returned.value.keys
+                                if isinstance(key, ast.Constant) and isinstance(key.value, (str, int))
+                            )
                 symbols.append({
                     "name": node.name,
                     "qualified_name": qualified_name,
@@ -326,8 +419,9 @@ def extract_symbols_from_file(file_path: Path) -> list[dict]:
                     "docstring": ast.get_docstring(node) or "",
                     "params": _function_params(node) if is_func else [],
                     "return_annotation": return_anno,
-                    "returns": _return_names(node) if is_func else [],
-                    "outputs": _return_outputs(node, return_anno) if is_func else [{"name": "instance", "annotation": node.name}],
+                    "returns": returned_names,
+                    "return_provenance": return_provenance,
+                    "outputs": _return_outputs(node, return_anno, returned_names) if is_func else [{"name": "instance", "annotation": node.name}],
                 })
             except Exception:
                 pass
@@ -390,35 +484,42 @@ def list_internal_functions(
     complete catalog for the project selected in the UI.
     """
     all_funcs = []
-    skip_dirs = {"external_tools", "thirdparty", "venv", ".venv", ".git", "__pycache__", "build", "dist", ".agents", ".gemini", "node_modules", ".idea", ".vscode", "tests", ".ai_studio", "Intermediate", "Saved", "DerivedDataCache"}
+    skip_dirs = {"external_tools", "thirdparty", "venv", ".venv", ".git", "__pycache__", "build", "dist", ".agents", ".gemini", "node_modules", ".idea", ".vscode", "tests", ".ai_studio", ".tech_connector", ".pytest_cache", "Intermediate", "Saved", "DerivedDataCache"}
+    skip_dir_keys = {name.casefold() for name in skip_dirs}
     started = time.monotonic()
     scanned = 0
     scanned_paths: set[str] = set()
     
     for root in project_roots:
         root_path = Path(root)
-        if not root_path.exists():
+        if not root_path.exists() or any(part.casefold() in skip_dir_keys for part in root_path.parts):
             continue
-            
-        for path in root_path.rglob("*.py"):
-            if max_files is not None and scanned >= max_files:
-                return all_funcs
-            if time_budget_seconds is not None and time.monotonic() - started >= time_budget_seconds:
-                return all_funcs
-            # Check if any parent part is in skip_dirs
-            if any(part in skip_dirs for part in path.parts):
-                continue
-            if not path.is_file():
-                continue
-            try:
-                path_key = str(path.resolve()).casefold()
-            except OSError:
-                path_key = str(path).casefold()
-            if path_key in scanned_paths:
-                continue
-            scanned_paths.add(path_key)
-            scanned += 1
-            all_funcs.extend(extract_symbols_from_file(path))
+
+        for directory, subdirs, filenames in os.walk(root_path):
+            # Prune generated trees before traversing them. Filtering only the
+            # yielded .py paths still walks every staged copy of the project.
+            subdirs[:] = [name for name in subdirs if name.casefold() not in skip_dir_keys]
+            if Path(directory).name.casefold() == "benchmarks":
+                subdirs[:] = [name for name in subdirs if name.casefold() != "results"]
+            for filename in filenames:
+                if not filename.endswith(".py"):
+                    continue
+                if max_files is not None and scanned >= max_files:
+                    return all_funcs
+                if time_budget_seconds is not None and time.monotonic() - started >= time_budget_seconds:
+                    return all_funcs
+                path = Path(directory) / filename
+                if not path.is_file():
+                    continue
+                try:
+                    path_key = str(path.resolve()).casefold()
+                except OSError:
+                    path_key = str(path).casefold()
+                if path_key in scanned_paths:
+                    continue
+                scanned_paths.add(path_key)
+                scanned += 1
+                all_funcs.extend(extract_symbols_from_file(path))
             
     return all_funcs
 

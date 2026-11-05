@@ -122,9 +122,25 @@ def import_function(func_path):
     :param func_path: Example func "unreal_tools.get_skeletons.get_all_assets_of_type"
     :return:
     """
-    module_path, func_name = func_path.rsplit(".", 1)
-    module = importlib.import_module(module_path)
-    return getattr(module, func_name)
+    parts = str(func_path).split(".")
+    if len(parts) < 2 or not all(part.isidentifier() for part in parts):
+        raise ValueError(f"Invalid Python function path: {func_path!r}")
+    for split in range(len(parts) - 1, 0, -1):
+        module_name = ".".join(parts[:split])
+        try:
+            target = importlib.import_module(module_name)
+        except ModuleNotFoundError as exc:
+            # A missing candidate prefix can be retried at its parent. A
+            # missing dependency *inside* an existing module must surface.
+            if exc.name != module_name and not module_name.startswith(f"{exc.name}."):
+                raise
+            continue
+        for attribute in parts[split:]:
+            target = getattr(target, attribute)
+        if not callable(target):
+            raise TypeError(f"Python target is not callable: {func_path}")
+        return target
+    raise ModuleNotFoundError(f"No importable module for {func_path}")
 
 
 def tick(delta_time):
@@ -140,9 +156,7 @@ def tick(delta_time):
             args = task.get("args", [])
             kwargs = task.get("kwargs", {})
 
-            module_path, func_name = func_path.rsplit(".", 1)
-            module = __import__(module_path, fromlist=[func_name])
-            func = getattr(module, func_name)
+            func = import_function(func_path)
 
             unreal.log(f"[Tick] Calling function: {func_path} with args={args}, kwargs={kwargs}")
             result = func(*args, **kwargs)
@@ -158,6 +172,8 @@ def tick(delta_time):
 if not getattr(unreal, "_tech_connector_http_tick_registered", False):
     unreal.register_slate_post_tick_callback(tick)
     unreal._tech_connector_http_tick_registered = True
+    # A headless Python script can pump the queue owned by this startup script.
+    unreal._tech_connector_http_tick_callback = tick
 
 
 class RequestHandler(BaseHTTPRequestHandler):

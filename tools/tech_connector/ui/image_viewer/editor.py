@@ -45,7 +45,7 @@ def pil_to_qimage(pil_img) -> QImage:
     qimg = QImage(data, pil_img.width, pil_img.height, QImage.Format_RGBA8888)
     return qimg.convertToFormat(QImage.Format_ARGB32_Premultiplied)
 
-from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QPointF, QRectF, QSize, Qt, Signal, Slot
+from PySide6.QtCore import QByteArray, QBuffer, QIODevice, QPointF, QRectF, QSize, Qt, Signal, Slot, QThread, QTimer, QStandardPaths
 from PySide6.QtGui import (
     QAction,
     QBrush,
@@ -71,6 +71,7 @@ from PySide6.QtWidgets import (
     QColorDialog,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
@@ -100,6 +101,7 @@ from PySide6.QtWidgets import (
     QSplitter,
     QStyle,
     QTabWidget,
+    QTextEdit,
     QToolBar,
     QToolButton,
     QVBoxLayout,
@@ -114,6 +116,30 @@ IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".
 DESIGN_FILE_EXTENSIONS = {".psd", ".psb", ".xcf", ".spp", ".sbs", ".sbsar"}
 OPENABLE_IMAGE_EXTENSIONS = IMAGE_EXTENSIONS | DESIGN_FILE_EXTENSIONS | {".tcimg"}
 
+EXPORT_IMAGE_FORMATS = {
+    "PNG Image (*.png)": ("png", ".png"),
+    "JPEG Image (*.jpg *.jpeg)": ("jpeg", ".jpg"),
+    "WebP Image (*.webp)": ("webp", ".webp"),
+    "TIFF Image (*.tif *.tiff)": ("tiff", ".tif"),
+    "Bitmap Image (*.bmp)": ("bmp", ".bmp"),
+    "Targa Image (*.tga)": ("tga", ".tga"),
+}
+
+
+def export_path_and_format(path: str, selected_filter: str = "") -> tuple[str, str]:
+    """Resolve the selected Save As type without silently falling back to PNG."""
+    candidate = Path(str(path or ""))
+    suffix_formats = {
+        ".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp",
+        ".tif": "tiff", ".tiff": "tiff", ".bmp": "bmp", ".tga": "tga",
+    }
+    if candidate.suffix.lower() in suffix_formats:
+        return str(candidate), suffix_formats[candidate.suffix.lower()]
+    image_format, extension = EXPORT_IMAGE_FORMATS.get(
+        str(selected_filter or ""), EXPORT_IMAGE_FORMATS["PNG Image (*.png)"],
+    )
+    return str(candidate.with_suffix(extension)), image_format
+
 from .canvas import (
     BrushTiltGraphWidget,
     ImageLayer,
@@ -123,17 +149,135 @@ from .canvas import (
     compute_atmospheric_palette,
     create_procedural_brush_mask,
 )
+from .smart_layers import (
+    align_data, image_content_bounds, load_link_source, render_linked,
+    render_text, text_extent,
+)
+
+
+class _ImageSendWorker(QThread):
+    send_result = Signal(bool, str)
+
+    def __init__(self, destination: str, settings: dict[str, Any], image_png: bytes,
+                 target: str = "", message: str = "", parent=None):
+        super().__init__(parent)
+        self.destination = destination
+        self.settings = settings
+        self.image_png = image_png
+        self.target = target
+        self.message = message
+
+    def run(self):
+        from tech_connector.services.image_share_service import attach_png_to_jira_issue, send_png_to_discord
+        if self.destination == "jira":
+            ok, detail = attach_png_to_jira_issue(self.settings, self.target, self.image_png)
+        else:
+            ok, detail = send_png_to_discord(self.settings, self.image_png, self.message)
+        self.send_result.emit(ok, detail)
+
+
+class NewCanvasDialog(QDialog):
+    """Collect useful document settings before creating an image tab."""
+
+    PRESETS = {
+        "HD (1920 × 1080)": (1920, 1080),
+        "4K UHD (3840 × 2160)": (3840, 2160),
+        "Square texture (2048 × 2048)": (2048, 2048),
+        "Game texture (4096 × 4096)": (4096, 4096),
+        "Portrait (1080 × 1350)": (1080, 1350),
+        "Custom": None,
+    }
+
+    def __init__(self, parent=None, *, sequence: int = 1):
+        super().__init__(parent)
+        self.setWindowTitle("New Canvas")
+        self.setModal(True)
+        form = QFormLayout(self)
+        self.name_edit = QLineEdit(f"Untitled-{max(1, int(sequence))}")
+        form.addRow("Name", self.name_edit)
+        self.preset_combo = QComboBox()
+        self.preset_combo.addItems(self.PRESETS)
+        form.addRow("Preset", self.preset_combo)
+        dimensions = QWidget(self)
+        dimension_layout = QHBoxLayout(dimensions)
+        dimension_layout.setContentsMargins(0, 0, 0, 0)
+        self.width_spin = QSpinBox()
+        self.height_spin = QSpinBox()
+        for control in (self.width_spin, self.height_spin):
+            control.setRange(1, 16384)
+        dimension_layout.addWidget(self.width_spin)
+        dimension_layout.addWidget(QLabel("×"))
+        dimension_layout.addWidget(self.height_spin)
+        form.addRow("Size (pixels)", dimensions)
+        self.background_combo = QComboBox()
+        self.background_combo.addItems(("Transparent", "White", "Dark", "Custom color"))
+        form.addRow("Background", self.background_combo)
+        self.color_button = QPushButton("Choose color…")
+        self.custom_color = QColor(24, 28, 36)
+        self.color_button.setEnabled(False)
+        self.color_button.clicked.connect(self._choose_color)
+        form.addRow("Custom color", self.color_button)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent=self)
+        buttons.button(QDialogButtonBox.Ok).setText("Create")
+        buttons.accepted.connect(self.accept)
+        buttons.rejected.connect(self.reject)
+        form.addRow(buttons)
+        self.preset_combo.currentTextChanged.connect(self._apply_preset)
+        self.background_combo.currentTextChanged.connect(
+            lambda text: self.color_button.setEnabled(text == "Custom color")
+        )
+        self._apply_preset(self.preset_combo.currentText())
+
+    def _apply_preset(self, name: str) -> None:
+        size = self.PRESETS.get(str(name))
+        if size is None:
+            return
+        self.width_spin.setValue(size[0])
+        self.height_spin.setValue(size[1])
+
+    def _choose_color(self) -> None:
+        chosen = QColorDialog.getColor(self.custom_color, self, "Canvas Background")
+        if chosen.isValid():
+            self.custom_color = chosen
+            self.color_button.setStyleSheet(f"background-color: {chosen.name()};")
+
+    def canvas_spec(self) -> tuple[str, int, int, QColor]:
+        background = self.background_combo.currentText()
+        color = {
+            "Transparent": QColor(0, 0, 0, 0),
+            "White": QColor(Qt.white),
+            "Dark": QColor(24, 28, 36),
+        }.get(background, QColor(self.custom_color))
+        return (
+            self.name_edit.text().strip() or "Untitled",
+            self.width_spin.value(),
+            self.height_spin.value(),
+            color,
+        )
+
 
 class ImageEditorWidget(QWidget):
-    """Full-featured Desktop Image Editor Widget outperforming Photoshop for Tech Art."""
+    """Layered desktop image editor with painting, masks, and DCC tools."""
 
     image_saved = Signal(str)
+    project_saved = Signal(str)
 
-    def __init__(self, parent=None, image_path: str = ""):
+    def __init__(self, parent=None, image_path: str = "", *,
+                 session_scope: str = "", session_path: str = ""):
         super().__init__(parent)
         self.image_path = image_path
         self.project_path = ""
         self.dirty = False
+        app_data = QStandardPaths.writableLocation(QStandardPaths.AppDataLocation) or str(Path.home() / ".tech_connector")
+        self._session_path = (
+            Path(session_path) if session_path else
+            Path(app_data) / "ophanim" / f"{session_scope}.tcimg"
+            if session_scope else None
+        )
+        self._session_timer = QTimer(self)
+        self._session_timer.setSingleShot(True)
+        self._session_timer.setInterval(3000)
+        self._session_timer.timeout.connect(self.persist_session)
         self.stack = LayerStack(1280, 720)
         
         # Tool & Brush State
@@ -151,6 +295,7 @@ class ImageEditorWidget(QWidget):
         # Selection State
         self.has_selection = False
         self.selection_rect = QRectF()
+        self.selection_path = QPainterPath()
         self.wand_tolerance = 25
         self.font_size = 24  # Text Annotation Font Size (pt)
         
@@ -172,9 +317,16 @@ class ImageEditorWidget(QWidget):
         self.update_atmospheric_palette()
         if image_path and Path(image_path).exists():
             self.load_image(image_path)
+        elif self._session_path is not None and self.restore_session():
+            pass
         else:
             self.stack.add_layer(name="Background", fill_color=QColor(24, 28, 36))
+            self.update_layer_list_ui()
             self.update_composited_view()
+        if self._session_path is not None:
+            app = QApplication.instance()
+            if app is not None:
+                app.aboutToQuit.connect(self.persist_session)
 
     def _build_ui(self):
         root = QVBoxLayout(self)
@@ -194,16 +346,29 @@ class ImageEditorWidget(QWidget):
         file_btn.setPopupMode(QToolButton.InstantPopup)
         file_menu = QMenu(file_btn)
         for label, icon_name, callback in (
+            ("New canvas…", "document", self.request_new_canvas),
             ("Open image", "folder", self.open_image_file),
             ("Open project", "folder", self.open_project_file),
-            ("Save image", "save", self.save_image),
-            ("Save image as", "export", self.save_image_as),
-            ("Save project", "save", self.save_project_file),
+            ("Export flattened image", "export", self.save_image),
+            ("Export flattened image as…", "export", self.save_image_as),
+            ("Save layered project", "save", self.save_project_file),
+            ("Save layered project as…", "save", self.save_project_file_as),
         ):
             action = file_menu.addAction(icon(icon_name), label)
             action.triggered.connect(lambda _checked=False, fn=callback: fn())
         file_btn.setMenu(file_menu)
         top_bar.addWidget(file_btn)
+
+        self.send_to_btn = QToolButton()
+        self.send_to_btn.setText("Send to")
+        self.send_to_btn.setAccessibleName("Send image to")
+        self.send_to_btn.setPopupMode(QToolButton.InstantPopup)
+        share_menu = QMenu(self.send_to_btn)
+        share_menu.addAction("Copy image for messaging", self.copy_image_for_messaging)
+        share_menu.addAction("Attach PNG to Jira issue...", self.send_image_to_jira)
+        share_menu.addAction("Send PNG to Discord...", self.send_image_to_discord)
+        self.send_to_btn.setMenu(share_menu)
+        top_bar.addWidget(self.send_to_btn)
 
         undo_btn = QPushButton("Undo")
         configure_button(undo_btn, "undo", tooltip="Undo", role="quiet", icon_only=True)
@@ -314,6 +479,14 @@ class ImageEditorWidget(QWidget):
         clear_sel_btn = QPushButton("Deselect (Ctrl+D)")
         clear_sel_btn.clicked.connect(self.clear_selection)
         brush_layout.addWidget(clear_sel_btn)
+
+        copy_sel_btn = QPushButton("Copy to Layer (Ctrl+J)")
+        copy_sel_btn.clicked.connect(self.copy_selection_to_new_layer)
+        brush_layout.addWidget(copy_sel_btn)
+
+        delete_sel_btn = QPushButton("Delete Pixels")
+        delete_sel_btn.clicked.connect(self.delete_selected_pixels)
+        brush_layout.addWidget(delete_sel_btn)
 
         crop_btn = QPushButton("✂️ Crop to Selection")
         crop_btn.clicked.connect(self.crop_to_selection)
@@ -776,12 +949,12 @@ class ImageEditorWidget(QWidget):
             ("rectangle", "rect_select", "Rectangular selection (M)"),
             ("circle", "ellipse_select", "Elliptical selection"),
             ("lasso", "lasso_select", "Lasso selection (L)"),
-            ("sparkles", "wand", "Magic wand selection"),
+            ("sparkles", "wand", "Magic wand selection (coming later)"),
             ("bounding_box", "box", "Draw bounding box"),
             ("arrow_right", "arrow", "Draw arrow callout"),
             ("line", "line", "Draw straight line"),
             ("eyedropper", "picker", "Color picker (I)"),
-            ("bucket", "fill", "Paint bucket fill (G)"),
+            ("bucket", "fill", "Fill selection or active layer (G)"),
         ]
         self.tool_buttons = {}
         for icon_name, name, tooltip in tools:
@@ -796,6 +969,8 @@ class ImageEditorWidget(QWidget):
             btn.setProperty("toolButton", True)
             btn.setCheckable(True)
             btn.setChecked(name == self.active_tool)
+            if name == "wand":
+                btn.setEnabled(False)
             btn.setFixedSize(38, 38)
             btn.clicked.connect(lambda _, n=name: self._set_active_tool(n))
             tool_layout.addWidget(btn)
@@ -845,21 +1020,92 @@ class ImageEditorWidget(QWidget):
         layer_hdr.addWidget(add_layer_btn)
         layer_lay.addLayout(layer_hdr)
 
+        smart_create = QHBoxLayout()
+        add_text_btn = QPushButton("+ Text")
+        add_text_btn.setToolTip("Add editable text on its own layer")
+        add_text_btn.clicked.connect(self.add_text_layer_dialog)
+        smart_create.addWidget(add_text_btn)
+        link_image_btn = QPushButton("Link image")
+        link_image_btn.setToolTip("Add an image linked to its source file; refresh it after the source changes")
+        link_image_btn.clicked.connect(self.link_image_layer_dialog)
+        smart_create.addWidget(link_image_btn)
+        layer_lay.addLayout(smart_create)
+
         self.layer_list = QListWidget()
         self.layer_list.setAccessibleName("Image layers")
         self.layer_list.setStyleSheet("background:#04080c; color:#ddffe9; border:1px solid #0c7a47;")
         self.layer_list.currentRowChanged.connect(self._select_layer_row)
+        self.layer_list.itemChanged.connect(self._change_layer_visibility)
         layer_lay.addWidget(self.layer_list)
+
+        layer_properties = QFormLayout()
+        self.layer_opacity_slider = QSlider(Qt.Horizontal)
+        self.layer_opacity_slider.setRange(0, 100)
+        self.layer_opacity_slider.setAccessibleName("Selected layer opacity")
+        self.layer_opacity_slider.valueChanged.connect(self._change_layer_opacity)
+        self.layer_opacity_slider.sliderReleased.connect(self._commit_layer_opacity)
+        layer_properties.addRow("Opacity", self.layer_opacity_slider)
+        self.layer_blend_combo = QComboBox()
+        self.layer_blend_combo.addItems(["Normal", "Multiply", "Screen", "Overlay", "Add", "Difference"])
+        self.layer_blend_combo.setAccessibleName("Selected layer blend mode")
+        self.layer_blend_combo.currentTextChanged.connect(self._change_layer_blend_mode)
+        layer_properties.addRow("Blend", self.layer_blend_combo)
+        layer_lay.addLayout(layer_properties)
+
+        layer_order = QHBoxLayout()
+        for label, direction in (("Raise", 1), ("Lower", -1)):
+            button = QPushButton(label)
+            button.clicked.connect(lambda _checked=False, delta=direction: self.move_active_layer(delta))
+            layer_order.addWidget(button)
+        self.layer_lock_btn = QPushButton("Lock")
+        self.layer_lock_btn.clicked.connect(self.toggle_active_layer_lock)
+        layer_order.addWidget(self.layer_lock_btn)
+        layer_lay.addLayout(layer_order)
 
         layer_ctrl = QHBoxLayout()
         dup_btn = QPushButton("Duplicate")
         dup_btn.clicked.connect(self.duplicate_active_layer)
         layer_ctrl.addWidget(dup_btn)
 
+        rename_btn = QPushButton("Rename")
+        rename_btn.clicked.connect(self.rename_active_layer)
+        layer_ctrl.addWidget(rename_btn)
+
         del_btn = QPushButton("Delete")
         del_btn.clicked.connect(self.delete_active_layer)
         layer_ctrl.addWidget(del_btn)
         layer_lay.addLayout(layer_ctrl)
+
+        smart_actions = QHBoxLayout()
+        self.edit_text_btn = QPushButton("Edit text")
+        self.edit_text_btn.clicked.connect(self.edit_active_text_dialog)
+        smart_actions.addWidget(self.edit_text_btn)
+        self.refresh_link_btn = QPushButton("Refresh link")
+        self.refresh_link_btn.clicked.connect(self.refresh_active_link)
+        smart_actions.addWidget(self.refresh_link_btn)
+        edit_link_btn = QPushButton("Edit link")
+        edit_link_btn.clicked.connect(self.edit_active_link_dialog)
+        smart_actions.addWidget(edit_link_btn)
+        self.edit_link_btn = edit_link_btn
+        layer_lay.addLayout(smart_actions)
+
+        layer_lay.addWidget(QLabel("Align layer to"))
+        self.align_target_combo = QComboBox()
+        self.align_target_combo.addItems(["Canvas", "Selection", "Visible image content"])
+        layer_lay.addWidget(self.align_target_combo)
+        align_row = QHBoxLayout()
+        self.align_h_combo = QComboBox()
+        self.align_h_combo.addItems(["Left", "Center", "Right"])
+        self.align_h_combo.setCurrentText("Center")
+        align_row.addWidget(self.align_h_combo)
+        self.align_v_combo = QComboBox()
+        self.align_v_combo.addItems(["Top", "Middle", "Bottom"])
+        self.align_v_combo.setCurrentText("Middle")
+        align_row.addWidget(self.align_v_combo)
+        layer_lay.addLayout(align_row)
+        align_btn = QPushButton("Align editable layer")
+        align_btn.clicked.connect(self.align_active_smart_layer)
+        layer_lay.addWidget(align_btn)
 
         tabs.addTab(layer_widget, "Layers")
 
@@ -936,20 +1182,24 @@ class ImageEditorWidget(QWidget):
         post_btn.clicked.connect(self.apply_posterize_threshold)
         super_lay.addWidget(post_btn)
 
-        curves_btn = QPushButton("📈 Curves / Levels Adjustment")
+        curves_btn = QPushButton("Levels (active layer)")
         curves_btn.clicked.connect(self.apply_curves_levels_adjustment)
+        curves_btn.setEnabled(HAS_PIL)
         super_lay.addWidget(curves_btn)
 
-        hsv_btn = QPushButton("🎨 Hue / Saturation / Vibrance")
+        hsv_btn = QPushButton("Hue / Saturation / Vibrance (active layer)")
         hsv_btn.clicked.connect(self.apply_hsv_vibrance_adjustment)
+        hsv_btn.setEnabled(HAS_PIL)
         super_lay.addWidget(hsv_btn)
 
         invert_btn = QPushButton("🔄 Invert Colors (Ctrl+I)")
         invert_btn.clicked.connect(self.invert_active_layer_colors)
         super_lay.addWidget(invert_btn)
 
-        fx_btn = QPushButton("âœ¨ Layer Styles (Drop Shadow, Bevel, Stroke)")
-        fx_btn.clicked.connect(self.open_layer_styles_dialog)
+        fx_btn = QPushButton("Add Drop Shadow Layer")
+        fx_btn.setEnabled(HAS_PIL)
+        fx_btn.setToolTip("Create an editable shadow beneath the active transparent layer.")
+        fx_btn.clicked.connect(self.add_drop_shadow_layer)
         super_lay.addWidget(fx_btn)
 
         super_lay.addStretch(1)
@@ -971,15 +1221,58 @@ class ImageEditorWidget(QWidget):
             shortcut.activated.connect(callback)
             self._standard_shortcuts.append(shortcut)
 
+        bind(QKeySequence.New, self.request_new_canvas)
         bind(QKeySequence.Open, self.open_image_file)
-        bind(QKeySequence.Save, self.save_image)
-        bind("Ctrl+Shift+S", self.save_image_as)
+        bind(QKeySequence.Save, self.save_project_file)
+        bind("Ctrl+Shift+S", self.save_project_file_as)
         bind(QKeySequence.Undo, self.undo)
         bind(QKeySequence.Redo, self.redo)
+        bind(QKeySequence.Copy, lambda: self._clipboard_shortcut("copy"))
+        bind(QKeySequence.Paste, lambda: self._clipboard_shortcut("paste"))
+        bind("Ctrl+J", self.copy_selection_to_new_layer)
         bind("Ctrl+0", self.fit_image_to_view)
         bind("Ctrl++", lambda: self.zoom_image_view(1.15))
         bind("Ctrl+=", lambda: self.zoom_image_view(1.15))
         bind("Ctrl+-", lambda: self.zoom_image_view(1.0 / 1.15))
+
+    def request_new_canvas(self) -> bool:
+        window = self.window()
+        create = getattr(window, "show_new_canvas_dialog", None)
+        if callable(create):
+            return bool(create())
+        dialog = NewCanvasDialog(self)
+        if dialog.exec() != QDialog.Accepted:
+            return False
+        _name, width, height, background = dialog.canvas_spec()
+        self.create_blank_canvas(width, height, background)
+        return True
+
+    def create_blank_canvas(self, width: int, height: int, background: QColor) -> None:
+        """Replace this document with a clean editable canvas."""
+        self.stack = LayerStack(max(1, int(width)), max(1, int(height)))
+        fill = QColor(background)
+        self.stack.add_layer(
+            name="Layer 1" if fill.alpha() == 0 else "Background",
+            fill_color=fill,
+        )
+        self.image_path = ""
+        self.project_path = ""
+        self.clear_selection()
+        self.dirty = False
+        self.update_layer_list_ui()
+        self.update_composited_view()
+
+    def _clipboard_shortcut(self, action: str) -> None:
+        focused = QApplication.focusWidget()
+        if isinstance(focused, (QLineEdit, QSpinBox, QDoubleSpinBox, QComboBox)):
+            edit = focused.lineEdit() if hasattr(focused, "lineEdit") else focused
+            if edit is not None and hasattr(edit, action):
+                getattr(edit, action)()
+            return
+        if action == "copy":
+            self.copy_selection_to_clipboard()
+        else:
+            self.paste_image_as_layer()
 
     def fit_image_to_view(self) -> None:
         rect = self.view.pixmap_item.sceneBoundingRect()
@@ -1021,16 +1314,19 @@ class ImageEditorWidget(QWidget):
             return False
 
         self.stack = LayerStack(img.width(), img.height())
+        self.clear_selection()
         layer = ImageLayer(Path(image_path).name, img.width(), img.height())
         layer.image = img.convertToFormat(QImage.Format_ARGB32_Premultiplied)
         self.stack.add_layer(layer)
         self.update_layer_list_ui()
         self.update_composited_view()
         self.dirty = False
+        self._schedule_session_save()
         return True
 
     def mark_dirty(self):
         self.dirty = True
+        self._schedule_session_save()
 
     def open_image_file(self):
         filter_str = (
@@ -1054,38 +1350,135 @@ class ImageEditorWidget(QWidget):
     def save_image(self):
         if not self.image_path:
             return self.save_image_as()
+        if Path(self.image_path).suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".tif", ".tiff", ".bmp", ".tga"}:
+            return self.save_image_as()
         return self._save_composite_to_path(self.image_path)
 
     def save_image_as(self):
-        path, _ = QFileDialog.getSaveFileName(
+        filters = ";;".join(EXPORT_IMAGE_FORMATS)
+        path, selected_filter = QFileDialog.getSaveFileName(
             self,
-            "Save Image As",
+            "Export Flattened Image As",
             self.image_path or "Untitled.png",
-            "PNG Image (*.png);;JPEG Image (*.jpg *.jpeg);;Bitmap (*.bmp);;TIFF Image (*.tif *.tiff)",
+            filters,
         )
         if not path:
             return False
-        if not Path(path).suffix:
-            path += ".png"
-        ok = self._save_composite_to_path(path)
+        path, image_format = export_path_and_format(path, selected_filter)
+        quality = 95 if image_format in {"jpeg", "webp"} else -1
+        ok = self._save_composite_to_path(path, image_format=image_format, quality=quality)
         if ok:
             self.image_path = path
         return ok
 
-    def _save_composite_to_path(self, path: str) -> bool:
+    def _save_composite_to_path(
+        self,
+        path: str,
+        *,
+        image_format: str = "",
+        quality: int = -1,
+    ) -> bool:
         image = self.stack.composite()
-        ok = bool(image.save(path))
+        resolved_path, resolved_format = export_path_and_format(path)
+        path = resolved_path
+        image_format = str(image_format or resolved_format).lower()
+        if image_format in {"jpeg", "bmp"}:
+            matte = QImage(image.size(), QImage.Format_RGB32)
+            matte.fill(Qt.white)
+            painter = QPainter(matte)
+            painter.drawImage(0, 0, image)
+            painter.end()
+            image = matte
+        ok = bool(image.save(path, image_format.upper(), int(quality)))
+        if not ok and HAS_PIL:
+            try:
+                rgba = image.convertToFormat(QImage.Format_RGBA8888)
+                pil_image = PILImage.frombytes(
+                    "RGBA", (rgba.width(), rgba.height()), bytes(rgba.bits())
+                )
+                if image_format in {"jpeg", "bmp"}:
+                    pil_image = pil_image.convert("RGB")
+                pil_format = {"jpeg": "JPEG", "tiff": "TIFF", "tga": "TGA"}.get(
+                    image_format, image_format.upper(),
+                )
+                save_kwargs = {"quality": int(quality)} if quality >= 0 else {}
+                pil_image.save(path, format=pil_format, **save_kwargs)
+                ok = True
+            except Exception:
+                ok = False
         if ok:
-            self.dirty = False
             self.image_saved.emit(path)
+            self.view.show_hud_toast(f"Exported {Path(path).name}")
         else:
-            QMessageBox.warning(self, "Save Failed", f"Could not save image:\n{path}")
+            QMessageBox.warning(
+                self,
+                "Export Failed",
+                f"Could not export {image_format.upper()} image:\n{path}",
+            )
         return ok
+
+    def copy_image_for_messaging(self):
+        """Put the flattened image on the clipboard for any messaging app."""
+        QApplication.clipboard().setImage(self.stack.composite())
+        self.view.show_hud_toast("Image copied; paste it into a message.")
+
+    def send_image_to_jira(self):
+        issue_key, ok = QInputDialog.getText(self, "Attach to Jira", "Existing issue key (for example ART-123):")
+        if ok and issue_key.strip():
+            self._start_image_send("jira", target=issue_key.strip())
+
+    def send_image_to_discord(self):
+        message, ok = QInputDialog.getText(self, "Send to Discord", "Message for the configured webhook:")
+        if ok:
+            self._start_image_send("discord", message=message)
+
+    def _start_image_send(self, destination: str, *, target: str = "", message: str = ""):
+        if getattr(self, "_send_worker", None) is not None:
+            return
+        from tech_connector.services.settings_service import load_settings
+        settings = dict(load_settings() or {})
+        if destination == "jira" and not (
+            settings.get("atlassian_site_url") and settings.get("atlassian_email") and settings.get("atlassian_api_token")
+        ):
+            QMessageBox.warning(self, "Jira not connected", "Configure Jira in Connected Accounts first.")
+            return
+        if destination == "discord" and not settings.get("discord_webhook_url"):
+            QMessageBox.warning(self, "Discord not connected", "Configure a Discord webhook in Connected Accounts first.")
+            return
+        png_data = QByteArray()
+        buffer = QBuffer(png_data)
+        buffer.open(QIODevice.WriteOnly)
+        rendered = self.stack.composite().save(buffer, "PNG")
+        buffer.close()
+        if not rendered:
+            QMessageBox.warning(self, "Send failed", "The image could not be rendered as PNG.")
+            return
+        self.send_to_btn.setEnabled(False)
+        self._send_worker = _ImageSendWorker(destination, settings, bytes(png_data), target, message, self)
+        self._send_worker.send_result.connect(self._show_image_send_result)
+        self._send_worker.finished.connect(self._finish_image_send)
+        self._send_worker.start()
+
+    def _show_image_send_result(self, ok: bool, detail: str):
+        if ok:
+            QMessageBox.information(self, "Image sent", detail)
+        else:
+            QMessageBox.warning(self, "Send failed", detail)
+
+    def _finish_image_send(self):
+        self.send_to_btn.setEnabled(True)
+        worker = self._send_worker
+        self._send_worker = None
+        if worker is not None:
+            worker.deleteLater()
 
     def save_project_file(self):
         if not self.project_path:
             return self.save_project_file_as()
-        return self._save_project_to_path(self.project_path)
+        ok = self._save_project_to_path(self.project_path)
+        if ok:
+            self._schedule_session_save()
+        return ok
 
     def save_project_file_as(self):
         path, _ = QFileDialog.getSaveFileName(
@@ -1101,10 +1494,11 @@ class ImageEditorWidget(QWidget):
         ok = self._save_project_to_path(path)
         if ok:
             self.project_path = path
+            self._schedule_session_save()
         return ok
 
-    def _save_project_to_path(self, path: str) -> bool:
-        data = {
+    def _project_payload(self) -> dict[str, Any]:
+        return {
             "schema": "tech_connector_image_project_v1",
             "width": self.stack.width,
             "height": self.stack.height,
@@ -1122,13 +1516,58 @@ class ImageEditorWidget(QWidget):
             },
             "layers": [layer.to_project_dict() for layer in self.stack.layers],
         }
+
+    def _save_project_to_path(self, path: str) -> bool:
+        data = self._project_payload()
         try:
             Path(path).write_text(json.dumps(data, indent=2), encoding="utf-8")
         except Exception as exc:
             QMessageBox.warning(self, "Project Save Failed", str(exc))
             return False
         self.dirty = False
+        self.project_saved.emit(path)
+        self.view.show_hud_toast(f"Saved {Path(path).name}")
         return True
+
+    def _schedule_session_save(self) -> None:
+        if self._session_path is not None:
+            self._session_timer.start()
+
+    def persist_session(self) -> bool:
+        """Keep a recoverable layered document without overwriting the user's project."""
+        if self._session_path is None or not self.stack.layers:
+            return False
+        data = self._project_payload()
+        data["session_project_path"] = self.project_path
+        data["session_dirty"] = self.dirty
+        temp_path = self._session_path.with_suffix(".tmp")
+        try:
+            self._session_path.parent.mkdir(parents=True, exist_ok=True)
+            temp_path.write_text(json.dumps(data), encoding="utf-8")
+            temp_path.replace(self._session_path)
+            return True
+        except OSError:
+            return False
+
+    def restore_session(self) -> bool:
+        if self._session_path is None or not self._session_path.is_file():
+            return False
+        try:
+            data = json.loads(self._session_path.read_text(encoding="utf-8"))
+            if data.get("schema") != "tech_connector_image_project_v1":
+                return False
+        except (OSError, ValueError, TypeError):
+            return False
+        if not self.load_project_file(str(self._session_path), quiet=True):
+            return False
+        self.project_path = str(data.get("session_project_path") or "")
+        self.dirty = bool(data.get("session_dirty", False))
+        self._session_timer.stop()
+        return True
+
+    def closeEvent(self, event):
+        self.persist_session()
+        super().closeEvent(event)
 
     def _toggle_grid(self, checked: bool):
         self.view.set_grid_enabled(checked)
@@ -1347,28 +1786,36 @@ class ImageEditorWidget(QWidget):
             return self.load_project_file(path)
         return False
 
-    def load_project_file(self, path: str) -> bool:
+    def load_project_file(self, path: str, *, quiet: bool = False) -> bool:
         try:
             data = json.loads(Path(path).read_text(encoding="utf-8"))
         except Exception as exc:
-            QMessageBox.warning(self, "Project Open Failed", str(exc))
+            if not quiet:
+                QMessageBox.warning(self, "Project Open Failed", str(exc))
             return False
-        if data.get("schema") != "tech_connector_image_project_v1":
-            QMessageBox.warning(self, "Project Open Failed", "Unsupported image project format.")
+        if not isinstance(data, dict) or data.get("schema") != "tech_connector_image_project_v1":
+            if not quiet:
+                QMessageBox.warning(self, "Project Open Failed", "Unsupported image project format.")
             return False
-        width = max(1, int(data.get("width") or 1))
-        height = max(1, int(data.get("height") or 1))
-        stack = LayerStack(width, height)
-        stack.layers = [
-            ImageLayer.from_project_dict(layer_data, width, height)
-            for layer_data in list(data.get("layers") or [])
-            if isinstance(layer_data, dict)
-        ]
-        if not stack.layers:
-            stack.add_layer(name="Background", fill_color=QColor(24, 28, 36))
-        stack.active_index = max(0, min(int(data.get("active_index") or 0), len(stack.layers) - 1))
-        stack.save_snapshot()
+        try:
+            width = max(1, int(data.get("width") or 1))
+            height = max(1, int(data.get("height") or 1))
+            stack = LayerStack(width, height)
+            stack.layers = [
+                ImageLayer.from_project_dict(layer_data, width, height)
+                for layer_data in list(data.get("layers") or [])
+                if isinstance(layer_data, dict)
+            ]
+            if not stack.layers:
+                stack.add_layer(name="Background", fill_color=QColor(24, 28, 36))
+            stack.active_index = max(0, min(int(data.get("active_index") or 0), len(stack.layers) - 1))
+            stack.save_snapshot()
+        except Exception as exc:
+            if not quiet:
+                QMessageBox.warning(self, "Project Open Failed", str(exc))
+            return False
         self.stack = stack
+        self.clear_selection()
         self.project_path = path
         self.image_path = str(data.get("image_path") or "")
         self.dirty = False
@@ -1398,6 +1845,7 @@ class ImageEditorWidget(QWidget):
         self.update_atmospheric_palette()
         self.update_layer_list_ui()
         self.update_composited_view()
+        self._schedule_session_save()
         return True
 
     def undo(self):
@@ -1417,10 +1865,97 @@ class ImageEditorWidget(QWidget):
         return False
 
     def update_layer_list_ui(self):
+        self.layer_list.blockSignals(True)
         self.layer_list.clear()
-        for idx, layer in enumerate(reversed(self.stack.layers)):
-            item = QListWidgetItem(f"{'👁️' if layer.visible else '🙈'} {layer.name} ({int(layer.opacity*100)}%)")
+        for layer in reversed(self.stack.layers):
+            item = QListWidgetItem(f"{'🔒 ' if layer.locked else ''}{layer.name}")
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if layer.visible else Qt.Unchecked)
             self.layer_list.addItem(item)
+        if self.stack.layers:
+            self.layer_list.setCurrentRow(len(self.stack.layers) - 1 - self.stack.active_index)
+        self.layer_list.blockSignals(False)
+        self._sync_active_layer_controls()
+
+    def _sync_active_layer_controls(self):
+        layer = self.stack.active_layer
+        self.layer_opacity_slider.blockSignals(True)
+        self.layer_blend_combo.blockSignals(True)
+        self.layer_opacity_slider.setEnabled(layer is not None)
+        self.layer_blend_combo.setEnabled(layer is not None)
+        self.layer_lock_btn.setEnabled(layer is not None)
+        self.edit_text_btn.setEnabled(layer is not None and layer.smart_kind == "text" and not layer.locked)
+        self.refresh_link_btn.setEnabled(layer is not None and layer.smart_kind == "linked_image" and not layer.locked)
+        self.edit_link_btn.setEnabled(layer is not None and layer.smart_kind == "linked_image" and not layer.locked)
+        if layer is not None:
+            self.layer_opacity_slider.setValue(round(layer.opacity * 100))
+            self.layer_blend_combo.setCurrentText(layer.blend_mode)
+            self.layer_lock_btn.setText("Unlock" if layer.locked else "Lock")
+        self.layer_opacity_slider.blockSignals(False)
+        self.layer_blend_combo.blockSignals(False)
+
+    def _change_layer_visibility(self, item: QListWidgetItem):
+        index = len(self.stack.layers) - 1 - self.layer_list.row(item)
+        if not 0 <= index < len(self.stack.layers):
+            return
+        layer = self.stack.layers[index]
+        visible = item.checkState() == Qt.Checked
+        if layer.visible != visible:
+            layer.visible = visible
+            self.stack.save_snapshot()
+            self.mark_dirty()
+            self.update_composited_view()
+
+    def _change_layer_opacity(self, value: int):
+        layer = self.stack.active_layer
+        if layer is not None and layer.opacity != value / 100.0:
+            layer.opacity = value / 100.0
+            self.mark_dirty()
+            self.update_composited_view()
+
+    def _commit_layer_opacity(self):
+        if self.stack.active_layer is not None:
+            self.stack.save_snapshot()
+
+    def _change_layer_blend_mode(self, mode: str):
+        layer = self.stack.active_layer
+        if layer is not None and layer.blend_mode != mode:
+            layer.blend_mode = mode
+            self.stack.save_snapshot()
+            self.mark_dirty()
+            self.update_composited_view()
+
+    def toggle_active_layer_lock(self):
+        layer = self.stack.active_layer
+        if layer is None:
+            return
+        layer.locked = not layer.locked
+        self.stack.save_snapshot()
+        self.mark_dirty()
+        self.update_layer_list_ui()
+
+    def move_active_layer(self, direction: int):
+        index = self.stack.active_index
+        target = index + direction
+        if not 0 <= index < len(self.stack.layers) or not 0 <= target < len(self.stack.layers):
+            return
+        self.stack.layers[index], self.stack.layers[target] = self.stack.layers[target], self.stack.layers[index]
+        self.stack.active_index = target
+        self.stack.save_snapshot()
+        self.mark_dirty()
+        self.update_layer_list_ui()
+        self.update_composited_view()
+
+    def rename_active_layer(self):
+        layer = self.stack.active_layer
+        if layer is None:
+            return
+        name, ok = QInputDialog.getText(self, "Rename Layer", "Layer name:", text=layer.name)
+        if ok and name.strip() and name.strip() != layer.name:
+            layer.name = name.strip()
+            self.stack.save_snapshot()
+            self.mark_dirty()
+            self.update_layer_list_ui()
 
     def update_composited_view(self):
         composited = self.stack.composite()
@@ -1643,7 +2178,7 @@ class ImageEditorWidget(QWidget):
                 self.view.show_hud_toast("⚠️ Active layer has no mask! Add mask first.")
             return
         layer.editing_mask = not layer.editing_mask
-        target = "Mask (White=Reveal, Black=Conceal)" if layer.editing_mask else "RGB Pixels"
+        target = "Mask (Brush=Reveal, Eraser=Conceal)" if layer.editing_mask else "RGB Pixels"
         if hasattr(self, "mask_target_btn"):
             self.mask_target_btn.setText("Edit mask" if layer.editing_mask else "Edit RGB")
         if hasattr(self, "view"):
@@ -1855,13 +2390,41 @@ class ImageEditorWidget(QWidget):
     def _select_layer_row(self, row: int):
         if row >= 0:
             self.stack.active_index = len(self.stack.layers) - 1 - row
+            self._sync_active_layer_controls()
 
     def _handle_viewport_stroke_updated(self, path: QPainterPath, start: QPointF, end: QPointF, tool: str):
         self._handle_viewport_stroke_finished(path, start, end, "brush-live-segment")
 
     def _handle_viewport_stroke_finished(self, path: QPainterPath, start: QPointF, end: QPointF, tool: str):
+        if self.active_tool in {"rect_select", "ellipse_select", "lasso_select"}:
+            selection = QPainterPath(path) if self.active_tool == "lasso_select" else QPainterPath()
+            if self.active_tool == "lasso_select":
+                selection.closeSubpath()
+            elif self.active_tool == "ellipse_select":
+                selection.addEllipse(QRectF(start, end).normalized())
+            else:
+                selection.addRect(QRectF(start, end).normalized())
+            self._set_selection_path(selection)
+            return
+        if self.active_tool == "picker":
+            image = self.stack.composite()
+            x, y = int(start.x()), int(start.y())
+            if 0 <= x < image.width() and 0 <= y < image.height():
+                self.primary_color = image.pixelColor(x, y)
+                self._update_color_btn()
+            return
+        if self.active_tool == "text":
+            text_str, ok = QInputDialog.getMultiLineText(self, "Add editable text", "Text:", "Text Label")
+            if ok and text_str.strip():
+                self.add_text_layer(text_str, start.x(), start.y())
+            return
+        if self.active_tool not in {"brush", "eraser", "line", "arrow", "box", "text", "fill"}:
+            return
         layer = self.stack.active_layer
         if not layer or layer.locked or not layer.visible:
+            return
+        if layer.smart_kind != "raster":
+            self.view.show_hud_toast("Select a raster layer to paint; edit smart layers with their layer controls.")
             return
 
         target_img = layer.mask if (layer.editing_mask and layer.mask is not None) else layer.image
@@ -1876,14 +2439,14 @@ class ImageEditorWidget(QWidget):
 
         painter = QPainter(target_img)
         painter.setRenderHint(QPainter.Antialiasing)
+        if self.has_selection:
+            painter.setClipPath(self.selection_path)
         
         stroke_color = QColor(255, 255, 255) if layer.editing_mask else self.primary_color
         pen = QPen(stroke_color, self.brush_size, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
         
         if self.active_tool == "eraser":
-            painter.setCompositionMode(QPainter.CompositionMode_Clear if not layer.editing_mask else QPainter.CompositionMode_SourceOver)
-            if layer.editing_mask:
-                pen.setColor(QColor(0, 0, 0))
+            painter.setCompositionMode(QPainter.CompositionMode_Clear)
         else:
             painter.setCompositionMode(QPainter.CompositionMode_SourceOver)
 
@@ -1930,25 +2493,18 @@ class ImageEditorWidget(QWidget):
                     painter.drawPath(t_q.map(path))
         elif self.active_tool == "line":
             painter.drawLine(start, end)
-        elif self.active_tool == "text":
-            text_str, ok = QInputDialog.getText(self, "Add Text Field", "Enter Text Annotation:", QLineEdit.Normal, "Text Label")
-            if ok and text_str:
-                font = QFont("Consolas", self.font_size, QFont.Bold)
-                painter.setFont(font)
-                painter.setPen(QPen(stroke_color))
-                painter.drawText(start, text_str)
-                if hasattr(self, "view"):
-                    self.view.show_hud_toast(f"🔤 Added Text Annotation: '{text_str}' ({self.font_size} pt)")
-        elif self.active_tool in ("rect_select", "box"):
-            rect = QRectF(start, end).normalized()
-            painter.drawRect(rect)
-            self.selection_rect = rect
-            self.has_selection = True
-        elif self.active_tool == "ellipse_select":
-            rect = QRectF(start, end).normalized()
-            painter.drawEllipse(rect)
-            self.selection_rect = rect
-            self.has_selection = True
+        elif self.active_tool == "arrow":
+            painter.drawLine(start, end)
+            angle = math.atan2(end.y() - start.y(), end.x() - start.x())
+            head = max(6.0, float(self.brush_size) * 1.5)
+            left = QPointF(end.x() - head * math.cos(angle - 0.5), end.y() - head * math.sin(angle - 0.5))
+            right = QPointF(end.x() - head * math.cos(angle + 0.5), end.y() - head * math.sin(angle + 0.5))
+            painter.drawLine(end, left)
+            painter.drawLine(end, right)
+        elif self.active_tool == "box":
+            painter.drawRect(QRectF(start, end).normalized())
+        elif self.active_tool == "fill":
+            painter.fillRect(target_img.rect(), stroke_color)
 
         painter.end()
         if tool != "brush-live-segment":
@@ -1961,21 +2517,95 @@ class ImageEditorWidget(QWidget):
             self.update_composited_region(dirty_rect)
 
     def invert_selection(self):
-        QMessageBox.information(self, "Selection", "Inverted active selection region.")
+        full = QPainterPath()
+        full.addRect(QRectF(0, 0, self.stack.width, self.stack.height))
+        self._set_selection_path(full.subtracted(self.selection_path) if self.has_selection else full)
+
+    def _set_selection_path(self, path: QPainterPath):
+        self.selection_path = QPainterPath(path)
+        self.has_selection = not path.isEmpty() and not path.boundingRect().isEmpty()
+        self.selection_rect = path.boundingRect() if self.has_selection else QRectF()
+        self.view.selection_item.setPath(self.selection_path if self.has_selection else QPainterPath())
 
     def clear_selection(self):
-        self.has_selection = False
-        self.selection_rect = QRectF()
-        self.view.selection_item.setPath(QPainterPath())
-        QMessageBox.information(self, "Selection", "Deselected active marquee region.")
+        self._set_selection_path(QPainterPath())
+
+    def _selected_layer_image(self) -> QImage | None:
+        layer = self.stack.active_layer
+        if layer is None:
+            return None
+        result = QImage(self.stack.width, self.stack.height, QImage.Format_ARGB32_Premultiplied)
+        result.fill(Qt.transparent)
+        painter = QPainter(result)
+        if self.has_selection:
+            painter.setClipPath(self.selection_path)
+        painter.drawImage(0, 0, layer.image)
+        painter.end()
+        if layer.mask is not None and layer.mask_enabled:
+            mask_painter = QPainter(result)
+            mask_painter.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            mask_painter.drawImage(0, 0, layer.mask)
+            mask_painter.end()
+        return result
+
+    def copy_selection_to_clipboard(self):
+        image = self._selected_layer_image()
+        if image is not None:
+            QApplication.clipboard().setImage(image)
+            self.view.show_hud_toast("Layer pixels copied to clipboard.")
+
+    def copy_selection_to_new_layer(self):
+        image = self._selected_layer_image()
+        if image is None:
+            return
+        source_name = self.stack.active_layer.name
+        layer = ImageLayer(f"{source_name} Copy", self.stack.width, self.stack.height)
+        layer.image = image
+        self.stack.add_layer(layer)
+        self.mark_dirty()
+        self.update_layer_list_ui()
+        self.update_composited_view()
+
+    def delete_selected_pixels(self):
+        layer = self.stack.active_layer
+        if layer is None or layer.locked or not self.has_selection:
+            return
+        painter = QPainter(layer.image)
+        painter.setClipPath(self.selection_path)
+        painter.setCompositionMode(QPainter.CompositionMode_Clear)
+        painter.fillRect(layer.image.rect(), Qt.black)
+        painter.end()
+        self.stack.save_snapshot()
+        self.mark_dirty()
+        self.update_composited_view()
+
+    def paste_image_as_layer(self):
+        image = QApplication.clipboard().image()
+        if image.isNull():
+            return
+        layer = ImageLayer("Pasted Image", self.stack.width, self.stack.height)
+        painter = QPainter(layer.image)
+        painter.drawImage(0, 0, image)
+        painter.end()
+        self.stack.add_layer(layer)
+        self.mark_dirty()
+        self.update_layer_list_ui()
+        self.update_composited_view()
 
     def crop_to_selection(self):
         if not self.has_selection or self.selection_rect.isEmpty():
             QMessageBox.warning(self, "Crop", "No active marquee selection to crop.")
             return
-        rx, ry, rw, rh = int(self.selection_rect.x()), int(self.selection_rect.y()), int(self.selection_rect.width()), int(self.selection_rect.height())
+        bounds = self.selection_rect.toAlignedRect().intersected(
+            QRectF(0, 0, self.stack.width, self.stack.height).toAlignedRect()
+        )
+        if bounds.isEmpty():
+            return
+        rx, ry, rw, rh = bounds.x(), bounds.y(), bounds.width(), bounds.height()
         for layer in self.stack.layers:
             layer.image = layer.image.copy(rx, ry, rw, rh)
+            if layer.mask is not None:
+                layer.mask = layer.mask.copy(rx, ry, rw, rh)
         self.stack.width = rw
         self.stack.height = rh
         self.clear_selection()
@@ -1985,7 +2615,7 @@ class ImageEditorWidget(QWidget):
 
     def invert_active_layer_colors(self):
         layer = self.stack.active_layer
-        if not layer:
+        if not layer or layer.locked:
             return
         layer.image.invertPixels(QImage.InvertRgb)
         self.stack.save_snapshot()
@@ -2091,6 +2721,7 @@ class ImageEditorWidget(QWidget):
                 continue
             if imported == 0:
                 self.stack = LayerStack(img.width(), img.height())
+                self.clear_selection()
             layer = ImageLayer(f"{label}: {path.name}", self.stack.width, self.stack.height)
             layer.image = img.convertToFormat(QImage.Format_ARGB32_Premultiplied).scaled(self.stack.width, self.stack.height, Qt.IgnoreAspectRatio, Qt.SmoothTransformation)
             self.stack.add_layer(layer)
@@ -2157,6 +2788,208 @@ class ImageEditorWidget(QWidget):
         self.update_layer_list_ui()
         self.update_composited_view()
 
+    def add_text_layer(self, text: str, x: float | None = None, y: float | None = None) -> ImageLayer:
+        """Create text that remains editable in the saved layered project."""
+        data = {
+            "text": text,
+            "font_family": "Arial",
+            "font_size": self.font_size,
+            "color": self.primary_color.name(),
+            "x": float(self.stack.width / 2 if x is None else x),
+            "y": float(self.stack.height / 2 if y is None else y),
+        }
+        layer = ImageLayer(text.splitlines()[0][:32] or "Text", self.stack.width, self.stack.height)
+        layer.smart_kind = "text"
+        layer.smart_data = data
+        layer.image = render_text(data, self.stack.width, self.stack.height)
+        self.stack.add_layer(layer)
+        self.mark_dirty()
+        self.update_layer_list_ui()
+        self.update_composited_view()
+        return layer
+
+    def add_text_layer_dialog(self):
+        text, ok = QInputDialog.getMultiLineText(self, "Add editable text", "Text:", "Text Label")
+        if ok and text.strip():
+            self.add_text_layer(text)
+
+    def edit_active_text(self, text: str | None = None, font_size: int | None = None,
+                         color: QColor | None = None, font_family: str | None = None) -> bool:
+        layer = self.stack.active_layer
+        if layer is None or layer.smart_kind != "text" or layer.locked:
+            return False
+        data = dict(layer.smart_data)
+        if text is not None:
+            data["text"] = text
+        if font_size is not None:
+            data["font_size"] = max(6, int(font_size))
+        if color is not None:
+            data["color"] = color.name()
+        if font_family is not None and font_family.strip():
+            data["font_family"] = font_family.strip()
+        layer.smart_data = data
+        layer.image = render_text(data, self.stack.width, self.stack.height)
+        self.stack.save_snapshot()
+        self.mark_dirty()
+        self.update_layer_list_ui()
+        self.update_composited_view()
+        return True
+
+    def edit_active_text_dialog(self):
+        layer = self.stack.active_layer
+        if layer is None or layer.smart_kind != "text" or layer.locked:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Edit text layer")
+        form = QFormLayout(dialog)
+        text_field = QTextEdit()
+        text_field.setPlainText(str(layer.smart_data.get("text") or ""))
+        text_field.setFixedHeight(80)
+        family_field = QLineEdit(str(layer.smart_data.get("font_family") or "Arial"))
+        size_field = QSpinBox()
+        size_field.setRange(6, 280)
+        size_field.setValue(int(layer.smart_data.get("font_size") or 32))
+        form.addRow("Text", text_field)
+        form.addRow("Font", family_field)
+        form.addRow("Size (pixels)", size_field)
+        chosen_color = [QColor(str(layer.smart_data.get("color") or "#ffffff"))]
+        color_btn = QPushButton(chosen_color[0].name())
+        def choose_text_color():
+            picked = QColorDialog.getColor(chosen_color[0], dialog, "Text color")
+            if picked.isValid():
+                chosen_color[0] = picked
+                color_btn.setText(picked.name())
+        color_btn.clicked.connect(choose_text_color)
+        form.addRow("Color", color_btn)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent=dialog)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() == QDialog.Accepted:
+            self.edit_active_text(text_field.toPlainText(), size_field.value(),
+                                  chosen_color[0], family_field.text())
+
+    def link_image_layer(self, path: str) -> ImageLayer:
+        source = load_link_source(path)
+        data = {"source_path": str(Path(path).resolve()), "x": 0.0, "y": 0.0,
+                "scale": min(1.0, self.stack.width / source.width(), self.stack.height / source.height()),
+                "source_width": source.width(), "source_height": source.height()}
+        layer = ImageLayer(Path(path).name, self.stack.width, self.stack.height)
+        layer.smart_kind = "linked_image"
+        layer.smart_data = data
+        layer.image = render_linked(source, data, self.stack.width, self.stack.height)
+        self.stack.add_layer(layer)
+        self.mark_dirty()
+        self.update_layer_list_ui()
+        self.update_composited_view()
+        return layer
+
+    def link_image_layer_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Link image", "", "Images (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff)")
+        if path:
+            try:
+                self.link_image_layer(path)
+            except ValueError as exc:
+                QMessageBox.warning(self, "Link failed", str(exc))
+
+    def refresh_active_link(self) -> bool:
+        layer = self.stack.active_layer
+        if layer is None or layer.smart_kind != "linked_image" or layer.locked:
+            return False
+        try:
+            source = load_link_source(str(layer.smart_data.get("source_path") or ""))
+        except ValueError as exc:
+            QMessageBox.warning(self, "Linked image unavailable", f"{exc}\nThe saved image remains visible.")
+            return False
+        layer.smart_data["source_width"] = source.width()
+        layer.smart_data["source_height"] = source.height()
+        layer.image = render_linked(source, layer.smart_data, self.stack.width, self.stack.height)
+        self.stack.save_snapshot()
+        self.mark_dirty()
+        self.update_composited_view()
+        return True
+
+    def edit_active_link_dialog(self):
+        layer = self.stack.active_layer
+        if layer is None or layer.smart_kind != "linked_image" or layer.locked:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Linked image")
+        form = QFormLayout(dialog)
+        path_field = QLineEdit(str(layer.smart_data.get("source_path") or ""))
+        browse_btn = QPushButton("Browse")
+        def browse_source():
+            path, _ = QFileDialog.getOpenFileName(dialog, "Relink image", path_field.text(), "Images (*.png *.jpg *.jpeg *.bmp *.webp *.tif *.tiff)")
+            if path:
+                path_field.setText(path)
+        browse_btn.clicked.connect(browse_source)
+        form.addRow("Source", path_field)
+        form.addRow("", browse_btn)
+        scale_field = QDoubleSpinBox()
+        scale_field.setRange(0.01, 20.0)
+        scale_field.setDecimals(2)
+        scale_field.setSingleStep(0.1)
+        scale_field.setValue(float(layer.smart_data.get("scale", 1.0)))
+        form.addRow("Scale", scale_field)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent=dialog)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        try:
+            source = load_link_source(path_field.text())
+        except ValueError as exc:
+            QMessageBox.warning(self, "Linked image unavailable", str(exc))
+            return
+        data = dict(layer.smart_data)
+        data.update({"source_path": str(Path(path_field.text()).resolve()),
+                     "source_width": source.width(), "source_height": source.height(),
+                     "scale": scale_field.value()})
+        layer.smart_data = data
+        layer.image = render_linked(source, data, self.stack.width, self.stack.height)
+        self.stack.save_snapshot()
+        self.mark_dirty()
+        self.update_composited_view()
+
+    def align_active_smart_layer(self) -> bool:
+        layer = self.stack.active_layer
+        if layer is None or layer.locked or layer.smart_kind not in {"text", "linked_image"}:
+            return False
+        target_name = self.align_target_combo.currentText()
+        if target_name == "Selection":
+            if not self.has_selection or self.selection_path.isEmpty():
+                QMessageBox.information(self, "No selection", "Make a selection before aligning to it.")
+                return False
+            target = self.selection_path.boundingRect()
+        elif target_name == "Visible image content":
+            target = image_content_bounds(self.stack.layers, self.stack.width, self.stack.height)
+        else:
+            target = QRectF(0, 0, self.stack.width, self.stack.height)
+        data = dict(layer.smart_data)
+        if layer.smart_kind == "text":
+            item_width, item_height = text_extent(data)
+        else:
+            item_width = float(data.get("source_width") or layer.image.width()) * float(data.get("scale", 1.0))
+            item_height = float(data.get("source_height") or layer.image.height()) * float(data.get("scale", 1.0))
+        data = align_data(data, item_width, item_height, target,
+                          self.align_h_combo.currentText(), self.align_v_combo.currentText())
+        if layer.smart_kind == "text":
+            image = render_text(data, self.stack.width, self.stack.height)
+        else:
+            try:
+                source = load_link_source(str(data.get("source_path") or ""))
+            except ValueError as exc:
+                QMessageBox.warning(self, "Linked image unavailable", str(exc))
+                return False
+            image = render_linked(source, data, self.stack.width, self.stack.height)
+        layer.smart_data = data
+        layer.image = image
+        self.stack.save_snapshot()
+        self.mark_dirty()
+        self.update_composited_view()
+        return True
+
     def duplicate_active_layer(self):
         layer = self.stack.active_layer
         if layer:
@@ -2176,13 +3009,116 @@ class ImageEditorWidget(QWidget):
             self.update_composited_view()
 
     def apply_curves_levels_adjustment(self):
-        QMessageBox.information(self, "Curves / Levels", "Adjusted RGB tone curves and black/white levels balance.")
+        layer = self.stack.active_layer
+        if layer is None or layer.locked or not HAS_PIL:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Levels")
+        form = QFormLayout(dialog)
+        black = QSpinBox(dialog)
+        black.setRange(0, 254)
+        white = QSpinBox(dialog)
+        white.setRange(1, 255)
+        white.setValue(255)
+        gamma = QDoubleSpinBox(dialog)
+        gamma.setRange(0.1, 10.0)
+        gamma.setDecimals(2)
+        gamma.setSingleStep(0.1)
+        gamma.setValue(1.0)
+        form.addRow("Input black", black)
+        form.addRow("Input white", white)
+        form.addRow("Gamma", gamma)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent=dialog)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        if black.value() >= white.value():
+            QMessageBox.warning(self, "Levels", "The white point must be greater than the black point.")
+            return
+        from .adjustments import apply_levels
+        layer.image = apply_levels(layer.image, black.value(), white.value(), gamma.value())
+        self.stack.save_snapshot()
+        self.mark_dirty()
+        self.update_composited_view()
 
     def apply_hsv_vibrance_adjustment(self):
-        QMessageBox.information(self, "Hue / Saturation", "Adjusted color hue shift, saturation boost, and vibrance.")
+        layer = self.stack.active_layer
+        if layer is None or layer.locked or not HAS_PIL:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Hue / Saturation / Vibrance")
+        form = QFormLayout(dialog)
+        hue = QSpinBox(dialog)
+        hue.setRange(-180, 180)
+        saturation = QSpinBox(dialog)
+        saturation.setRange(-100, 100)
+        vibrance = QSpinBox(dialog)
+        vibrance.setRange(-100, 100)
+        form.addRow("Hue (degrees)", hue)
+        form.addRow("Saturation (%)", saturation)
+        form.addRow("Vibrance (%)", vibrance)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent=dialog)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        from .adjustments import apply_hsv_vibrance
+        layer.image = apply_hsv_vibrance(layer.image, hue.value(), saturation.value(), vibrance.value())
+        self.stack.save_snapshot()
+        self.mark_dirty()
+        self.update_composited_view()
 
     def open_layer_styles_dialog(self):
-        QMessageBox.information(self, "Layer Styles", "Applied Drop Shadow, Outer Glow, and Bevel FX to active layer.")
+        QMessageBox.information(self, "Layer Styles", "Layer styles are not implemented yet.")
+
+    def add_drop_shadow_layer(self):
+        source = self.stack.active_layer
+        if source is None or not HAS_PIL:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Add Drop Shadow Layer")
+        form = QFormLayout(dialog)
+        offset_x = QSpinBox(dialog)
+        offset_x.setRange(-256, 256)
+        offset_x.setValue(12)
+        offset_y = QSpinBox(dialog)
+        offset_y.setRange(-256, 256)
+        offset_y.setValue(12)
+        blur = QSpinBox(dialog)
+        blur.setRange(0, 100)
+        blur.setValue(8)
+        opacity = QSpinBox(dialog)
+        opacity.setRange(0, 100)
+        opacity.setValue(60)
+        form.addRow("X offset", offset_x)
+        form.addRow("Y offset", offset_y)
+        form.addRow("Blur radius", blur)
+        form.addRow("Opacity (%)", opacity)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel, parent=dialog)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        from .adjustments import make_drop_shadow
+        try:
+            shadow_image = make_drop_shadow(source.image, offset_x.value(), offset_y.value(),
+                                            blur.value(), opacity.value())
+        except ValueError as exc:
+            QMessageBox.warning(self, "Drop Shadow", str(exc))
+            return
+        shadow = ImageLayer(f"{source.name} Shadow", self.stack.width, self.stack.height)
+        shadow.image = shadow_image
+        source_index = self.stack.active_index
+        self.stack.layers.insert(source_index, shadow)
+        self.stack.active_index = source_index
+        self.stack.save_snapshot()
+        self.mark_dirty()
+        self.update_layer_list_ui()
+        self.update_composited_view()
 
     def apply_exposure_gamma_adjustment(self):
         """Exposure (EV), Offset, and Gamma Correction (Photoshop & Linear PBR standard)."""
@@ -2575,7 +3511,7 @@ class ImageEditorTabbedWindow(QMainWindow):
         
         new_tab_btn = QPushButton("New canvas")
         configure_button(new_tab_btn, "document", text="New canvas", role="primary")
-        new_tab_btn.clicked.connect(lambda: self.add_new_canvas_tab())
+        new_tab_btn.clicked.connect(self.show_new_canvas_dialog)
         toolbar.addWidget(new_tab_btn)
         
         open_project_btn = QPushButton("Open Project")
@@ -2588,8 +3524,8 @@ class ImageEditorTabbedWindow(QMainWindow):
         save_project_btn.clicked.connect(lambda: self.current_editor().save_project_file() if self.current_editor() else None)
         toolbar.addWidget(save_project_btn)
 
-        save_image_btn = QPushButton("Export Image")
-        configure_button(save_image_btn, "export", text="Export image", role="secondary")
+        save_image_btn = QPushButton("Export As…")
+        configure_button(save_image_btn, "export", text="Export as", role="secondary")
         save_image_btn.clicked.connect(lambda: self.current_editor().save_image_as() if self.current_editor() else None)
         toolbar.addWidget(save_image_btn)
 
@@ -2609,14 +3545,29 @@ class ImageEditorTabbedWindow(QMainWindow):
         toolbar.addWidget(capture_btn)
 
         # Open initial canvas tab
-        self.add_new_canvas_tab("Untitled-1.png")
+        self.add_new_canvas_tab("Untitled-1.png", session_scope="window")
 
     def current_editor(self) -> ImageEditorWidget | None:
         widget = self.tab_widget.currentWidget()
         return widget if isinstance(widget, ImageEditorWidget) else None
 
-    def add_new_canvas_tab(self, title: str = "", image_path: str = "", qimage: QImage | None = None) -> ImageEditorWidget:
-        editor = ImageEditorWidget(parent=self, image_path=image_path)
+    def show_new_canvas_dialog(self) -> bool:
+        dialog = NewCanvasDialog(self, sequence=self.tab_widget.count() + 1)
+        if dialog.exec() != QDialog.Accepted:
+            return False
+        name, width, height, background = dialog.canvas_spec()
+        self.add_new_canvas_tab(
+            title=name,
+            canvas_width=width,
+            canvas_height=height,
+            background_color=background,
+        )
+        return True
+
+    def add_new_canvas_tab(self, title: str = "", image_path: str = "", qimage: QImage | None = None,
+                           session_scope: str = "", canvas_width: int = 1280,
+                           canvas_height: int = 720, background_color: QColor | None = None) -> ImageEditorWidget:
+        editor = ImageEditorWidget(parent=self, image_path=image_path, session_scope=session_scope)
         tab_name = title or f"Untitled-{self.tab_widget.count() + 1}.png"
         
         if qimage is not None and not qimage.isNull():
@@ -2626,10 +3577,21 @@ class ImageEditorTabbedWindow(QMainWindow):
             editor.stack.add_layer(layer)
             editor.update_layer_list_ui()
             editor.update_composited_view()
+        elif not image_path and not session_scope:
+            background = QColor(background_color) if background_color is not None else QColor(24, 28, 36)
+            editor.create_blank_canvas(canvas_width, canvas_height, background)
 
         idx = self.tab_widget.addTab(editor, tab_name)
         self.tab_widget.setCurrentIndex(idx)
+        editor.image_saved.connect(lambda path, current=editor: self._update_editor_tab_title(current, path))
+        editor.project_saved.connect(lambda path, current=editor: self._update_editor_tab_title(current, path))
         return editor
+
+    def _update_editor_tab_title(self, editor: ImageEditorWidget, path: str) -> None:
+        index = self.tab_widget.indexOf(editor)
+        if index >= 0 and path:
+            self.tab_widget.setTabText(index, Path(path).name)
+            self.tab_widget.setTabToolTip(index, str(Path(path)))
 
     def capture_dcc_viewport_and_open_tab(self, dcc_name: str):
         img = capture_dcc_viewport_to_image(dcc_name)
@@ -2658,7 +3620,11 @@ class ImageEditorTabbedWindow(QMainWindow):
             if reply != QMessageBox.Yes:
                 return
         if self.tab_widget.count() > 1:
+            if isinstance(editor, ImageEditorWidget):
+                editor.persist_session()
             self.tab_widget.removeTab(index)
+            if editor is not None:
+                editor.deleteLater()
 
 
 class ImageEditorWindow(ImageEditorTabbedWindow):
@@ -2671,8 +3637,11 @@ class ImageEditorWindow(ImageEditorTabbedWindow):
         win = cls(parent=parent)
         if image_path and Path(image_path).exists():
             while win.tab_widget.count():
+                old = win.tab_widget.widget(0)
                 win.tab_widget.removeTab(0)
-            win.add_new_canvas_tab(title=Path(image_path).name, image_path=image_path)
+                if old is not None:
+                    old.deleteLater()
+            win.add_new_canvas_tab(title=Path(image_path).name, image_path=image_path, session_scope="window")
         win.show()
         win.raise_()
         win.activateWindow()

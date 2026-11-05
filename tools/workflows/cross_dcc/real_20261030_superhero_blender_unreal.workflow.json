@@ -1,0 +1,1700 @@
+{
+  "schema": "ai_studio.workflow.v1",
+  "source": "prompt_real_examples_20261030",
+  "naming": {
+    "function_suffix": "_git_ingest",
+    "original_function": "real_20261030_superhero_blender_unreal"
+  },
+  "host": "cross_dcc",
+  "goal": "Build a pipeline: import C:/depot/tools/maya_tools/Rigging/joint_placement_regression_cases/assets/quaternius_universal_base/Superhero_Male_FullBody.fbx into Blender, export the rigged character as FBX to C:/Users/Aaron/Documents/ChatGPT/TechConnect/real_pipeline_examples_20261030/outputs/Superhero_Male_Publish.fbx, then import into Unreal /Game/TechConnector/Examples/SuperheroMale and verify registry readback.",
+  "module": "workflows.cross_dcc.real_20261030_superhero_blender_unreal",
+  "function": "real_20261030_superhero_blender_unreal",
+  "function_path": "workflows.cross_dcc.real_20261030_superhero_blender_unreal.real_20261030_superhero_blender_unreal",
+  "selected_capabilities": [
+    {
+      "name": "stage_01_blender_io_import_fbx",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\blender_tools\\io.py",
+      "params": [
+        {
+          "name": "filepath",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "use_image_search",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "armatures",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "animations",
+          "annotation": "Any"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "blender",
+      "provider_id": "blender",
+      "package": "",
+      "operation": "io.import_fbx",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "blender_tools.io.import_fbx",
+      "module": "",
+      "start_line": 24,
+      "source_kind": "callable_definition"
+    },
+    {
+      "name": "stage_02_blender_blender_export_fbx",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\tech_connector\\game_engine\\integration\\dcc_operation_service.py",
+      "params": [
+        {
+          "name": "output_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "selection",
+          "annotation": "list[str]",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "settings",
+          "annotation": "dict[str, Any]",
+          "required": false,
+          "default": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "blender",
+      "provider_id": "blender",
+      "package": "",
+      "operation": "blender.export_fbx",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "ai_studio.blender.generated.blender_export_fbx",
+      "module": "",
+      "start_line": 2935,
+      "source_kind": "operation_implementation"
+    },
+    {
+      "name": "stage_03_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+      "params": [
+        {
+          "name": "source_file",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": "/Game/AIStudio/Imports"
+        },
+        {
+          "name": "subject",
+          "annotation": "str",
+          "required": false,
+          "default": "asset"
+        },
+        {
+          "name": "skeleton_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "replace_existing",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "save",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "assemble_lods",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "asset_path",
+          "annotation": "str"
+        },
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "unreal",
+      "provider_id": "unreal",
+      "package": "",
+      "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "module": "",
+      "start_line": 31,
+      "source_kind": "callable_definition"
+    },
+    {
+      "name": "stage_04_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+      "params": [
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "assets",
+          "annotation": "list[dict[str, Any]]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "unreal",
+      "provider_id": "unreal",
+      "package": "",
+      "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "module": "",
+      "start_line": 210,
+      "source_kind": "callable_definition"
+    }
+  ],
+  "slots": {
+    "step1_filepath": "C:/depot/tools/maya_tools/Rigging/joint_placement_regression_cases/assets/quaternius_universal_base/Superhero_Male_FullBody.fbx",
+    "step1_use_image_search": "True",
+    "step2_output_path": "C:/Users/Aaron/Documents/ChatGPT/TechConnect/real_pipeline_examples_20261030/outputs/Superhero_Male_Publish.fbx",
+    "step2_settings": "{'axis_forward': '-Y', 'axis_up': 'Z', 'apply_unit_scale': True, 'bake_animation': True}",
+    "step3_destination_path": "/Game/TechConnector/Examples/SuperheroMale",
+    "step3_subject": "skeletal_mesh",
+    "step3_skeleton_path": "",
+    "step3_replace_existing": "False",
+    "step3_save": "True",
+    "step3_assemble_lods": "False",
+    "step4_destination_path": "/Game/TechConnector/Examples/SuperheroMale"
+  },
+  "links": [
+    {
+      "from": "step1.objects",
+      "to": "step2.selection"
+    },
+    {
+      "from": "step2.fbx_path",
+      "to": "step3.source_file"
+    },
+    {
+      "from": "step3.imported_paths",
+      "to": "step4.imported_paths"
+    }
+  ],
+  "validation": {
+    "imports_checked_by_test": true,
+    "scene_objects_checked_at_runtime": true
+  },
+  "prompt_graph_validated": true,
+  "nodes": [
+    {
+      "id": "step1",
+      "label": "stage_01_blender_io_import_fbx",
+      "name": "stage_01_blender_io_import_fbx",
+      "host": "blender",
+      "package": "blender",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "io.import_fbx",
+      "callable": "blender_tools.io.import_fbx",
+      "params": [
+        {
+          "name": "filepath",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "use_image_search",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "armatures",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "animations",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "use_image_search": true,
+        "filepath": "C:/depot/tools/maya_tools/Rigging/joint_placement_regression_cases/assets/quaternius_universal_base/Superhero_Male_FullBody.fbx"
+      },
+      "literal_value_provenance": {
+        "use_image_search": "operation_default",
+        "filepath": "user_prompt"
+      },
+      "literal_value_details": {
+        "use_image_search": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "filepath": {
+          "source": "user_prompt",
+          "resolution": "Import the source FBX named before the export destination.",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.io.import_fbx",
+        "host": "blender",
+        "operation": "io.import_fbx",
+        "label": "Blender Import FBX",
+        "callable": "blender_tools.io.import_fbx",
+        "provider": "registered_operation",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path"
+        ],
+        "produces": [
+          "blender_scene",
+          "objects",
+          "meshes",
+          "armatures",
+          "animations"
+        ],
+        "required": [
+          "filepath"
+        ],
+        "optional": {
+          "use_image_search": true
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object count is reported"
+        ],
+        "rollback": [],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Import an FBX file into the Blender scene.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      },
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "step2",
+      "label": "stage_02_blender_blender_export_fbx",
+      "name": "stage_02_blender_blender_export_fbx",
+      "host": "blender",
+      "package": "blender",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "blender.export_fbx",
+      "callable": "ai_studio.blender.generated.blender_export_fbx",
+      "params": [
+        {
+          "name": "output_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "selection",
+          "annotation": "list[str]",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "settings",
+          "annotation": "dict[str, Any]",
+          "required": false,
+          "default": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "literal_values": {
+        "selection": {
+          "from_action": "stage_01_blender_io_import_fbx",
+          "result_path": "objects"
+        },
+        "settings": {
+          "axis_forward": "-Y",
+          "axis_up": "Z",
+          "apply_unit_scale": true,
+          "bake_animation": true
+        },
+        "output_path": "C:/Users/Aaron/Documents/ChatGPT/TechConnect/real_pipeline_examples_20261030/outputs/Superhero_Male_Publish.fbx"
+      },
+      "literal_value_provenance": {
+        "selection": "upstream_result_reference",
+        "settings": "operation_default",
+        "output_path": "user_prompt"
+      },
+      "literal_value_details": {
+        "selection": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "settings": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "dict[str, Any]"
+        },
+        "output_path": {
+          "source": "user_prompt",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.blender.export_fbx",
+        "host": "blender",
+        "operation": "blender.export_fbx",
+        "label": "Blender Export Unreal FBX",
+        "callable": "ai_studio.blender.generated.blender_export_fbx",
+        "provider": "registered_operation",
+        "role": "export",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "export_objects"
+        ],
+        "produces": [
+          "fbx_path"
+        ],
+        "required": [
+          "output_path"
+        ],
+        "optional": {
+          "selection": "",
+          "settings": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        },
+        "preconditions": [],
+        "validation": [
+          "export file exists"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Export a cleaned Blender animation/armature as Unreal-compatible FBX with recorded export settings.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      },
+      "x": 360,
+      "y": 60
+    },
+    {
+      "id": "step3",
+      "label": "stage_03_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+      "name": "stage_03_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+      "host": "unreal",
+      "package": "unreal",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "callable": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "params": [
+        {
+          "name": "source_file",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": "/Game/AIStudio/Imports"
+        },
+        {
+          "name": "subject",
+          "annotation": "str",
+          "required": false,
+          "default": "asset"
+        },
+        {
+          "name": "skeleton_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "replace_existing",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "save",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "assemble_lods",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "asset_path",
+          "annotation": "str"
+        },
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "destination_path": "/Game/TechConnector/Examples/SuperheroMale",
+        "subject": "skeletal_mesh",
+        "skeleton_path": "",
+        "replace_existing": false,
+        "save": true,
+        "assemble_lods": false,
+        "source_file": {
+          "from_action": "stage_02_blender_blender_export_fbx",
+          "result_path": "fbx_path"
+        }
+      },
+      "literal_value_provenance": {
+        "destination_path": "user_prompt",
+        "subject": "planned_value",
+        "skeleton_path": "operation_default",
+        "replace_existing": "operation_default",
+        "save": "operation_default",
+        "assemble_lods": "operation_default",
+        "source_file": "upstream_result_reference"
+      },
+      "literal_value_details": {
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "subject": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "skeleton_path": {
+          "source": "operation_default",
+          "resolution": "unreal_tools.asset_transfer_adapter.import_fbx_verified uses its registered default for `skeleton_path`: ''.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "replace_existing": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "save": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "assemble_lods": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "source_file": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "label": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "callable": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "provider": "unreal_tools",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path",
+          "destination_path"
+        ],
+        "produces": [
+          "asset_path",
+          "imported_paths",
+          "asset_count"
+        ],
+        "required": [
+          "source_file"
+        ],
+        "optional": {
+          "destination_path": "/Game/AIStudio/Imports",
+          "subject": "asset",
+          "skeleton_path": "",
+          "replace_existing": false,
+          "save": true,
+          "assemble_lods": false
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object paths resolve in EditorAssetLibrary"
+        ],
+        "rollback": [
+          "unreal_tools.asset_transfer_adapter.rollback_imported_assets"
+        ],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 31
+          },
+          "docstring": "Import an FBX and verify its assets, including skeletal mesh to Skeleton links."
+        },
+        "executable": true
+      },
+      "x": 660,
+      "y": 60
+    },
+    {
+      "id": "step4",
+      "label": "stage_04_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+      "name": "stage_04_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+      "host": "unreal",
+      "package": "unreal",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "callable": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "params": [
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "assets",
+          "annotation": "list[dict[str, Any]]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "imported_paths": {
+          "from_action": "stage_03_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+          "result_path": "imported_paths"
+        },
+        "destination_path": "/Game/TechConnector/Examples/SuperheroMale"
+      },
+      "literal_value_provenance": {
+        "imported_paths": "upstream_result_reference",
+        "destination_path": "user_prompt"
+      },
+      "literal_value_details": {
+        "imported_paths": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "Registry validation inherits the explicit Unreal import destination so readback is scoped to the requested content folder.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.registry_readback",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "label": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "callable": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "provider": "unreal_tools",
+        "role": "validate",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "imported_paths"
+        ],
+        "produces": [
+          "assets",
+          "asset_count"
+        ],
+        "required": [],
+        "optional": {
+          "imported_paths": [],
+          "destination_path": ""
+        },
+        "preconditions": [],
+        "validation": [
+          "all requested paths resolve in Asset Registry"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 210
+          },
+          "docstring": "Prove imported packages resolve through the Asset Registry."
+        },
+        "executable": true
+      },
+      "x": 60,
+      "y": 260
+    }
+  ],
+  "steps": [
+    {
+      "step_index": 1,
+      "symbol": {
+        "name": "stage_01_blender_io_import_fbx",
+        "kind": "function",
+        "host": "blender",
+        "provider_id": "blender",
+        "pipeline_operation": "dcc_operation",
+        "operation": "io.import_fbx",
+        "function_path": "blender_tools.io.import_fbx",
+        "file_path": "C:\\depot\\tools\\blender_tools\\io.py",
+        "start_line": 24,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "filepath",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "use_image_search",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "blender_scene",
+            "annotation": "Any"
+          },
+          {
+            "name": "objects",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "meshes",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "armatures",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "animations",
+            "annotation": "Any"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "filepath",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "use_image_search",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "armatures",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "animations",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "use_image_search": true,
+        "filepath": "C:/depot/tools/maya_tools/Rigging/joint_placement_regression_cases/assets/quaternius_universal_base/Superhero_Male_FullBody.fbx"
+      },
+      "literal_value_provenance": {
+        "use_image_search": "operation_default",
+        "filepath": "user_prompt"
+      },
+      "literal_value_details": {
+        "use_image_search": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "filepath": {
+          "source": "user_prompt",
+          "resolution": "Import the source FBX named before the export destination.",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.io.import_fbx",
+        "host": "blender",
+        "operation": "io.import_fbx",
+        "label": "Blender Import FBX",
+        "callable": "blender_tools.io.import_fbx",
+        "provider": "registered_operation",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path"
+        ],
+        "produces": [
+          "blender_scene",
+          "objects",
+          "meshes",
+          "armatures",
+          "animations"
+        ],
+        "required": [
+          "filepath"
+        ],
+        "optional": {
+          "use_image_search": true
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object count is reported"
+        ],
+        "rollback": [],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Import an FBX file into the Blender scene.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 2,
+      "symbol": {
+        "name": "stage_02_blender_blender_export_fbx",
+        "kind": "function",
+        "host": "blender",
+        "provider_id": "blender",
+        "pipeline_operation": "dcc_operation",
+        "operation": "blender.export_fbx",
+        "function_path": "ai_studio.blender.generated.blender_export_fbx",
+        "file_path": "C:\\depot\\tools\\tech_connector\\game_engine\\integration\\dcc_operation_service.py",
+        "start_line": 2935,
+        "source_kind": "operation_implementation",
+        "params": [
+          {
+            "name": "output_path",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "selection",
+            "annotation": "list[str]",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "settings",
+            "annotation": "dict[str, Any]",
+            "required": false,
+            "default": {
+              "axis_forward": "-Y",
+              "axis_up": "Z",
+              "apply_unit_scale": true,
+              "bake_animation": true
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "name": "fbx_path",
+            "annotation": "str"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "output_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "selection",
+          "annotation": "list[str]",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "settings",
+          "annotation": "dict[str, Any]",
+          "required": false,
+          "default": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "literal_values": {
+        "selection": {
+          "from_action": "stage_01_blender_io_import_fbx",
+          "result_path": "objects"
+        },
+        "settings": {
+          "axis_forward": "-Y",
+          "axis_up": "Z",
+          "apply_unit_scale": true,
+          "bake_animation": true
+        },
+        "output_path": "C:/Users/Aaron/Documents/ChatGPT/TechConnect/real_pipeline_examples_20261030/outputs/Superhero_Male_Publish.fbx"
+      },
+      "literal_value_provenance": {
+        "selection": "upstream_result_reference",
+        "settings": "operation_default",
+        "output_path": "user_prompt"
+      },
+      "literal_value_details": {
+        "selection": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "settings": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "dict[str, Any]"
+        },
+        "output_path": {
+          "source": "user_prompt",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.blender.export_fbx",
+        "host": "blender",
+        "operation": "blender.export_fbx",
+        "label": "Blender Export Unreal FBX",
+        "callable": "ai_studio.blender.generated.blender_export_fbx",
+        "provider": "registered_operation",
+        "role": "export",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "export_objects"
+        ],
+        "produces": [
+          "fbx_path"
+        ],
+        "required": [
+          "output_path"
+        ],
+        "optional": {
+          "selection": "",
+          "settings": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        },
+        "preconditions": [],
+        "validation": [
+          "export file exists"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Export a cleaned Blender animation/armature as Unreal-compatible FBX with recorded export settings.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 3,
+      "symbol": {
+        "name": "stage_03_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+        "kind": "function",
+        "host": "unreal",
+        "provider_id": "unreal",
+        "pipeline_operation": "dcc_operation",
+        "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "function_path": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "start_line": 31,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "source_file",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "destination_path",
+            "annotation": "str",
+            "required": false,
+            "default": "/Game/AIStudio/Imports"
+          },
+          {
+            "name": "subject",
+            "annotation": "str",
+            "required": false,
+            "default": "asset"
+          },
+          {
+            "name": "skeleton_path",
+            "annotation": "str",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "replace_existing",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "save",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "assemble_lods",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "name": "asset_path",
+            "annotation": "str"
+          },
+          {
+            "name": "imported_paths",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "asset_count",
+            "annotation": "int"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "source_file",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": "/Game/AIStudio/Imports"
+        },
+        {
+          "name": "subject",
+          "annotation": "str",
+          "required": false,
+          "default": "asset"
+        },
+        {
+          "name": "skeleton_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "replace_existing",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "save",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "assemble_lods",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "asset_path",
+          "annotation": "str"
+        },
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "destination_path": "/Game/TechConnector/Examples/SuperheroMale",
+        "subject": "skeletal_mesh",
+        "skeleton_path": "",
+        "replace_existing": false,
+        "save": true,
+        "assemble_lods": false,
+        "source_file": {
+          "from_action": "stage_02_blender_blender_export_fbx",
+          "result_path": "fbx_path"
+        }
+      },
+      "literal_value_provenance": {
+        "destination_path": "user_prompt",
+        "subject": "planned_value",
+        "skeleton_path": "operation_default",
+        "replace_existing": "operation_default",
+        "save": "operation_default",
+        "assemble_lods": "operation_default",
+        "source_file": "upstream_result_reference"
+      },
+      "literal_value_details": {
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "subject": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "skeleton_path": {
+          "source": "operation_default",
+          "resolution": "unreal_tools.asset_transfer_adapter.import_fbx_verified uses its registered default for `skeleton_path`: ''.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "replace_existing": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "save": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "assemble_lods": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "source_file": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "label": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "callable": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "provider": "unreal_tools",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path",
+          "destination_path"
+        ],
+        "produces": [
+          "asset_path",
+          "imported_paths",
+          "asset_count"
+        ],
+        "required": [
+          "source_file"
+        ],
+        "optional": {
+          "destination_path": "/Game/AIStudio/Imports",
+          "subject": "asset",
+          "skeleton_path": "",
+          "replace_existing": false,
+          "save": true,
+          "assemble_lods": false
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object paths resolve in EditorAssetLibrary"
+        ],
+        "rollback": [
+          "unreal_tools.asset_transfer_adapter.rollback_imported_assets"
+        ],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 31
+          },
+          "docstring": "Import an FBX and verify its assets, including skeletal mesh to Skeleton links."
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 4,
+      "symbol": {
+        "name": "stage_04_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+        "kind": "function",
+        "host": "unreal",
+        "provider_id": "unreal",
+        "pipeline_operation": "dcc_operation",
+        "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "function_path": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "start_line": 210,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "imported_paths",
+            "annotation": "list[str]",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "destination_path",
+            "annotation": "str",
+            "required": false,
+            "default": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "assets",
+            "annotation": "list[dict[str, Any]]"
+          },
+          {
+            "name": "asset_count",
+            "annotation": "int"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "assets",
+          "annotation": "list[dict[str, Any]]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "imported_paths": {
+          "from_action": "stage_03_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+          "result_path": "imported_paths"
+        },
+        "destination_path": "/Game/TechConnector/Examples/SuperheroMale"
+      },
+      "literal_value_provenance": {
+        "imported_paths": "upstream_result_reference",
+        "destination_path": "user_prompt"
+      },
+      "literal_value_details": {
+        "imported_paths": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "Registry validation inherits the explicit Unreal import destination so readback is scoped to the requested content folder.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.registry_readback",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "label": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "callable": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "provider": "unreal_tools",
+        "role": "validate",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "imported_paths"
+        ],
+        "produces": [
+          "assets",
+          "asset_count"
+        ],
+        "required": [],
+        "optional": {
+          "imported_paths": [],
+          "destination_path": ""
+        },
+        "preconditions": [],
+        "validation": [
+          "all requested paths resolve in Asset Registry"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 210
+          },
+          "docstring": "Prove imported packages resolve through the Asset Registry."
+        },
+        "executable": true
+      }
+    }
+  ],
+  "data_links": [
+    {
+      "from_step": 1,
+      "from_output": "objects",
+      "to_step": 2,
+      "to_input": "selection",
+      "reason": "Bind typed `objects` output from the planned upstream action."
+    },
+    {
+      "from_step": 2,
+      "from_output": "fbx_path",
+      "to_step": 3,
+      "to_input": "source_file",
+      "reason": "Bind typed `fbx_path` output from the planned upstream action."
+    },
+    {
+      "from_step": 3,
+      "from_output": "imported_paths",
+      "to_step": 4,
+      "to_input": "imported_paths",
+      "reason": "Bind typed `imported_paths` output from the planned upstream action."
+    }
+  ],
+  "flow_links": [
+    {
+      "from_step": 1,
+      "to_step": 2,
+      "reason": "Preserve the planned cross-DCC execution order."
+    },
+    {
+      "from_step": 2,
+      "to_step": 3,
+      "reason": "Preserve the planned cross-DCC execution order."
+    },
+    {
+      "from_step": 3,
+      "to_step": 4,
+      "reason": "Preserve the planned cross-DCC execution order."
+    }
+  ],
+  "real_source_file": "C:\\depot\\tools\\maya_tools\\Rigging\\joint_placement_regression_cases\\assets\\quaternius_universal_base\\Superhero_Male_FullBody.fbx",
+  "real_source_sha256": "79344418d754a59730b79d1874752e9592143db34abe8adf138fa9a92a4768e9",
+  "prompt_flow_summary": {
+    "route": "pipeline_graph",
+    "timings_ms": {
+      "context_build_ms": 34.266,
+      "understanding_validation_ms": 0.501,
+      "route_classification_ms": 79.497,
+      "action_planning_ms": 416.521,
+      "workflow_materialization_ms": 14.464,
+      "total_ms": 546.652
+    },
+    "ui_materialization": {
+      "ok": true,
+      "node_count": 4,
+      "link_count": 6,
+      "execution_order": [
+        "stage_01_blender_io_import_fbx",
+        "stage_02_blender_blender_export_fbx",
+        "stage_03_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+        "stage_04_unreal_unreal_tools_asset_transfer_adapter_registry_readback"
+      ]
+    },
+    "python_round_trip_node_count": 4
+  }
+}

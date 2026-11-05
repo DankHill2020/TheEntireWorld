@@ -1,0 +1,26 @@
+{
+  "model": "gpt-6.1-sol",
+  "elapsed_seconds": 13.63,
+  "preview_ok": false,
+  "live_fixture_mutated": false,
+  "changed_paths": [],
+  "timings": [
+    {
+      "stage": "codex_single_turn_preview",
+      "model": "gpt-6.1-sol",
+      "approved_file_count": 2,
+      "exit_code": 0,
+      "event_types": [
+        "thread.started",
+        "turn.started",
+        "item.completed",
+        "item.completed",
+        "turn.completed"
+      ],
+      "failure_reason": "no_approved_file_changed",
+      "elapsed_ms": 13622.36
+    }
+  ],
+  "hidden_checks": {},
+  "changes": []
+}

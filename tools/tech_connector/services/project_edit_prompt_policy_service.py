@@ -8,11 +8,26 @@ from typing import Any
 
 PROJECT_EDIT_INVARIANT_POLICY = """PROJECT EDIT INVARIANTS
 - Use only evidenced project, generated-dependency, catalog, installed, or official APIs.
+- Do not invent input rejection rules: an integer type alone permits signed values unless a supplied bound forbids them. Honor stated inclusive/exclusive boundaries when computing counts.
 - Verify an external callable's exact owner, member, kind, and signature before use.
-- Do not invent APIs, symbols, imports, patch targets, tests, or placeholder behavior.
+- Do not invent APIs, symbols, imports, patch targets, or placeholder behavior.
 - Keep repairs scoped to the failing owner and preserve already verified behavior.
+- A function-only replacement must be self-contained with respect to imports: import verified external helpers inside that function when module-level import changes are not part of the response. Never leave an evidenced helper name undefined. Read-only helper files remain unchanged.
+- Preserve single-pass iterable semantics. Validation with all/any or a loop consumes an iterator; materialize once before multiple passes, or validate and transform in one pass. Do not add validation the original contract does not require.
 - Return an explicit blocker when evidence or validation is incomplete.
 - Generation creates a disposable review candidate; project writes require the request's approval policy.
+"""
+
+ARTIFACT_AUTHORING_STAGES = {'independent_reference_regeneration','independent_reference_counterexample','ephemeral_behavior_harness','ephemeral_behavior_harness_audit',
+    'independent_executable_reference','callable_documentation','nested_helper_documentation','fixture_probe_preparation','independent_reference_contract_review','independent_reference_review_resolution','independent_reference_repair'}
+ARTIFACT_AUTHORING_POLICY = """VALIDATION ARTIFACT POLICY
+- Write the requested validation or documentation artifact from the supplied contracts and verified interfaces.
+- Creating small Python fixture values and test assertions is authorized; it is not inventing a project API.
+- For collection-valued arguments not restricted to a concrete list or tuple, include a positive one-shot iterator fixture using iter([...]) to check that validation and processing do not consume the input twice. Do not invent type rejection requirements.
+- Use only the evidenced target signature and Python/unittest operations; never invent project or host APIs.
+- Missing, empty and invalid in a requirement describe deliberate input states, not missing project evidence.
+- Keep the artifact scoped to its exact clause; do not change project files or weaken assertions to make code pass.
+- Do not invent input rejection rules: integer inputs remain signed unless the original contract restricts them. Honor stated inclusive/exclusive boundaries when computing counts.
 """
 
 
@@ -57,16 +72,18 @@ def _dedupe_lines(text: str) -> str:
     return "\n".join(output)
 
 
-def compact_project_edit_system_prompt(system_prompt: str) -> tuple[str, dict[str, int]]:
+def compact_project_edit_system_prompt(system_prompt: str, *, stage_key: str = '') -> tuple[str, dict[str, int]]:
     """Combine stage-specific instructions with the single invariant policy.
 
     :param system_prompt: Stage-specific system instructions.
+    :param stage_key: Optional stage discriminator for authorized artifact authoring.
     :return: Compacted prompt and size metrics.
     """
 
     before = str(system_prompt or "")
     compacted_stage = _dedupe_lines(before)
-    combined = _dedupe_lines(PROJECT_EDIT_INVARIANT_POLICY + "\n" + compacted_stage)
+    policy = ARTIFACT_AUTHORING_POLICY if stage_key in ARTIFACT_AUTHORING_STAGES else PROJECT_EDIT_INVARIANT_POLICY
+    combined = _dedupe_lines(policy + "\n" + compacted_stage)
     return combined, {
         "system_chars_before": len(before),
         "system_chars_after": len(combined),
@@ -95,6 +112,7 @@ def build_project_edit_task_envelope(
         details.get("symbol")
         or ", ".join(str(item) for item in details.get("symbols") or [])
         or details.get("path")
+        or (details.get('single_body_proof') or {}).get('owner')
         or "request scope"
     )
     envelope = (
@@ -102,8 +120,12 @@ def build_project_edit_task_envelope(
         f"Stage: {stage_key} - {stage_label}\n"
         f"Owner: {owner}\n"
         "Output: follow the stage response contract exactly.\n"
-        "Stop: return the named blocker if the evidence cannot support a valid result.\n\n"
-        + _dedupe_lines(source)
+        + ("Scope: create the requested local fixture/artifact from the supplied contract and signature.\n\n"
+           if stage_key in ARTIFACT_AUTHORING_STAGES else
+           "Stop: return the named blocker if the evidence cannot support a valid result.\n\n")
+        # User evidence can contain repeated code, JSON delimiters and literals.
+        # Deduplicate instructions only; preserve the data payload byte for byte.
+        + source
     )
     return envelope, {
         "user_chars_before": len(source),

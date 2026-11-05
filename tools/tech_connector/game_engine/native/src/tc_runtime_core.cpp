@@ -870,21 +870,22 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
         crawl_pressed_ = false;
         jump_was_pressed_ = false;
         character_ground_grace_seconds_.clear();
+        terrain_characters_.clear();foot_placement_=FootPlacementState{};foot_contacts_.clear();
         character_jump_buffer_seconds_.clear();
         character_was_grounded_.clear();
         character_land_seconds_.clear();
         character_landing_grace_seconds_.clear();
         character_jump_start_seconds_.clear();
-        motion_frames_.clear();motion_frame_indices_by_family_.clear();motion_frame_index_by_clip_.clear();motion_match_searches_=0;
+        motion_frames_.clear();motion_frame_indices_by_family_.clear();motion_frame_index_by_clip_.clear();motion_intents_.clear();motion_match_searches_=0;
         camera_orbit_yaw_degrees_=0.0;camera_orbit_pitch_degrees_=0.0;
-        character_standing_capsules_.clear();character_effective_stance_.clear();character_base_yaw_degrees_.clear();
+        character_standing_capsules_.clear();character_standing_capsule_offsets_.clear();character_effective_stance_.clear();character_base_yaw_degrees_.clear();
         broadphase_pairs_ = 0;
         collision_contacts_ = 0;
         solver_islands_ = 0;
         physics_contacts_.clear();
         physics_joint_diagnostics_.clear();
         simulation_step_index_ = 0;
-        active_animation_id_.clear();previous_animation_id_.clear();animation_time_seconds_=0.0;previous_animation_time_seconds_=0.0;animation_blend_duration_seconds_=0.0;animation_blend_elapsed_seconds_=0.0;animation_playback_speed_=1.0;animation_playing_=true;
+        active_animation_id_.clear();previous_animation_id_.clear();locomotion_heading_joint_.clear();locomotion_heading_degrees_=previous_locomotion_heading_degrees_=0.0;animation_time_seconds_=0.0;previous_animation_time_seconds_=0.0;animation_blend_duration_seconds_=0.0;animation_blend_elapsed_seconds_=0.0;animation_playback_speed_=1.0;animation_playing_=true;
         std::string line;
         if (!std::getline(stream, line)) {
             error = "TC runtime manifest is empty";
@@ -981,6 +982,7 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
                     collider.friction = std::clamp(number(row, 11, 0.5F), 0.0F, 1.0F);
                     collider.restitution = std::clamp(number(row, 12, 0.2F), 0.0F, 1.0F);
                     collider.world_up = row.size()>=15 && flag(row,14);
+                    if(row.size()>=18)collider.center_offset={real_number(row,15),real_number(row,16),real_number(row,17)};
                     if (collider.shape == ColliderShape::sphere) collider.half_extents = {collider.radius, collider.radius, collider.radius};
                     if (collider.shape == ColliderShape::capsule) collider.half_extents = {collider.radius, collider.radius + collider.half_height, collider.radius};
                     if (row.size() >= 14 && !row[13].empty()) {
@@ -1182,7 +1184,7 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
                 (row[1] == "begin" ? world_.begin_play : world_.tick).push_back(std::move(instruction));
             } else if(type=="SKELETON"&&row.size()>=3){Skeleton skeleton;skeleton.id=decode(row[1]);skeleton.declared_joint_count=static_cast<std::size_t>(std::stoull(row[2]));if(world_.skeletons.contains(skeleton.id))throw std::runtime_error("duplicate skeleton: "+skeleton.id);world_.skeletons.emplace(skeleton.id,std::move(skeleton));
             } else if(type=="JOINT"&&row.size()>=21){const std::string skeleton_id=decode(row[1]);auto found=world_.skeletons.find(skeleton_id);if(found==world_.skeletons.end())throw std::runtime_error("joint references unknown skeleton: "+skeleton_id);SkeletonJoint joint;joint.id=decode(row[2]);if(found->second.joint_indices.contains(joint.id))throw std::runtime_error("duplicate skeleton joint: "+joint.id);const std::string parent_id=decode(row[3]);joint.name=decode(row[4]);for(std::size_t index=0;index<16;++index)joint.rest_local[index]=real_number(row,5+index);joint.local=joint.rest_local;joint.world=joint.rest_local;if(!parent_id.empty()){const auto parent=found->second.joint_indices.find(parent_id);if(parent==found->second.joint_indices.end())throw std::runtime_error("joint parent must precede child: "+parent_id);joint.parent_index=static_cast<int>(parent->second);}found->second.joint_indices[joint.id]=found->second.joints.size();found->second.joints.push_back(std::move(joint));
-            } else if(type=="ANIMATION"&&row.size()>=8){AnimationClip clip;clip.id=decode(row[1]);clip.name=decode(row[2]);clip.skeleton_id=decode(row[3]);clip.start_frame=real_number(row,4,1.0);clip.end_frame=real_number(row,5,clip.start_frame);clip.frame_rate=real_number(row,6,24.0);clip.looping=flag(row,7,true);if(!world_.skeletons.contains(clip.skeleton_id))throw std::runtime_error("animation references unknown skeleton: "+clip.skeleton_id);if(active_animation_id_.empty())active_animation_id_=clip.id;world_.animation_clips[clip.id]=std::move(clip);
+            } else if(type=="ANIMATION"&&row.size()>=8){AnimationClip clip;clip.id=decode(row[1]);clip.name=decode(row[2]);clip.skeleton_id=decode(row[3]);clip.start_frame=real_number(row,4,1.0);clip.end_frame=real_number(row,5,clip.start_frame);clip.frame_rate=real_number(row,6,24.0);clip.looping=flag(row,7,true);clip.reference_speed=std::max(0.0,real_number(row,8,0.0));clip.direction_degrees=real_number(row,9,0.0);clip.stance_fraction=std::clamp(real_number(row,10,0.5),0.05,0.95);if(!world_.skeletons.contains(clip.skeleton_id))throw std::runtime_error("animation references unknown skeleton: "+clip.skeleton_id);if(active_animation_id_.empty())active_animation_id_=clip.id;world_.animation_clips[clip.id]=std::move(clip);
             } else if(type=="ANIMPOSE"&&row.size()>=5){
                 const std::string clip_id=decode(row[1]);auto clip=world_.animation_clips.find(clip_id);
                 if(clip==world_.animation_clips.end())throw std::runtime_error("pose cache references unknown animation: "+clip_id);
@@ -1235,6 +1237,12 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
                     clip_frames.resize(clip->second.pose_frames.size(),std::numeric_limits<std::size_t>::max());
                 if(clip_frames[stored.frame]==std::numeric_limits<std::size_t>::max())
                     clip_frames[stored.frame]=motion_index;
+            } else if(type=="ANIMEVENT"&&row.size()>=4){
+                const auto found=world_.animation_clips.find(decode(row[1]));
+                if(found==world_.animation_clips.end())throw std::runtime_error("event references unknown animation");
+                const double frame=real_number(row,2);
+                if(frame<found->second.start_frame||frame>found->second.end_frame)throw std::runtime_error("animation event outside clip");
+                found->second.events.push_back({frame,decode(row[3])});
             } else if(type=="ANIMCURVE"&&row.size()>=10){const std::string clip_id=decode(row[1]);auto found=world_.animation_clips.find(clip_id);if(found==world_.animation_clips.end())throw std::runtime_error("curve references unknown animation: "+clip_id);AnimationCurve curve;curve.joint_id=decode(row[2]);curve.attribute=decode(row[3]);curve.layer_weight=real_number(row,4,1.0);curve.additive=flag(row,5);const std::size_t count=static_cast<std::size_t>(std::stoull(row[6]));if(count>1000000U||row.size()<7+count*3)throw std::runtime_error("invalid animation key count");for(std::size_t index=0;index<count;++index)curve.keys.push_back({real_number(row,7+index*3),real_number(row,8+index*3),decode(row[9+index*3])});found->second.curves.push_back(std::move(curve));
             } else if(type=="SKIN"&&row.size()>=13){SkinBinding skin;skin.id=decode(row[1]);if(world_.skin_bindings.contains(skin.id))throw std::runtime_error("duplicate skin binding: "+skin.id);skin.mesh_id=decode(row[2]);skin.skeleton_id=decode(row[3]);skin.deformation_mode=decode(row[4]);skin.vertex_count=static_cast<std::size_t>(std::stoull(row[5]));skin.maximum_influences=static_cast<std::size_t>(std::stoull(row[6]));const std::size_t joint_count=static_cast<std::size_t>(std::stoull(row[7]));if(joint_count==0||joint_count>65535U||row.size()<8+joint_count+5)throw std::runtime_error("invalid skin joint map: "+skin.id);for(std::size_t index=0;index<joint_count;++index)skin.joint_ids.push_back(decode(row[8+index]));const std::size_t asset_start=8+joint_count;skin.inverse_bind_asset=row[asset_start];skin.rest_positions_asset=row[asset_start+1];skin.influence_offsets_asset=row[asset_start+2];skin.joint_indices_asset=row[asset_start+3];skin.weights_asset=row[asset_start+4];if(skin.vertex_count==0||skin.vertex_count>10000000U||skin.maximum_influences>32U)throw std::runtime_error("invalid skin binding dimensions: "+skin.id);world_.skin_bindings[skin.id]=std::move(skin);
             } else if(type=="PHYSANIM"&&row.size()>=9){PhysicalAnimationBinding binding;binding.skeleton_id=decode(row[1]);binding.joint_id=decode(row[2]);binding.body=world_.find_entity(decode(row[3]));binding.pose_drive_strength=std::clamp(real_number(row,4,0.8),0.0,1.0);binding.damping=std::max(0.0,real_number(row,5,0.5));binding.maximum_force=std::max(0.0,real_number(row,6,10000.0));binding.physics_blend=std::clamp(real_number(row,7,1.0),0.0,1.0);binding.muscle_strength=std::clamp(real_number(row,8,1.0),0.0,1.0);if(binding.body==0U||!world_.rigid_bodies.contains(binding.body))throw std::runtime_error("physical animation references invalid rigid body");const auto skeleton=world_.skeletons.find(binding.skeleton_id);if(skeleton==world_.skeletons.end()||!skeleton->second.joint_indices.contains(binding.joint_id))throw std::runtime_error("physical animation references invalid skeleton joint: "+binding.joint_id);world_.physical_animation_bindings.push_back(std::move(binding));
@@ -1306,7 +1314,7 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
     }
 }
 
-void Runtime::begin_play() { animation_time_seconds_=0.0;evaluate_animation(0.0);execute(world_.begin_play, 0.0F); }
+void Runtime::begin_play() { animation_time_seconds_=0.0;execute(world_.begin_play, 0.0F);previous_animation_id_.clear();evaluate_animation(0.0); }
 
 void Runtime::set_input_axis(float x, float y) noexcept {
     input_axis_.x = std::isfinite(x) ? std::clamp(x, -1.0F, 1.0F) : 0.0F;
@@ -1332,17 +1340,35 @@ void Runtime::set_camera_orbit(float yaw_degrees, float pitch_degrees) noexcept 
 void Runtime::tick(float delta_seconds) {
     const auto frame_start = Clock::now();
     const auto graph_start = Clock::now();
+    locomotion_entity_=0U;
     execute(world_.tick, delta_seconds);
-    evaluate_animation(delta_seconds);
+    const auto clip=world_.animation_clips.find(active_animation_id_);
+    const bool travel_matched=locomotion_entity_!=0U&&world_.transforms.contains(locomotion_entity_)&&clip!=world_.animation_clips.end()&&clip->second.reference_speed>0.0;
+    const WorldVector3 start=travel_matched?world_.transforms.at(locomotion_entity_).position:WorldVector3{};
+    evaluate_animation(travel_matched?0.0:delta_seconds);
     apply_physical_animation_drives(delta_seconds);
     const auto graph_end = Clock::now();
     simulate(static_cast<double>(delta_seconds) * std::max(0.0, world_.simulation_settings.time_scale));
+    double deferred_animation_ms=0.0;
+    if(travel_matched){
+        const auto animation_start=Clock::now();
+        const auto& finish=world_.transforms.at(locomotion_entity_).position;
+        const double speed=delta_seconds>0.0F?std::hypot(finish.x-start.x,finish.z-start.z)/delta_seconds:0.0;
+        animation_playback_speed_=std::clamp(speed/clip->second.reference_speed/(terrain_characters_.contains(locomotion_entity_)?terrain_characters_.at(locomotion_entity_).stride_scale:1.0),0.0,terrain_characters_.contains(locomotion_entity_)?6.0:3.0);
+        if(speed>1.0e-6&&!locomotion_heading_joint_.empty())
+            locomotion_heading_degrees_=std::atan2(finish.x-start.x,finish.z-start.z)*180.0/3.14159265358979323846;
+        evaluate_animation(delta_seconds);
+        deferred_animation_ms=milliseconds(animation_start,Clock::now());
+    }
     jump_was_pressed_ = jump_pressed_;
     blend_physical_animation_pose();
+    const auto foot_start=Clock::now();
+    place_locomotion_feet(delta_seconds);
+    profile_.foot_placement_ms=milliseconds(foot_start,Clock::now());
     const auto physics_end = Clock::now();
     profile_.frame_ms = milliseconds(frame_start, physics_end);
-    profile_.graph_ms = milliseconds(graph_start, graph_end);
-    profile_.physics_ms = milliseconds(graph_end, physics_end);
+    profile_.graph_ms = milliseconds(graph_start, graph_end)+deferred_animation_ms+profile_.foot_placement_ms;
+    profile_.physics_ms = std::max(0.0,milliseconds(graph_end, physics_end)-deferred_animation_ms-profile_.foot_placement_ms);
     profile_.physics_integration_ms = std::max(
         0.0, profile_.physics_ms - profile_.physics_joint_ms - profile_.physics_collision_ms);
     profile_.maximum_joint_position_error = 0.0;
@@ -1365,7 +1391,18 @@ void Runtime::evaluate_animation(double delta_seconds){
     struct Channels{bool initialized[9]{};double values[9]{};};std::unordered_map<std::string,Channels> channels;
     auto channel_index=[](const std::string& attribute){const auto key=normalized_attribute(attribute);if(key=="translatex"||key=="tx")return 0;if(key=="translatey"||key=="ty")return 1;if(key=="translatez"||key=="tz")return 2;if(key=="rotatex"||key=="rotationx"||key=="rx")return 3;if(key=="rotatey"||key=="rotationy"||key=="ry")return 4;if(key=="rotatez"||key=="rotationz"||key=="rz")return 5;if(key=="scalex"||key=="sx")return 6;if(key=="scaley"||key=="sy")return 7;if(key=="scalez"||key=="sz")return 8;return -1;};
     auto sample_clip=[&](const AnimationClip& sampled_clip,double time_seconds){std::unordered_map<std::string,Channels> sampled;const double duration_frames=std::max(0.0,sampled_clip.end_frame-sampled_clip.start_frame);double frame=sampled_clip.start_frame+time_seconds*std::max(1.0e-6,sampled_clip.frame_rate);if(sampled_clip.looping&&duration_frames>0.0){double wrapped=std::fmod(frame-sampled_clip.start_frame,duration_frames);if(wrapped<0.0)wrapped+=duration_frames;frame=sampled_clip.start_frame+wrapped;}else frame=std::clamp(frame,sampled_clip.start_frame,sampled_clip.end_frame);for(const auto& curve:sampled_clip.curves){const int index=channel_index(curve.attribute);if(index<0||!skeleton.joint_indices.contains(curve.joint_id))continue;const double sample=sample_animation_curve(curve,frame);auto& target=sampled[curve.joint_id];if(!target.initialized[index]){target.values[index]=sample;target.initialized[index]=true;}else if(curve.additive)target.values[index]+=sample*curve.layer_weight;else target.values[index]=target.values[index]*(1.0-curve.layer_weight)+sample*curve.layer_weight;}return sampled;};
+    const double before=animation_time_seconds_;
     if(animation_playing_){animation_time_seconds_+=delta_seconds*animation_playback_speed_;if(!previous_animation_id_.empty())previous_animation_time_seconds_+=delta_seconds*animation_playback_speed_;}
+    if(animation_playing_&&animation_time_seconds_>before){
+        const double duration=(clip.end_frame-clip.start_frame)/std::max(1.0e-6,clip.frame_rate);
+        for(const auto& event:clip.events){
+            const double time=(event.frame-clip.start_frame)/std::max(1.0e-6,clip.frame_rate);
+            const bool crossed=clip.looping&&duration>0.0?
+                std::floor((animation_time_seconds_-time)/duration)>std::floor((before-time)/duration):
+                before<time&&animation_time_seconds_>=time;
+            if(crossed||(before==0.0&&time==0.0))world_.events.push_back("AnimationEvent:"+clip.id+":"+event.name);
+        }
+    }
     if(!clip.pose_frames.empty()){
         struct PoseSample{const std::vector<Matrix4>* first;const std::vector<Matrix4>* second;double alpha;};
         const auto pose_sample=[](const AnimationClip& source,double seconds)->PoseSample{
@@ -1408,10 +1445,34 @@ void Runtime::evaluate_animation(double delta_seconds){
         return;
     }
     channels=sample_clip(clip,animation_time_seconds_);
+    if(locomotion_entity_!=0U&&!locomotion_heading_joint_.empty()){
+        auto& heading=channels[locomotion_heading_joint_];heading.values[4]=locomotion_heading_degrees_-world_.transforms.at(locomotion_entity_).rotation.y;heading.initialized[4]=true;
+    }
     double blend_alpha=1.0;
     std::unordered_map<std::string,Channels> previous_channels;
     if(!previous_animation_id_.empty()&&animation_blend_duration_seconds_>0.0){const auto previous=world_.animation_clips.find(previous_animation_id_);if(previous!=world_.animation_clips.end()&&previous->second.skeleton_id==clip.skeleton_id){animation_blend_elapsed_seconds_+=std::max(0.0,delta_seconds);blend_alpha=std::clamp(animation_blend_elapsed_seconds_/animation_blend_duration_seconds_,0.0,1.0);previous_channels=sample_clip(previous->second,previous_animation_time_seconds_);}else blend_alpha=1.0;}
-    if(blend_alpha<1.0){for(const auto& [joint_id,previous_channel]:previous_channels){auto& current=channels[joint_id];for(int index=0;index<9;++index){if(!previous_channel.initialized[index])continue;if(current.initialized[index])current.values[index]=previous_channel.values[index]*(1.0-blend_alpha)+current.values[index]*blend_alpha;else if(blend_alpha<0.5){current.values[index]=previous_channel.values[index];current.initialized[index]=true;}}}}else previous_animation_id_.clear();
+    if(locomotion_entity_!=0U&&!locomotion_heading_joint_.empty()&&!previous_animation_id_.empty()){
+        const auto previous=world_.animation_clips.find(previous_animation_id_);
+        if(previous!=world_.animation_clips.end()){
+            auto& heading=previous_channels[locomotion_heading_joint_];heading.values[4]=previous_locomotion_heading_degrees_-world_.transforms.at(locomotion_entity_).rotation.y;heading.initialized[4]=true;
+        }
+    }
+    if(blend_alpha<1.0){
+        for(const auto& [id,unused]:previous_channels){(void)unused;channels.try_emplace(id);}
+        for(auto& [id,current]:channels){
+            const auto joint=skeleton.joint_indices.find(id);if(joint==skeleton.joint_indices.end())continue;
+            const auto& rest=skeleton.joints[joint->second].rest_local;
+            const auto previous=previous_channels.find(id);
+            for(int index=0;index<9;++index){
+                const bool had=previous!=previous_channels.end()&&previous->second.initialized[index];
+                if(!current.initialized[index]&&!had)continue;
+                const double base=index<3?rest[12+index]:(index<6?0.0:std::sqrt(rest[(index-6)*4]*rest[(index-6)*4]+rest[(index-6)*4+1]*rest[(index-6)*4+1]+rest[(index-6)*4+2]*rest[(index-6)*4+2]));
+                const double from=had?previous->second.values[index]:base,to=current.initialized[index]?current.values[index]:base;
+                current.values[index]=from+(index>=3&&index<6?std::remainder(to-from,360.0):to-from)*blend_alpha;
+                current.initialized[index]=true;
+            }
+        }
+    }else previous_animation_id_.clear();
     for(auto& joint:skeleton.joints){joint.local=joint.rest_local;const auto values=channels.find(joint.id);if(values!=channels.end()){const auto& channel=values->second;if(channel.initialized[0])joint.local[12]=channel.values[0];if(channel.initialized[1])joint.local[13]=channel.values[1];if(channel.initialized[2])joint.local[14]=channel.values[2];if(channel.initialized[3]||channel.initialized[4]||channel.initialized[5]){Matrix4 rest=joint.rest_local;rest[12]=rest[13]=rest[14]=0.0;const auto rotation=rotation_matrix(channel.initialized[3]?channel.values[3]:0.0,channel.initialized[4]?channel.values[4]:0.0,channel.initialized[5]?channel.values[5]:0.0);const double tx=joint.local[12],ty=joint.local[13],tz=joint.local[14];joint.local=multiply_matrix(rotation,rest);joint.local[12]=tx;joint.local[13]=ty;joint.local[14]=tz;}for(int axis=0;axis<3;++axis)if(channel.initialized[6+axis]){const double length=std::sqrt(joint.local[axis*4]*joint.local[axis*4]+joint.local[axis*4+1]*joint.local[axis*4+1]+joint.local[axis*4+2]*joint.local[axis*4+2]);const double factor=channel.values[6+axis]/std::max(1.0e-12,length);joint.local[axis*4]*=factor;joint.local[axis*4+1]*=factor;joint.local[axis*4+2]*=factor;}}
         joint.world=joint.parent_index>=0?multiply_matrix(joint.local,skeleton.joints[static_cast<std::size_t>(joint.parent_index)].world):joint.local;
     }
@@ -1480,6 +1541,7 @@ void Runtime::blend_physical_animation_pose() {
 }
 
 void Runtime::execute(const std::vector<GraphInstruction>& instructions, float delta_seconds) {
+    motion_intents_.clear();
     const auto graph_value_key = [](const GraphInstruction& instruction, const std::string& output) {
         return "@graph:" + instruction.node_id + ":" + output;
     };
@@ -1557,11 +1619,12 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                     candidate.radius=baseline->second.first*(requested_stance==2?0.7:(requested_stance==1?0.95:1.0));
                     candidate.half_height=baseline->second.second*(requested_stance==2?0.12:(requested_stance==1?0.45:1.0));
                     candidate.half_extents={candidate.radius,candidate.radius+candidate.half_height,candidate.radius};
-                    candidate.center_offset={0.0,candidate.half_extents.y-standing_extent,0.0};
+                    const auto [offset,_offset_inserted]=character_standing_capsule_offsets_.try_emplace(id,collider.center_offset);
+                    candidate.center_offset=offset->second;candidate.center_offset.y+=candidate.half_extents.y-standing_extent;
                     bool blocked=false;
                     if(candidate.half_extents.y>collider.half_extents.y+1.0e-6){
                         const auto& transform=world_.transforms.at(id);
-                        const double feet=transform.position.y-standing_extent;
+                        const double feet=transform.position.y+offset->second.y-standing_extent;
                         for(const auto& [other,obstacle]:world_.colliders){
                             if(other==id||obstacle.trigger||!world_.transforms.contains(other))continue;
                             const auto& obstacle_transform=world_.transforms.at(other);
@@ -1573,12 +1636,21 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                     }
                     if(!blocked){collider=candidate;effective_stance=requested_stance;}
                 }else effective_stance=requested_stance;
+                if(args.size()>6&&argument_real(item,6,0.0)>0.0){
+                    auto& terrain=terrain_characters_[id];
+                    terrain.step_height=std::clamp(argument_real(item,6,0.25),0.0,0.45);
+                    terrain.snap_distance=std::clamp(argument_real(item,7,0.25),0.0,0.5);
+                    terrain.maximum_slope=std::clamp(argument_real(item,8,45.0),0.0,60.0);
+                }
                 const double stance_scale = effective_stance==2 ? 0.15 : (effective_stance==1 ? 0.32 : 1.0);
-                const double speed = std::max(0.0, argument_real(item, 1, 5.5)) * stance_scale;
+                // Preserve requested travel speed along an incline, rather than
+                // increasing total speed by treating its vertical rise as free.
+                const double terrain_speed=terrain_characters_.contains(id)&&terrain_characters_.at(id).grounded?terrain_characters_.at(id).ground_normal.y:1.0;
+                const double speed = std::max(0.0, argument_real(item, 1, 5.5)) * stance_scale * terrain_speed;
                 double acceleration = std::max(0.0, argument_real(item, 2, 30.0));
                 const double deceleration = std::max(0.0, argument_real(item, 3, 38.0));
                 const double air_control = std::clamp(argument_real(item, 4, 0.35), 0.0, 1.0);
-                bool grounded = false;
+                bool grounded = terrain_characters_.contains(id)&&terrain_characters_.at(id).grounded;
                 for (const auto& contact : physics_contacts_) {
                     if (contact.trigger) continue;
                     const EntityId other = contact.first == id ? contact.second : (contact.second == id ? contact.first : 0U);
@@ -1598,6 +1670,7 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                 if (args[5] == "plane_2d") input_z = 0.0;
                 const double length = std::sqrt(input_x * input_x + input_z * input_z);
                 if (length > 1.0) { input_x /= length; input_z /= length; }
+                const double requested_local_x = input_x, requested_local_z = input_z;
                 if (args[5] != "plane_2d") {
                     const double yaw = camera_orbit_yaw_degrees_ * 0.017453292519943295;
                     const double cosine = std::cos(yaw), sine = std::sin(yaw);
@@ -1616,6 +1689,10 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                     }
                 }
                 const bool has_input = length > 1.0e-5;
+                motion_intents_[id] = MotionIntent{
+                    requested_local_x * speed, requested_local_z * speed,
+                    has_input ? acceleration : deceleration,
+                };
                 const double maximum_change = (has_input ? acceleration : deceleration) * std::max(0.0F, delta_seconds);
                 const auto approach = [maximum_change](double value, double target) {
                     return value + std::clamp(target - value, -maximum_change, maximum_change);
@@ -1627,7 +1704,7 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                 const auto id = resolve_entity(args[0]);
                 if (id == 0U || !world_.rigid_bodies.contains(id))
                     throw std::runtime_error("character rigid body not found: " + args[0]);
-                bool grounded = false;
+                bool grounded = terrain_characters_.contains(id)&&terrain_characters_.at(id).grounded;
                 for (const auto& contact : physics_contacts_) {
                     if (contact.trigger) continue;
                     const EntityId other = contact.first == id ? contact.second : (contact.second == id ? contact.first : 0U);
@@ -1733,14 +1810,16 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
             } else if (item.operation == "save.write") {
                 world_.events.push_back("SaveRequested");
             } else if(item.operation=="animation.play"&&!args.empty()){
+                locomotion_entity_=0U;
                 if(!world_.animation_clips.contains(args[0]))throw std::runtime_error("animation clip not found: "+args[0]);
                 if(active_animation_id_!=args[0]){previous_animation_id_=active_animation_id_;previous_animation_time_seconds_=animation_time_seconds_;animation_blend_duration_seconds_=0.12;animation_blend_elapsed_seconds_=0.0;animation_time_seconds_=0.0;}active_animation_id_=args[0];animation_playing_=true;
                 if(args.size()>=2&&args[1]=="restart")animation_time_seconds_=0.0;
             } else if(item.operation=="animation.locomotion"&&args.size()>=8){
                 const auto id=resolve_entity(args[0]);
+                locomotion_entity_=id;
                 if(id==0U||!world_.rigid_bodies.contains(id)||!world_.transforms.contains(id))
                     throw std::runtime_error("locomotion character not found: "+args[0]);
-                bool grounded=false;
+                bool grounded=terrain_characters_.contains(id)&&terrain_characters_.at(id).grounded;
                 for(const auto& contact:physics_contacts_){
                     if(contact.trigger)continue;
                     const EntityId other=contact.first==id?contact.second:(contact.second==id?contact.first:0U);
@@ -1751,6 +1830,7 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                     grounded=world_.transforms.at(id).position.y<=world_.colliders.at(id).half_extents.y-world_.colliders.at(id).center_offset.y+0.05;
                 const auto& velocity=world_.rigid_bodies.at(id).velocity;
                 const double planar_speed=std::sqrt(velocity.x*velocity.x+velocity.z*velocity.z);
+                const double gait_speed=planar_speed/(terrain_characters_.contains(id)&&terrain_characters_.at(id).grounded?terrain_characters_.at(id).ground_normal.y:1.0);
                 const double motion_yaw=camera_orbit_yaw_degrees_*0.017453292519943295;
                 const double motion_cosine=std::cos(motion_yaw),motion_sine=std::sin(motion_yaw);
                 const double local_velocity_x=velocity.x*motion_cosine+velocity.z*motion_sine;
@@ -1761,7 +1841,8 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                 const std::size_t walk_threshold_index=directional?13U:6U,run_threshold_index=directional?14U:7U;
                 auto& landing_grace_seconds=character_landing_grace_seconds_[id];
                 if(!was_grounded&&grounded&&landing_grace_seconds<=0.0&&character_jump_start_seconds_[id]<=0.0){
-                    character_land_seconds_[id]=0.13;
+                    const auto land=world_.animation_clips.find(args[land_index]);
+                    character_land_seconds_[id]=land==world_.animation_clips.end()?0.13:std::max(0.05,(land->second.end_frame-land->second.start_frame)/std::max(1.0e-6,land->second.frame_rate));
                     landing_grace_seconds=0.3;
                 }
                 auto& landing_seconds=character_land_seconds_[id];landing_seconds=std::max(0.0,landing_seconds-static_cast<double>(delta_seconds));
@@ -1771,15 +1852,23 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                 std::string desired;
                 if(jump_start_seconds>0.0&&directional&&args.size()>=21U)desired=args[20];
                 else if(landing_seconds>0.0)desired=args[land_index];
-                else if(landing_grace_seconds<=0.0&&(!grounded||velocity.y>0.5))desired=args[jump_index];
+                else if(landing_grace_seconds<=0.0&&(!grounded||velocity.y>0.5))
+                    desired=(directional&&args.size()>=22U&&velocity.y<0.0&&!args[21].empty())?args[21]:args[jump_index];
                 else if(directional&&args.size()>=20&&character_effective_stance_[id]==2)
                     desired=args[planar_speed>=argument_real(item,walk_threshold_index,0.15)?19U:18U];
                 else if(directional&&args.size()>=20&&character_effective_stance_[id]==1)
                     desired=args[planar_speed>=argument_real(item,walk_threshold_index,0.15)?17U:16U];
-                else if(planar_speed>=argument_real(item,run_threshold_index,3.4))desired=args[run_index];
+                else if(gait_speed>=argument_real(item,run_threshold_index,3.4)){
+                    desired=args[run_index];
+                    if(directional&&args.size()>=29U){
+                        const int sector=static_cast<int>(std::lround(std::atan2(local_velocity_x,local_velocity_z)*180.0/3.14159265358979323846/45.0));
+                        const std::size_t index=sector==0?10U:sector==1?22U:sector==2?23U:sector==3?24U:(sector==4||sector==-4)?25U:sector==-3?26U:sector==-2?27U:28U;
+                        desired=args[index];
+                    }
+                }
                 else if(planar_speed>=argument_real(item,walk_threshold_index,0.15)){
                     if(!directional)desired=args[2];
-                    else{constexpr double pi=3.14159265358979323846;const double angle=std::atan2(static_cast<double>(input_axis_.x),static_cast<double>(input_axis_.y))*180.0/pi;int sector=static_cast<int>(std::lround(angle/45.0));if(sector>4)sector-=8;if(sector<-4)sector+=8;const std::size_t directional_index=sector==0?2U:sector==1?3U:sector==2?4U:sector==3?5U:(sector==4||sector==-4)?6U:sector==-3?7U:sector==-2?8U:9U;desired=args[directional_index];}
+                    else{constexpr double pi=3.14159265358979323846;const double angle=std::atan2(local_velocity_x,local_velocity_z)*180.0/pi;int sector=static_cast<int>(std::lround(angle/45.0));if(sector>4)sector-=8;if(sector<-4)sector+=8;const std::size_t directional_index=sector==0?2U:sector==1?3U:sector==2?4U:sector==3?5U:(sector==4||sector==-4)?6U:sector==-3?7U:sector==-2?8U:9U;desired=args[directional_index];}
                 }else desired=args[1];
                 const MotionFrame* selected_motion_frame=nullptr;
                 if(!motion_frames_.empty()){
@@ -1803,11 +1892,26 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                         }
                     }
                     double best_cost=std::numeric_limits<double>::infinity();
+                    const auto intent=motion_intents_.find(id);
+                    const auto predicted_velocity=[&](double horizon){
+                        if(intent==motion_intents_.end())return std::pair{local_velocity_x,local_velocity_z};
+                        const double limit=intent->second.acceleration*horizon;
+                        return std::pair{
+                            local_velocity_x+std::clamp(intent->second.velocity_x-local_velocity_x,-limit,limit),
+                            local_velocity_z+std::clamp(intent->second.velocity_z-local_velocity_z,-limit,limit),
+                        };
+                    };
+                    const auto near_velocity=predicted_velocity(0.2);
+                    const auto far_velocity=predicted_velocity(0.4);
                     const auto family_frames=motion_frame_indices_by_family_.find(family);
                     if(family_frames!=motion_frame_indices_by_family_.end())for(const std::size_t candidate_index:family_frames->second){
                         const auto& candidate=motion_frames_[candidate_index];
-                        const double dx=local_velocity_x-candidate.velocity_x,dz=local_velocity_z-candidate.velocity_z;
-                        double cost=dx*dx+dz*dz;
+                        const double near_dx=near_velocity.first-candidate.velocity_x;
+                        const double near_dz=near_velocity.second-candidate.velocity_z;
+                        const double far_dx=far_velocity.first-candidate.velocity_x;
+                        const double far_dz=far_velocity.second-candidate.velocity_z;
+                        double cost=0.4*(near_dx*near_dx+near_dz*near_dz)+
+                            0.6*(far_dx*far_dx+far_dz*far_dz);
                         // Pose and continuity penalties are nonnegative; the same-clip
                         // bonus is the only possible reduction from velocity cost.
                         const bool same_clip=current&&candidate.clip_id==active_animation_id_;
@@ -1836,10 +1940,61 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                 }
                 character_was_grounded_[id]=grounded;
                 if(!world_.animation_clips.contains(desired))throw std::runtime_error("locomotion clip not found: "+desired);
-                if(active_animation_id_!=desired){previous_animation_id_=active_animation_id_;previous_animation_time_seconds_=animation_time_seconds_;active_animation_id_=desired;animation_time_seconds_=selected_motion_frame&&selected_motion_frame->family!="start"&&selected_motion_frame->family!="land"?static_cast<double>(selected_motion_frame->frame)/std::max(1.0e-6,world_.animation_clips.at(desired).frame_rate):0.0;animation_blend_duration_seconds_=directional?std::max(0.0,argument_real(item,15,0.16)):0.12;animation_blend_elapsed_seconds_=0.0;animation_playing_=true;}
+                const auto& next_clip=world_.animation_clips.at(desired);
+                double next_time=selected_motion_frame&&selected_motion_frame->family!="start"&&selected_motion_frame->family!="land"?static_cast<double>(selected_motion_frame->frame)/std::max(1.0e-6,next_clip.frame_rate):0.0;
+                if(active_animation_id_!=desired){
+                    previous_locomotion_heading_degrees_=locomotion_heading_degrees_;
+                    const auto old=world_.animation_clips.find(active_animation_id_);
+                    if(!selected_motion_frame&&old!=world_.animation_clips.end()&&old->second.reference_speed>0.0&&next_clip.reference_speed>0.0){
+                        const double old_duration=(old->second.end_frame-old->second.start_frame)/old->second.frame_rate;
+                        const double next_duration=(next_clip.end_frame-next_clip.start_frame)/next_clip.frame_rate;
+                        if(old_duration>0.0&&next_duration>0.0){
+                            double phase=std::fmod(animation_time_seconds_,old_duration)/old_duration;
+                            if(terrain_characters_.contains(id)&&std::abs(old->second.stance_fraction-next_clip.stance_fraction)>1e-6){
+                                const double offset=phase<old->second.stance_fraction?0.0:.5;
+                                const double support=std::fmod(phase+offset,1.0);
+                                const double mapped=support<old->second.stance_fraction?support/old->second.stance_fraction*next_clip.stance_fraction:
+                                    next_clip.stance_fraction+(support-old->second.stance_fraction)/(1-old->second.stance_fraction)*(1-next_clip.stance_fraction);
+                                phase=std::fmod(mapped-offset+1.0,1.0);
+                            }
+                            next_time=phase*next_duration;
+                        }
+                    }
+                    if(terrain_characters_.contains(id)&&!selected_motion_frame&&old!=world_.animation_clips.end()&&old->second.reference_speed<=0.0&&next_clip.reference_speed>0.0)
+                        next_time=(next_clip.end_frame-next_clip.start_frame)/next_clip.frame_rate*next_clip.stance_fraction*.5;
+                    previous_animation_id_=active_animation_id_;previous_animation_time_seconds_=animation_time_seconds_;
+                    active_animation_id_=desired;animation_time_seconds_=next_time;
+                    animation_blend_duration_seconds_=directional?std::max(0.0,argument_real(item,15,0.16)):0.12;
+                    if(!locomotion_heading_joint_.empty()&&next_clip.reference_speed>0.0&&planar_speed>1.0e-6)
+                        animation_blend_duration_seconds_=std::max(animation_blend_duration_seconds_,std::min(0.35,std::abs(std::remainder(std::atan2(velocity.x,velocity.z)*180.0/3.14159265358979323846-locomotion_heading_degrees_,360.0))/540.0));
+                    if(jump_start_seconds>0.0)animation_blend_duration_seconds_=std::min(animation_blend_duration_seconds_,0.04);
+                    if(landing_seconds>0.0)animation_blend_duration_seconds_=std::min(animation_blend_duration_seconds_,0.06);
+                    animation_blend_elapsed_seconds_=0.0;animation_playing_=true;
+                }
+                if(locomotion_heading_joint_.empty()){
+                    const auto fallback=world_.animation_clips.find(args[2]);
+                    const AnimationClip* heading_clip=next_clip.reference_speed>0.0?&next_clip:(fallback!=world_.animation_clips.end()?&fallback->second:nullptr);
+                    if(heading_clip&&heading_clip->reference_speed>0.0){
+                        std::vector<std::string> candidates;
+                        for(const auto& curve:heading_clip->curves)
+                            if(normalized_attribute(curve.attribute)=="rotatey"&&!curve.keys.empty()&&
+                               std::all_of(curve.keys.begin(),curve.keys.end(),[&](const auto& key){return std::abs(key.value-heading_clip->direction_degrees)<1.0e-6;}))
+                                candidates.push_back(curve.joint_id);
+                        if(candidates.size()==1U){
+                            locomotion_heading_joint_=candidates.front();
+                            const auto authored=character_base_yaw_degrees_.find(id);
+                            locomotion_heading_degrees_=authored!=character_base_yaw_degrees_.end()?authored->second:world_.transforms.at(id).rotation.y;
+                            previous_locomotion_heading_degrees_=locomotion_heading_degrees_;
+                        }
+                    }
+                }
+                if(next_clip.reference_speed>0.0&&!locomotion_heading_joint_.empty()&&planar_speed>1.0e-6)
+                    locomotion_heading_degrees_=std::atan2(velocity.x,velocity.z)*180.0/3.14159265358979323846;
+                animation_playback_speed_=next_clip.reference_speed>0.0?std::clamp(planar_speed/next_clip.reference_speed,0.05,3.0):1.0;
             } else if(item.operation=="animation.stop"){
                 animation_playing_=false;
             } else if(item.operation=="animation.set_speed"&&!args.empty()){
+                locomotion_entity_=0U;
                 animation_playback_speed_=std::clamp(argument_real(item,0,1.0),-8.0,8.0);
             } else {
                 throw std::runtime_error("unsupported operation: " + item.operation);
@@ -2408,6 +2563,7 @@ void Runtime::simulate_step(double step) {
             }
         }
     }
+    for(const auto& [entity,terrain]:terrain_characters_){(void)terrain;support_terrain_character(entity,step);}
     if (domain == "microscopic" || domain == "molecular") apply_thermal_motion(step);
     const auto joint_start = Clock::now();
     solve_physics_joints(step);
@@ -2626,10 +2782,13 @@ bool Runtime::raycast(const WorldVector3& origin, const WorldVector3& direction,
         double near_distance = 0.0;
         double far_distance = closest;
         WorldVector3 normal{};
-        const double origins[3] = {origin.x, origin.y, origin.z};
-        const double directions[3] = {ray.x, ray.y, ray.z};
-        const double centers[3] = {center.x, center.y, center.z};
-        const auto world_extents=collider_world_half_extents(transform,collider);
+        const bool oriented=collider.shape==ColliderShape::box;
+        const auto basis=box_basis(transform);
+        const auto relative=subtract(origin,center);
+        const double origins[3] = {oriented?dot(relative,basis[0]):origin.x, oriented?dot(relative,basis[1]):origin.y, oriented?dot(relative,basis[2]):origin.z};
+        const double directions[3] = {oriented?dot(ray,basis[0]):ray.x, oriented?dot(ray,basis[1]):ray.y, oriented?dot(ray,basis[2]):ray.z};
+        const double centers[3] = {oriented?0.0:center.x, oriented?0.0:center.y, oriented?0.0:center.z};
+        const auto world_extents=oriented?collider.half_extents:collider_world_half_extents(transform,collider);
         const double extents[3] = {world_extents.x, world_extents.y, world_extents.z};
         bool intersects = true;
         int near_axis = -1;
@@ -2652,6 +2811,7 @@ bool Runtime::raycast(const WorldVector3& origin, const WorldVector3& direction,
         if (near_axis == 0) normal.x = near_sign;
         else if (near_axis == 1) normal.y = near_sign;
         else if (near_axis == 2) normal.z = near_sign;
+        if(oriented)normal=add(add(scale(basis[0],normal.x),scale(basis[1],normal.y)),scale(basis[2],normal.z));
         hit = {entity, add(origin, scale(ray, closest)), normal, closest};
         found = true;
     }

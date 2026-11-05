@@ -1,0 +1,66 @@
+{
+  "scope": "Recorded failing proof, full original metadata, independent oracle and unchanged production files; not a fresh prompt completion.",
+  "changed": false,
+  "before_errors": [
+    "Independent reference fixture preflight: the test fails against the candidate-blind reference before production is loaded. Correct the fixture or assertion from the original request; do not repair production to fit it. An accepted reference input must not be expected to raise, and exception messages are not specified unless the original request says so.\n{\"errors\": [{\"test\": \"test_collect_export_sets_001 (__main__.GeneratedProof)\", \"message\": \"AssertionError: ValueError not raised\"}]}\n"
+  ],
+  "after_errors": [
+    "Independent reference fixture preflight: the test fails against the candidate-blind reference before production is loaded. Correct the fixture or assertion from the original request; do not repair production to fit it. An accepted reference input must not be expected to raise, and exception messages are not specified unless the original request says so.\n{\"errors\": [{\"test\": \"test_collect_export_sets_001 (__main__.GeneratedProof)\", \"message\": \"AssertionError: ValueError not raised\"}]}\n",
+    "Candidate-blind oracle proposal failed current or previously verified proofs; original oracle retained."
+  ],
+  "seconds": 8.641000000000076,
+  "timings": [
+    {
+      "stage": "independent_reference_regeneration",
+      "label": "Repairing an independent test reference",
+      "model": "qwen2.5-coder:7b",
+      "manager_fallback_reason": "",
+      "elapsed_ms": 8363.8149,
+      "prompt_chars": 7297,
+      "response_chars": 2190,
+      "estimated_response_tokens": 547,
+      "output_chars_per_second": 261.84,
+      "num_ctx": 8192,
+      "model_call_skipped": false,
+      "response_rejected": false,
+      "call_error": "",
+      "time_to_first_token_ms": 1094.0,
+      "prompt_ingestion_ms": 766.92,
+      "generation_ms": 7180.71,
+      "input_tokens": 1540,
+      "output_tokens": 470,
+      "tokens_per_second": 65.45,
+      "inference": {
+        "model": "qwen2.5-coder:7b",
+        "time_to_first_token_ms": 1094.0,
+        "prompt_ingestion_ms": 766.92,
+        "generation_ms": 7180.71,
+        "wall_elapsed_ms": 8281.0,
+        "input_tokens": 1540,
+        "output_tokens": 470,
+        "tokens_per_second": 65.45,
+        "input_chars": 7297,
+        "output_chars": 2190,
+        "timed_out": false
+      },
+      "repair_owner": "",
+      "failure_fingerprint": "2af37489238c",
+      "strategy_transition": "",
+      "owner": "collect_export_sets",
+      "decision": "reference",
+      "review_reason": "An independently generated reference and model-selected test disagree. Reimplement solely from the original request; do not assume the test expectation is correct.",
+      "source_errors": [],
+      "revalidation_errors": [
+        "Independent reference fixture preflight: the test fails against the candidate-blind reference before production is loaded. Correct the fixture or assertion from the original request; do not repair production to fit it. An accepted reference input must not be expected to raise, and exception messages are not specified unless the original request says so.\n{\"errors\": [{\"test\": \"test_collect_export_sets_001 (__main__.GeneratedProof)\", \"message\": \"AssertionError: ValueError not raised\"}]}\n"
+      ]
+    }
+  ],
+  "oracle_after": "import collections.abc\n\ndef collect_export_sets(texture_sets, selected_names=None):\n    \"\"\"\n    Collect enabled texture set names from a project snapshot.\n\n    :param texture_sets: An iterable of mappings with 'name' and 'enabled' keys.\n    :param selected_names: An optional iterable of strings to match names case-insensitively. None selects all enabled sets.\n    :return: A tuple of enabled names in project order, removing case-insensitive duplicates (first enabled spelling wins).\n    \"\"\"\n    if not isinstance(texture_sets, collections.abc.Iterable):\n        raise TypeError('texture_sets must be an iterable')\n    if selected_names is not None and (not isinstance(selected_names, collections.abc.Iterable)):\n        raise TypeError('selected_names must be an iterable or None')\n    if selected_names is not None:\n        selected_names = {str(name).strip().casefold() for name in selected_names}\n    enabled_sets = []\n    seen_names = set()\n    for texture_set in texture_sets:\n        if not isinstance(texture_set, dict) or 'name' not in texture_set or 'enabled' not in texture_set:\n            raise ValueError(\"Each item in texture_sets must be a mapping with 'name' and 'enabled' keys\")\n        name = str(texture_set['name']).strip()\n        if not name or '/' in name or '\\\\' in name or ('.' == name) or ('..' == name):\n            raise ValueError(f'Invalid name: {name}')\n        normalized_name = name.casefold()\n        if texture_set['enabled'] and normalized_name not in seen_names:\n            seen_names.add(normalized_name)\n            enabled_sets.append(name)\n    if selected_names is not None:\n        enabled_sets = [name for name in enabled_sets if str(name).strip().casefold() in selected_names]\n    return tuple(enabled_sets)\nfrom pathlib import Path\n\ndef build_export_manifest(texture_sets, output_dir, preset, selected_names=None):\n    if not output_dir.strip():\n        raise ValueError('output_dir cannot be blank')\n    if not preset.strip():\n        raise ValueError('preset cannot be blank')\n    if isinstance(output_dir, str):\n        output_dir = Path(output_dir)\n    output_path_template = output_dir / f'<texture_set>.png'\n    export_manifest = []\n    for texture_set in collect_export_sets(texture_sets, selected_names):\n        output_path = output_path_template.with_name(texture_set + '.png')\n        manifest_entry = {'texture_set': texture_set, 'output_path': str(output_path), 'preset': preset}\n        export_manifest.append(manifest_entry)\n    return tuple(export_manifest)\n",
+  "default_enabled": false,
+  "focused_regressions": {
+    "passed": 12,
+    "seconds": 0.408
+  },
+  "verified_change": "Reference proposals with unchanged executable function bodies are rejected even if comments, annotations or docstrings differ.",
+  "remaining_failure": "Local model still omits required executable rejection. No end-to-end completion or speed gain established."
+}

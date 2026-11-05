@@ -159,7 +159,7 @@ def classify_prompt_route(
         and not _is_explicit_source_code_mutation(text, lower)
         and re.search(r"\b(?:transfer|retarget|retargeting|bake|bring)\b", lower)
         and re.search(r"\b(?:fbx|mocap|animation)\b", lower)
-        and re.search(r"\b(?:control\s*rig|animator\s*controls?|rig\s*controls?)\b", lower)
+        and re.search(r"\b(?:control\s*rig|(?:maya|animator|rig)\s+controls?)\b", lower)
     ):
         from tech_connector.game_engine.integration.dcc_operation_service import (
             MAYA_OPERATIONS,
@@ -777,7 +777,8 @@ def classify_prompt_route(
             rejected_routes=["project_search", "dcc_execute"],
         ))
 
-    if host == "maya" and not _is_explicit_source_code_mutation(text, lower):
+    if (host == "maya" and not _is_explicit_source_code_mutation(text, lower)
+            and not _is_explicit_pipeline_build_request(lower)):
         try:
             from tech_connector.game_engine.integration.dcc_operation_service import (
                 MAYA_OPERATIONS,
@@ -813,7 +814,10 @@ def classify_prompt_route(
             if maya_rig_scene:
                 return _finalize_with_context(maya_rig_scene, lower)
 
-    read_only_host_code_query = _read_only_host_code_query_decision(lower, host)
+    read_only_host_code_query = (
+        None if _is_explicit_pipeline_build_request(lower)
+        else _read_only_host_code_query_decision(lower, host)
+    )
     if read_only_host_code_query:
         return _finalize_with_context(read_only_host_code_query, lower)
 
@@ -830,7 +834,8 @@ def classify_prompt_route(
         )
     )
 
-    if host == "maya" and not code_authoring_request:
+    if (host == "maya" and not code_authoring_request
+            and not _is_explicit_pipeline_build_request(lower)):
         maya_unreal_pipeline = _maya_to_unreal_fbx_pipeline_decision(raw_text, no_execute=no_execute)
         if maya_unreal_pipeline:
             return _finalize_with_context(maya_unreal_pipeline, lower)
@@ -1250,6 +1255,40 @@ def classify_prompt_route(
             lower,
         )
 
+    if _is_explicit_source_code_mutation(text, lower):
+        source_files = _explicit_source_file_references(text)
+        return _finalize_with_context(PromptRouteDecision(
+            route="target_discovery",
+            provider="target_discovery",
+            intent_category="explicit_source_code_edit",
+            host=host,
+            confidence=0.97,
+            operation_mode="edit",
+            mutation_scope="file_modification",
+            target_type="code",
+            target_identifier=source_files[0] if source_files else "",
+            requires_confirmation=True,
+            required_context=["target_discovery", "symbol_index", "code_chunks"],
+            model_tier="local_code",
+            route_candidates=route_candidates,
+            selected_route_reason="Explicit source filename plus code-mutation intent has highest precedence.",
+            request_understanding=request_understanding.to_dict() if request_understanding else {},
+            task_graph=goal_graph,
+            semantic_execution_contract=semantic_execution_contract,
+            primary_goal=primary_goal,
+            goal_type=goal_type,
+            estimated_steps=estimated_steps,
+            requires_generation=True,
+            requires_project_search=True,
+            requires_validation=True,
+            requires_execution=requires_execution,
+            reasons=[
+                "Prompt explicitly names a source file and requests a code mutation.",
+                "Project code edits must be resolved by target discovery before any DCC or workflow inference.",
+            ],
+            rejected_routes=["action_graph", "pipeline_graph", "dcc_execute", "dcc_prototype"],
+        ))
+
     # Semantic understanding owns the primary intent for mixed-language requests.
     # Deterministic routing still verifies facts, contracts, and safety.
     if (
@@ -1456,37 +1495,32 @@ def classify_prompt_route(
             rejected_routes=["target_discovery", "dcc_execute", "dcc_prototype"],
         ))
 
-    if _is_explicit_source_code_mutation(text, lower):
-        source_files = _explicit_source_file_references(text)
-        return _finalize_with_context(PromptRouteDecision(
-            route="target_discovery",
-            provider="target_discovery",
-            intent_category="explicit_source_code_edit",
-            host=host,
-            confidence=0.97,
-            target_type="code",
-            target_identifier=source_files[0] if source_files else "",
-            requires_confirmation=True,
-            required_context=["target_discovery", "symbol_index", "code_chunks"],
-            model_tier="local_code",
-            route_candidates=route_candidates,
-            selected_route_reason="Explicit source filename plus code-mutation intent has highest precedence.",
-            request_understanding=request_understanding.to_dict() if request_understanding else {},
-            task_graph=goal_graph,
-            semantic_execution_contract=semantic_execution_contract,
-            primary_goal=primary_goal,
-            goal_type=goal_type,
-            estimated_steps=estimated_steps,
-            requires_generation=requires_generation,
-            requires_project_search=requires_project_search,
-            requires_validation=requires_validation,
-            requires_execution=requires_execution,
-            reasons=[
-                "Prompt explicitly names a source file and requests a code mutation.",
-                "Project code edits must be resolved by target discovery before any DCC or workflow inference.",
-            ],
-            rejected_routes=["action_graph", "pipeline_graph", "dcc_execute", "dcc_prototype"],
-        ))
+    # A keyed animation range is a registered live query. Resolve it before
+    # generic host-state phrasing can reduce the target to an opaque "state".
+    if host == "maya" and not no_execute and re.search(r"\b(?:animation|keyframe|clip)\b", lower):
+        from tech_connector.game_engine.integration.dcc_operation_service import dcc_prompt_to_operation, MAYA_OPERATIONS
+
+        if dcc_prompt_to_operation(
+            "maya", text, problem_formulation={"action_mode": "execute", "deliverables": []}
+        ) == "animation.inspect_range":
+            op = MAYA_OPERATIONS["animation.inspect_range"]
+            return _finalize_with_context(PromptRouteDecision(
+                route="dcc_query",
+                provider="dcc",
+                intent_category="dcc_query",
+                host="maya",
+                callable_name=op.function,
+                target_identifier=op.key,
+                operation_mode="query",
+                mutation_scope="read_only",
+                confidence=0.96,
+                requires_confirmation=False,
+                requires_dcc_connection=True,
+                required_context=["dcc_connection", "scene_context"],
+                model_tier="none_deterministic",
+                reasons=["Prompt asks for the keyed animation range in the live Maya scene."],
+                rejected_routes=["dcc_execute", "project_search", "chat"],
+            ))
 
     if phrase_intent and phrase_intent.kind == "host_state_query" and not _has_explicit_dcc_operation(lower):
         target = phrase_intent.target or "selection"
@@ -1722,7 +1756,7 @@ def classify_prompt_route(
                 )
                 if rig_prereq_decision:
                     return _finalize_with_context(rig_prereq_decision, lower)
-                if op_key in {"scene.list_joints", "scene.ls"}:
+                if op_key in {"scene.list_joints", "scene.ls", "animation.inspect_range"}:
                     return _finalize_with_context(PromptRouteDecision(
                         route="dcc_query",
                         confidence=0.96,
@@ -1737,7 +1771,7 @@ def classify_prompt_route(
                         required_context=["dcc_connection", "scene_context"],
                         missing_info=missing_info,
                         model_tier="none_deterministic",
-                        reasons=[f"Prompt asks for a read-only {host} scene inventory query."],
+                        reasons=[f"Prompt asks for a read-only {host} scene query."],
                         rejected_routes=["llm.chat", "dcc_execute", "project_search"],
                     ))
                 return _finalize_with_context(PromptRouteDecision(

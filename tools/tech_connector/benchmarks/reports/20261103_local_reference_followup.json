@@ -1,0 +1,114 @@
+{
+  "demo_ready": false,
+  "experimental_reference_regeneration_default_enabled": false,
+  "models_used": [
+    "qwen2.5-coder:7b",
+    "qwen3.5:4b (isolated diagnostic only)"
+  ],
+  "14b_used": false,
+  "cloud_rerun": false,
+  "scope": "Official original Painter prompt, unchanged hidden checker, selected solution compilers disabled. Independent references never receive production code or outputs. No live DCC execution.",
+  "profiles": {
+    "witness_round11_local7b": {
+      "finished": true,
+      "strict_completions": 0,
+      "attempts": [
+        {
+          "status": "behavioral_proof_deferred",
+          "strict_completion": false,
+          "seconds": 99.435844,
+          "checks_passed": 15,
+          "checks_total": 15,
+          "errors": [
+            "Disposable behavior harness omitted required isolated tests: test_collect_export_sets_001, test_collect_export_sets_013, test_collect_export_sets_015"
+          ],
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\witness_round11_local7b\\attempts\\holdout_painter_export_manifest\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "status": "behavioral_proof_deferred",
+          "strict_completion": false,
+          "seconds": 99.323329,
+          "checks_passed": 15,
+          "checks_total": 15,
+          "errors": [
+            "Disposable behavior harness omitted required isolated tests: test_collect_export_sets_001, test_collect_export_sets_011, test_collect_export_sets_015"
+          ],
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\witness_round11_local7b\\attempts\\holdout_painter_export_manifest\\tech\\ollama_qwen2_5_coder_7b\\run_02\\attempt.json"
+        }
+      ],
+      "timing_comparison_valid": true
+    },
+    "counterexample_round11_local7b": {
+      "finished": true,
+      "strict_completions": 0,
+      "attempts": [
+        {
+          "status": "behavioral_proof_deferred",
+          "strict_completion": false,
+          "seconds": 110.276514,
+          "checks_passed": 15,
+          "checks_total": 15,
+          "errors": [
+            "Disposable behavior harness omitted required isolated tests: test_collect_export_sets_001, test_collect_export_sets_015"
+          ],
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\counterexample_round11_local7b\\attempts\\holdout_painter_export_manifest\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "status": "behavioral_proof_deferred",
+          "strict_completion": false,
+          "seconds": 98.879901,
+          "checks_passed": 15,
+          "checks_total": 15,
+          "errors": [
+            "Disposable behavior harness omitted required isolated tests: test_collect_export_sets_001, test_collect_export_sets_011, test_collect_export_sets_015"
+          ],
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\counterexample_round11_local7b\\attempts\\holdout_painter_export_manifest\\tech\\ollama_qwen2_5_coder_7b\\run_02\\attempt.json"
+        }
+      ],
+      "timing_comparison_valid": false
+    },
+    "regeneration_round11_local7b": {
+      "finished": true,
+      "strict_completions": 0,
+      "attempts": [
+        {
+          "status": "behavioral_proof_deferred",
+          "strict_completion": false,
+          "seconds": 101.699962,
+          "checks_passed": 15,
+          "checks_total": 15,
+          "errors": [
+            "Disposable behavior harness omitted required isolated tests: test_collect_export_sets_001, test_collect_export_sets_015"
+          ],
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\regeneration_round11_local7b\\attempts\\holdout_painter_export_manifest\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+        },
+        {
+          "status": "behavioral_proof_deferred",
+          "strict_completion": false,
+          "seconds": 99.008288,
+          "checks_passed": 15,
+          "checks_total": 15,
+          "errors": [
+            "Disposable behavior harness omitted required isolated tests: test_collect_export_sets_001, test_collect_export_sets_011, test_collect_export_sets_015"
+          ],
+          "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\regeneration_round11_local7b\\attempts\\holdout_painter_export_manifest\\tech\\ollama_qwen2_5_coder_7b\\run_02\\attempt.json"
+        }
+      ],
+      "timing_comparison_valid": true
+    }
+  },
+  "regressions": {
+    "passed": true,
+    "executions": 983,
+    "distinct_tests": 976,
+    "count_note": "Seven inherited duplicate test executions were removed afterwards; final dedicated suite of 11 tests passed.",
+    "evidence": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\regeneration_regressions.log"
+  },
+  "source_sha256": {
+    "C:\\depot\\tools\\tech_connector\\services\\reference_counterexample_service.py": "91299298acb21ba18f15dff33448ad0f22258ca65a5acc1dfa7702bc97fa380f",
+    "C:\\depot\\tools\\tech_connector\\services\\reference_counterexample_workflow_service.py": "af281ed484ef45124b4ee2e3a17bb317f4e687b1ead62d1dd9daad8d056f0697",
+    "C:\\depot\\tools\\tech_connector\\services\\project_edit_prompt_policy_service.py": "2783ca67f4c003d87300210412e634f12482609e7b367514d048e88c2216da29",
+    "C:\\depot\\tools\\tech_connector\\services\\project_edit_workflow_runner_attempt_prepare.py": "8e5d5289c24fd20a4a8379ebb643dfe6fd9cc9c85c27e28245d493921bb92586"
+  },
+  "conclusion": "Generated production code continues passing 15/15 hidden checks in these runs, but generated proofs remain incomplete. No demonstrated end-to-end reliability or speed improvement; do not promote this experimental route. Regeneration must preserve every earlier proof, not merely pass the disputed input."
+}

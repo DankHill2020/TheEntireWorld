@@ -16,7 +16,9 @@
         "tech_connector/PRIVACY.md",
         "tech_connector/README.md",
         "tech_connector/CONTRIBUTING.md",
-        "tech_connector/packaging/requirements-runtime.txt"
+        "tech_connector/packaging/requirements-runtime.txt",
+        "tech_connector/mobile_app/index.html",
+        "tech_connector/mobile_apk/TechConnector-Mobile.apk"
       ],
       "include": [
         "tech_connector/app",
@@ -35,6 +37,8 @@
         "tech_connector/knowledge",
         "tech_connector/licensing",
         "tech_connector/models",
+        "tech_connector/mobile_app",
+        "tech_connector/mobile_apk",
         "tech_connector/project_analysis",
         "tech_connector/router",
         "tech_connector/scripts",
@@ -53,23 +57,55 @@
         "tech_connector/tech_connector_headless.py",
         "tech_connector/viewer_cmds.py",
         "tech_connector/__init__.py",
-        "reasoning_runtime"
+        "reasoning_runtime",
+        "workflows"
       ],
       "repository_files": [
-        {"source": "tech_connector/packaging/repository_root/README.md", "target": "README.md"},
-        {"source": "tech_connector/LICENSE.md", "target": "LICENSE"},
-        {"source": "tech_connector/packaging/repository_root/public.gitignore", "target": ".gitignore"}
+        {
+          "source": "tech_connector/packaging/repository_root/README.md",
+          "target": "README.md"
+        },
+        {
+          "source": "tech_connector/LICENSE.md",
+          "target": "LICENSE"
+        },
+        {
+          "source": "tech_connector/packaging/repository_root/public.gitignore",
+          "target": ".gitignore"
+        }
       ],
       "exclude": [
-        ".git", "**/__pycache__", "**/.pytest_cache", "**/pytest_*", "**/.agents",
-        "**/.continue", "**/.idea", "**/.ai_studio", "**/.build",
-        "**/.project_ai", "**/.tech_connector", "**/*.bak", "**/*~", "**/*.db",
-        "**/*.db-shm", "**/*.db-wal", "**/*.log", "**/*.pyc",
-        "**/*.pyo", "**/*.sqlite", "**/*.sqlite-shm", "**/*.sqlite-wal",
-        "**/scratch*", "**/tests", "**/test_*.py",
+        ".git",
+        "**/__pycache__",
+        "**/.pytest_cache",
+        "**/pytest_*",
+        "**/.agents",
+        "**/.continue",
+        "**/.idea",
+        "**/.ai_studio",
+        "**/.build",
+        "**/.project_ai",
+        "**/.tech_connector",
+        "**/*.bak",
+        "**/*~",
+        "**/*.db",
+        "**/*.db-shm",
+        "**/*.db-wal",
+        "**/*.log",
+        "**/*.pyc",
+        "**/*.pyo",
+        "**/*.sqlite",
+        "**/*.sqlite-shm",
+        "**/*.sqlite-wal",
+        "**/scratch*",
+        "**/tests",
+        "**/test_*.py",
         "tech_connector/benchmarks/results",
-        "tech_connector/knowledge/index/legacy", "tech_connector/knowledge/index",
-        "tech_connector/data/capability_registry.json", "tech_connector/data/capability_registry",
+        "tech_connector/data/unreal_docs/cache",
+        "tech_connector/knowledge/index/legacy",
+        "tech_connector/knowledge/index",
+        "tech_connector/data/capability_registry.json",
+        "tech_connector/data/capability_registry",
         "tech_connector/project_analysis/*.db"
       ]
     },
@@ -85,26 +121,68 @@
         "OFFICIAL_TOOLS_README.md"
       ],
       "include": [
-        "official_tools_bundle.json", "OFFICIAL_TOOLS_README.md",
-        "blender_tools", "houdini_tools", "max_tools", "maya_tools",
-        "motionbuilder_tools", "substance_painter_tools", "unreal_tools",
-        "utilities", "plugins", "custom_qt", "external_tools", "workflows"
+        "official_tools_bundle.json",
+        "OFFICIAL_TOOLS_README.md",
+        "blender_tools",
+        "houdini_tools",
+        "max_tools",
+        "maya_tools",
+        "motionbuilder_tools",
+        "substance_painter_tools",
+        "unreal_tools",
+        "utilities",
+        "plugins",
+        "custom_qt",
+        "external_tools",
+        "workflows"
       ],
       "repository_files": [
-        {"source": "OFFICIAL_TOOLS_README.md", "target": "README.md"},
-        {"source": "tech_connector/LICENSE.md", "target": "LICENSE"},
-        {"source": "tech_connector/packaging/repository_root/public.gitignore", "target": ".gitignore"}
+        {
+          "source": "OFFICIAL_TOOLS_README.md",
+          "target": "README.md"
+        },
+        {
+          "source": "tech_connector/LICENSE.md",
+          "target": "LICENSE"
+        },
+        {
+          "source": "tech_connector/packaging/repository_root/public.gitignore",
+          "target": ".gitignore"
+        }
       ],
       "exclude": [
-        ".git", "**/__pycache__", "**/.pytest_cache", "**/pytest_*", "**/.agents",
-        "**/.continue", "**/.idea", "**/.ai_studio", "**/.build",
-        "**/.project_ai", "**/.tech_connector", "**/*.bak", "**/*~", "**/*.db",
-        "**/*.db-shm", "**/*.db-wal", "**/*.log", "**/*.pyc",
-        "**/*.pyo", "**/*.sqlite", "**/*.sqlite-shm", "**/*.sqlite-wal",
-        "**/scratch*", "**/tests", "**/test_*.py",
+        ".git",
+        "**/__pycache__",
+        "**/.pytest_cache",
+        "**/pytest_*",
+        "**/.agents",
+        "**/.continue",
+        "**/.idea",
+        "**/.ai_studio",
+        "**/.build",
+        "**/.project_ai",
+        "**/.tech_connector",
+        "**/*.bak",
+        "**/*~",
+        "**/*.db",
+        "**/*.db-shm",
+        "**/*.db-wal",
+        "**/*.log",
+        "**/*.pyc",
+        "**/*.pyo",
+        "**/*.sqlite",
+        "**/*.sqlite-shm",
+        "**/*.sqlite-wal",
+        "**/scratch*",
+        "**/tests",
+        "**/test_*.py",
         "tech_connector/benchmarks/results",
-        "tech_connector/data/capability_registry", "**/*_port.txt",
-        "external_tools/downloaded_code", "external_tools/downloaded_assets"
+        "tech_connector/data/capability_registry",
+        "**/*_port.txt",
+        "external_tools/downloaded_code",
+        "external_tools/downloaded_assets",
+        "external_tools/MetaHumanDNA/data",
+        "external_tools/MetaHumanDNA/UnrealFest.zip"
       ]
     },
     "combined": {
@@ -113,34 +191,84 @@
       "display_name": "Tech Connector + Official Tools Bundle",
       "description": "A convenience package containing Core and the complete Official Tools Bundle. The products retain separate entitlement capabilities.",
       "required_files": [
-        "README.md", "LICENSE",
-        "official_tools_bundle.json", "OFFICIAL_TOOLS_README.md",
-        "tech_connector/LICENSE.md", "tech_connector/PRIVACY.md",
-        "tech_connector/README.md", "tech_connector/packaging/requirements-runtime.txt"
+        "README.md",
+        "LICENSE",
+        "official_tools_bundle.json",
+        "OFFICIAL_TOOLS_README.md",
+        "tech_connector/LICENSE.md",
+        "tech_connector/PRIVACY.md",
+        "tech_connector/README.md",
+        "tech_connector/packaging/requirements-runtime.txt",
+        "tech_connector/mobile_app/index.html",
+        "tech_connector/mobile_apk/TechConnector-Mobile.apk"
       ],
       "include": [
-        "official_tools_bundle.json", "OFFICIAL_TOOLS_README.md", "tech_connector",
-        "reasoning_runtime", "blender_tools", "houdini_tools", "max_tools",
-        "maya_tools", "motionbuilder_tools", "substance_painter_tools",
-        "unreal_tools", "utilities", "plugins", "custom_qt"
+        "official_tools_bundle.json",
+        "OFFICIAL_TOOLS_README.md",
+        "tech_connector",
+        "reasoning_runtime",
+        "blender_tools",
+        "houdini_tools",
+        "max_tools",
+        "maya_tools",
+        "motionbuilder_tools",
+        "substance_painter_tools",
+        "unreal_tools",
+        "utilities",
+        "plugins",
+        "custom_qt"
       ],
       "repository_files": [
-        {"source": "tech_connector/packaging/repository_root/README.md", "target": "README.md"},
-        {"source": "tech_connector/LICENSE.md", "target": "LICENSE"},
-        {"source": "tech_connector/packaging/repository_root/public.gitignore", "target": ".gitignore"}
+        {
+          "source": "tech_connector/packaging/repository_root/README.md",
+          "target": "README.md"
+        },
+        {
+          "source": "tech_connector/LICENSE.md",
+          "target": "LICENSE"
+        },
+        {
+          "source": "tech_connector/packaging/repository_root/public.gitignore",
+          "target": ".gitignore"
+        }
       ],
       "exclude": [
-        ".git", "**/__pycache__", "**/.pytest_cache", "**/pytest_*", "**/.agents",
-        "**/.continue", "**/.idea", "**/.ai_studio", "**/.build",
-        "**/.project_ai", "**/.tech_connector", "**/*.bak", "**/*~", "**/*.db",
-        "**/*.db-shm", "**/*.db-wal", "**/*.log", "**/*.pyc",
-        "**/*.pyo", "**/*.sqlite", "**/*.sqlite-shm", "**/*.sqlite-wal",
-        "**/scratch*", "**/tests", "**/test_*.py",
+        ".git",
+        "**/__pycache__",
+        "**/.pytest_cache",
+        "**/pytest_*",
+        "**/.agents",
+        "**/.continue",
+        "**/.idea",
+        "**/.ai_studio",
+        "**/.build",
+        "**/.project_ai",
+        "**/.tech_connector",
+        "**/*.bak",
+        "**/*~",
+        "**/*.db",
+        "**/*.db-shm",
+        "**/*.db-wal",
+        "**/*.log",
+        "**/*.pyc",
+        "**/*.pyo",
+        "**/*.sqlite",
+        "**/*.sqlite-shm",
+        "**/*.sqlite-wal",
+        "**/scratch*",
+        "**/tests",
+        "**/test_*.py",
         "tech_connector/benchmarks/results",
-        "tech_connector/knowledge/index/legacy", "tech_connector/knowledge/index",
-        "tech_connector/data/capability_registry.json", "tech_connector/data/capability_registry",
-        "tech_connector/project_analysis/*.db", "blender_tools/blender_port.txt",
-        "external_tools/downloaded_code", "external_tools/downloaded_assets"
+        "tech_connector/benchmarks",
+        "tech_connector/data/unreal_docs/cache",
+        "tech_connector/knowledge/index/legacy",
+        "tech_connector/knowledge/index",
+        "tech_connector/data/capability_registry.json",
+        "tech_connector/data/capability_registry",
+        "tech_connector/project_analysis/*.db",
+        "blender_tools/blender_port.txt",
+        "external_tools/downloaded_code",
+        "external_tools/downloaded_assets"
       ]
     }
   }

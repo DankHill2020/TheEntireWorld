@@ -255,7 +255,7 @@ def validate_staged_package(
         )
 
 
-def stage_package(tier: str, output_dir: Path, clean: bool = True) -> Path:
+def stage_package(tier: str, output_dir: Path, clean: bool = True, *, desktop_only_beta: bool = False) -> Path:
     manifest = load_manifest()
     tiers = manifest.get("tiers") or {}
     aliases = manifest.get("aliases") or {}
@@ -264,6 +264,8 @@ def stage_package(tier: str, output_dir: Path, clean: bool = True) -> Path:
         choices = sorted({*tiers, *aliases})
         raise SystemExit(f"Unknown tier '{tier}'. Valid tiers: {', '.join(choices)}")
     cfg = tiers[canonical_tier]
+    if desktop_only_beta and canonical_tier not in {"core", "combined"}:
+        raise ValueError("Desktop-only beta applies only to Core-containing packages")
     root = repo_root()
     out = output_dir.resolve() / tier
     if clean and out.exists():
@@ -279,7 +281,15 @@ def stage_package(tier: str, output_dir: Path, clean: bool = True) -> Path:
         f"{cfg.get('display_name', tier)}\n\n{cfg.get('description', '')}\n",
         encoding="utf-8",
     )
-    validate_staged_package(out, list(cfg.get("required_files") or []))
+    required = list(cfg.get("required_files") or [])
+    if desktop_only_beta:
+        required.remove("tech_connector/mobile_apk/TechConnector-Mobile.apk")
+        (out / "DESKTOP_ONLY_BETA.txt").write_text(
+            "Unsigned desktop-only beta. Not production qualified.\n"
+            "The release-signed Android companion APK is not included.\n",
+            encoding="utf-8",
+        )
+    validate_staged_package(out, required)
     write_package_manifest(
         out,
         canonical_tier,
@@ -302,9 +312,12 @@ def main() -> None:
     parser.add_argument("tier", choices=tier_choices)
     parser.add_argument("--out", default="dist/staged", help="Output directory for staged payloads.")
     parser.add_argument("--no-clean", action="store_true", help="Do not delete an existing staged folder first.")
+    parser.add_argument("--desktop-only-beta", action="store_true",
+                        help="Explicit desktop evaluation payload without a bundled Android release APK.")
     args = parser.parse_args()
 
-    out = stage_package(args.tier, repo_root() / args.out, clean=not args.no_clean)
+    out = stage_package(args.tier, repo_root() / args.out, clean=not args.no_clean,
+                        desktop_only_beta=args.desktop_only_beta)
     print(out)
 
 

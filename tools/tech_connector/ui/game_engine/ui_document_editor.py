@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from tech_connector.game_engine.assets.ui_document_asset_service import (
-    layout_ui_document, validate_ui_document,
+    audit_ui_document_accessibility, layout_ui_document, validate_ui_document,
 )
 
 
@@ -31,6 +31,7 @@ class UIDocumentEditorWidget(QWidget):
         super().__init__(parent)
         self._values = {"canvas": {"size": [1920, 1080]}, "widgets": []}
         self._loading = False
+        self._editing_widget_id = ""
         root = QVBoxLayout(self)
         controls = QHBoxLayout()
         for kind in ("panel", "text", "button", "image"):
@@ -189,6 +190,8 @@ class UIDocumentEditorWidget(QWidget):
         self.changed.emit()
 
     def _selection_changed(self) -> None:
+        if not self._loading:
+            self._commit_fields()
         widget = self._selected_widget()
         self._loading = True
         for key in ("text", "accessible_name", "on_activate", "image_asset_id", "font_asset_id"):
@@ -205,14 +208,20 @@ class UIDocumentEditorWidget(QWidget):
             self.fields[key].setEnabled(widget is not None)
         for key in ("text", "accessible_name", "on_activate", "image_asset_id", "font_asset_id"):
             self.fields[key].setEnabled(widget is not None)
+        self._editing_widget_id = str(widget.get("id") or "") if widget else ""
         self._loading = False
 
     def _fields_changed(self, *_args) -> None:
         if self._loading:
             return
-        widget = self._selected_widget()
+        self._commit_fields()
+
+    def _commit_fields(self) -> None:
+        widget = next((item for item in self._values["widgets"]
+                       if item.get("id") == self._editing_widget_id), None)
         if widget is None:
             return
+        before = deepcopy(widget)
         for key in ("text", "accessible_name", "on_activate", "image_asset_id", "font_asset_id"):
             widget[key] = self.fields[key].text()
         for target, x, y in (
@@ -220,6 +229,8 @@ class UIDocumentEditorWidget(QWidget):
             ("offset", "offset_x", "offset_y"), ("size", "width", "height"),
         ):
             widget[target] = [self.fields[x].value(), self.fields[y].value()]
+        if widget == before:
+            return
         self._draw_preview()
         self.changed.emit()
 
@@ -229,7 +240,11 @@ class UIDocumentEditorWidget(QWidget):
         if problems:
             self.message.setText("Preview paused: " + "; ".join(problems[:3]))
             return
-        layout = layout_ui_document(self._values, viewport=self.viewport.currentData())
+        try:
+            layout = layout_ui_document(self._values, viewport=self.viewport.currentData())
+        except ValueError as exc:
+            self.message.setText(f"Preview unavailable: {exc}")
+            return
         width, height = layout["viewport"]
         self.scene.setSceneRect(0, 0, width, height)
         self.scene.addRect(0, 0, width, height, QPen(QColor("#708396")), QBrush(QColor("#172635")))
@@ -242,7 +257,13 @@ class UIDocumentEditorWidget(QWidget):
             label.setDefaultTextColor(QColor("#eaf3ff"))
             label.setPos(x + 5, y + 3)
         self.preview.fitInView(self.scene.sceneRect(), Qt.KeepAspectRatio)
-        self.message.setText(f"{len(layout['widgets'])} widgets · layout preview only; player rendering is not qualified")
+        warnings = audit_ui_document_accessibility(self._values, viewport=self.viewport.currentData())
+        message = f"{len(layout['widgets'])} widgets · layout preview only; player rendering is not qualified"
+        if warnings:
+            message += "\nAccessibility: " + "; ".join(issue.message for issue in warnings[:2])
+            if len(warnings) > 2:
+                message += f" (+{len(warnings) - 2} more)"
+        self.message.setText(message)
 
 
 __all__ = ["UIDocumentEditorWidget"]

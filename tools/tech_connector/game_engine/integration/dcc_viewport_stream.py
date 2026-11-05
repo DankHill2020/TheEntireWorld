@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import time
 
-from PySide6.QtCore import QObject, QRectF, QTimer, Signal
+from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QImage
 from PySide6.QtMultimedia import QCapturableWindow, QMediaCaptureSession, QVideoFrame, QVideoSink, QWindowCapture
 
@@ -145,7 +145,14 @@ class DccViewportStream(QObject):
     frame_ready = Signal(QImage, str)
     status_changed = Signal(str)
 
-    def __init__(self, parent: QObject | None = None, *, max_fps: float = 30.0):
+    def __init__(
+        self,
+        parent: QObject | None = None,
+        *,
+        max_fps: float = 15.0,
+        max_frame_width: int = 1280,
+        max_frame_height: int = 720,
+    ):
         super().__init__(parent)
         self.capture = QWindowCapture(self)
         self.session = QMediaCaptureSession(self)
@@ -158,6 +165,8 @@ class DccViewportStream(QObject):
         self.scene = ""
         self.crop_rect = QRectF(0.0, 0.0, 1.0, 1.0)
         self.min_frame_interval = 1.0 / max(1.0, float(max_fps))
+        self.max_frame_width = max(320, int(max_frame_width))
+        self.max_frame_height = max(180, int(max_frame_height))
         self._last_frame_at = 0.0
         self._auto_crop_pending = False
         self._window: QCapturableWindow | None = None
@@ -290,4 +299,11 @@ class DccViewportStream(QObject):
             width = max(1, min(image.width() - x, int(crop.width() * image.width())))
             height = max(1, min(image.height() - y, int(crop.height() * image.height())))
             image = image.copy(x, y, width, height)
+        if image.width() > self.max_frame_width or image.height() > self.max_frame_height:
+            image = image.scaled(
+                self.max_frame_width,
+                self.max_frame_height,
+                Qt.KeepAspectRatio,
+                Qt.FastTransformation,
+            )
         self.frame_ready.emit(image, self.provider_key)

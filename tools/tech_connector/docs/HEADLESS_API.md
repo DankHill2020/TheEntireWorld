@@ -202,7 +202,7 @@ The supported high-level namespaces are:
 | `api.reasoning` / `api.runtime` | Context preparation, reasoning, chains, tools | `api.reasoning.capabilities()`, `api.reasoning.tools()` |
 | `api.features` | Feature search, signatures, manifests, generic invocation | `api.features.manifest()` |
 | `api.integrations` | Connected services, smart references, targets, approved dispatch | `api.integrations.applications()` |
-| `api.dcc` | Host function aliases and bridge execution | `api.dcc.catalog()` |
+| `api.dcc` | Bundled host wrappers, bridge execution, live native Python discovery | `api.dcc.catalog()`, `api.dcc.native_catalog("maya")` |
 | `api.kingdom` / `api.game_engine` | Game-engine runtime and project editor | `api.kingdom.editor_capabilities()` |
 | `api.garden` / `api.scene_viewer` | Active scene-viewer commands | `api.garden.commands()` |
 | `api.ophanim` / `api.image_editor` | Viewport capture and image editing | `api.describe()` |
@@ -211,7 +211,7 @@ The supported high-level namespaces are:
 Call `api.describe()` for the stable namespace map and `api.surface()` for the
 exact operation list used by the installed version.
 
-The Kingdom namespace also exposes the full project editor contract without
+Kingdom's API namespace also exposes the full project editor contract without
 requiring callers to import internal engine modules:
 
 ```python
@@ -226,6 +226,13 @@ graph = api.kingdom.editor_call(
 
 `capability_report()` lists all registered asset types by family and maturity,
 plus the declared editor operation groups and any missing callable handlers.
+The short `api.kingdom` method list is not the entire editor surface. Use
+`editor_describe(operation)` and `editor_call(operation, **kwargs)` for every
+declared editor operation. Existing runtime instances can be passed to
+`audit_runtime`, `qualify_runtime`, `solve_grounded_animation`, and
+`step_vehicle`. For Garden, use `api.garden.search(query, department=...)`
+and `api.garden.describe(key)` to inspect its scene-command registry before
+`route(key, target)` or an active-viewer execution.
 `runtime_ready` describes a usable runtime path; only `production_ready` claims
 production qualification. Registry entries, editor pages, and API methods alone
 do not establish Unreal or Unity parity. See the

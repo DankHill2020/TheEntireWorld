@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 
@@ -19,6 +20,30 @@ def _input_file(value: str | Path, suffixes: set[str], role: str) -> Path:
     if path.suffix.lower() not in suffixes:
         raise ValueError(f"{role} must be {', '.join(sorted(suffixes))}: {path}")
     return path
+
+
+def _require_compatible_maya_scene(rig_scene: Path, running_version: str) -> None:
+    """Refuse a newer Maya ASCII rig before any retarget output is written.
+
+    Maya may open a newer scene while dropping unsupported nodes and still
+    report a successful reference. That is not a trustworthy control bake.
+    Maya binary files cannot be inspected this way and retain Maya's normal
+    compatibility handling.
+    """
+    if rig_scene.suffix.lower() != ".ma":
+        return
+    with rig_scene.open("r", encoding="utf-8", errors="replace") as source:
+        header = "".join(source.readline() for _ in range(32))
+    scene_match = re.search(r"(?m)^//Maya ASCII\s+(\d{4})", header)
+    if scene_match is None:
+        scene_match = re.search(r'(?m)^requires maya "(\d{4})', header)
+    runtime_match = re.search(r"\d{4}", str(running_version))
+    if scene_match and runtime_match and int(scene_match.group(1)) > int(runtime_match.group()):
+        raise RuntimeError(
+            f"Selected rig was saved by Maya {scene_match.group(1)}, but this process "
+            f"runs Maya {runtime_match.group()}. Use Maya {scene_match.group(1)} or newer "
+            "for this rig; an older Maya can silently drop rig nodes."
+        )
 
 
 def transfer_fbx_animation_to_control_rig(
@@ -99,6 +124,8 @@ def transfer_fbx_animation_to_control_rig(
     if mapping_profile is not None:
         load_profile(str(profile))
     from maya import cmds
+
+    _require_compatible_maya_scene(rig, cmds.about(version=True))
 
     if cmds.file(query=True, modified=True) and not force_discard_scene:
         raise RuntimeError(

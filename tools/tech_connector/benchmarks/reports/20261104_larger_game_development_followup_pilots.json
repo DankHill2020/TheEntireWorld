@@ -1,0 +1,390 @@
+{
+  "status": "not_demo_ready",
+  "limits": [
+    "Pilots span revisions; never pool their success rates.",
+    "Final repair-priority correction has regression coverage only."
+  ],
+  "pilots": [
+    {
+      "cohort": "joint15",
+      "route": "local",
+      "case": "larger1104_asset_bundle",
+      "seconds": 128.187272,
+      "status": "repair_analysis_failed",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [
+        "gameplay/asset_catalog.py:build_catalog: vague docstring"
+      ],
+      "errors": [
+        "canonical_name: Runtime repair owner `TestAssetPackPreparation.test_build_catalog_004` must return exactly one matching callable replacement.",
+        "canonical_name: Runtime repair analysis selected no executable owners.",
+        "canonical_name: Runtime repair analysis left failures without a repair owner: F1"
+      ],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_joint15_local\\report.json"
+    },
+    {
+      "cohort": "joint15",
+      "route": "local",
+      "case": "larger1104_animation_events",
+      "seconds": 32.067608,
+      "status": "symbol_repair_stalled",
+      "hidden_checks": [
+        9,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [
+        "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_joint15_local\\attempts\\larger1104_animation_events\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\gameplay\\event_frames.py:event_frames: approved tuple result has no value-return in the public owner; a nested helper return or yield is not the callable's result."
+      ],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_joint15_local\\report.json"
+    },
+    {
+      "cohort": "joint15",
+      "route": "local",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 211.117253,
+      "status": "repair_analysis_failed",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [
+        "can_cast: Runtime repair owner `TestCanCast.test_can_cast_007` must return exactly one matching callable replacement.",
+        "can_cast: Runtime repair analysis selected no executable owners.",
+        "can_cast: Runtime repair analysis left failures without a repair owner: F1"
+      ],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_joint15_local\\report.json"
+    },
+    {
+      "cohort": "joint15",
+      "route": "cloud",
+      "case": "larger1104_asset_bundle",
+      "seconds": 88.760708,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_joint15_cloud\\report.json"
+    },
+    {
+      "cohort": "joint15",
+      "route": "cloud",
+      "case": "larger1104_animation_events",
+      "seconds": 59.104164,
+      "status": "preview_ok",
+      "hidden_checks": [
+        20,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_joint15_cloud\\report.json"
+    },
+    {
+      "cohort": "joint15",
+      "route": "cloud",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 135.583063,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_joint15_cloud\\report.json"
+    },
+    {
+      "cohort": "jointconfirm16pilot",
+      "route": "local",
+      "case": "larger1104_asset_bundle",
+      "seconds": 94.000325,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [
+        "gameplay/asset_catalog.py:build_catalog: vague docstring"
+      ],
+      "errors": [],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm16pilot_local\\report.json"
+    },
+    {
+      "cohort": "jointconfirm16pilot",
+      "route": "local",
+      "case": "larger1104_animation_events",
+      "seconds": 104.616911,
+      "status": "behavioral_proof_deferred",
+      "hidden_checks": [
+        16,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [
+        "Disposable behavior harness omitted required isolated tests: test_event_frames_002, test_event_frames_017, test_event_frames_018, test_event_frames_019, test_event_frames_020, test_event_frames_021, test_make_timeline_004, test_make_timeline_010, test_make_timeline_011, test_make_timeline_012, test_make_timeline_013, test_window_events_003, test_window_events_006, test_window_events_007, test_window_events_008, test_window_events_009"
+      ],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm16pilot_local\\report.json"
+    },
+    {
+      "cohort": "jointconfirm16pilot",
+      "route": "local",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 53.636848,
+      "status": "preview_ok",
+      "hidden_checks": [
+        17,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm16pilot_local\\report.json"
+    },
+    {
+      "cohort": "jointconfirm16pilot",
+      "route": "cloud",
+      "case": "larger1104_asset_bundle",
+      "seconds": 76.940303,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm16pilot_cloud\\report.json"
+    },
+    {
+      "cohort": "jointconfirm16pilot",
+      "route": "cloud",
+      "case": "larger1104_animation_events",
+      "seconds": 59.891838,
+      "status": "preview_ok",
+      "hidden_checks": [
+        20,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm16pilot_cloud\\report.json"
+    },
+    {
+      "cohort": "jointconfirm16pilot",
+      "route": "cloud",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 85.62627,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm16pilot_cloud\\report.json"
+    },
+    {
+      "cohort": "jointconfirm18pilot",
+      "route": "local",
+      "case": "larger1104_animation_events",
+      "seconds": 148.34773,
+      "status": "behavioral_proof_deferred",
+      "hidden_checks": [
+        18,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [
+        "Disposable behavior harness omitted required isolated tests: test_seconds_to_frame_001, test_seconds_to_frame_016, test_window_events_007"
+      ],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm18pilot_local\\report.json"
+    },
+    {
+      "cohort": "jointconfirm18pilot",
+      "route": "local",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 79.308458,
+      "status": "preview_ok",
+      "hidden_checks": [
+        17,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm18pilot_local\\report.json"
+    },
+    {
+      "cohort": "jointconfirm18pilot",
+      "route": "cloud",
+      "case": "larger1104_animation_events",
+      "seconds": 60.570684,
+      "status": "preview_ok",
+      "hidden_checks": [
+        20,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm18pilot_cloud\\report.json"
+    },
+    {
+      "cohort": "jointconfirm18pilot",
+      "route": "cloud",
+      "case": "larger1104_ability_cleanup",
+      "seconds": 94.606504,
+      "status": "preview_ok",
+      "hidden_checks": [
+        18,
+        18
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm18pilot_cloud\\report.json"
+    },
+    {
+      "cohort": "jointconfirm19pilot",
+      "route": "local",
+      "case": "larger1104_animation_events",
+      "seconds": 116.102756,
+      "status": "symbol_repair_stalled",
+      "hidden_checks": [
+        18,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [
+        "Disposable generated-patch validation failed: ................\n======================================================================\nFAIL: test_make_timeline_004 (test_requirement_contract_471e91c6161c.GeneratedProof) (probe_index=0, fixture_inputs=\"make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\")\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_w_cu051z\\__tech_connector_validation__\\test_requirement_contract_471e91c6161c.py\", line 305, in test_make_timeline_004\n    self.assertEqual(tuple(_tc_actual) if isinstance(_tc_expected, _tc_result_iterator) and isinstance(_tc_actual, _tc_result_iterator) else _tc_actual, tuple(_tc_expected) if isinstance(_tc_expected, _tc_result_iterator) else _tc_expected, \"make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\")\nAssertionError: {'range': (-1, 75), 'events': ((75, 'event2'),)} != {'range': (-1, 75), 'events': [(75, 'event2')]}\n- {'events': ((75, 'event2'),), 'range': (-1, 75)}\n?            ^               --\n\n+ {'events': [(75, 'event2')], 'range': (-1, 75)}\n?            ^              +\n : make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\n\n======================================================================\nFAIL: test_make_timeline_010 (test_requirement_contract_471e91c6161c.GeneratedProof) (probe_index=0, fixture_inputs=\"make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\")\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_w_cu051z\\__tech_connector_validation__\\test_requirement_contract_471e91c6161c.py\", line 316, in test_make_timeline_010\n    self.assertEqual(tuple(_tc_actual) if isinstance(_tc_expected, _tc_result_iterator) and isinstance(_tc_actual, _tc_result_iterator) else _tc_actual, tuple(_tc_expected) if isinstance(_tc_expected, _tc_result_iterator) else _tc_expected, \"make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\")\nAssertionError: {'range': (-1, 75), 'events': ((75, 'event2'),)} != {'range': (-1, 75), 'events': [(75, 'event2')]}\n- {'events': ((75, 'event2'),), 'range': (-1, 75)}\n?            ^               --\n\n+ {'events': [(75, 'event2')], 'range': (-1, 75)}\n?            ^              +\n : make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\n\n======================================================================\nFAIL: test_make_timeline_011 (test_requirement_contract_471e91c6161c.GeneratedProof) (probe_index=0, fixture_inputs=\"make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\")\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_w_cu051z\\__tech_connector_validation__\\test_requirement_contract_471e91c6161c.py\", line 327, in test_make_timeline_011\n    self.assertEqual(tuple(_tc_actual) if isinstance(_tc_expected, _tc_result_iterator) and isinstance(_tc_actual, _tc_result_iterator) else _tc_actual, tuple(_tc_expected) if isinstance(_tc_expected, _tc_result_iterator) else _tc_expected, \"make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\")\nAssertionError: {'range': (-1, 75), 'events': ((75, 'event2'),)} != {'range': (-1, 75), 'events': [(75, 'event2')]}\n- {'events': ((75, 'event2'),), 'range': (-1, 75)}\n?            ^               --\n\n+ {'events': [(75, 'event2')], 'range': (-1, 75)}\n?            ^              +\n : make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\n\n======================================================================\nFAIL: test_make_timeline_012 (test_requirement_contract_471e91c6161c.GeneratedProof) (probe_index=0, fixture_inputs=\"make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\")\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_w_cu051z\\__tech_connector_validation__\\test_requirement_contract_471e91c6161c.py\", line 338, in test_make_timeline_012\n    self.assertEqual(tuple(_tc_actual) if isinstance(_tc_expected, _tc_result_iterator) and isinstance(_tc_actual, _tc_result_iterator) else _tc_actual, tuple(_tc_expected) if isinstance(_tc_expected, _tc_result_iterator) else _tc_expected, \"make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\")\nAssertionError: {'range': (-1, 75), 'events': ((75, 'event2'),)} != {'range': (-1, 75), 'events': [(75, 'event2')]}\n- {'events': ((75, 'event2'),), 'range': (-1, 75)}\n?            ^               --\n\n+ {'events': [(75, 'event2')], 'range': (-1, 75)}\n?            ^              +\n : make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\n\n======================================================================\nFAIL: test_make_timeline_013 (test_requirement_contract_471e91c6161c.GeneratedProof) (probe_index=0, fixture_inputs=\"make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\")\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_w_cu051z\\__tech_connector_validation__\\test_requirement_contract_471e91c6161c.py\", line 349, in test_make_timeline_013\n    self.assertEqual(tuple(_tc_actual) if isinstance(_tc_expected, _tc_result_iterator) and isinstance(_tc_actual, _tc_result_iterator) else _tc_actual, tuple(_tc_expected) if isinstance(_tc_expected, _tc_result_iterator) else _tc_expected, \"make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\")\nAssertionError: {'range': (-1, 75), 'events': ((75, 'event2'),)} != {'range': (-1, 75), 'events': [(75, 'event2')]}\n- {'events': ((75, 'event2'),), 'range': (-1, 75)}\n?            ^               --\n\n+ {'events': [(75, 'event2')], 'range': (-1, 75)}\n?            ^              +\n : make_timeline; evaluated Python input expressions: events=[(-1, 'event1'), (2.5, 'event2')], fps=30, start=-1, end=75\n\n----------------------------------------------------------------------\nRan 21 tests in 0.004s\n\nFAILED (failures=5)",
+        "APPROVED BEHAVIOR CONTRACT FAILURE: [{\"behavior_id\":\"R10_B01\",\"requirement_id\":\"R10\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1103\\\\iteration13\\\\larger1104_jointconfirm19pilot_local\\\\attempts\\\\larger1104_animation_events\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\gameplay\\\\event_time.py\",\"symbol\":\"seconds_to_frame\",\"callable_name\":\"seconds_to_frame\"},{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1103\\\\iteration13\\\\larger1104_jointconfirm19pilot_local\\\\attempts\\\\larger1104_animation_events\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\gameplay\\\\event_frames.py\",\"symbol\":\"event_frames\",\"callable_name\":\"event_frames\"},{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1103\\\\iteration13\\\\larger1104_jointconfirm19pilot_local\\\\attempts\\\\larger1104_animation_events\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\gameplay\\\\event_window.py\",\"symbol\":\"window_events\",\"callable_name\":\"window_events\"},{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1103\\\\iteration13\\\\larger1104_jointconfirm19pilot_local\\\\attempts\\\\larger1104_animation_events\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\gameplay\\\\timeline.py\",\"symbol\":\"make_timeline\",\"callable_name\":\"make_timeline\"}],\"polarity\":\"transition\",\"preconditions\":[],\"operation\":\"do not mutate input\",\"expected_observations\":[\"Setup the minimum valid state for `seconds_to_frame`; invoke only the public operation owned by R10; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: do not mutate input\",\"Setup the minimum valid state for `event_frames`; invoke only the public operation owned by R10; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: do not mutate input\",\"Setup the minimum valid state for `window_events`; invoke only the public operation owned by R10; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: do not mutate input\",\"Setup the minimum valid state for `make_timeline`; invoke only the public operation owned by R10; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: do not mutate input\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D1_1\",\"callable_name\":\"seconds_to_frame\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: do not mutate input\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D2_1\",\"callable_name\":\"event_frames\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: do not mutate input Apply these approved mechanics: Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container. Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container. Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container. Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container.\",\"requires\":[],\"produces\":[\"verified_call_result_1\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"action\",\"chunk_id\":\"D3_1\",\"callable_name\":\"window_events\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: do not mutate input Apply these approved mechanics: Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container. Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container. Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container. Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container.\",\"requires\":[],\"produces\":[\"verified_call_result_2\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S4\",\"phase\":\"action\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: do not mutate input Apply these approved mechanics: Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container. Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container. Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container. Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container.\",\"requires\":[],\"produces\":[\"verified_call_result_3\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S5\",\"phase\":\"observation\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: do not mutate input\",\"requires\":[\"verified_call_result_1\",\"verified_call_result_2\",\"verified_call_result_3\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Setup the minimum valid state for `seconds_to_frame`; invoke only the public operation owned by R10; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: do not mutate input\",\"Setup the minimum valid state for `event_frames`; invoke only the public operation owned by R10; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: do not mutate input\",\"Setup the minimum valid state for `window_events`; invoke only the public operation owned by R10; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: do not mutate input\",\"Setup the minimum valid state for `make_timeline`; invoke only the public operation owned by R10; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: do not mutate input\"]}]},{\"behavior_id\":\"R16_B01\",\"requirement_id\":\"R16\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1103\\\\iteration13\\\\larger1104_jointconfirm19pilot_local\\\\attempts\\\\larger1104_animation_events\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\gameplay\\\\timeline.py\",\"symbol\":\"make_timeline\",\"callable_name\":\"make_timeline\"}],\"polarity\":\"invariant\",\"preconditions\":[],\"operation\":\"In timeline.py implement make_timeline(events, fps, start, end): use window_events\",\"expected_observations\":[\"Setup the minimum valid state for `make_timeline`; invoke only the public operation owned by R16; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: In timeline.py implement make_timeline(events, fps, start, end): use window_events\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: In timeline.py implement make_timeline(events, fps, start, end): use window_events\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: In timeline.py implement make_timeline(events, fps, start, end): use window_events Apply these approved mechanics: Declare `make_timeline` in `timeline.py` as the requested top-level owner.\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: In timeline.py implement make_timeline(events, fps, start, end): use window_events\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Setup the minimum valid state for `make_timeline`; invoke only the public operation owned by R16; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: In timeline.py implement make_timeline(events, fps, start, end): use window_events\"]}]},{\"behavior_id\":\"R17_B01\",\"requirement_id\":\"R17\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1103\\\\iteration13\\\\larger1104_jointconfirm19pilot_local\\\\attempts\\\\larger1104_animation_events\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\gameplay\\\\timeline.py\",\"symbol\":\"make_timeline\",\"callable_name\":\"make_timeline\"}],\"polarity\":\"transition\",\"preconditions\":[],\"operation\":\"In timeline.py return exactly {'range': (start, end), 'events': selected_events}\",\"expected_observations\":[\"Setup the minimum valid state for `make_timeline`; invoke only the public operation owned by R17; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: In timeline.py return exactly {'range': (start, end), 'events': selected_events}\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: In timeline.py return exactly {'range': (start, end), 'events': selected_events}\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: In timeline.py return exactly {'range': (start, end), 'events': selected_events} Apply these approved mechanics: Implement the approved callable as one atomic operation and return, preserve, or reject exactly as required by this authoritative clause: In timeline.py return exactly {'range': (start, end), 'events': selected_events}\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: In timeline.py return exactly {'range': (start, end), 'events': selected_events}\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Setup the minimum valid state for `make_timeline`; invoke only the public operation owned by R17; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: In timeline.py return exactly {'range': (start, end), 'events': selected_events}\"]}]},{\"behavior_id\":\"R18_B01\",\"requirement_id\":\"R18\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1103\\\\iteration13\\\\larger1104_jointconfirm19pilot_local\\\\attempts\\\\larger1104_animation_events\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\gameplay\\\\timeline.py\",\"symbol\":\"make_timeline\",\"callable_name\":\"make_timeline\"}],\"polarity\":\"transition\",\"preconditions\":[],\"operation\":\"In timeline.py Propagate ValueError through callers\",\"expected_observations\":[\"Exercise every stated invalid boundary and assert the requested exception type without mutating prior valid state.\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: In timeline.py Propagate ValueError through callers\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: In timeline.py Propagate ValueError through callers Apply these approved mechanics: Implement the approved callable as one atomic operation and return, preserve, or reject exactly as required by this authoritative clause: In timeline.py Propagate ValueError through callers\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: In timeline.py Propagate ValueError through callers\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Exercise every stated invalid boundary and assert the requested exception type without mutating prior valid state.\"]}]},{\"behavior_id\":\"R19_B01\",\"requirement_id\":\"R19\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1103\\\\iteration13\\\\larger1104_jointconfirm19pilot_local\\\\attempts\\\\larger1104_animation_events\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\gameplay\\\\timeline.py\",\"symbol\":\"make_timeline\",\"callable_name\":\"make_timeline\"}],\"polarity\":\"rejection\",\"preconditions\":[],\"operation\":\"do not duplicate filtering in the timeline wrapper\",\"expected_observations\":[\"Inspect the generated AST and imports to prove the dependency is imported from its canonical owner and not redefined.\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: do not duplicate filtering in the timeline wrapper\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: do not duplicate filtering in the timeline wrapper Apply these approved mechanics: Forbid every named operation in the approved owner and validate that no handler contains or reaches those blocking calls. Apply exclusions against the canonical semantic unit named by the request, not an arbitrary case-sensitive substring. Prove that similar but non-equal values remain included.\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D4_1\",\"callable_name\":\"make_timeline\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: do not duplicate filtering in the timeline wrapper\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Inspect the generated AST and imports to prove the dependency is imported from its canonical owner and not redefined.\"]}]}]"
+      ],
+      "provider_route": {
+        "provider": "ollama",
+        "model": "qwen2.5-coder:7b",
+        "cloud_active": false,
+        "transport": "local"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm19pilot_local\\report.json"
+    },
+    {
+      "cohort": "jointconfirm19pilot",
+      "route": "cloud",
+      "case": "larger1104_animation_events",
+      "seconds": 61.507077,
+      "status": "preview_ok",
+      "hidden_checks": [
+        20,
+        20
+      ],
+      "quality_issues": [],
+      "errors": [],
+      "provider_route": {
+        "provider": "openai",
+        "model": "gpt-6.1-sol",
+        "cloud_active": true,
+        "transport": "account"
+      },
+      "report": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration13\\larger1104_jointconfirm19pilot_cloud\\report.json"
+    }
+  ]
+}

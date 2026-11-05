@@ -1,0 +1,4291 @@
+{
+  "scope": "Same independent hidden graders as previous iteration; official production edit workflow in fresh isolated workspaces. Rough debugging repeats are not distinct tasks.",
+  "unit_tests": {
+    "passed": 612,
+    "seconds": 45.208
+  },
+  "summary": [
+    {
+      "variant": "actual_worker_guidance",
+      "attempts": 2,
+      "completed": 0,
+      "all_attempt_median_seconds": 12.25,
+      "all_hidden_checks_passed": 1
+    },
+    {
+      "variant": "doc_evidence_fixed",
+      "attempts": 2,
+      "completed": 0,
+      "all_attempt_median_seconds": 38.7,
+      "all_hidden_checks_passed": 2
+    },
+    {
+      "variant": "lossless_7b",
+      "attempts": 2,
+      "completed": 0,
+      "all_attempt_median_seconds": 39.43,
+      "all_hidden_checks_passed": 0
+    },
+    {
+      "variant": "lossless_9b",
+      "attempts": 2,
+      "completed": 0,
+      "all_attempt_median_seconds": 104.62,
+      "all_hidden_checks_passed": 0
+    },
+    {
+      "variant": "resident_9b",
+      "attempts": 2,
+      "completed": 0,
+      "all_attempt_median_seconds": 84.36,
+      "all_hidden_checks_passed": 0
+    },
+    {
+      "variant": "timeout_fixed_9b",
+      "attempts": 2,
+      "completed": 0,
+      "all_attempt_median_seconds": 152.57,
+      "all_hidden_checks_passed": 0
+    },
+    {
+      "variant": "cloud_regression",
+      "attempts": 2,
+      "completed": 2,
+      "all_attempt_median_seconds": 44.83,
+      "all_hidden_checks_passed": 2
+    }
+  ],
+  "attempts": [
+    {
+      "variant": "actual_worker_guidance",
+      "case_id": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "model": "qwen2.5-coder:7b",
+      "status": "symbol_repair_stalled",
+      "seconds": 14.479059,
+      "completed": false,
+      "assertions_passed": 11,
+      "assertions_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ],
+      "timings": [
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.010000000000010001
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 71.69260000000006
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 10.249899999999979
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 58.428900000000006
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "deterministic_owner_coverage",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 1.0522000000000031
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.904200000000028
+        },
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.006999999999979245
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.679700000000011
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 0.28600000000000847
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 2.113900000000002
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "approved_plan_cache",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.3868999999999678
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.855
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "verification",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 22.965100000000017
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 18.000100000000018
+        },
+        {
+          "stage": "final_quality_review",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 0,
+          "elapsed_ms": 13.353500000000018
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 41.914700000000025
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 2.3062999999999834
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 7773.4052,
+          "prompt_chars": 8311,
+          "response_chars": 737,
+          "estimated_response_tokens": 184,
+          "output_chars_per_second": 94.81,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 4750.0,
+          "prompt_ingestion_ms": 724.99,
+          "generation_ms": 2988.73,
+          "input_tokens": 1897,
+          "output_tokens": 170,
+          "tokens_per_second": 56.88,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 4750.0,
+            "prompt_ingestion_ms": 724.99,
+            "generation_ms": 2988.73,
+            "wall_elapsed_ms": 7750.0,
+            "input_tokens": 1897,
+            "output_tokens": 170,
+            "tokens_per_second": 56.88,
+            "input_chars": 8311,
+            "output_chars": 751,
+            "timed_out": false
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "fb4e39ec7f28",
+          "strategy_transition": "",
+          "attempt": 1,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\actual_worker_guidance\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 7924.429399999999
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 71.2799000000004
+        },
+        {
+          "stage": "focused_repair_validation",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 1,
+          "elapsed_ms": 38.911999999999836
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 59.58659999999938
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 0.6180000000011177
+        },
+        {
+          "stage": "focused_documentation_repair",
+          "label": "Repairing callable documentation",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2833.6647,
+          "prompt_chars": 1939,
+          "response_chars": 536,
+          "estimated_response_tokens": 134,
+          "output_chars_per_second": 189.15,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 531.0,
+          "prompt_ingestion_ms": 207.26,
+          "generation_ms": 2276.67,
+          "input_tokens": 414,
+          "output_tokens": 120,
+          "tokens_per_second": 52.71,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 531.0,
+            "prompt_ingestion_ms": 207.26,
+            "generation_ms": 2276.67,
+            "wall_elapsed_ms": 2813.0,
+            "input_tokens": 414,
+            "output_tokens": 120,
+            "tokens_per_second": 52.71,
+            "input_chars": 1939,
+            "output_chars": 536,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "e106fe7b81ca",
+          "strategy_transition": "",
+          "attempt": 2,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\actual_worker_guidance\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "focused_documentation_repair",
+          "label": "Repairing callable documentation",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2693.424500000001,
+          "prompt_chars": 3481,
+          "response_chars": 538,
+          "estimated_response_tokens": 134,
+          "output_chars_per_second": 199.75,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 437.0,
+          "prompt_ingestion_ms": 176.45,
+          "generation_ms": 2247.91,
+          "input_tokens": 722,
+          "output_tokens": 120,
+          "tokens_per_second": 53.38,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 437.0,
+            "prompt_ingestion_ms": 176.45,
+            "generation_ms": 2247.91,
+            "wall_elapsed_ms": 2687.0,
+            "input_tokens": 722,
+            "output_tokens": 120,
+            "tokens_per_second": 53.38,
+            "input_chars": 3481,
+            "output_chars": 538,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "74210cc5fb95",
+          "strategy_transition": "",
+          "attempt": 2,
+          "symbol_attempt": 2,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\actual_worker_guidance\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 5791.7196
+        }
+      ],
+      "errors": [
+        "Requested useful docstrings are too vague: record_step needs a concrete behavioral summary"
+      ]
+    },
+    {
+      "variant": "actual_worker_guidance",
+      "case_id": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "model": "qwen2.5-coder:7b",
+      "status": "symbol_repair_stalled",
+      "seconds": 10.01243,
+      "completed": false,
+      "assertions_passed": 9,
+      "assertions_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ],
+      "timings": [
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.010300000000018628
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 70.36219999999999
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 11.46069999999999
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 57.9615
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "deterministic_owner_coverage",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 1.0828999999999978
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.501099999999983
+        },
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.0068999999999763695
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.332900000000032
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 0.2641999999999922
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 2.0038
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "approved_plan_cache",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.37449999999999983
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.894899999999982
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "verification",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 24.613900000000022
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 18.3276
+        },
+        {
+          "stage": "final_quality_review",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 0,
+          "elapsed_ms": 13.244900000000005
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 51.88850000000001
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 1.9829000000000097
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 3454.4411000000005,
+          "prompt_chars": 8311,
+          "response_chars": 685,
+          "estimated_response_tokens": 171,
+          "output_chars_per_second": 198.3,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 578.0,
+          "prompt_ingestion_ms": 239.15,
+          "generation_ms": 2857.58,
+          "input_tokens": 1901,
+          "output_tokens": 158,
+          "tokens_per_second": 55.29,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 578.0,
+            "prompt_ingestion_ms": 239.15,
+            "generation_ms": 2857.58,
+            "wall_elapsed_ms": 3438.0,
+            "input_tokens": 1901,
+            "output_tokens": 158,
+            "tokens_per_second": 55.29,
+            "input_chars": 8311,
+            "output_chars": 699,
+            "timed_out": false
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "0584135cb4c7",
+          "strategy_transition": "",
+          "attempt": 1,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\actual_worker_guidance\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 3639.7396
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 86.40630000000016
+        },
+        {
+          "stage": "focused_repair_validation",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 1,
+          "elapsed_ms": 46.851800000000665
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 64.76289999999985
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 0.5652999999998798
+        },
+        {
+          "stage": "focused_documentation_repair",
+          "label": "Repairing callable documentation",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2908.2229,
+          "prompt_chars": 1897,
+          "response_chars": 566,
+          "estimated_response_tokens": 141,
+          "output_chars_per_second": 194.62,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 703.0,
+          "prompt_ingestion_ms": 307.34,
+          "generation_ms": 2205.01,
+          "input_tokens": 404,
+          "output_tokens": 132,
+          "tokens_per_second": 59.86,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 703.0,
+            "prompt_ingestion_ms": 307.34,
+            "generation_ms": 2205.01,
+            "wall_elapsed_ms": 2906.0,
+            "input_tokens": 404,
+            "output_tokens": 132,
+            "tokens_per_second": 59.86,
+            "input_chars": 1897,
+            "output_chars": 566,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "aff9107a77ba",
+          "strategy_transition": "",
+          "attempt": 2,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\actual_worker_guidance\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "focused_documentation_repair",
+          "label": "Repairing callable documentation",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2383.5381,
+          "prompt_chars": 3428,
+          "response_chars": 478,
+          "estimated_response_tokens": 119,
+          "output_chars_per_second": 200.54,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 422.0,
+          "prompt_ingestion_ms": 163.91,
+          "generation_ms": 1916.79,
+          "input_tokens": 715,
+          "output_tokens": 113,
+          "tokens_per_second": 58.95,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 422.0,
+            "prompt_ingestion_ms": 163.91,
+            "generation_ms": 1916.79,
+            "wall_elapsed_ms": 2344.0,
+            "input_tokens": 715,
+            "output_tokens": 113,
+            "tokens_per_second": 58.95,
+            "input_chars": 3428,
+            "output_chars": 478,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "7eec215deb58",
+          "strategy_transition": "",
+          "attempt": 2,
+          "symbol_attempt": 2,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\actual_worker_guidance\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 5554.9171
+        }
+      ],
+      "errors": [
+        "Requested useful docstrings are too vague: record_step needs a concrete behavioral summary"
+      ]
+    },
+    {
+      "variant": "doc_evidence_fixed",
+      "case_id": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "model": "qwen2.5-coder:7b",
+      "status": "symbol_repair_stalled",
+      "seconds": 69.322583,
+      "completed": false,
+      "assertions_passed": 11,
+      "assertions_total": 11,
+      "quality_issues": [],
+      "timings": [
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.00909999999998412
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 78.51180000000002
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 11.420399999999997
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 54.750599999999984
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "deterministic_owner_coverage",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.897099999999984
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.772600000000018
+        },
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.007199999999984996
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.618000000000015
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 0.263200000000019
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 2.077400000000007
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "approved_plan_cache",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.4138000000000197
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.330500000000018
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "verification",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 25.348499999999994
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 18.814499999999956
+        },
+        {
+          "stage": "final_quality_review",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 0,
+          "elapsed_ms": 13.714999999999977
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 45.06119999999997
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 1.851500000000006
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 4098.827200000001,
+          "prompt_chars": 8313,
+          "response_chars": 873,
+          "estimated_response_tokens": 218,
+          "output_chars_per_second": 212.99,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 563.0,
+          "prompt_ingestion_ms": 256.12,
+          "generation_ms": 3508.9,
+          "input_tokens": 1901,
+          "output_tokens": 202,
+          "tokens_per_second": 57.57,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 563.0,
+            "prompt_ingestion_ms": 256.12,
+            "generation_ms": 3508.9,
+            "wall_elapsed_ms": 4078.0,
+            "input_tokens": 1901,
+            "output_tokens": 202,
+            "tokens_per_second": 57.57,
+            "input_chars": 8313,
+            "output_chars": 887,
+            "timed_out": false
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "831fe6ea4230",
+          "strategy_transition": "",
+          "attempt": 1,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\doc_evidence_fixed\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 4257.0216
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 65.2550999999999
+        },
+        {
+          "stage": "focused_repair_validation",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 1,
+          "elapsed_ms": 37.07609999999928
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 60.56550000000005
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 0.5626000000003017
+        },
+        {
+          "stage": "focused_documentation_repair",
+          "label": "Repairing callable documentation",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 3244.4302000000002,
+          "prompt_chars": 1847,
+          "response_chars": 741,
+          "estimated_response_tokens": 185,
+          "output_chars_per_second": 228.39,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 375.0,
+          "prompt_ingestion_ms": 58.4,
+          "generation_ms": 2856.32,
+          "input_tokens": 388,
+          "output_tokens": 168,
+          "tokens_per_second": 58.82,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 375.0,
+            "prompt_ingestion_ms": 58.4,
+            "generation_ms": 2856.32,
+            "wall_elapsed_ms": 3235.0,
+            "input_tokens": 388,
+            "output_tokens": 168,
+            "tokens_per_second": 58.82,
+            "input_chars": 1847,
+            "output_chars": 741,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "2b224da9e843",
+          "strategy_transition": "",
+          "attempt": 2,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\doc_evidence_fixed\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 3382.8980999999994
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 5473.2135,
+          "prompt_chars": 8926,
+          "response_chars": 1163,
+          "estimated_response_tokens": 290,
+          "output_chars_per_second": 212.49,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 954.0,
+          "prompt_ingestion_ms": 669.43,
+          "generation_ms": 4496.87,
+          "input_tokens": 1801,
+          "output_tokens": 262,
+          "tokens_per_second": 58.26,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 954.0,
+            "prompt_ingestion_ms": 669.43,
+            "generation_ms": 4496.87,
+            "wall_elapsed_ms": 5454.0,
+            "input_tokens": 1801,
+            "output_tokens": 262,
+            "tokens_per_second": 58.26,
+            "input_chars": 8926,
+            "output_chars": 1163,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "601b1109ba5f",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 1
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2389.08,
+          "prompt_chars": 8062,
+          "response_chars": 496,
+          "estimated_response_tokens": 124,
+          "output_chars_per_second": 207.61,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 500.0,
+          "prompt_ingestion_ms": 237.08,
+          "generation_ms": 1833.99,
+          "input_tokens": 1598,
+          "output_tokens": 106,
+          "tokens_per_second": 57.8,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 500.0,
+            "prompt_ingestion_ms": 237.08,
+            "generation_ms": 1833.99,
+            "wall_elapsed_ms": 2344.0,
+            "input_tokens": 1598,
+            "output_tokens": 106,
+            "tokens_per_second": 57.8,
+            "input_chars": 8062,
+            "output_chars": 496,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "c0c5e589aec7",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 2
+        },
+        {
+          "stage": "ephemeral_behavior_harness_singleton",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2579.380999999998,
+          "prompt_chars": 9063,
+          "response_chars": 616,
+          "estimated_response_tokens": 154,
+          "output_chars_per_second": 238.82,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 390.0,
+          "prompt_ingestion_ms": 103.3,
+          "generation_ms": 2184.16,
+          "input_tokens": 1794,
+          "output_tokens": 127,
+          "tokens_per_second": 58.15,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 390.0,
+            "prompt_ingestion_ms": 103.3,
+            "generation_ms": 2184.16,
+            "wall_elapsed_ms": 2578.0,
+            "input_tokens": 1794,
+            "output_tokens": 127,
+            "tokens_per_second": 58.15,
+            "input_chars": 9063,
+            "output_chars": 616,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "0932aed2e70e",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 2
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 4124.2114,
+          "prompt_chars": 8848,
+          "response_chars": 848,
+          "estimated_response_tokens": 212,
+          "output_chars_per_second": 205.62,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 578.0,
+          "prompt_ingestion_ms": 303.64,
+          "generation_ms": 3522.53,
+          "input_tokens": 1785,
+          "output_tokens": 206,
+          "tokens_per_second": 58.48,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 578.0,
+            "prompt_ingestion_ms": 303.64,
+            "generation_ms": 3522.53,
+            "wall_elapsed_ms": 4094.0,
+            "input_tokens": 1785,
+            "output_tokens": 206,
+            "tokens_per_second": 58.48,
+            "input_chars": 8848,
+            "output_chars": 848,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "bf3c167d0e5b",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 3
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2719.4529999999977,
+          "prompt_chars": 8082,
+          "response_chars": 594,
+          "estimated_response_tokens": 148,
+          "output_chars_per_second": 218.43,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 500.0,
+          "prompt_ingestion_ms": 230.71,
+          "generation_ms": 2171.12,
+          "input_tokens": 1601,
+          "output_tokens": 128,
+          "tokens_per_second": 58.96,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 500.0,
+            "prompt_ingestion_ms": 230.71,
+            "generation_ms": 2171.12,
+            "wall_elapsed_ms": 2687.0,
+            "input_tokens": 1601,
+            "output_tokens": 128,
+            "tokens_per_second": 58.96,
+            "input_chars": 8082,
+            "output_chars": 594,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "7abaa0dff761",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 4
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2989.3108999999995,
+          "prompt_chars": 8148,
+          "response_chars": 661,
+          "estimated_response_tokens": 165,
+          "output_chars_per_second": 221.12,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 516.0,
+          "prompt_ingestion_ms": 240.7,
+          "generation_ms": 2458.22,
+          "input_tokens": 1619,
+          "output_tokens": 144,
+          "tokens_per_second": 58.58,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 516.0,
+            "prompt_ingestion_ms": 240.7,
+            "generation_ms": 2458.22,
+            "wall_elapsed_ms": 2984.0,
+            "input_tokens": 1619,
+            "output_tokens": 144,
+            "tokens_per_second": 58.58,
+            "input_chars": 8148,
+            "output_chars": 661,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "d8adee74875c",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 5
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 4327.262100000003,
+          "prompt_chars": 8882,
+          "response_chars": 1018,
+          "estimated_response_tokens": 254,
+          "output_chars_per_second": 235.25,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 578.0,
+          "prompt_ingestion_ms": 306.77,
+          "generation_ms": 3740.57,
+          "input_tokens": 1789,
+          "output_tokens": 217,
+          "tokens_per_second": 58.01,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 578.0,
+            "prompt_ingestion_ms": 306.77,
+            "generation_ms": 3740.57,
+            "wall_elapsed_ms": 4328.0,
+            "input_tokens": 1789,
+            "output_tokens": 217,
+            "tokens_per_second": 58.01,
+            "input_chars": 8882,
+            "output_chars": 1018,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "c07b8d0d9773",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 6
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2900.8832000000025,
+          "prompt_chars": 8038,
+          "response_chars": 616,
+          "estimated_response_tokens": 154,
+          "output_chars_per_second": 212.35,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 515.0,
+          "prompt_ingestion_ms": 239.57,
+          "generation_ms": 2351.3,
+          "input_tokens": 1591,
+          "output_tokens": 136,
+          "tokens_per_second": 57.84,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 515.0,
+            "prompt_ingestion_ms": 239.57,
+            "generation_ms": 2351.3,
+            "wall_elapsed_ms": 2875.0,
+            "input_tokens": 1591,
+            "output_tokens": 136,
+            "tokens_per_second": 57.84,
+            "input_chars": 8038,
+            "output_chars": 616,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "d959f38791d8",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 7
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2120.1818999999987,
+          "prompt_chars": 8124,
+          "response_chars": 391,
+          "estimated_response_tokens": 97,
+          "output_chars_per_second": 184.42,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 500.0,
+          "prompt_ingestion_ms": 238.84,
+          "generation_ms": 1594.24,
+          "input_tokens": 1607,
+          "output_tokens": 93,
+          "tokens_per_second": 58.34,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 500.0,
+            "prompt_ingestion_ms": 238.84,
+            "generation_ms": 1594.24,
+            "wall_elapsed_ms": 2094.0,
+            "input_tokens": 1607,
+            "output_tokens": 93,
+            "tokens_per_second": 58.34,
+            "input_chars": 8124,
+            "output_chars": 391,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "4e92a9e7fb1f",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 8
+        },
+        {
+          "stage": "ephemeral_behavior_harness_runtime_audit",
+          "label": "Auditing focused function-test expectations",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 13618.619099999996,
+          "prompt_chars": 11904,
+          "response_chars": 2926,
+          "estimated_response_tokens": 731,
+          "output_chars_per_second": 214.85,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 1390.0,
+          "prompt_ingestion_ms": 1073.92,
+          "generation_ms": 12199.83,
+          "input_tokens": 2771,
+          "output_tokens": 694,
+          "tokens_per_second": 56.89,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 1390.0,
+            "prompt_ingestion_ms": 1073.92,
+            "generation_ms": 12199.83,
+            "wall_elapsed_ms": 13594.0,
+            "input_tokens": 2771,
+            "output_tokens": 694,
+            "tokens_per_second": 56.89,
+            "input_chars": 11904,
+            "output_chars": 2926,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "6c162b196c57",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 1
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 2,
+          "elapsed_ms": 44230.452099999995
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 3,
+          "elapsed_ms": 302.47870000000177
+        },
+        {
+          "stage": "focused_repair_validation",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 3,
+          "elapsed_ms": 296.88600000000065
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 3,
+          "elapsed_ms": 20.075200000000848
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 3,
+          "elapsed_ms": 8.900600000004033
+        },
+        {
+          "stage": "focused_function_repair_plan",
+          "label": "Diagnosing record_step",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 4173.417900000004,
+          "prompt_chars": 8169,
+          "response_chars": 714,
+          "estimated_response_tokens": 178,
+          "output_chars_per_second": 171.08,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 1094.0,
+          "prompt_ingestion_ms": 740.67,
+          "generation_ms": 3045.97,
+          "input_tokens": 1776,
+          "output_tokens": 152,
+          "tokens_per_second": 49.9,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 1094.0,
+            "prompt_ingestion_ms": 740.67,
+            "generation_ms": 3045.97,
+            "wall_elapsed_ms": 4141.0,
+            "input_tokens": 1776,
+            "output_tokens": 152,
+            "tokens_per_second": 49.9,
+            "input_chars": 8169,
+            "output_chars": 714,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "42efe87032f3",
+          "strategy_transition": "",
+          "attempt": 4,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\doc_evidence_fixed\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 6111.158899999999,
+          "prompt_chars": 8651,
+          "response_chars": 1323,
+          "estimated_response_tokens": 330,
+          "output_chars_per_second": 216.49,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "repair response for record_step is AST-equivalent to the rejected source",
+          "time_to_first_token_ms": 750.0,
+          "prompt_ingestion_ms": 419.94,
+          "generation_ms": 5339.54,
+          "input_tokens": 1891,
+          "output_tokens": 308,
+          "tokens_per_second": 57.68,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 750.0,
+            "prompt_ingestion_ms": 419.94,
+            "generation_ms": 5339.54,
+            "wall_elapsed_ms": 6094.0,
+            "input_tokens": 1891,
+            "output_tokens": 308,
+            "tokens_per_second": 57.68,
+            "input_chars": 8651,
+            "output_chars": 1337,
+            "timed_out": false
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "25926634337c",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "repair response for record_step is AST-equivalent to the rejected source",
+          "attempt": 4,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\doc_evidence_fixed\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 6006.964100000005,
+          "prompt_chars": 9136,
+          "response_chars": 1323,
+          "estimated_response_tokens": 330,
+          "output_chars_per_second": 220.24,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "repair response for record_step is AST-equivalent to the rejected source",
+          "time_to_first_token_ms": 625.0,
+          "prompt_ingestion_ms": 331.41,
+          "generation_ms": 5336.21,
+          "input_tokens": 1984,
+          "output_tokens": 308,
+          "tokens_per_second": 57.72,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 625.0,
+            "prompt_ingestion_ms": 331.41,
+            "generation_ms": 5336.21,
+            "wall_elapsed_ms": 5969.0,
+            "input_tokens": 1984,
+            "output_tokens": 308,
+            "tokens_per_second": 57.72,
+            "input_chars": 9136,
+            "output_chars": 1337,
+            "timed_out": false
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "11a0049f1e7c",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "repair response for record_step is AST-equivalent to the rejected source",
+          "attempt": 4,
+          "symbol_attempt": 2,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\doc_evidence_fixed\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 3,
+          "elapsed_ms": 16370.511899999998
+        }
+      ],
+      "errors": [
+        "Disposable generated-patch validation failed: ........EF\n======================================================================\nERROR: test_record_step_009 (test_requirement_contract_430cdaf1ff99.TestRecordStep)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation__cyncjqj\\__tech_connector_validation__\\test_requirement_contract_430cdaf1ff99.py\", line 110, in test_record_step_009\n    new_results = record_step(results, node_name, value)\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation__cyncjqj\\pipeline\\results.py\", line 24, in record_step\n    raise KeyError(f'Node name \"{node_name}\" already exists in results')\nKeyError: 'Node name \"existing_node\" already exists in results'\n\n======================================================================\nFAIL: test_record_step_010 (test_requirement_contract_430cdaf1ff99.TestRecordStep)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation__cyncjqj\\__tech_connector_validation__\\test_requirement_contract_430cdaf1ff99.py\", line 128, in test_record_step_010\n    record_step(results, node_name, value)\nAssertionError: KeyError not raised\n\n----------------------------------------------------------------------\nRan 10 tests in 0.001s\n\nFAILED (failures=1, errors=1)",
+        "APPROVED BEHAVIOR CONTRACT FAILURE: [{\"behavior_id\":\"R8_B01\",\"requirement_id\":\"R8\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1102\\\\iteration2\\\\doc_evidence_fixed\\\\attempts\\\\debug_pipeline_falsey_step_result_rough\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\pipeline\\\\results.py\",\"symbol\":\"record_step\",\"callable_name\":\"record_step\"}],\"polarity\":\"transition\",\"preconditions\":[],\"operation\":\"blank or just spaces should ValueError\",\"expected_observations\":[\"Exercise every stated invalid boundary and assert the requested exception type without mutating prior valid state.\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: blank or just spaces should ValueError\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: blank or just spaces should ValueError Apply these approved mechanics: Implement the approved callable as one atomic operation and return, preserve, or reject exactly as required by this authoritative clause: blank or just spaces should ValueError\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: blank or just spaces should ValueError\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Exercise every stated invalid boundary and assert the requested exception type without mutating prior valid state.\"]}]},{\"behavior_id\":\"R9_B01\",\"requirement_id\":\"R9\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1102\\\\iteration2\\\\doc_evidence_fixed\\\\attempts\\\\debug_pipeline_falsey_step_result_rough\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\pipeline\\\\results.py\",\"symbol\":\"record_step\",\"callable_name\":\"record_step\"}],\"polarity\":\"transition\",\"preconditions\":[],\"operation\":\"if the trimmed name is already there KeyError, dont overwrite it\",\"expected_observations\":[\"Setup the minimum valid state for `record_step`; invoke only the public operation owned by R9; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: if the trimmed name is already there KeyError, dont overwrite it\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: if the trimmed name is already there KeyError, dont overwrite it\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: if the trimmed name is already there KeyError, dont overwrite it Apply these approved mechanics: Implement the approved callable as one atomic operation and return, preserve, or reject exactly as required by this authoritative clause: if the trimmed name is already there KeyError, dont overwrite it\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: if the trimmed name is already there KeyError, dont overwrite it\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Setup the minimum valid state for `record_step`; invoke only the public operation owned by R9; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: if the trimmed name is already there KeyError, dont overwrite it\"]}]}]"
+      ]
+    },
+    {
+      "variant": "doc_evidence_fixed",
+      "case_id": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "model": "qwen2.5-coder:7b",
+      "status": "symbol_repair_stalled",
+      "seconds": 8.068481,
+      "completed": false,
+      "assertions_passed": 11,
+      "assertions_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ],
+      "timings": [
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.010600000000027254
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 72.60810000000001
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 9.857099999999953
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 55.23020000000001
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "deterministic_owner_coverage",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.9444000000000119
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.545400000000036
+        },
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.006999999999979245
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.766800000000018
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 0.2530000000000032
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 2.156199999999997
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "approved_plan_cache",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.3751000000000171
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.970399999999989
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "verification",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 26.800600000000006
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 18.304900000000014
+        },
+        {
+          "stage": "final_quality_review",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 0,
+          "elapsed_ms": 13.703299999999974
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 43.842899999999965
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 1.8901000000000057
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 4268.1514,
+          "prompt_chars": 8313,
+          "response_chars": 873,
+          "estimated_response_tokens": 218,
+          "output_chars_per_second": 204.54,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 750.0,
+          "prompt_ingestion_ms": 428.12,
+          "generation_ms": 3492.24,
+          "input_tokens": 1907,
+          "output_tokens": 202,
+          "tokens_per_second": 57.84,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 750.0,
+            "prompt_ingestion_ms": 428.12,
+            "generation_ms": 3492.24,
+            "wall_elapsed_ms": 4250.0,
+            "input_tokens": 1907,
+            "output_tokens": 202,
+            "tokens_per_second": 57.84,
+            "input_chars": 8313,
+            "output_chars": 887,
+            "timed_out": false
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "d735cb8700fd",
+          "strategy_transition": "",
+          "attempt": 1,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\doc_evidence_fixed\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 4425.2704
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 66.50229999999979
+        },
+        {
+          "stage": "focused_repair_validation",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 1,
+          "elapsed_ms": 37.96830000000018
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 58.12670000000075
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 0.5635000000001611
+        },
+        {
+          "stage": "focused_documentation_repair",
+          "label": "Repairing callable documentation",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 1243.6057000000008,
+          "prompt_chars": 1847,
+          "response_chars": 241,
+          "estimated_response_tokens": 60,
+          "output_chars_per_second": 193.79,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 328.0,
+          "prompt_ingestion_ms": 17.96,
+          "generation_ms": 887.09,
+          "input_tokens": 388,
+          "output_tokens": 53,
+          "tokens_per_second": 59.75,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 328.0,
+            "prompt_ingestion_ms": 17.96,
+            "generation_ms": 887.09,
+            "wall_elapsed_ms": 1219.0,
+            "input_tokens": 388,
+            "output_tokens": 53,
+            "tokens_per_second": 59.75,
+            "input_chars": 1847,
+            "output_chars": 241,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "2b224da9e843",
+          "strategy_transition": "",
+          "attempt": 2,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\doc_evidence_fixed\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "focused_documentation_repair",
+          "label": "Repairing callable documentation",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 1357.7715,
+          "prompt_chars": 3165,
+          "response_chars": 243,
+          "estimated_response_tokens": 60,
+          "output_chars_per_second": 178.97,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 422.0,
+          "prompt_ingestion_ms": 146.85,
+          "generation_ms": 927.63,
+          "input_tokens": 652,
+          "output_tokens": 53,
+          "tokens_per_second": 57.14,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 422.0,
+            "prompt_ingestion_ms": 146.85,
+            "generation_ms": 927.63,
+            "wall_elapsed_ms": 1344.0,
+            "input_tokens": 652,
+            "output_tokens": 53,
+            "tokens_per_second": 57.14,
+            "input_chars": 3165,
+            "output_chars": 243,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "d59ce0d164a8",
+          "strategy_transition": "",
+          "attempt": 2,
+          "symbol_attempt": 2,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\doc_evidence_fixed\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 2874.2631
+        }
+      ],
+      "errors": [
+        "Requested useful docstrings are too vague: record_step needs a concrete behavioral summary"
+      ]
+    },
+    {
+      "variant": "lossless_7b",
+      "case_id": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "model": "qwen2.5-coder:7b",
+      "status": "symbol_repair_stalled",
+      "seconds": 12.261833,
+      "completed": false,
+      "assertions_passed": 8,
+      "assertions_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ],
+      "timings": [
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.010000000000010001
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 71.79960000000001
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 10.726899999999983
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 55.76359999999997
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "deterministic_owner_coverage",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 1.1609000000000202
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.39059999999997
+        },
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.007499999999993623
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.767299999999977
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 0.5994000000000277
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 2.865899999999977
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "approved_plan_cache",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.6927000000000461
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 9.513400000000004
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "verification",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 26.73700000000001
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 20.982200000000006
+        },
+        {
+          "stage": "final_quality_review",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 0,
+          "elapsed_ms": 15.778899999999984
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 46.55229999999999
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 1.8466000000000315
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 7510.6076,
+          "prompt_chars": 8339,
+          "response_chars": 782,
+          "estimated_response_tokens": 195,
+          "output_chars_per_second": 104.12,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 4484.0,
+          "prompt_ingestion_ms": 745.73,
+          "generation_ms": 2988.53,
+          "input_tokens": 1899,
+          "output_tokens": 180,
+          "tokens_per_second": 60.23,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 4484.0,
+            "prompt_ingestion_ms": 745.73,
+            "generation_ms": 2988.53,
+            "wall_elapsed_ms": 7484.0,
+            "input_tokens": 1899,
+            "output_tokens": 180,
+            "tokens_per_second": 60.23,
+            "input_chars": 8339,
+            "output_chars": 796,
+            "timed_out": false
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "6a2da4d17a5f",
+          "strategy_transition": "",
+          "attempt": 1,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_7b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 7658.027100000001
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 68.8095999999998
+        },
+        {
+          "stage": "focused_repair_validation",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 1,
+          "elapsed_ms": 38.06209999999943
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 55.28839999999846
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 0.5420999999987686
+        },
+        {
+          "stage": "focused_documentation_repair",
+          "label": "Repairing callable documentation",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 1777.1646000000007,
+          "prompt_chars": 1761,
+          "response_chars": 375,
+          "estimated_response_tokens": 93,
+          "output_chars_per_second": 211.01,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 437.0,
+          "prompt_ingestion_ms": 148.21,
+          "generation_ms": 1322.43,
+          "input_tokens": 364,
+          "output_tokens": 80,
+          "tokens_per_second": 60.49,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 437.0,
+            "prompt_ingestion_ms": 148.21,
+            "generation_ms": 1322.43,
+            "wall_elapsed_ms": 1765.0,
+            "input_tokens": 364,
+            "output_tokens": 80,
+            "tokens_per_second": 60.49,
+            "input_chars": 1761,
+            "output_chars": 375,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "49ea66ebe8cb",
+          "strategy_transition": "",
+          "attempt": 2,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_7b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "focused_documentation_repair",
+          "label": "Repairing callable documentation",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 1803.0550000000005,
+          "prompt_chars": 3130,
+          "response_chars": 377,
+          "estimated_response_tokens": 94,
+          "output_chars_per_second": 209.09,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 422.0,
+          "prompt_ingestion_ms": 150.3,
+          "generation_ms": 1367.65,
+          "input_tokens": 635,
+          "output_tokens": 80,
+          "tokens_per_second": 58.49,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 422.0,
+            "prompt_ingestion_ms": 150.3,
+            "generation_ms": 1367.65,
+            "wall_elapsed_ms": 1797.0,
+            "input_tokens": 635,
+            "output_tokens": 80,
+            "tokens_per_second": 58.49,
+            "input_chars": 3130,
+            "output_chars": 377,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "1c94479c1bdb",
+          "strategy_transition": "",
+          "attempt": 2,
+          "symbol_attempt": 2,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_7b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 3847.2174999999993
+        }
+      ],
+      "errors": [
+        "Requested useful docstrings are too vague: record_step needs a concrete behavioral summary"
+      ]
+    },
+    {
+      "variant": "lossless_7b",
+      "case_id": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "model": "qwen2.5-coder:7b",
+      "status": "symbol_repair_stalled",
+      "seconds": 66.592361,
+      "completed": false,
+      "assertions_passed": 9,
+      "assertions_total": 11,
+      "quality_issues": [],
+      "timings": [
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.01089999999998037
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 72.52819999999998
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 11.594400000000004
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 57.89490000000003
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "deterministic_owner_coverage",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.9803999999999924
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.588599999999946
+        },
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.00799999999995249
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.858900000000002
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 0.2618999999999816
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 2.049399999999979
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "approved_plan_cache",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.3767000000000076
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.844699999999982
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "verification",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 24.09800000000001
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 20.79260000000005
+        },
+        {
+          "stage": "final_quality_review",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 0,
+          "elapsed_ms": 15.008199999999972
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 45.20400000000002
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 1.8491999999999953
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 3127.0309999999995,
+          "prompt_chars": 8339,
+          "response_chars": 660,
+          "estimated_response_tokens": 165,
+          "output_chars_per_second": 211.06,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 531.0,
+          "prompt_ingestion_ms": 229.7,
+          "generation_ms": 2545.0,
+          "input_tokens": 1897,
+          "output_tokens": 153,
+          "tokens_per_second": 60.12,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 531.0,
+            "prompt_ingestion_ms": 229.7,
+            "generation_ms": 2545.0,
+            "wall_elapsed_ms": 3094.0,
+            "input_tokens": 1897,
+            "output_tokens": 153,
+            "tokens_per_second": 60.12,
+            "input_chars": 8339,
+            "output_chars": 674,
+            "timed_out": false
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "9a8f2e9987f5",
+          "strategy_transition": "",
+          "attempt": 1,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_7b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 3287.7539
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 65.81130000000002
+        },
+        {
+          "stage": "focused_repair_validation",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 1,
+          "elapsed_ms": 35.81909999999988
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 55.89359999999965
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 0.5329999999998947
+        },
+        {
+          "stage": "focused_documentation_repair",
+          "label": "Repairing callable documentation",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2382.5524,
+          "prompt_chars": 1714,
+          "response_chars": 509,
+          "estimated_response_tokens": 127,
+          "output_chars_per_second": 213.64,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 359.0,
+          "prompt_ingestion_ms": 50.08,
+          "generation_ms": 1993.76,
+          "input_tokens": 354,
+          "output_tokens": 118,
+          "tokens_per_second": 59.18,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 359.0,
+            "prompt_ingestion_ms": 50.08,
+            "generation_ms": 1993.76,
+            "wall_elapsed_ms": 2359.0,
+            "input_tokens": 354,
+            "output_tokens": 118,
+            "tokens_per_second": 59.18,
+            "input_chars": 1714,
+            "output_chars": 509,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "203df8917ecd",
+          "strategy_transition": "",
+          "attempt": 2,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_7b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 1,
+          "elapsed_ms": 2510.2304999999997
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 6005.567099999999,
+          "prompt_chars": 8912,
+          "response_chars": 1273,
+          "estimated_response_tokens": 318,
+          "output_chars_per_second": 211.97,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 922.0,
+          "prompt_ingestion_ms": 641.56,
+          "generation_ms": 5064.9,
+          "input_tokens": 1803,
+          "output_tokens": 287,
+          "tokens_per_second": 56.66,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 922.0,
+            "prompt_ingestion_ms": 641.56,
+            "generation_ms": 5064.9,
+            "wall_elapsed_ms": 5985.0,
+            "input_tokens": 1803,
+            "output_tokens": 287,
+            "tokens_per_second": 56.66,
+            "input_chars": 8912,
+            "output_chars": 1273,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "71f4809026ac",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 1
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2112.5436000000004,
+          "prompt_chars": 8048,
+          "response_chars": 408,
+          "estimated_response_tokens": 102,
+          "output_chars_per_second": 193.13,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 500.0,
+          "prompt_ingestion_ms": 237.75,
+          "generation_ms": 1591.99,
+          "input_tokens": 1600,
+          "output_tokens": 90,
+          "tokens_per_second": 56.53,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 500.0,
+            "prompt_ingestion_ms": 237.75,
+            "generation_ms": 1591.99,
+            "wall_elapsed_ms": 2109.0,
+            "input_tokens": 1600,
+            "output_tokens": 90,
+            "tokens_per_second": 56.53,
+            "input_chars": 8048,
+            "output_chars": 408,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "32dfec3f5eb0",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 2
+        },
+        {
+          "stage": "ephemeral_behavior_harness_singleton",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2444.386700000001,
+          "prompt_chars": 9049,
+          "response_chars": 537,
+          "estimated_response_tokens": 134,
+          "output_chars_per_second": 219.69,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 390.0,
+          "prompt_ingestion_ms": 101.03,
+          "generation_ms": 2016.62,
+          "input_tokens": 1796,
+          "output_tokens": 115,
+          "tokens_per_second": 57.03,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 390.0,
+            "prompt_ingestion_ms": 101.03,
+            "generation_ms": 2016.62,
+            "wall_elapsed_ms": 2422.0,
+            "input_tokens": 1796,
+            "output_tokens": 115,
+            "tokens_per_second": 57.03,
+            "input_chars": 9049,
+            "output_chars": 537,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "3e60f7251a5a",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 2
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 4166.2408000000005,
+          "prompt_chars": 8834,
+          "response_chars": 848,
+          "estimated_response_tokens": 212,
+          "output_chars_per_second": 203.54,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 594.0,
+          "prompt_ingestion_ms": 300.75,
+          "generation_ms": 3536.41,
+          "input_tokens": 1787,
+          "output_tokens": 206,
+          "tokens_per_second": 58.25,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 594.0,
+            "prompt_ingestion_ms": 300.75,
+            "generation_ms": 3536.41,
+            "wall_elapsed_ms": 4140.0,
+            "input_tokens": 1787,
+            "output_tokens": 206,
+            "tokens_per_second": 58.25,
+            "input_chars": 8834,
+            "output_chars": 848,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "77659c62468b",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 3
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2769.1707999999976,
+          "prompt_chars": 8068,
+          "response_chars": 581,
+          "estimated_response_tokens": 145,
+          "output_chars_per_second": 209.81,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 516.0,
+          "prompt_ingestion_ms": 230.01,
+          "generation_ms": 2241.04,
+          "input_tokens": 1603,
+          "output_tokens": 131,
+          "tokens_per_second": 58.45,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 516.0,
+            "prompt_ingestion_ms": 230.01,
+            "generation_ms": 2241.04,
+            "wall_elapsed_ms": 2750.0,
+            "input_tokens": 1603,
+            "output_tokens": 131,
+            "tokens_per_second": 58.45,
+            "input_chars": 8068,
+            "output_chars": 581,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "f6c88466ae42",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 4
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 3025.7606999999994,
+          "prompt_chars": 8134,
+          "response_chars": 661,
+          "estimated_response_tokens": 165,
+          "output_chars_per_second": 218.46,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 547.0,
+          "prompt_ingestion_ms": 246.97,
+          "generation_ms": 2477.58,
+          "input_tokens": 1621,
+          "output_tokens": 144,
+          "tokens_per_second": 58.12,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 547.0,
+            "prompt_ingestion_ms": 246.97,
+            "generation_ms": 2477.58,
+            "wall_elapsed_ms": 3031.0,
+            "input_tokens": 1621,
+            "output_tokens": 144,
+            "tokens_per_second": 58.12,
+            "input_chars": 8134,
+            "output_chars": 661,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "07c81a031030",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 5
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 4410.983299999998,
+          "prompt_chars": 8868,
+          "response_chars": 971,
+          "estimated_response_tokens": 242,
+          "output_chars_per_second": 220.13,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 578.0,
+          "prompt_ingestion_ms": 298.34,
+          "generation_ms": 3820.06,
+          "input_tokens": 1791,
+          "output_tokens": 216,
+          "tokens_per_second": 56.54,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 578.0,
+            "prompt_ingestion_ms": 298.34,
+            "generation_ms": 3820.06,
+            "wall_elapsed_ms": 4406.0,
+            "input_tokens": 1791,
+            "output_tokens": 216,
+            "tokens_per_second": 56.54,
+            "input_chars": 8868,
+            "output_chars": 971,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "7924e4b4feff",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 6
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2821.857399999999,
+          "prompt_chars": 8024,
+          "response_chars": 616,
+          "estimated_response_tokens": 154,
+          "output_chars_per_second": 218.3,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 500.0,
+          "prompt_ingestion_ms": 232.79,
+          "generation_ms": 2280.87,
+          "input_tokens": 1593,
+          "output_tokens": 136,
+          "tokens_per_second": 59.63,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 500.0,
+            "prompt_ingestion_ms": 232.79,
+            "generation_ms": 2280.87,
+            "wall_elapsed_ms": 2796.0,
+            "input_tokens": 1593,
+            "output_tokens": 136,
+            "tokens_per_second": 59.63,
+            "input_chars": 8024,
+            "output_chars": 616,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "19d792e30e2b",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 7
+        },
+        {
+          "stage": "ephemeral_behavior_harness_shard",
+          "label": "Compiling ordered behavior contracts into disposable runtime proof",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 2125.1991999999973,
+          "prompt_chars": 8110,
+          "response_chars": 391,
+          "estimated_response_tokens": 97,
+          "output_chars_per_second": 183.98,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 515.0,
+          "prompt_ingestion_ms": 238.86,
+          "generation_ms": 1571.27,
+          "input_tokens": 1609,
+          "output_tokens": 93,
+          "tokens_per_second": 59.19,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 515.0,
+            "prompt_ingestion_ms": 238.86,
+            "generation_ms": 1571.27,
+            "wall_elapsed_ms": 2093.0,
+            "input_tokens": 1609,
+            "output_tokens": 93,
+            "tokens_per_second": 59.19,
+            "input_chars": 8110,
+            "output_chars": 391,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "38b07957637b",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 8
+        },
+        {
+          "stage": "ephemeral_behavior_harness_runtime_audit",
+          "label": "Auditing focused function-test expectations",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 15796.968999999997,
+          "prompt_chars": 13940,
+          "response_chars": 3133,
+          "estimated_response_tokens": 783,
+          "output_chars_per_second": 198.33,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 1688.0,
+          "prompt_ingestion_ms": 1384.07,
+          "generation_ms": 14089.13,
+          "input_tokens": 3347,
+          "output_tokens": 808,
+          "tokens_per_second": 57.35,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 1688.0,
+            "prompt_ingestion_ms": 1384.07,
+            "generation_ms": 14089.13,
+            "wall_elapsed_ms": 15797.0,
+            "input_tokens": 3347,
+            "output_tokens": 808,
+            "tokens_per_second": 57.35,
+            "input_chars": 13940,
+            "output_chars": 3133,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "b4ed3ba0708e",
+          "strategy_transition": "",
+          "attempt": 2,
+          "strategy_attempt": 1
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 2,
+          "elapsed_ms": 46715.9509
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 3,
+          "elapsed_ms": 306.3975999999968
+        },
+        {
+          "stage": "focused_repair_validation",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 3,
+          "elapsed_ms": 301.4595
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 3,
+          "elapsed_ms": 25.87350000000299
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 3,
+          "elapsed_ms": 3.3790999999965265
+        },
+        {
+          "stage": "focused_function_repair_plan",
+          "label": "Diagnosing record_step",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 4175.125799999996,
+          "prompt_chars": 8752,
+          "response_chars": 602,
+          "estimated_response_tokens": 150,
+          "output_chars_per_second": 144.19,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "",
+          "time_to_first_token_ms": 1078.0,
+          "prompt_ingestion_ms": 741.78,
+          "generation_ms": 3080.2,
+          "input_tokens": 1873,
+          "output_tokens": 154,
+          "tokens_per_second": 50.0,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 1078.0,
+            "prompt_ingestion_ms": 741.78,
+            "generation_ms": 3080.2,
+            "wall_elapsed_ms": 4171.0,
+            "input_tokens": 1873,
+            "output_tokens": 154,
+            "tokens_per_second": 50.0,
+            "input_chars": 8752,
+            "output_chars": 602,
+            "timed_out": false
+          },
+          "repair_owner": "",
+          "failure_fingerprint": "04b98491f883",
+          "strategy_transition": "",
+          "attempt": 4,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_7b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 4423.855700000005,
+          "prompt_chars": 8310,
+          "response_chars": 951,
+          "estimated_response_tokens": 237,
+          "output_chars_per_second": 214.97,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "repair response for record_step is AST-equivalent to the rejected source",
+          "time_to_first_token_ms": 750.0,
+          "prompt_ingestion_ms": 409.39,
+          "generation_ms": 3635.68,
+          "input_tokens": 1809,
+          "output_tokens": 219,
+          "tokens_per_second": 60.24,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 750.0,
+            "prompt_ingestion_ms": 409.39,
+            "generation_ms": 3635.68,
+            "wall_elapsed_ms": 4390.0,
+            "input_tokens": 1809,
+            "output_tokens": 219,
+            "tokens_per_second": 60.24,
+            "input_chars": 8310,
+            "output_chars": 965,
+            "timed_out": false
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "074172d8a981",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "repair response for record_step is AST-equivalent to the rejected source",
+          "attempt": 4,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_7b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen2.5-coder:7b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 4336.789200000006,
+          "prompt_chars": 8795,
+          "response_chars": 951,
+          "estimated_response_tokens": 237,
+          "output_chars_per_second": 219.29,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": false,
+          "call_error": "repair response for record_step is AST-equivalent to the rejected source",
+          "time_to_first_token_ms": 578.0,
+          "prompt_ingestion_ms": 299.1,
+          "generation_ms": 3716.51,
+          "input_tokens": 1904,
+          "output_tokens": 219,
+          "tokens_per_second": 58.93,
+          "inference": {
+            "model": "qwen2.5-coder:7b",
+            "time_to_first_token_ms": 578.0,
+            "prompt_ingestion_ms": 299.1,
+            "generation_ms": 3716.51,
+            "wall_elapsed_ms": 4312.0,
+            "input_tokens": 1904,
+            "output_tokens": 219,
+            "tokens_per_second": 58.93,
+            "input_chars": 8795,
+            "output_chars": 965,
+            "timed_out": false
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "01e4bdd1eabb",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "repair response for record_step is AST-equivalent to the rejected source",
+          "attempt": 4,
+          "symbol_attempt": 2,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_7b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen2_5_coder_7b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 3,
+          "elapsed_ms": 12992.309000000007
+        }
+      ],
+      "errors": [
+        "Disposable generated-patch validation failed: FF....F.FF\n======================================================================\nFAIL: test_record_step_001 (test_requirement_contract_4a6fb2d840b2.TestRecordStep)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_oov5bhww\\__tech_connector_validation__\\test_requirement_contract_4a6fb2d840b2.py\", line 49, in test_record_step_001\n    self.assertNotEqual(results, new_results)\nAssertionError: {'node1': 0} == {'node1': 0}\n\n======================================================================\nFAIL: test_record_step_002 (test_requirement_contract_4a6fb2d840b2.TestRecordStep)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_oov5bhww\\__tech_connector_validation__\\test_requirement_contract_4a6fb2d840b2.py\", line 58, in test_record_step_002\n    self.assertNotEqual(results, new_results)\nAssertionError: {'node2': 'value'} == {'node2': 'value'}\n\n======================================================================\nFAIL: test_record_step_007 (test_requirement_contract_4a6fb2d840b2.TestRecordStep)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_oov5bhww\\__tech_connector_validation__\\test_requirement_contract_4a6fb2d840b2.py\", line 102, in test_record_step_007\n    self.assertNotEqual(results, new_results)\nAssertionError: {'step1': False} == {'step1': False}\n\n======================================================================\nFAIL: test_record_step_009 (test_requirement_contract_4a6fb2d840b2.TestRecordStep)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_oov5bhww\\__tech_connector_validation__\\test_requirement_contract_4a6fb2d840b2.py\", line 111, in test_record_step_009\n    self.assertNotEqual(results, new_results)\nAssertionError: {'step3': ()} == {'step3': ()}\n\n======================================================================\nFAIL: test_record_step_010 (test_requirement_contract_4a6fb2d840b2.TestRecordStep)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_oov5bhww\\__tech_connector_validation__\\test_requirement_contract_4a6fb2d840b2.py\", line 128, in test_record_step_010\n    record_step(results, node_name, value)\nAssertionError: KeyError not raised\n\n----------------------------------------------------------------------\nRan 10 tests in 0.001s\n\nFAILED (failures=5)",
+        "APPROVED BEHAVIOR CONTRACT FAILURE: [{\"behavior_id\":\"R1_B01\",\"requirement_id\":\"R1\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1102\\\\iteration2\\\\lossless_7b\\\\attempts\\\\debug_pipeline_falsey_step_result_rough\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_02\\\\workspace\\\\pipeline\\\\results.py\",\"symbol\":\"record_step\",\"callable_name\":\"record_step\"}],\"polarity\":\"transition\",\"preconditions\":[],\"operation\":\"hey fix pipeline/results.py only pls\",\"expected_observations\":[\"Setup the minimum valid state for `record_step`; invoke only the public operation owned by R1; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: hey fix pipeline/results.py only pls\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: hey fix pipeline/results.py only pls\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: hey fix pipeline/results.py only pls Apply these approved mechanics: Implement the approved callable as one atomic operation and return, preserve, or reject exactly as required by this authoritative clause: hey fix pipeline/results.py only pls\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: hey fix pipeline/results.py only pls\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Setup the minimum valid state for `record_step`; invoke only the public operation owned by R1; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: hey fix pipeline/results.py only pls\"]}]},{\"behavior_id\":\"R10_B01\",\"requirement_id\":\"R10\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1102\\\\iteration2\\\\lossless_7b\\\\attempts\\\\debug_pipeline_falsey_step_result_rough\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_02\\\\workspace\\\\pipeline\\\\results.py\",\"symbol\":\"record_step\",\"callable_name\":\"record_step\"}],\"polarity\":\"rejection\",\"preconditions\":[],\"operation\":\"also proper type hints and helpful docstring with :param results:, :param node_name:, :param value:, :return:\",\"expected_observations\":[\"Inspect the generated public declarations and assert their parameters, returns, and declared fields carry concrete type annotations.\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: also proper type hints and helpful docstring with :param results:, :param node_name:, :param value:, :return:\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: also proper type hints and helpful docstring with :param results:, :param node_name:, :param value:, :return: Apply these approved mechanics: Write a substantive behavioral summary on every public owner and callable, with one `:param name:` field per parameter, a `:return:` field describing the concrete returned value or `None`, and one `:raises ErrorType:` field for every exception explicitly raised by that callable. Declare concrete parameter and return annotations on the approved public callable while preserving its existing name and call shape. Write a project-style callable docstring with a behavioral summary, one `:param name:` entry per parameter, and a concrete `:return:` entry.\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: also proper type hints and helpful docstring with :param results:, :param node_name:, :param value:, :return:\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Inspect the generated public declarations and assert their parameters, returns, and declared fields carry concrete type annotations.\"]}]},{\"behavior_id\":\"R6_B01\",\"requirement_id\":\"R6\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1102\\\\iteration2\\\\lossless_7b\\\\attempts\\\\debug_pipeline_falsey_step_result_rough\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_02\\\\workspace\\\\pipeline\\\\results.py\",\"symbol\":\"record_step\",\"callable_name\":\"record_step\"}],\"polarity\":\"transition\",\"preconditions\":[],\"operation\":\"false / 0 / empty text / empty tuple / empty dict are all legit, only None is missing (ValueError)\",\"expected_observations\":[\"Exercise every stated invalid boundary and assert the requested exception type without mutating prior valid state.\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: false / 0 / empty text / empty tuple / empty dict are all legit, only None is missing (ValueError)\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: false / 0 / empty text / empty tuple / empty dict are all legit, only None is missing (ValueError) Apply these approved mechanics: Implement the approved callable as one atomic operation and return, preserve, or reject exactly as required by this authoritative clause: false / 0 / empty text / empty tuple / empty dict are all legit, only None is missing (ValueError)\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: false / 0 / empty text / empty tuple / empty dict are all legit, only None is missing (ValueError)\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Exercise every stated invalid boundary and assert the requested exception type without mutating prior valid state.\"]}]},{\"behavior_id\":\"R8_B01\",\"requirement_id\":\"R8\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1102\\\\iteration2\\\\lossless_7b\\\\attempts\\\\debug_pipeline_falsey_step_result_rough\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_02\\\\workspace\\\\pipeline\\\\results.py\",\"symbol\":\"record_step\",\"callable_name\":\"record_step\"}],\"polarity\":\"transition\",\"preconditions\":[],\"operation\":\"blank or just spaces should ValueError\",\"expected_observations\":[\"Exercise every stated invalid boundary and assert the requested exception type without mutating prior valid state.\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: blank or just spaces should ValueError\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: blank or just spaces should ValueError Apply these approved mechanics: Implement the approved callable as one atomic operation and return, preserve, or reject exactly as required by this authoritative clause: blank or just spaces should ValueError\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: blank or just spaces should ValueError\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Exercise every stated invalid boundary and assert the requested exception type without mutating prior valid state.\"]}]},{\"behavior_id\":\"R9_B01\",\"requirement_id\":\"R9\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1102\\\\iteration2\\\\lossless_7b\\\\attempts\\\\debug_pipeline_falsey_step_result_rough\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_02\\\\workspace\\\\pipeline\\\\results.py\",\"symbol\":\"record_step\",\"callable_name\":\"record_step\"}],\"polarity\":\"transition\",\"preconditions\":[],\"operation\":\"if the trimmed name is already there KeyError, dont overwrite it\",\"expected_observations\":[\"Setup the minimum valid state for `record_step`; invoke only the public operation owned by R9; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: if the trimmed name is already there KeyError, dont overwrite it\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: if the trimmed name is already there KeyError, dont overwrite it\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: if the trimmed name is already there KeyError, dont overwrite it Apply these approved mechanics: Implement the approved callable as one atomic operation and return, preserve, or reject exactly as required by this authoritative clause: if the trimmed name is already there KeyError, dont overwrite it\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D1_1\",\"callable_name\":\"record_step\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: if the trimmed name is already there KeyError, dont overwrite it\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Setup the minimum valid state for `record_step`; invoke only the public operation owned by R9; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: if the trimmed name is already there KeyError, dont overwrite it\"]}]}]"
+      ]
+    },
+    {
+      "variant": "lossless_9b",
+      "case_id": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "model": "qwen3.5:9b",
+      "status": "symbol_repair_stalled",
+      "seconds": 105.961246,
+      "completed": false,
+      "assertions_passed": 1,
+      "assertions_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ],
+      "timings": [
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.007900000000005125
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 67.89930000000005
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 10.15539999999998
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 51.63679999999998
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "deterministic_owner_coverage",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.909900000000019
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.409500000000014
+        },
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.005800000000000249
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.202500000000001
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 0.26770000000003735
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 2.0990000000000175
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "approved_plan_cache",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.3919000000000006
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.004900000000037
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "verification",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 24.532500000000013
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 17.649400000000036
+        },
+        {
+          "stage": "final_quality_review",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 0,
+          "elapsed_ms": 12.898999999999994
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 42.875899999999966
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 2.231300000000047
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen3.5:9b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 30028.444199999998,
+          "prompt_chars": 7982,
+          "response_chars": 0,
+          "estimated_response_tokens": 0,
+          "output_chars_per_second": 0.0,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": true,
+          "call_error": "timed out",
+          "time_to_first_token_ms": null,
+          "prompt_ingestion_ms": null,
+          "generation_ms": null,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "tokens_per_second": 0.0,
+          "inference": {},
+          "repair_owner": "record_step",
+          "failure_fingerprint": "5071b72a4048",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "timed out",
+          "attempt": 1,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen3.5:9b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 75164.7669,
+          "prompt_chars": 8824,
+          "response_chars": 0,
+          "estimated_response_tokens": 0,
+          "output_chars_per_second": 0.0,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": true,
+          "call_error": "Ollama produced no generated text for 30 seconds while running qwen3.5:9b.",
+          "time_to_first_token_ms": 8500.0,
+          "prompt_ingestion_ms": null,
+          "generation_ms": null,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "tokens_per_second": 0.0,
+          "inference": {
+            "model": "qwen3.5:9b",
+            "time_to_first_token_ms": 8500.0,
+            "wall_elapsed_ms": 75156.0,
+            "timed_out": true,
+            "input_chars": 8824
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "042c51db5d0e",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "Ollama produced no generated text for 30 seconds while running qwen3.5:9b.",
+          "attempt": 1,
+          "symbol_attempt": 2,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 105334.03519999998
+        }
+      ],
+      "errors": [
+        "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_01\\workspace\\pipeline\\results.py:record_step: executable implementation is unchanged from the original despite approved behavior requirements."
+      ]
+    },
+    {
+      "variant": "lossless_9b",
+      "case_id": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "model": "qwen3.5:9b",
+      "status": "symbol_repair_stalled",
+      "seconds": 103.282882,
+      "completed": false,
+      "assertions_passed": 1,
+      "assertions_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ],
+      "timings": [
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.022599999999983744
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 97.0417
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 13.948500000000031
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 78.70169999999999
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "deterministic_owner_coverage",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 1.6175999999999968
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 11.00370000000006
+        },
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.00839999999990848
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.002300000000018
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 0.2710999999999686
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 2.0856000000000208
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "approved_plan_cache",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.39519999999992894
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 9.576699999999994
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "verification",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 32.47549999999999
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 25.40880000000001
+        },
+        {
+          "stage": "final_quality_review",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 0,
+          "elapsed_ms": 18.471499999999974
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 52.756400000000035
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 2.0421000000000467
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen3.5:9b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 30048.517699999997,
+          "prompt_chars": 7982,
+          "response_chars": 0,
+          "estimated_response_tokens": 0,
+          "output_chars_per_second": 0.0,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": true,
+          "call_error": "timed out",
+          "time_to_first_token_ms": null,
+          "prompt_ingestion_ms": null,
+          "generation_ms": null,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "tokens_per_second": 0.0,
+          "inference": {},
+          "repair_owner": "record_step",
+          "failure_fingerprint": "69bfa9620fc1",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "timed out",
+          "attempt": 1,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen3.5:9b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 72257.3686,
+          "prompt_chars": 8824,
+          "response_chars": 0,
+          "estimated_response_tokens": 0,
+          "output_chars_per_second": 0.0,
+          "num_ctx": 8192,
+          "model_call_skipped": false,
+          "response_rejected": true,
+          "call_error": "Ollama produced no generated text for 30 seconds while running qwen3.5:9b.",
+          "time_to_first_token_ms": 15578.0,
+          "prompt_ingestion_ms": null,
+          "generation_ms": null,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "tokens_per_second": 0.0,
+          "inference": {
+            "model": "qwen3.5:9b",
+            "time_to_first_token_ms": 15578.0,
+            "wall_elapsed_ms": 72250.0,
+            "timed_out": true,
+            "input_chars": 8824
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "05ed8f3896fd",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "Ollama produced no generated text for 30 seconds while running qwen3.5:9b.",
+          "attempt": 1,
+          "symbol_attempt": 2,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 102451.0066
+        }
+      ],
+      "errors": [
+        "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\lossless_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_02\\workspace\\pipeline\\results.py:record_step: executable implementation is unchanged from the original despite approved behavior requirements."
+      ]
+    },
+    {
+      "variant": "resident_9b",
+      "case_id": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "model": "qwen3.5:9b",
+      "status": "symbol_repair_stalled",
+      "seconds": 60.868066,
+      "completed": false,
+      "assertions_passed": 1,
+      "assertions_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ],
+      "timings": [
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.009900000000007125
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 76.24300000000001
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 9.84440000000003
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 53.4191
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "deterministic_owner_coverage",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.9232000000000129
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.4052
+        },
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.007100000000037632
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.116200000000017
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 0.2513999999999572
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 1.9764999999999922
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "approved_plan_cache",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.5459999999999909
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.739200000000002
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "verification",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 26.745699999999985
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 17.58599999999999
+        },
+        {
+          "stage": "final_quality_review",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 0,
+          "elapsed_ms": 13.130799999999997
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 45.075900000000004
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 1.9713000000000092
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen3.5:9b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 30031.3817,
+          "prompt_chars": 7982,
+          "response_chars": 0,
+          "estimated_response_tokens": 0,
+          "output_chars_per_second": 0.0,
+          "num_ctx": 6144,
+          "model_call_skipped": false,
+          "response_rejected": true,
+          "call_error": "timed out",
+          "time_to_first_token_ms": null,
+          "prompt_ingestion_ms": null,
+          "generation_ms": null,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "tokens_per_second": 0.0,
+          "inference": {},
+          "repair_owner": "record_step",
+          "failure_fingerprint": "c0d870e3b78a",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "timed out",
+          "attempt": 1,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\resident_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen3.5:9b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 30011.6035,
+          "prompt_chars": 8465,
+          "response_chars": 0,
+          "estimated_response_tokens": 0,
+          "output_chars_per_second": 0.0,
+          "num_ctx": 6144,
+          "model_call_skipped": false,
+          "response_rejected": true,
+          "call_error": "timed out",
+          "time_to_first_token_ms": null,
+          "prompt_ingestion_ms": null,
+          "generation_ms": null,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "tokens_per_second": 0.0,
+          "inference": {},
+          "repair_owner": "record_step",
+          "failure_fingerprint": "6f2b16b1ca47",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "timed out",
+          "attempt": 1,
+          "symbol_attempt": 2,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\resident_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 60213.987799999995
+        }
+      ],
+      "errors": [
+        "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\resident_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_01\\workspace\\pipeline\\results.py:record_step: executable implementation is unchanged from the original despite approved behavior requirements."
+      ]
+    },
+    {
+      "variant": "resident_9b",
+      "case_id": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "model": "qwen3.5:9b",
+      "status": "symbol_repair_stalled",
+      "seconds": 107.846228,
+      "completed": false,
+      "assertions_passed": 1,
+      "assertions_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ],
+      "timings": [
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.011499999999997623
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 86.08360000000003
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 10.671600000000003
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 59.5194
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "deterministic_owner_coverage",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 1.0474000000000316
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 12.706300000000004
+        },
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.013499999999999623
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.05
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 0.3298999999999941
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 2.6684999999999626
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "approved_plan_cache",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.4634000000000027
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 10.689700000000023
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "verification",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 33.68980000000005
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 23.575400000000023
+        },
+        {
+          "stage": "final_quality_review",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 0,
+          "elapsed_ms": 16.51029999999998
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 48.14340000000006
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 2.0164999999999766
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen3.5:9b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 30034.8047,
+          "prompt_chars": 7982,
+          "response_chars": 0,
+          "estimated_response_tokens": 0,
+          "output_chars_per_second": 0.0,
+          "num_ctx": 6144,
+          "model_call_skipped": false,
+          "response_rejected": true,
+          "call_error": "timed out",
+          "time_to_first_token_ms": null,
+          "prompt_ingestion_ms": null,
+          "generation_ms": null,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "tokens_per_second": 0.0,
+          "inference": {},
+          "repair_owner": "record_step",
+          "failure_fingerprint": "1d4d12295bc9",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "timed out",
+          "attempt": 1,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\resident_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen3.5:9b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 76956.77130000001,
+          "prompt_chars": 8824,
+          "response_chars": 0,
+          "estimated_response_tokens": 0,
+          "output_chars_per_second": 0.0,
+          "num_ctx": 6144,
+          "model_call_skipped": false,
+          "response_rejected": true,
+          "call_error": "Ollama produced no generated text for 30 seconds while running qwen3.5:9b.",
+          "time_to_first_token_ms": 14750.0,
+          "prompt_ingestion_ms": null,
+          "generation_ms": null,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "tokens_per_second": 0.0,
+          "inference": {
+            "model": "qwen3.5:9b",
+            "time_to_first_token_ms": 14750.0,
+            "wall_elapsed_ms": 76937.0,
+            "timed_out": true,
+            "input_chars": 8824
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "34ed910a5c2b",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "Ollama produced no generated text for 30 seconds while running qwen3.5:9b.",
+          "attempt": 1,
+          "symbol_attempt": 2,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\resident_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_02\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 107134.2447
+        }
+      ],
+      "errors": [
+        "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\resident_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_02\\workspace\\pipeline\\results.py:record_step: executable implementation is unchanged from the original despite approved behavior requirements."
+      ]
+    },
+    {
+      "variant": "timeout_fixed_9b",
+      "case_id": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "model": "qwen3.5:9b",
+      "status": "symbol_repair_stalled",
+      "seconds": 125.079038,
+      "completed": false,
+      "assertions_passed": 1,
+      "assertions_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ],
+      "timings": [
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.012400000000023503
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 75.27249999999997
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 12.05790000000001
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 53.9597
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "deterministic_owner_coverage",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.9293999999999691
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.803599999999966
+        },
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.00780000000000225
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 7.745099999999949
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 0.2746000000000137
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 2.1208000000000338
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "approved_plan_cache",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 0.4278999999999811
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 9.104499999999959
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "verification",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 27.68100000000001
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_prepare",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 23.063100000000002
+        },
+        {
+          "stage": "final_quality_review",
+          "label": "Validating complete multi-file candidate",
+          "model": "deterministic",
+          "attempt": 0,
+          "elapsed_ms": 16.945000000000043
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_synthesize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 46.73139999999998
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_validate",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 1.8356999999999957
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen3.5:9b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 74223.6544,
+          "prompt_chars": 8340,
+          "response_chars": 0,
+          "estimated_response_tokens": 0,
+          "output_chars_per_second": 0.0,
+          "num_ctx": 6144,
+          "model_call_skipped": false,
+          "response_rejected": true,
+          "call_error": "Ollama produced no generated text for 30 seconds while running qwen3.5:9b.",
+          "time_to_first_token_ms": 43984.0,
+          "prompt_ingestion_ms": null,
+          "generation_ms": null,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "tokens_per_second": 0.0,
+          "inference": {
+            "model": "qwen3.5:9b",
+            "time_to_first_token_ms": 43984.0,
+            "wall_elapsed_ms": 74219.0,
+            "timed_out": true,
+            "input_chars": 8340
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "28029ef872c3",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "Ollama produced no generated text for 30 seconds while running qwen3.5:9b.",
+          "attempt": 1,
+          "symbol_attempt": 1,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\timeout_fixed_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "focused_function_repair",
+          "label": "Repairing record_step",
+          "model": "qwen3.5:9b",
+          "manager_fallback_reason": "",
+          "elapsed_ms": 50059.77130000001,
+          "prompt_chars": 8823,
+          "response_chars": 0,
+          "estimated_response_tokens": 0,
+          "output_chars_per_second": 0.0,
+          "num_ctx": 6144,
+          "model_call_skipped": false,
+          "response_rejected": true,
+          "call_error": "Ollama produced no generated text for 30 seconds while running qwen3.5:9b.",
+          "time_to_first_token_ms": 20015.0,
+          "prompt_ingestion_ms": null,
+          "generation_ms": null,
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "tokens_per_second": 0.0,
+          "inference": {
+            "model": "qwen3.5:9b",
+            "time_to_first_token_ms": 20015.0,
+            "wall_elapsed_ms": 50031.0,
+            "timed_out": true,
+            "input_chars": 8823
+          },
+          "repair_owner": "record_step",
+          "failure_fingerprint": "997f3f8bae9b",
+          "strategy_transition": "",
+          "timed_out": true,
+          "error": "Ollama produced no generated text for 30 seconds while running qwen3.5:9b.",
+          "attempt": 1,
+          "symbol_attempt": 2,
+          "path": "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\timeout_fixed_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_01\\workspace\\pipeline\\results.py",
+          "symbol": "record_step"
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "attempt_finalize",
+          "model": "phase_timer",
+          "attempt": 0,
+          "elapsed_ms": 124418.2546
+        }
+      ],
+      "errors": [
+        "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1102\\iteration2\\timeout_fixed_9b\\attempts\\debug_pipeline_falsey_step_result_rough\\tech\\ollama_qwen3_5_9b\\run_01\\workspace\\pipeline\\results.py:record_step: executable implementation is unchanged from the original despite approved behavior requirements."
+      ]
+    },
+    {
+      "variant": "timeout_fixed_9b",
+      "case_id": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 2,
+      "model": "ollama:qwen3.5:9b",
+      "status": "timeout",
+      "seconds": 180.067228,
+      "completed": false,
+      "assertions_passed": 1,
+      "assertions_total": 11,
+      "quality_issues": [],
+      "timings": [],
+      "errors": []
+    },
+    {
+      "variant": "cloud_regression",
+      "case_id": "debug_pipeline_falsey_step_result_professional",
+      "repeat": 1,
+      "model": "openai:gpt-6.1-sol",
+      "status": "preview_ok",
+      "seconds": 44.082273,
+      "completed": true,
+      "assertions_passed": 11,
+      "assertions_total": 11,
+      "quality_issues": [],
+      "timings": [
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.01650000000003038
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 74.7005
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 10.487499999999983
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 56.60280000000001
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "deterministic_owner_coverage",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 1.0315999999999659
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 9.08920000000002
+        },
+        {
+          "stage": "approved_plan_cache",
+          "model": "deterministic",
+          "elapsed_ms": 3.02
+        },
+        {
+          "stage": "codex_single_turn_preview",
+          "model": "gpt-6.1-sol",
+          "approved_file_count": 1,
+          "depth": "fast",
+          "reasoning_effort": "low",
+          "staging_ms": 2.854,
+          "agent_turn_ms": 43344.621,
+          "exit_code": 0,
+          "event_types": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "item.started",
+            "item.completed",
+            "item.started",
+            "item.completed",
+            "item.started",
+            "item.completed",
+            "item.started",
+            "item.completed",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inference": {
+            "model": "gpt-6.1-sol",
+            "input_tokens": 82972,
+            "output_tokens": 923,
+            "cached_input_tokens": 74496
+          },
+          "preview_ok": true,
+          "contract_surface_repairs": [
+            "results.py: repaired only requested Python contract annotations/docstrings"
+          ],
+          "elapsed_ms": 43504.08
+        }
+      ],
+      "errors": []
+    },
+    {
+      "variant": "cloud_regression",
+      "case_id": "debug_pipeline_falsey_step_result_rough",
+      "repeat": 1,
+      "model": "openai:gpt-6.1-sol",
+      "status": "preview_ok",
+      "seconds": 45.576151,
+      "completed": true,
+      "assertions_passed": 11,
+      "assertions_total": 11,
+      "quality_issues": [],
+      "timings": [
+        {
+          "stage": "project_edit_plan",
+          "label": "Resolving project edit plan",
+          "model": "deterministic",
+          "elapsed_ms": 0.010200000000015752
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "planning",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 68.89290000000004
+        },
+        {
+          "stage": "plan_symbol_evidence",
+          "label": "Resolving chunk symbol and API evidence",
+          "model": "deterministic_federated_evidence",
+          "elapsed_ms": 9.19559999999997
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "contract",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 53.47669999999999
+        },
+        {
+          "stage": "implementation_plan_semantic_audit",
+          "label": "Using fully materialized semantic plan audit",
+          "model": "deterministic_owner_coverage",
+          "elapsed_ms": 0.0
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "requirements",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 1.0030000000000316
+        },
+        {
+          "stage": "workflow_phase_wall",
+          "label": "generation",
+          "model": "phase_timer",
+          "attempt": null,
+          "elapsed_ms": 8.545999999999998
+        },
+        {
+          "stage": "approved_plan_cache",
+          "model": "deterministic",
+          "elapsed_ms": 2.93
+        },
+        {
+          "stage": "codex_single_turn_preview",
+          "model": "gpt-6.1-sol",
+          "approved_file_count": 1,
+          "depth": "fast",
+          "reasoning_effort": "low",
+          "staging_ms": 2.633,
+          "agent_turn_ms": 44938.325,
+          "exit_code": 0,
+          "event_types": [
+            "thread.started",
+            "turn.started",
+            "item.completed",
+            "item.started",
+            "item.completed",
+            "item.started",
+            "item.completed",
+            "item.started",
+            "item.completed",
+            "item.started",
+            "item.completed",
+            "item.completed",
+            "turn.completed"
+          ],
+          "inference": {
+            "model": "gpt-6.1-sol",
+            "input_tokens": 82692,
+            "output_tokens": 831,
+            "cached_input_tokens": 73472
+          },
+          "preview_ok": true,
+          "elapsed_ms": 45039.1
+        }
+      ],
+      "errors": []
+    }
+  ],
+  "ungraded_diagnostic": "capture_prompt.py wraps only diagnostic logging around the real query stage; not included in scored attempts.",
+  "source_sha256": {
+    "repair_prompt_enforcement_service.py": "843385a6ebd3eb2341bfa574d73a7a1c57e0bf5194198fa0a107f8cf8df8ec9d",
+    "helper_documentation_service.py": "b9a3bbcebc8d6310a7ad5ffb993e923fa319b9eb46d4c18434c24e2a53f2a2ba",
+    "project_edit_workflow_runner_attempt_finalize.py": "d438a40a93c3b8646f98beffa3065bcaf9be7dd3b5d763f1b9e7bf8d26bd9172",
+    "llm_router_service.py": "8dd4014b5918370a94c39b4f408fc1575760f2b251215c83b4a8c780f3fa9de7"
+  },
+  "limitations": [
+    "Local and cloud evidence uses production edit services, not interactive UI latency or live DCC execution.",
+    "Fourteen scored attempts cover one base debugging task, with formal and rough wording on cloud; most local attempts are repeated rough prompts.",
+    "Failed and timed-out attempts are retained; their shorter duration is not a speed improvement.",
+    "Other workspace edits were preserved; no provider settings or hidden benchmark graders were changed."
+  ]
+}

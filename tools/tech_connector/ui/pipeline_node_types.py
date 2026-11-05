@@ -412,6 +412,30 @@ def symbol_has_data_return(symbol: dict[str, Any], outputs: list[dict[str, Any]]
     return True
 
 
+def display_param_default(param: dict[str, Any]) -> str:
+    """Render a signature default without turning it into an explicit input."""
+
+    if "default" not in param:
+        return ""
+    value = param.get("default")
+    if value is None:
+        return "None"
+    if isinstance(value, bool):
+        return "True" if value else "False"
+    if isinstance(value, str):
+        # Older indexes stored literal defaults as source expressions. Render
+        # those the same way as newly indexed typed string defaults, while
+        # leaving non-literal expressions such as DEFAULT_PATH recognizable.
+        try:
+            parsed = ast.literal_eval(value)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return value if value else "''"
+        if isinstance(parsed, str):
+            return parsed
+        return repr(parsed)
+    return repr(value)
+
+
 def normalized_outputs(symbol: dict[str, Any], outputs: list[dict[str, Any]] | None = None) -> list[dict[str, Any]]:
     info = infer_symbol_return(symbol)
     if info.is_none or info.python_type in _NONE_RETURN_TYPES:

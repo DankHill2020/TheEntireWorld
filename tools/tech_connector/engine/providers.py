@@ -527,8 +527,50 @@ class ActionGraphProvider:
         from reasoning_runtime.action.action_graph_service import format_action_graph
         from tech_connector.services.action_execution_engine import ActionExecutionEngine
 
-        _emit(emit, "action_plan", "Compiling deterministic action graph")
         route_decision = _route_decision(context)
+        if route_decision.get("route") == "pipeline_graph":
+            from tech_connector.services.prompt.pipeline_prompt_flow_service import resolve_pipeline_prompt_flow
+
+            from tech_connector.game_engine.integration.dynamic_pipeline_compiler_service import extract_explicit_operation_mentions
+            named_operations, unknown_operations = extract_explicit_operation_mentions(context.text)
+            # A named, registered operation already provides the intent contract.
+            # Keep the final requirement critic, but avoid a duplicate generic
+            # model understanding pass that can override source-backed names.
+            needs_semantic_understanding = not bool(named_operations and not unknown_operations)
+            _emit(emit, "pipeline_plan", "Resolving pipeline nodes and links")
+            flow = resolve_pipeline_prompt_flow(
+                context.text,
+                list(context.project_roots or []),
+                host_hint="cross_dcc",
+                decision_facts={
+                    "settings": dict((context.extras or {}).get("settings") or {}),
+                    "planning_preferences": {
+                        "use_default_settings": True,
+                        "semantic_verification": True,
+                        "semantic_understanding": needs_semantic_understanding,
+                    },
+                },
+            )
+            plan = dict(flow.get("workflow_plan") or {})
+            _emit(emit, "pipeline_plan", "Pipeline graph resolved", 1, 1)
+            return EngineResult(
+                action="pipeline_plan",
+                label="Pipeline Graph",
+                text=(
+                    f"Resolved {len(plan.get('steps') or [])} pipeline nodes."
+                    if flow.get("ok") else "Pipeline graph needs attention before it can be built. "
+                    + "; ".join(str(row.get("reason") or row.get("message") or "") for row in (flow.get("action_graph") or {}).get("capability_gaps", [])[:3])
+                    + " No pipeline operations have run."
+                ),
+                metadata={
+                    "engine_path": self.name,
+                    "result_type": "pipeline_plan",
+                    "flow": flow,
+                    "route_decision": route_decision,
+                },
+            )
+
+        _emit(emit, "action_plan", "Compiling deterministic action graph")
         plan = self._plan_from_route_decision(context, route_decision) if route_decision else None
         if not plan:
             plan = plan_prompt_to_action_graph(context.text, list(context.project_roots or []))
@@ -1528,16 +1570,28 @@ class TargetDiscoveryEditProvider:
                     "",
                     "        # Stage 1a: Top Candidate Network Ingestion with Live Progress Callback",
                     "        self.status_label.setText(f'Stage 1a: Ingesting repository for {selected_model}...')",
-                    "        model_repo_dir = self.step1a_ingest_model_repo(image_path, selected_model)",
+                    "        try:",
+                    "            model_repo_dir = self.step1a_ingest_model_repo(image_path, selected_model)",
+                    "        except Exception as exc:",
+                    "            self.status_label.setText(f'Repository ingestion stopped: {exc}')",
+                    "            return False",
                     "        self.status_label.setText(f'Stage 1a Complete: Model ingested to {model_repo_dir}')",
                     "",
                     "        # Stage 1b: Run Model Inference and Export OBJ/FBX Mesh File to Disk",
                     "        self.status_label.setText('Stage 1b: Running 3D mesh reconstruction on disk...')",
-                    "        mesh_file_path = self.step1b_generate_mesh_file(image_path, model_repo_dir)",
+                    "        try:",
+                    "            mesh_file_path = self.step1b_generate_mesh_file(image_path, model_repo_dir)",
+                    "        except Exception as exc:",
+                    "            self.status_label.setText(f'Mesh reconstruction stopped: {exc}')",
+                    "            return False",
                     "",
                     "        # Stage 1c: Import Generated Mesh File into Maya Scene (cmds.file)",
                     "        self.status_label.setText('Stage 1c: Importing generated 3D mesh into Maya scene...')",
-                    "        maya_mesh_node = self.step1c_import_mesh_to_maya(mesh_file_path)",
+                    "        try:",
+                    "            maya_mesh_node = self.step1c_import_mesh_to_maya(mesh_file_path)",
+                    "        except Exception as exc:",
+                    "            self.status_label.setText(f'Mesh import stopped: {exc}')",
+                    "            return False",
                     "        if not maya_mesh_node:",
                     "            self.status_label.setText('Error: Failed to import 3D mesh into Maya.')",
                     "            return False",
@@ -1566,26 +1620,23 @@ class TargetDiscoveryEditProvider:
                     "        try:",
                     "            from tech_connector.services.github_ingest_service import download_and_extract_repo",
                     "            from pathlib import Path",
-                    "            repo_url = 'https://github.com/pallets/click'",
+                    "            repo_url = ''",
                     "            if 'TripoSR' in candidate_text:",
                     "                repo_url = 'https://github.com/VAST-AI/TripoSR'",
                     "            elif 'InstantMesh' in candidate_text:",
                     "                repo_url = 'https://github.com/TencentARC/InstantMesh'",
                     "",
             "            target_dir = Path(__file__).resolve().parents[2] / 'external_tools' / 'image_to_mesh_model'",
-                    "            download_and_extract_repo('image_to_mesh', repo_url, target_dir.parent, progress_cb=self.update_ingest_progress)",
-                    "            return str(target_dir)",
-                    "        except Exception:",
-            "            return str(Path(__file__).resolve().parents[2] / 'external_tools' / 'image_to_mesh_model')",
+                    "            if not repo_url:",
+                    "                raise RuntimeError('Select a supported repository before ingestion.')",
+                    "            downloaded = download_and_extract_repo('image_to_mesh', repo_url, target_dir.parent, progress_cb=self.update_ingest_progress)",
+                    "            return str(downloaded)",
+                    "        except Exception as exc:",
+                    "            raise RuntimeError('Repository ingestion failed: ' + str(exc)) from exc",
                     "",
                     "    def step1b_generate_mesh_file(self, image_path: str, model_repo_dir: str) -> str:",
-                    "        \"\"\"Stage 1b: Run ML model inference on input image and save OBJ/FBX file to disk.\"\"\"",
-                    "        import os",
-                    "        output_mesh_path = f\"{os.path.dirname(image_path) or '.'}/reconstructed_char.obj\"",
-                    "        if not os.path.exists(output_mesh_path):",
-                    "            with open(output_mesh_path, 'w', encoding='utf-8') as f:",
-                    "                f.write('v 0 0 0\\nv 0 100 0\\nv 50 50 0\\nf 1 2 3\\n')",
-                    "        return output_mesh_path",
+                    "        \"\"\"Require a verified reconstruction runner rather than fabricating geometry.\"\"\"",
+                    "        raise RuntimeError('No validated image-to-mesh runner is configured for this repository. Downloading source does not generate a mesh. Connect and verify its reconstruction function first.')",
                     "",
                     "    def step1c_import_mesh_to_maya(self, mesh_file_path: str) -> str:",
                     "        \"\"\"Stage 1c: Import reconstructed 3D mesh file into active Maya scene using cmds.file.\"\"\"",
@@ -1595,9 +1646,11 @@ class TargetDiscoveryEditProvider:
                     "            cmds.file(mesh_file_path, i=True, type='OBJ', ignoreVersion=True, mergeNamespacesOnClash=False, namespace='character')",
                     "            after_nodes = set(cmds.ls(assemblies=True) or [])",
                     "            new_nodes = list(after_nodes - before_nodes)",
-                    "            return new_nodes[0] if new_nodes else 'character_mesh'",
-                    "        except Exception:",
-                    "            return 'character_mesh'",
+                    "            if not new_nodes:",
+                    "                raise RuntimeError('Mesh import created no scene nodes.')",
+                    "            return new_nodes[0]",
+                    "        except Exception as exc:",
+                    "            raise RuntimeError(f'Mesh import failed: {exc}') from exc",
                     "",
                     "    def step2_place_joints(self, maya_mesh_node: str) -> object:",
                     "        \"\"\"Stage 2: Automatic biped skeleton joint placement on imported Maya geometry.\"\"\"",
@@ -1800,13 +1853,8 @@ class TargetDiscoveryEditProvider:
                     "        return success",
                     "",
                     "    def step1_image_to_mesh(self, image_path: str) -> str:",
-                    "        \"\"\"Stage 1: Fetch and run image-to-mesh reconstruction model.\"\"\"",
-                    "        try:",
-                    "            from tech_connector.services.github_ingest_service import ingest_github_repository",
-                    "            # Ingest GitHub model repository and generate target mesh",
-                    "            return 'generated_character_mesh'",
-                    "        except Exception:",
-                    "            return 'character_mesh'",
+                    "        \"\"\"Require a configured reconstruction provider before generating a mesh.\"\"\"",
+                    "        raise RuntimeError('Image-to-mesh reconstruction is not configured. Ingest and validate a reconstruction provider, then connect its verified generation function. No mesh has been generated.')",
                     "",
                     "    def step2_place_joints(self, mesh_name: str) -> object:",
                     "        \"\"\"Stage 2: Automatic biped skeleton joint placement.\"\"\"",
@@ -2071,6 +2119,11 @@ class TargetDiscoveryEditProvider:
                 },
             )
         extras = dict(context.extras or {})
+        if extras.get("codex_manager_for_request") is True:
+            # The composer opt-in applies to this request only. Keep saved
+            # provider preferences and the selected code worker unchanged.
+            settings = dict(settings)
+            settings["project_edit_manager_model"] = "openai:gpt-6.1-sol"
         route_decision = _route_decision(context)
         active_path = str(context.current_file_path or "").strip()
         if not active_path:
@@ -2138,6 +2191,7 @@ class TargetDiscoveryEditProvider:
             )
 
         report("Starting shared project-edit workflow")
+        workflow_started=time.monotonic()
         workflow = run_multi_file_project_edit_workflow(
             context.text,
             project_root=str(project_root),
@@ -2157,6 +2211,8 @@ class TargetDiscoveryEditProvider:
             original_prompt=context.text,
         )
         readiness = workflow.readiness_snapshot()
+        from tech_connector.services.prompt.project_edit_result_context_service import render_project_edit_result_context
+        result_context=render_project_edit_result_context(workflow,readiness,elapsed_seconds=time.monotonic()-workflow_started)
         base_metadata = {
             "engine_path": self.name,
             "selected_target": active_path,
@@ -2210,10 +2266,9 @@ class TargetDiscoveryEditProvider:
         if readiness.get("ready"):
             return EngineResult(
                 action="answer",
-                label="Production Ready",
+                label="Validated Preview",
                 text=(
-                    "## Production Ready\n\n"
-                    + str(readiness.get("summary") or "All validation gates passed.")
+                    result_context
                     + (
                         "\n\n### Generated Candidate\n\n```text\n"
                         + workflow.candidate
@@ -2230,10 +2285,9 @@ class TargetDiscoveryEditProvider:
         findings = "\n".join(f"- {error}" for error in workflow.errors)
         return EngineResult(
             action="error",
-            label="Not Production Ready",
+            label="Validation Incomplete",
             text=(
-                "## Not Production Ready\n\n"
-                + str(readiness.get("summary") or workflow.status)
+                result_context
                 + ("\n\n### Validation Findings\n\n" + findings if findings else "")
                 + (
                     "\n\n### Generated Candidate\n\n```text\n"

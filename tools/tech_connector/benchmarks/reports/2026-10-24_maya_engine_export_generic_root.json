@@ -1,0 +1,30 @@
+{
+  "schema": "tech_connector.benchmark_report.v1",
+  "area": "Maya HIK-to-control-rig-to-engine-FBX handoff with a non-origin skeleton root",
+  "result": "live_synthetic_engine_handoff_verified",
+  "failure_before_fix": "The clean exporter rejected a valid 17-joint HIK skeleton rooted at Reference because it required at least 20 joints and an origin root.",
+  "change": "Validate the 17 required HIK body slots when a mapping profile is supplied, derive the export root from the solved hierarchy, and propagate the mapping profile through the engine-export entry points.",
+  "live_check": {
+    "host": "Maya 2023 mayapy",
+    "source_characterization": "embedded HIK",
+    "rig_reference_count_after_reopen": 1,
+    "keyed_control_count_after_reopen": 17,
+    "frame_range": [1, 24],
+    "export_root_joint": "Reference",
+    "export_joint_count": 17,
+    "export_animation_curve_count": 102,
+    "export_fbx_bytes": 141728,
+    "sample_frame_count": 21,
+    "worst_translation_error": 0.000020342051984201357,
+    "worst_rotation_error_degrees": 0.0000024148365394514667,
+    "unwanted_joint_count": 0,
+    "selected_input_hashes_unchanged": true
+  },
+  "raw_receipt": "C:/Users/Aaron/.codex/visualizations/2026/10/01/01a0f839-117d-7b30-b2aa-00b0cd771d17/tests/maya_hik_live_20261024/output/engine_report_v2.json",
+  "output_fbx": "C:/Users/Aaron/.codex/visualizations/2026/10/01/01a0f839-117d-7b30-b2aa-00b0cd771d17/tests/maya_hik_live_20261024/output/EngineWalk_v2.fbx",
+  "limitations": [
+    "Synthetic 17-joint rig and simple root-translation clip; not yet validated on Aaron's production rig or varied internet animation FBXs.",
+    "The exported FBX passed Maya's clean-export and reimport audits; Unreal import and in-engine playback have not yet been exercised.",
+    "This is workflow evidence, not evidence of Codex-level local-model quality or full demo readiness."
+  ]
+}

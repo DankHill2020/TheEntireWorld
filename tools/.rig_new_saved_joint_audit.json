@@ -1,0 +1,8484 @@
+{
+  "bounds": [
+    -60.460667,
+    -0.09975,
+    -11.622388,
+    60.460484,
+    130.5335,
+    11.128877
+  ],
+  "joint_count": 292,
+  "joints": [
+    {
+      "name": "adams_apple1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|adams_apple1",
+      "normalized": [
+        -0.00057361,
+        0.84689665,
+        -0.00031228
+      ],
+      "world": [
+        -0.075024,
+        110.533111,
+        -0.28755
+      ],
+      "world_x": [
+        0.0,
+        0.95138664,
+        0.30799912
+      ],
+      "world_y": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_z": [
+        0.0,
+        -0.30799912,
+        0.95138664
+      ]
+    },
+    {
+      "name": "c_lower_lip",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|c_lower_lip",
+      "normalized": [
+        8.748e-05,
+        0.87269798,
+        0.05667759
+      ],
+      "world": [
+        0.011336,
+        113.903624,
+        7.157222
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "c_upper_lip",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|c_upper_lip",
+      "normalized": [
+        2.327e-05,
+        0.8859051,
+        0.06115185
+      ],
+      "world": [
+        0.002948,
+        115.628912,
+        7.74171
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "head1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1",
+      "normalized": [
+        -0.00027084,
+        0.89555097,
+        -0.01033938
+      ],
+      "world": [
+        -0.035473,
+        116.888984,
+        -1.597422
+      ],
+      "world_x": [
+        0.00206398,
+        0.9999565,
+        -0.00909564
+      ],
+      "world_y": [
+        1.877e-05,
+        0.00909562,
+        0.99995863
+      ],
+      "world_z": [
+        0.99999787,
+        -0.00206407,
+        0.0
+      ]
+    },
+    {
+      "name": "head1_Tip",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|head1_Tip",
+      "normalized": [
+        -6.116e-05,
+        0.99713727,
+        -0.01126341
+      ],
+      "world": [
+        -0.008081,
+        130.159533,
+        -1.718131
+      ],
+      "world_x": [
+        0.0,
+        0.99988626,
+        -0.01508184
+      ],
+      "world_y": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_z": [
+        0.0,
+        0.01508184,
+        0.99988626
+      ]
+    },
+    {
+      "name": "hipswing",
+      "node": "|origin|pelvis|spine1|hipswing",
+      "normalized": [
+        -0.00034201,
+        0.53849266,
+        -0.01599753
+      ],
+      "world": [
+        -0.04477,
+        70.245296,
+        -2.336564
+      ],
+      "world_x": [
+        0.0,
+        0.99999838,
+        -0.00179756
+      ],
+      "world_y": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_z": [
+        0.0,
+        0.00179756,
+        0.99999838
+      ]
+    },
+    {
+      "name": "jaw",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw",
+      "normalized": [
+        -0.00027284,
+        0.89811649,
+        0.00647015
+      ],
+      "world": [
+        -0.035733,
+        117.224126,
+        0.598461
+      ],
+      "world_x": [
+        0.00019786,
+        -0.59713343,
+        0.8021419
+      ],
+      "world_y": [
+        -0.00026578,
+        0.80214186,
+        0.59713346
+      ],
+      "world_z": [
+        -0.99999995,
+        -0.00033134,
+        0.0
+      ]
+    },
+    {
+      "name": "jaw_Tip",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|jaw_Tip",
+      "normalized": [
+        -0.00026106,
+        0.86257277,
+        0.05421677
+      ],
+      "world": [
+        -0.034195,
+        112.580935,
+        6.835758
+      ],
+      "world_x": [
+        0.0,
+        -0.55688034,
+        0.83059274
+      ],
+      "world_y": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.83059274,
+        -0.55688034
+      ]
+    },
+    {
+      "name": "l_ankle",
+      "node": "|origin|pelvis|spine1|hipswing|l_thigh|l_knee|l_ankle",
+      "normalized": [
+        0.05559835,
+        0.05798929,
+        -0.03953065
+      ],
+      "world": [
+        7.262902,
+        7.475579,
+        -5.410773
+      ],
+      "world_x": [
+        0.08705848,
+        -0.46905373,
+        0.87886826
+      ],
+      "world_y": [
+        0.04623699,
+        0.88316963,
+        0.46676927
+      ],
+      "world_z": [
+        -0.99512962,
+        0.0,
+        0.09857504
+      ]
+    },
+    {
+      "name": "l_ankle_RFL",
+      "node": "|l_heel_RFL|l_outerBank_RFL|l_innerBank_RFL|l_toeTip_RFL|l_toe_RFL|l_ankle_RFL",
+      "normalized": [
+        0.07087522,
+        0.10353803,
+        -0.02843778
+      ],
+      "world": [
+        9.258569,
+        13.425759,
+        -3.961675
+      ],
+      "world_x": [
+        0.03006977,
+        0.61703808,
+        -0.78635858
+      ],
+      "world_y": [
+        0.99926968,
+        -2e-08,
+        0.03821132
+      ],
+      "world_z": [
+        0.02357782,
+        -0.78693329,
+        -0.61658745
+      ]
+    },
+    {
+      "name": "l_brow1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_brow1",
+      "normalized": [
+        0.01725992,
+        0.94302561,
+        0.05612904
+      ],
+      "world": [
+        2.254627,
+        123.09075,
+        7.085563
+      ],
+      "world_x": [
+        0.99803566,
+        0.0626484,
+        -0.0
+      ],
+      "world_y": [
+        -0.0626484,
+        0.99803566,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_brow2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_brow2",
+      "normalized": [
+        0.02390733,
+        0.94344288,
+        0.05316077
+      ],
+      "world": [
+        3.123001,
+        123.145259,
+        6.697808
+      ],
+      "world_x": [
+        0.99766996,
+        0.06822495,
+        -0.0
+      ],
+      "world_y": [
+        -0.06822495,
+        0.99766996,
+        0.0
+      ],
+      "world_z": [
+        0.0,
+        -0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_brow3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_brow3",
+      "normalized": [
+        0.02957877,
+        0.94386802,
+        0.04902537
+      ],
+      "world": [
+        3.863879,
+        123.200798,
+        6.157588
+      ],
+      "world_x": [
+        0.99965171,
+        0.02639048,
+        -0.0
+      ],
+      "world_y": [
+        -0.02639048,
+        0.99965171,
+        0.0
+      ],
+      "world_z": [
+        0.0,
+        -0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_brow4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_brow4",
+      "normalized": [
+        0.03440542,
+        0.94372002,
+        0.04350098
+      ],
+      "world": [
+        4.4944,
+        123.181464,
+        5.435919
+      ],
+      "world_x": [
+        0.97916793,
+        -0.20305214,
+        -0.0
+      ],
+      "world_y": [
+        0.20305214,
+        0.97916793,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_brow5",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_brow5",
+      "normalized": [
+        0.03858041,
+        0.94200133,
+        0.03612435
+      ],
+      "world": [
+        5.039793,
+        122.956946,
+        4.472286
+      ],
+      "world_x": [
+        0.84787603,
+        -0.53019453,
+        -0.0
+      ],
+      "world_y": [
+        0.53019453,
+        0.84787603,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_brow_end",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_brow_end",
+      "normalized": [
+        0.04128275,
+        0.93941948,
+        0.0295791
+      ],
+      "world": [
+        5.392809,
+        122.61967,
+        3.617258
+      ],
+      "world_x": [
+        0.72304239,
+        -0.69080367,
+        -0.0
+      ],
+      "world_y": [
+        0.69080367,
+        0.72304239,
+        0.0
+      ],
+      "world_z": [
+        0.0,
+        -0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_chin",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|l_chin",
+      "normalized": [
+        0.00811958,
+        0.84889744,
+        0.04906571
+      ],
+      "world": [
+        1.060595,
+        110.794482,
+        6.162858
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_clavicle",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle",
+      "normalized": [
+        0.01367334,
+        0.79721215,
+        0.00989305
+      ],
+      "world": [
+        1.786101,
+        104.042664,
+        1.045606
+      ],
+      "world_x": [
+        0.88513539,
+        -0.02887326,
+        -0.46443694
+      ],
+      "world_y": [
+        0.0255674,
+        0.99958308,
+        -0.0134154
+      ],
+      "world_z": [
+        0.46463065,
+        -0.0,
+        0.88550458
+      ]
+    },
+    {
+      "name": "l_ear_base",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_ear_base",
+      "normalized": [
+        0.04162733,
+        0.90802263,
+        -0.00446821
+      ],
+      "world": [
+        5.437821,
+        118.518198,
+        -0.830453
+      ],
+      "world_x": [
+        0.2588159,
+        0.0049268,
+        -0.9659141
+      ],
+      "world_y": [
+        -0.00127515,
+        0.99998786,
+        0.00475892
+      ],
+      "world_z": [
+        0.96592583,
+        -0.0,
+        0.25881905
+      ]
+    },
+    {
+      "name": "l_ear_base1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_ear_base1",
+      "normalized": [
+        0.04355105,
+        0.90355264,
+        -0.00539053
+      ],
+      "world": [
+        5.689123,
+        117.934267,
+        -0.950938
+      ],
+      "world_x": [
+        0.25881905,
+        0.0,
+        -0.96592583
+      ],
+      "world_y": [
+        -0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.96592583,
+        0.0,
+        0.25881905
+      ]
+    },
+    {
+      "name": "l_eye",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        0.99989999,
+        0.01414229
+      ],
+      "world_z": [
+        0.0,
+        -0.01414229,
+        0.99989999
+      ]
+    },
+    {
+      "name": "l_hand",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand",
+      "normalized": [
+        0.35156525,
+        0.79487379,
+        -0.03361649
+      ],
+      "world": [
+        45.92602,
+        103.737197,
+        -4.638187
+      ],
+      "world_x": [
+        0.97740921,
+        -0.21132959,
+        -0.0033218
+      ],
+      "world_y": [
+        0.21132837,
+        0.97741486,
+        -0.00071822
+      ],
+      "world_z": [
+        0.00339856,
+        -0.0,
+        0.99999422
+      ]
+    },
+    {
+      "name": "l_handTip",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_handTip",
+      "normalized": [
+        0.37852724,
+        0.78904423,
+        -0.03370813
+      ],
+      "world": [
+        49.448152,
+        102.975662,
+        -4.650157
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        -0.0,
+        1.0
+      ],
+      "world_z": [
+        -0.0,
+        -1.0,
+        -0.0
+      ]
+    },
+    {
+      "name": "l_heel_RFL",
+      "node": "|l_heel_RFL",
+      "normalized": [
+        0.06329958,
+        0.00076359,
+        -0.06734457
+      ],
+      "world": [
+        8.268938,
+        -0.0,
+        -9.044196
+      ],
+      "world_x": [
+        0.99980349,
+        0.0,
+        -0.01982396
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "world_z": [
+        0.01982396,
+        0.0,
+        0.99980349
+      ]
+    },
+    {
+      "name": "l_index_01",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_index_01",
+      "normalized": [
+        0.36587218,
+        0.79458129,
+        -0.01716274
+      ],
+      "world": [
+        47.794981,
+        103.698986,
+        -2.488781
+      ],
+      "world_x": [
+        0.99627515,
+        0.02241194,
+        0.08326783
+      ],
+      "world_y": [
+        -0.02233407,
+        0.99974882,
+        -0.00186666
+      ],
+      "world_z": [
+        -0.08328875,
+        -0.0,
+        0.99652546
+      ]
+    },
+    {
+      "name": "l_index_02",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_index_01|l_index_02",
+      "normalized": [
+        0.40171678,
+        0.79538764,
+        -0.01416688
+      ],
+      "world": [
+        52.477477,
+        103.804322,
+        -2.097421
+      ],
+      "world_x": [
+        0.99091883,
+        -0.10023571,
+        -0.08962522
+      ],
+      "world_y": [
+        0.09982821,
+        0.99496372,
+        -0.00902912
+      ],
+      "world_z": [
+        0.09007888,
+        -0.0,
+        0.99593463
+      ]
+    },
+    {
+      "name": "l_index_03",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_index_01|l_index_02|l_index_03",
+      "normalized": [
+        0.42338386,
+        0.79319592,
+        -0.0161266
+      ],
+      "world": [
+        55.307918,
+        103.518011,
+        -2.353425
+      ],
+      "world_x": [
+        0.99170337,
+        -0.09010032,
+        -0.09168623
+      ],
+      "world_y": [
+        0.0897177,
+        0.99593269,
+        -0.0082947
+      ],
+      "world_z": [
+        0.09206067,
+        -0.0,
+        0.9957534
+      ]
+    },
+    {
+      "name": "l_index_04",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_index_01|l_index_02|l_index_03|l_index_04",
+      "normalized": [
+        0.44189152,
+        0.79151442,
+        -0.01783769
+      ],
+      "world": [
+        57.725634,
+        103.298351,
+        -2.576951
+      ],
+      "world_x": [
+        0.99186607,
+        -0.08838194,
+        -0.09159872
+      ],
+      "world_y": [
+        0.08800745,
+        0.99608666,
+        -0.00812748
+      ],
+      "world_z": [
+        0.09195859,
+        -0.0,
+        0.99576283
+      ]
+    },
+    {
+      "name": "l_index_05",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_index_01|l_index_02|l_index_03|l_index_04|l_index_05",
+      "normalized": [
+        0.45583552,
+        0.79027192,
+        -0.01912542
+      ],
+      "world": [
+        59.547184,
+        103.136039,
+        -2.745171
+      ],
+      "world_x": [
+        0.9888112,
+        -0.14310421,
+        -0.04211413
+      ],
+      "world_y": [
+        -0.04475751,
+        -0.01530167,
+        -0.99888069
+      ],
+      "world_z": [
+        0.14229961,
+        0.98958933,
+        -0.02153545
+      ]
+    },
+    {
+      "name": "l_innerBank_RFL",
+      "node": "|l_heel_RFL|l_outerBank_RFL|l_innerBank_RFL",
+      "normalized": [
+        0.02837179,
+        0.00076359,
+        0.07856621
+      ],
+      "world": [
+        3.706208,
+        -0.0,
+        10.016604
+      ],
+      "world_x": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_inner_cheek",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_inner_cheek",
+      "normalized": [
+        0.0265643,
+        0.90275877,
+        0.05302818
+      ],
+      "world": [
+        3.470089,
+        117.830562,
+        6.680489
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_inner_cheek_smile",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|l_inner_cheek_smile",
+      "normalized": [
+        0.02344857,
+        0.8780545,
+        0.04873155
+      ],
+      "world": [
+        3.063072,
+        114.603363,
+        6.119205
+      ],
+      "world_x": [
+        0.63735192,
+        0.22449018,
+        -0.73714767
+      ],
+      "world_y": [
+        -0.0023766,
+        0.95719106,
+        0.28944711
+      ],
+      "world_z": [
+        0.77056919,
+        -0.18272777,
+        0.61060108
+      ]
+    },
+    {
+      "name": "l_inner_eyelid",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_inner_eyelid",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        -0.25758276,
+        -0.30291965,
+        0.91754608
+      ],
+      "world_y": [
+        -0.08187362,
+        0.9530161,
+        0.29164537
+      ],
+      "world_z": [
+        -0.9627813,
+        -0.0,
+        -0.27028164
+      ]
+    },
+    {
+      "name": "l_inner_eyelidTip",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_inner_eyelid|l_inner_eyelidTip",
+      "normalized": [
+        0.02757156,
+        0.92425018,
+        0.05182242
+      ],
+      "world": [
+        3.601671,
+        120.638054,
+        6.522975
+      ],
+      "world_x": [
+        0.52077817,
+        0.35405381,
+        -0.77681143
+      ],
+      "world_y": [
+        0.1086263,
+        -0.93002938,
+        -0.35106364
+      ],
+      "world_z": [
+        -0.84675287,
+        0.09844413,
+        -0.52279855
+      ]
+    },
+    {
+      "name": "l_knee",
+      "node": "|origin|pelvis|spine1|hipswing|l_thigh|l_knee",
+      "normalized": [
+        0.05559835,
+        0.27750122,
+        -0.01334655
+      ],
+      "world": [
+        7.262902,
+        36.151137,
+        -1.990259
+      ],
+      "world_x": [
+        -0.0,
+        -0.99296078,
+        -0.11844358
+      ],
+      "world_y": [
+        0.0,
+        0.11844358,
+        -0.99296078
+      ],
+      "world_z": [
+        1.0,
+        -0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "l_knee_twist1",
+      "node": "|origin|pelvis|spine1|hipswing|l_thigh|l_knee|l_knee_twist1",
+      "normalized": [
+        0.05559835,
+        0.22262324,
+        -0.01989258
+      ],
+      "world": [
+        7.262902,
+        28.982247,
+        -2.845388
+      ],
+      "world_x": [
+        -0.0,
+        -0.99527491,
+        -0.09709713
+      ],
+      "world_y": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        -0.09709713,
+        0.99527491
+      ]
+    },
+    {
+      "name": "l_knee_twist2",
+      "node": "|origin|pelvis|spine1|hipswing|l_thigh|l_knee|l_knee_twist2",
+      "normalized": [
+        0.05559835,
+        0.16774526,
+        -0.0264386
+      ],
+      "world": [
+        7.262902,
+        21.813358,
+        -3.700516
+      ],
+      "world_x": [
+        -0.0,
+        -0.99527491,
+        -0.09709713
+      ],
+      "world_y": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        -0.09709713,
+        0.99527491
+      ]
+    },
+    {
+      "name": "l_knee_twist3",
+      "node": "|origin|pelvis|spine1|hipswing|l_thigh|l_knee|l_knee_twist3",
+      "normalized": [
+        0.05559835,
+        0.11286727,
+        -0.03298463
+      ],
+      "world": [
+        7.262902,
+        14.644468,
+        -4.555644
+      ],
+      "world_x": [
+        -0.0,
+        -0.99527491,
+        -0.09709713
+      ],
+      "world_y": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        -0.09709713,
+        0.99527491
+      ]
+    },
+    {
+      "name": "l_lip_corner1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|l_lip_corner1",
+      "normalized": [
+        0.01811133,
+        0.87725197,
+        0.05049556
+      ],
+      "world": [
+        2.365851,
+        114.498526,
+        6.349644
+      ],
+      "world_x": [
+        0.53746431,
+        0.0,
+        -0.8432865
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "world_z": [
+        0.8432865,
+        -0.0,
+        0.53746431
+      ]
+    },
+    {
+      "name": "l_lower_cheek",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_lower_cheek",
+      "normalized": [
+        0.03484821,
+        0.88497573,
+        0.0342587
+      ],
+      "world": [
+        4.552243,
+        115.507505,
+        4.228569
+      ],
+      "world_x": [
+        0.16146638,
+        -0.0,
+        -0.98687821
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.98687821,
+        -0.0,
+        0.16146638
+      ]
+    },
+    {
+      "name": "l_lower_eyelid1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid1",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.8815012,
+        -0.3239088,
+        0.34356764
+      ],
+      "world_y": [
+        0.30179635,
+        0.94608831,
+        0.117626
+      ],
+      "world_z": [
+        -0.36314543,
+        0.0,
+        0.93173247
+      ]
+    },
+    {
+      "name": "l_lower_eyelid2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid2",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.75147217,
+        -0.47625433,
+        0.45658668
+      ],
+      "world_y": [
+        0.40701557,
+        0.87930758,
+        0.24729843
+      ],
+      "world_z": [
+        -0.51925708,
+        0.0,
+        0.8546181
+      ]
+    },
+    {
+      "name": "l_lower_eyelid3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid3",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.6012889,
+        -0.56536157,
+        0.56463967
+      ],
+      "world_y": [
+        0.41213365,
+        0.82484319,
+        0.38701364
+      ],
+      "world_z": [
+        -0.68454183,
+        0.0,
+        0.72897359
+      ]
+    },
+    {
+      "name": "l_lower_eyelid4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid4",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.44737927,
+        -0.60430975,
+        0.65928864
+      ],
+      "world_y": [
+        0.33932329,
+        0.79674947,
+        0.50004998
+      ],
+      "world_z": [
+        -0.82747296,
+        0.0,
+        0.56150557
+      ]
+    },
+    {
+      "name": "l_lower_eyelid5",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid5",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.30087845,
+        -0.61063427,
+        0.73252846
+      ],
+      "world_y": [
+        0.23200371,
+        0.79191274,
+        0.56484378
+      ],
+      "world_z": [
+        -0.92501159,
+        0.0,
+        0.37993889
+      ]
+    },
+    {
+      "name": "l_lower_eyelid6",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid6",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.16677071,
+        -0.59330383,
+        0.78751387
+      ],
+      "world_y": [
+        0.12291718,
+        0.80497861,
+        0.58043157
+      ],
+      "world_z": [
+        -0.97830409,
+        0.0,
+        0.20717409
+      ]
+    },
+    {
+      "name": "l_lower_eyelid7",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid7",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.04664179,
+        -0.55355723,
+        0.83150402
+      ],
+      "world_y": [
+        0.03100211,
+        0.83281114,
+        0.55268841
+      ],
+      "world_z": [
+        -0.99843047,
+        0.0,
+        0.05600524
+      ]
+    },
+    {
+      "name": "l_lower_eyelid8",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid8",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        -0.06145926,
+        -0.48968661,
+        0.86972972
+      ],
+      "world_y": [
+        -0.03451752,
+        0.87189852,
+        0.48846854
+      ],
+      "world_z": [
+        -0.99751256,
+        -0.0,
+        -0.070489
+      ]
+    },
+    {
+      "name": "l_lower_eyelid9",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid9",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        -0.1629416,
+        -0.40247381,
+        0.90081345
+      ],
+      "world_y": [
+        -0.07163805,
+        0.9154315,
+        0.39604692
+      ],
+      "world_z": [
+        -0.98403152,
+        -0.0,
+        -0.17799431
+      ]
+    },
+    {
+      "name": "l_lower_eyelidTip1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid1|l_lower_eyelidTip1",
+      "normalized": [
+        0.03356601,
+        0.92506196,
+        0.04644053
+      ],
+      "world": [
+        4.384745,
+        120.744101,
+        5.819921
+      ],
+      "world_x": [
+        -0.80535293,
+        0.30620142,
+        -0.50758975
+      ],
+      "world_y": [
+        -0.23289852,
+        -0.95084821,
+        -0.20407341
+      ],
+      "world_z": [
+        -0.54512837,
+        -0.04613422,
+        0.83708225
+      ]
+    },
+    {
+      "name": "l_lower_eyelidTip2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid2|l_lower_eyelidTip2",
+      "normalized": [
+        0.0330788,
+        0.92429447,
+        0.04702487
+      ],
+      "world": [
+        4.321099,
+        120.643841,
+        5.896256
+      ],
+      "world_x": [
+        -0.71836292,
+        0.38521357,
+        -0.57927992
+      ],
+      "world_y": [
+        -0.26905159,
+        -0.92174038,
+        -0.27929539
+      ],
+      "world_z": [
+        -0.64153407,
+        -0.04477926,
+        0.76578643
+      ]
+    },
+    {
+      "name": "l_lower_eyelidTip3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid3|l_lower_eyelidTip3",
+      "normalized": [
+        0.03250344,
+        0.92374613,
+        0.04766265
+      ],
+      "world": [
+        4.245939,
+        120.57221,
+        5.979571
+      ],
+      "world_x": [
+        -0.59151189,
+        0.45288361,
+        -0.66709079
+      ],
+      "world_y": [
+        -0.26601478,
+        -0.89064118,
+        -0.36877422
+      ],
+      "world_z": [
+        -0.76115033,
+        -0.04067833,
+        0.64729858
+      ]
+    },
+    {
+      "name": "l_lower_eyelidTip4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid4|l_lower_eyelidTip4",
+      "normalized": [
+        0.03187283,
+        0.92337505,
+        0.04832588
+      ],
+      "world": [
+        4.16356,
+        120.523734,
+        6.066212
+      ],
+      "world_x": [
+        -0.43009492,
+        0.5199368,
+        -0.73802716
+      ],
+      "world_y": [
+        -0.236796,
+        -0.85385034,
+        -0.46353776
+      ],
+      "world_z": [
+        -0.87117508,
+        -0.02460335,
+        0.49035564
+      ]
+    },
+    {
+      "name": "l_lower_eyelidTip5",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid5|l_lower_eyelidTip5",
+      "normalized": [
+        0.03121805,
+        0.92311012,
+        0.0489883
+      ],
+      "world": [
+        4.078024,
+        120.489125,
+        6.152746
+      ],
+      "world_x": [
+        -0.27310853,
+        0.55296705,
+        -0.78717163
+      ],
+      "world_y": [
+        -0.1659101,
+        -0.83309359,
+        -0.52766363
+      ],
+      "world_z": [
+        -0.94756824,
+        -0.01350971,
+        0.31926779
+      ]
+    },
+    {
+      "name": "l_lower_eyelidTip6",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid6|l_lower_eyelidTip6",
+      "normalized": [
+        0.03053352,
+        0.92295766,
+        0.04962962
+      ],
+      "world": [
+        3.988602,
+        120.469209,
+        6.236523
+      ],
+      "world_x": [
+        -0.12012736,
+        0.55452448,
+        -0.82345129
+      ],
+      "world_y": [
+        -0.07196624,
+        -0.83213967,
+        -0.54987674
+      ],
+      "world_z": [
+        -0.99014659,
+        -0.00679455,
+        0.13986978
+      ]
+    },
+    {
+      "name": "l_lower_eyelidTip7",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid7|l_lower_eyelidTip7",
+      "normalized": [
+        0.02982617,
+        0.922968,
+        0.05024141
+      ],
+      "world": [
+        3.896197,
+        120.470559,
+        6.316443
+      ],
+      "world_x": [
+        0.10715698,
+        0.51938137,
+        -0.84779737
+      ],
+      "world_y": [
+        0.01073529,
+        -0.85326186,
+        -0.52137217
+      ],
+      "world_z": [
+        -0.99418416,
+        0.04676732,
+        -0.09700867
+      ]
+    },
+    {
+      "name": "l_lower_eyelidTip8",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid8|l_lower_eyelidTip8",
+      "normalized": [
+        0.02910644,
+        0.92321513,
+        0.05078306
+      ],
+      "world": [
+        3.802177,
+        120.502843,
+        6.3872
+      ],
+      "world_x": [
+        0.29968849,
+        0.47890701,
+        -0.82512719
+      ],
+      "world_y": [
+        0.06481536,
+        -0.87310171,
+        -0.48321049
+      ],
+      "world_z": [
+        -0.95183285,
+        0.0913317,
+        -0.29269906
+      ]
+    },
+    {
+      "name": "l_lower_eyelidTip9",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_lower_eyelid9|l_lower_eyelidTip9",
+      "normalized": [
+        0.02835819,
+        0.92366587,
+        0.05131386
+      ],
+      "world": [
+        3.704431,
+        120.561725,
+        6.45654
+      ],
+      "world_x": [
+        0.42648657,
+        0.43107371,
+        -0.79516329
+      ],
+      "world_y": [
+        0.09571384,
+        -0.89569806,
+        -0.43423938
+      ],
+      "world_z": [
+        -0.8994154,
+        0.10908913,
+        -0.42326292
+      ]
+    },
+    {
+      "name": "l_lower_lip1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|l_lower_lip1",
+      "normalized": [
+        0.01586091,
+        0.87454814,
+        0.05176326
+      ],
+      "world": [
+        2.071871,
+        114.145316,
+        6.515248
+      ],
+      "world_x": [
+        0.69036629,
+        0.08202864,
+        -0.71879461
+      ],
+      "world_y": [
+        -0.05682129,
+        0.99662997,
+        0.05916112
+      ],
+      "world_z": [
+        0.72122516,
+        -0.0,
+        0.69270071
+      ]
+    },
+    {
+      "name": "l_lower_lip2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|l_lower_lip2",
+      "normalized": [
+        0.01259678,
+        0.87250432,
+        0.05315247
+      ],
+      "world": [
+        1.645467,
+        113.878324,
+        6.696725
+      ],
+      "world_x": [
+        0.73488799,
+        0.08310373,
+        -0.67307757
+      ],
+      "world_y": [
+        -0.06128392,
+        0.9965409,
+        0.05612942
+      ],
+      "world_z": [
+        0.67541389,
+        -0.0,
+        0.73743886
+      ]
+    },
+    {
+      "name": "l_lower_lip3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|l_lower_lip3",
+      "normalized": [
+        0.00911641,
+        0.87278443,
+        0.05481317
+      ],
+      "world": [
+        1.190814,
+        113.914916,
+        6.913667
+      ],
+      "world_x": [
+        0.7370695,
+        0.11136059,
+        -0.66657886
+      ],
+      "world_y": [
+        -0.07995894,
+        0.9937724,
+        0.0776079
+      ],
+      "world_z": [
+        0.67107013,
+        -0.00390348,
+        0.7413836
+      ]
+    },
+    {
+      "name": "l_lower_lip4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|l_lower_lip4",
+      "normalized": [
+        0.00514092,
+        0.87281677,
+        0.05567308
+      ],
+      "world": [
+        0.671484,
+        113.919142,
+        7.026
+      ],
+      "world_x": [
+        0.96752075,
+        0.11569733,
+        -0.22476149
+      ],
+      "world_y": [
+        -0.11205367,
+        0.99328051,
+        0.0289447
+      ],
+      "world_z": [
+        0.22660003,
+        -0.00281925,
+        0.97398382
+      ]
+    },
+    {
+      "name": "l_lowerarm",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm",
+      "normalized": [
+        0.22879995,
+        0.79469376,
+        -0.04053964
+      ],
+      "world": [
+        29.88879,
+        103.713679,
+        -5.542581
+      ],
+      "world_x": [
+        0.99841261,
+        0.00146409,
+        0.05630386
+      ],
+      "world_y": [
+        -0.00146177,
+        0.99999893,
+        -8.243e-05
+      ],
+      "world_z": [
+        -0.05630392,
+        0.0,
+        0.99841368
+      ]
+    },
+    {
+      "name": "l_lowerarm1_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_lowerarm1_twist",
+      "normalized": [
+        0.25335301,
+        0.79472977,
+        -0.03915501
+      ],
+      "world": [
+        33.096236,
+        103.718383,
+        -5.361702
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        1.54e-06
+      ],
+      "world_y": [
+        -1.54e-06,
+        -0.0,
+        1.0
+      ],
+      "world_z": [
+        -0.0,
+        -1.0,
+        -0.0
+      ]
+    },
+    {
+      "name": "l_lowerarm2_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_lowerarm2_twist",
+      "normalized": [
+        0.27790607,
+        0.79476577,
+        -0.03777038
+      ],
+      "world": [
+        36.303682,
+        103.723086,
+        -5.180823
+      ],
+      "world_x": [
+        1.0,
+        -4.6e-07,
+        1.01e-06
+      ],
+      "world_y": [
+        -1.01e-06,
+        -0.0,
+        1.0
+      ],
+      "world_z": [
+        -4.6e-07,
+        -1.0,
+        -0.0
+      ]
+    },
+    {
+      "name": "l_lowerarm3_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_lowerarm3_twist",
+      "normalized": [
+        0.30245913,
+        0.79480178,
+        -0.03638575
+      ],
+      "world": [
+        39.511128,
+        103.72779,
+        -4.999945
+      ],
+      "world_x": [
+        1.0,
+        -8.5e-07,
+        4.4e-07
+      ],
+      "world_y": [
+        -4.4e-07,
+        -0.0,
+        1.0
+      ],
+      "world_z": [
+        -8.5e-07,
+        -1.0,
+        -0.0
+      ]
+    },
+    {
+      "name": "l_lowerarm4_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_lowerarm4_twist",
+      "normalized": [
+        0.32701219,
+        0.79483778,
+        -0.03500112
+      ],
+      "world": [
+        42.718574,
+        103.732493,
+        -4.819066
+      ],
+      "world_x": [
+        1.0,
+        -1.33e-06,
+        -2.1e-07
+      ],
+      "world_y": [
+        2.1e-07,
+        -0.0,
+        1.0
+      ],
+      "world_z": [
+        -1.33e-06,
+        -1.0,
+        0.0
+      ]
+    },
+    {
+      "name": "l_mandible",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|l_mandible",
+      "normalized": [
+        0.03871008,
+        0.88094317,
+        0.00388256
+      ],
+      "world": [
+        5.056732,
+        114.98072,
+        0.260435
+      ],
+      "world_x": [
+        0.25881905,
+        0.0,
+        -0.96592583
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "world_z": [
+        0.96592583,
+        -0.0,
+        0.25881905
+      ]
+    },
+    {
+      "name": "l_middle_01",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_middle_01",
+      "normalized": [
+        0.36566358,
+        0.79709945,
+        -0.02737861
+      ],
+      "world": [
+        47.76773,
+        104.027942,
+        -3.823312
+      ],
+      "world_x": [
+        0.99868733,
+        -0.00951542,
+        -0.0503296
+      ],
+      "world_y": [
+        0.00950336,
+        0.99995473,
+        -0.00047893
+      ],
+      "world_z": [
+        0.05033188,
+        -0.0,
+        0.99873255
+      ]
+    },
+    {
+      "name": "l_middle_02",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_middle_01|l_middle_02",
+      "normalized": [
+        0.40128437,
+        0.79676006,
+        -0.02917375
+      ],
+      "world": [
+        52.42099,
+        103.983606,
+        -4.057817
+      ],
+      "world_x": [
+        0.98801923,
+        -0.12846684,
+        -0.08552348
+      ],
+      "world_y": [
+        0.12798825,
+        0.9917138,
+        -0.01107873
+      ],
+      "world_z": [
+        0.08623807,
+        -0.0,
+        0.99627456
+      ]
+    },
+    {
+      "name": "l_middle_03",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_middle_01|l_middle_02|l_middle_03",
+      "normalized": [
+        0.42728134,
+        0.79337981,
+        -0.03142406
+      ],
+      "world": [
+        55.817059,
+        103.542033,
+        -4.351783
+      ],
+      "world_x": [
+        0.99238476,
+        -0.09509366,
+        -0.0782923
+      ],
+      "world_y": [
+        0.09479909,
+        0.99546833,
+        -0.00747899
+      ],
+      "world_z": [
+        0.07864871,
+        -0.0,
+        0.99690239
+      ]
+    },
+    {
+      "name": "l_middle_04",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_middle_01|l_middle_02|l_middle_03|l_middle_04",
+      "normalized": [
+        0.44487353,
+        0.79169407,
+        -0.03281196
+      ],
+      "world": [
+        58.115184,
+        103.321819,
+        -4.533089
+      ],
+      "world_x": [
+        0.99394779,
+        -0.07691443,
+        -0.07843442
+      ],
+      "world_y": [
+        0.07667607,
+        0.9970377,
+        -0.00605066
+      ],
+      "world_z": [
+        0.07866746,
+        -0.0,
+        0.99690091
+      ]
+    },
+    {
+      "name": "l_middle_05",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_middle_01|l_middle_02|l_middle_03|l_middle_04|l_middle_05",
+      "normalized": [
+        0.46112273,
+        0.79043666,
+        -0.03409422
+      ],
+      "world": [
+        60.23787,
+        103.15756,
+        -4.700594
+      ],
+      "world_x": [
+        0.98656465,
+        -0.15958376,
+        -0.03497459
+      ],
+      "world_y": [
+        -0.03910196,
+        -0.02279594,
+        -0.99897517
+      ],
+      "world_z": [
+        0.15862293,
+        0.98692116,
+        -0.0287297
+      ]
+    },
+    {
+      "name": "l_nostril",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|nose_root|l_nostril",
+      "normalized": [
+        0.01303529,
+        0.90188831,
+        0.06197531
+      ],
+      "world": [
+        1.702751,
+        117.716852,
+        7.84928
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_outerBank_RFL",
+      "node": "|l_heel_RFL|l_outerBank_RFL",
+      "normalized": [
+        0.11093033,
+        0.00076359,
+        0.07628073
+      ],
+      "world": [
+        14.491098,
+        -0.0,
+        9.718044
+      ],
+      "world_x": [
+        1.0,
+        0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_outer_eyelid",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_outer_eyelid",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.96694346,
+        -0.12363776,
+        0.22301134
+      ],
+      "world_y": [
+        0.12047508,
+        0.99232742,
+        0.02778581
+      ],
+      "world_z": [
+        -0.22473564,
+        0.0,
+        0.97441977
+      ]
+    },
+    {
+      "name": "l_outer_eyelidTip",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_outer_eyelid|l_outer_eyelidTip",
+      "normalized": [
+        0.03396207,
+        0.92597959,
+        0.04588881
+      ],
+      "world": [
+        4.436484,
+        120.863973,
+        5.747849
+      ],
+      "world_x": [
+        -0.85447036,
+        0.23985549,
+        -0.46081422
+      ],
+      "world_y": [
+        -0.2042082,
+        -0.97070657,
+        -0.12660078
+      ],
+      "world_z": [
+        -0.47768129,
+        -0.01407458,
+        0.87842045
+      ]
+    },
+    {
+      "name": "l_pinky_01",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_pinky_01",
+      "normalized": [
+        0.36269679,
+        0.7943997,
+        -0.05143122
+      ],
+      "world": [
+        47.38017,
+        103.675265,
+        -6.965382
+      ],
+      "world_x": [
+        0.98541015,
+        0.00489924,
+        -0.17012592
+      ],
+      "world_y": [
+        -0.00482782,
+        0.999988,
+        0.0008335
+      ],
+      "world_z": [
+        0.17012797,
+        -0.0,
+        0.98542198
+      ]
+    },
+    {
+      "name": "l_pinky_02",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_pinky_01|l_pinky_02",
+      "normalized": [
+        0.3967341,
+        0.79456893,
+        -0.05730758
+      ],
+      "world": [
+        51.826574,
+        103.697372,
+        -7.733031
+      ],
+      "world_x": [
+        0.98726316,
+        -0.11887335,
+        -0.10573822
+      ],
+      "world_y": [
+        0.11819736,
+        0.99290943,
+        -0.01265922
+      ],
+      "world_z": [
+        0.10649332,
+        -0.0,
+        0.99431342
+      ]
+    },
+    {
+      "name": "l_pinky_03",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_pinky_01|l_pinky_02|l_pinky_03",
+      "normalized": [
+        0.41492617,
+        0.79237848,
+        -0.05925599
+      ],
+      "world": [
+        54.203063,
+        103.411226,
+        -7.987558
+      ],
+      "world_x": [
+        0.99094427,
+        -0.10969444,
+        -0.07743766
+      ],
+      "world_y": [
+        0.10936103,
+        0.99396536,
+        -0.00854605
+      ],
+      "world_z": [
+        0.07790781,
+        -0.0,
+        0.99696057
+      ]
+    },
+    {
+      "name": "l_pinky_04",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_pinky_01|l_pinky_02|l_pinky_03|l_pinky_04",
+      "normalized": [
+        0.42732582,
+        0.79100588,
+        -0.06022497
+      ],
+      "world": [
+        55.822869,
+        103.231918,
+        -8.114139
+      ],
+      "world_x": [
+        0.99367442,
+        -0.08111987,
+        -0.07765764
+      ],
+      "world_y": [
+        0.08087327,
+        0.99670435,
+        -0.00632041
+      ],
+      "world_z": [
+        0.07791442,
+        -0.0,
+        0.99696005
+      ]
+    },
+    {
+      "name": "l_pinky_05",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_pinky_01|l_pinky_02|l_pinky_03|l_pinky_04|l_pinky_05",
+      "normalized": [
+        0.43861745,
+        0.79008407,
+        -0.06110743
+      ],
+      "world": [
+        57.297931,
+        103.1115,
+        -8.229418
+      ],
+      "world_x": [
+        0.98991636,
+        -0.13068816,
+        -0.05464622
+      ],
+      "world_y": [
+        -0.04975566,
+        0.0404009,
+        -0.99794396
+      ],
+      "world_z": [
+        0.13262722,
+        0.99060001,
+        0.03349104
+      ]
+    },
+    {
+      "name": "l_ring_01",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_ring_01",
+      "normalized": [
+        0.36945144,
+        0.7974762,
+        -0.04014122
+      ],
+      "world": [
+        48.26255,
+        104.077158,
+        -5.490533
+      ],
+      "world_x": [
+        0.99468277,
+        -0.03033089,
+        -0.09841866
+      ],
+      "world_y": [
+        0.0301835,
+        0.99953991,
+        -0.0029865
+      ],
+      "world_z": [
+        0.09846397,
+        -0.0,
+        0.99514062
+      ]
+    },
+    {
+      "name": "l_ring_02",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_ring_01|l_ring_02",
+      "normalized": [
+        0.39926856,
+        0.79656699,
+        -0.04309147
+      ],
+      "world": [
+        52.157658,
+        103.958385,
+        -5.875934
+      ],
+      "world_x": [
+        0.98603141,
+        -0.12305618,
+        -0.1122463
+      ],
+      "world_y": [
+        0.12226652,
+        0.99239971,
+        -0.01391838
+      ],
+      "world_z": [
+        0.11310594,
+        -0.0,
+        0.99358293
+      ]
+    },
+    {
+      "name": "l_ring_03",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_ring_01|l_ring_02|l_ring_03",
+      "normalized": [
+        0.42060855,
+        0.79390377,
+        -0.04552073
+      ],
+      "world": [
+        54.945371,
+        103.61048,
+        -6.193277
+      ],
+      "world_x": [
+        0.99227158,
+        -0.11119546,
+        -0.05506979
+      ],
+      "world_y": [
+        0.1110246,
+        0.99379856,
+        -0.00616172
+      ],
+      "world_z": [
+        0.05541343,
+        -0.0,
+        0.9984635
+      ]
+    },
+    {
+      "name": "l_ring_04",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_ring_01|l_ring_02|l_ring_03|l_ring_04",
+      "normalized": [
+        0.43793466,
+        0.79196218,
+        -0.04648231
+      ],
+      "world": [
+        57.208736,
+        103.356844,
+        -6.318891
+      ],
+      "world_x": [
+        0.9959662,
+        -0.07070993,
+        -0.05523983
+      ],
+      "world_y": [
+        0.07060142,
+        0.99749692,
+        -0.00391581
+      ],
+      "world_z": [
+        0.05537845,
+        -0.0,
+        0.99846544
+      ]
+    },
+    {
+      "name": "l_ring_05",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_ring_01|l_ring_02|l_ring_03|l_ring_04|l_ring_05",
+      "normalized": [
+        0.45334024,
+        0.79086844,
+        -0.04733676
+      ],
+      "world": [
+        59.221217,
+        103.213965,
+        -6.43051
+      ],
+      "world_x": [
+        0.97578654,
+        -0.21553579,
+        -0.0372149
+      ],
+      "world_y": [
+        -0.04136794,
+        -0.01478784,
+        -0.99903454
+      ],
+      "world_z": [
+        0.21477737,
+        0.97638396,
+        -0.02334605
+      ]
+    },
+    {
+      "name": "l_thigh",
+      "node": "|origin|pelvis|spine1|hipswing|l_thigh",
+      "normalized": [
+        0.05409835,
+        0.53955456,
+        -0.01845708
+      ],
+      "world": [
+        7.066952,
+        70.384016,
+        -2.657863
+      ],
+      "world_x": [
+        0.00572284,
+        -0.99979352,
+        0.01949781
+      ],
+      "world_y": [
+        0.28157332,
+        0.02032033,
+        0.95932453
+      ],
+      "world_z": [
+        -0.95952265,
+        0.0,
+        0.28163148
+      ]
+    },
+    {
+      "name": "l_thigh_twist1",
+      "node": "|origin|pelvis|spine1|hipswing|l_thigh|l_thigh_twist1",
+      "normalized": [
+        0.05439835,
+        0.48714389,
+        -0.01743497
+      ],
+      "world": [
+        7.106142,
+        63.53744,
+        -2.524343
+      ],
+      "world_x": [
+        -0.0,
+        -0.99999838,
+        0.00179756
+      ],
+      "world_y": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.00179756,
+        0.99999838
+      ]
+    },
+    {
+      "name": "l_thigh_twist2",
+      "node": "|origin|pelvis|spine1|hipswing|l_thigh|l_thigh_twist2",
+      "normalized": [
+        0.05469835,
+        0.43473323,
+        -0.01641287
+      ],
+      "world": [
+        7.145332,
+        56.690864,
+        -2.390822
+      ],
+      "world_x": [
+        -0.0,
+        -0.99999838,
+        0.00179756
+      ],
+      "world_y": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.00179756,
+        0.99999838
+      ]
+    },
+    {
+      "name": "l_thigh_twist3",
+      "node": "|origin|pelvis|spine1|hipswing|l_thigh|l_thigh_twist3",
+      "normalized": [
+        0.05499835,
+        0.38232256,
+        -0.01539076
+      ],
+      "world": [
+        7.184522,
+        49.844288,
+        -2.257301
+      ],
+      "world_x": [
+        -0.0,
+        -0.99999838,
+        0.00179756
+      ],
+      "world_y": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.00179756,
+        0.99999838
+      ]
+    },
+    {
+      "name": "l_thigh_twist4",
+      "node": "|origin|pelvis|spine1|hipswing|l_thigh|l_thigh_twist4",
+      "normalized": [
+        0.05529835,
+        0.32991189,
+        -0.01436866
+      ],
+      "world": [
+        7.223712,
+        42.997713,
+        -2.12378
+      ],
+      "world_x": [
+        -0.0,
+        -0.99999838,
+        0.00179756
+      ],
+      "world_y": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.00179756,
+        0.99999838
+      ]
+    },
+    {
+      "name": "l_thumb_01",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_thumb_01",
+      "normalized": [
+        0.35651697,
+        0.7847784,
+        -0.01537707
+      ],
+      "world": [
+        46.572879,
+        102.418404,
+        -2.255512
+      ],
+      "world_x": [
+        0.59900116,
+        -0.14400701,
+        0.78769257
+      ],
+      "world_y": [
+        0.08716896,
+        0.98957667,
+        0.11462806
+      ],
+      "world_z": [
+        -0.79598943,
+        0.0,
+        0.60531052
+      ]
+    },
+    {
+      "name": "l_thumb_02",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_thumb_01|l_thumb_02",
+      "normalized": [
+        0.37379291,
+        0.78062506,
+        0.00734096
+      ],
+      "world": [
+        48.829691,
+        101.875839,
+        0.712218
+      ],
+      "world_x": [
+        0.85395651,
+        -0.06363276,
+        0.51643891
+      ],
+      "world_y": [
+        0.05444996,
+        0.99797338,
+        0.03292917
+      ],
+      "world_z": [
+        -0.51748766,
+        0.0,
+        0.85569067
+      ]
+    },
+    {
+      "name": "l_thumb_03",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_thumb_01|l_thumb_02|l_thumb_03",
+      "normalized": [
+        0.39394259,
+        0.77912361,
+        0.01952668
+      ],
+      "world": [
+        51.461909,
+        101.679699,
+        2.304078
+      ],
+      "world_x": [
+        0.85441348,
+        -0.03604758,
+        0.51834176
+      ],
+      "world_y": [
+        0.03081957,
+        0.99935007,
+        0.01869712
+      ],
+      "world_z": [
+        -0.51867886,
+        0.0,
+        0.85496915
+      ]
+    },
+    {
+      "name": "l_thumb_04",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_lowerarm|l_hand|l_thumb_01|l_thumb_02|l_thumb_03|l_thumb_04",
+      "normalized": [
+        0.40803055,
+        0.77852924,
+        0.02807334
+      ],
+      "world": [
+        53.302265,
+        101.602055,
+        3.420556
+      ],
+      "world_x": [
+        0.9331383,
+        -0.29973989,
+        -0.1985168
+      ],
+      "world_y": [
+        0.20800754,
+        0.9004918,
+        -0.38189969
+      ],
+      "world_z": [
+        0.29323332,
+        0.31507223,
+        0.90263155
+      ]
+    },
+    {
+      "name": "l_toe",
+      "node": "|origin|pelvis|spine1|hipswing|l_thigh|l_knee|l_ankle|l_toe",
+      "normalized": [
+        0.06359835,
+        0.01488688,
+        0.04123054
+      ],
+      "world": [
+        8.307968,
+        1.844972,
+        5.139324
+      ],
+      "world_x": [
+        0.0936688,
+        -0.31155401,
+        0.94560047
+      ],
+      "world_y": [
+        0.03071145,
+        0.95022844,
+        0.31003663
+      ],
+      "world_z": [
+        -0.99512962,
+        0.0,
+        0.09857504
+      ]
+    },
+    {
+      "name": "l_toeTip",
+      "node": "|origin|pelvis|spine1|hipswing|l_thigh|l_knee|l_ankle|l_toe|l_toeTip",
+      "normalized": [
+        0.06784452,
+        0.00076359,
+        0.08409628
+      ],
+      "world": [
+        8.862659,
+        -0.0,
+        10.739014
+      ],
+      "world_x": [
+        0.0936688,
+        -0.31155401,
+        0.94560047
+      ],
+      "world_y": [
+        0.03071145,
+        0.95022844,
+        0.31003663
+      ],
+      "world_z": [
+        -0.99512962,
+        0.0,
+        0.09857504
+      ]
+    },
+    {
+      "name": "l_toeTip_RFL",
+      "node": "|l_heel_RFL|l_outerBank_RFL|l_innerBank_RFL|l_toeTip_RFL",
+      "normalized": [
+        0.06602048,
+        0.0009425,
+        0.13600495
+      ],
+      "world": [
+        8.624378,
+        0.023372,
+        17.520013
+      ],
+      "world_x": [
+        0.01767088,
+        0.38855012,
+        -0.92125813
+      ],
+      "world_y": [
+        -0.01164682,
+        0.92141948,
+        0.38839477
+      ],
+      "world_z": [
+        0.99977602,
+        0.00386646,
+        0.02080766
+      ]
+    },
+    {
+      "name": "l_toe_RFL",
+      "node": "|l_heel_RFL|l_outerBank_RFL|l_innerBank_RFL|l_toeTip_RFL|l_toe_RFL",
+      "normalized": [
+        0.06775687,
+        0.03109283,
+        0.06435989
+      ],
+      "world": [
+        8.851208,
+        3.962007,
+        8.160786
+      ],
+      "world_x": [
+        -0.2459165,
+        0.38763235,
+        -0.88840657
+      ],
+      "world_y": [
+        -0.01935131,
+        0.9144069,
+        0.40433346
+      ],
+      "world_z": [
+        0.96909783,
+        0.1166241,
+        -0.21736655
+      ]
+    },
+    {
+      "name": "l_undereye_1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_undereye_1",
+      "normalized": [
+        0.02448163,
+        0.91539295,
+        0.05482788
+      ],
+      "world": [
+        3.198023,
+        119.481007,
+        6.915588
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_undereye_2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_undereye_2",
+      "normalized": [
+        0.04033933,
+        0.91255778,
+        0.03872828
+      ],
+      "world": [
+        5.269566,
+        119.110638,
+        4.812446
+      ],
+      "world_x": [
+        1.0,
+        -2.843e-05,
+        -0.0
+      ],
+      "world_y": [
+        2.843e-05,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_undereye_3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_undereye_3",
+      "normalized": [
+        0.02555084,
+        0.92171622,
+        0.05365978
+      ],
+      "world": [
+        3.337697,
+        120.307035,
+        6.762996
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_undereye_4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_undereye_4",
+      "normalized": [
+        0.02999498,
+        0.91935889,
+        0.0507442
+      ],
+      "world": [
+        3.918251,
+        119.99909,
+        6.382124
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_undereye_5",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_undereye_5",
+      "normalized": [
+        0.03478881,
+        0.9216199,
+        0.04577652
+      ],
+      "world": [
+        4.544484,
+        120.294454,
+        5.73318
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_undereye_6",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_undereye_6",
+      "normalized": [
+        0.02220671,
+        0.93120514,
+        0.05472351
+      ],
+      "world": [
+        2.900843,
+        121.546604,
+        6.901954
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_undereye_7",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_undereye_7",
+      "normalized": [
+        0.02806672,
+        0.93450002,
+        0.05108301
+      ],
+      "world": [
+        3.666355,
+        121.977026,
+        6.426385
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_undereye_8",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_undereye_8",
+      "normalized": [
+        0.03445956,
+        0.93319772,
+        0.04449031
+      ],
+      "world": [
+        4.501473,
+        121.806901,
+        5.565158
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_upper_cheek",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_upper_cheek",
+      "normalized": [
+        0.04175378,
+        0.90357977,
+        0.03235661
+      ],
+      "world": [
+        5.45434,
+        117.937813,
+        3.980094
+      ],
+      "world_x": [
+        0.70710617,
+        4.021e-05,
+        -0.70710739
+      ],
+      "world_y": [
+        -5.687e-05,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.70710739,
+        4.021e-05,
+        0.70710617
+      ]
+    },
+    {
+      "name": "l_upper_eyelid1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid1",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.93410489,
+        0.03959928,
+        0.35479566
+      ],
+      "world_y": [
+        -0.03701891,
+        0.99921564,
+        -0.01406068
+      ],
+      "world_z": [
+        -0.35507416,
+        0.0,
+        0.93483813
+      ]
+    },
+    {
+      "name": "l_upper_eyelid10",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid10",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        -0.29682716,
+        -0.10334041,
+        0.94932312
+      ],
+      "world_y": [
+        -0.03083935,
+        0.99464605,
+        0.09863151
+      ],
+      "world_z": [
+        -0.95443311,
+        -0.0,
+        -0.29842492
+      ]
+    },
+    {
+      "name": "l_upper_eyelid11",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid11",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        -0.28840112,
+        -0.19740627,
+        0.93693946
+      ],
+      "world_y": [
+        -0.058075,
+        0.98032177,
+        0.18867042
+      ],
+      "world_z": [
+        -0.95574688,
+        -0.0,
+        -0.29419026
+      ]
+    },
+    {
+      "name": "l_upper_eyelid2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid2",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.840863,
+        0.1940281,
+        0.50527469
+      ],
+      "world_y": [
+        -0.16631164,
+        0.98099597,
+        -0.09993669
+      ],
+      "world_z": [
+        -0.51506296,
+        0.0,
+        0.85715234
+      ]
+    },
+    {
+      "name": "l_upper_eyelid3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid3",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.676098,
+        0.30368115,
+        0.67131904
+      ],
+      "world_y": [
+        -0.21549526,
+        0.95277372,
+        -0.21397205
+      ],
+      "world_z": [
+        -0.70459442,
+        0.0,
+        0.70961025
+      ]
+    },
+    {
+      "name": "l_upper_eyelid4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid4",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.45013304,
+        0.34712172,
+        0.82273128
+      ],
+      "world_y": [
+        -0.1666108,
+        0.93782008,
+        -0.30452312
+      ],
+      "world_z": [
+        -0.8772805,
+        0.0,
+        0.47997804
+      ]
+    },
+    {
+      "name": "l_upper_eyelid5",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid5",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.21328036,
+        0.32330978,
+        0.92194483
+      ],
+      "world_y": [
+        -0.0728692,
+        0.94629318,
+        -0.31499094
+      ],
+      "world_z": [
+        -0.97426976,
+        0.0,
+        0.22538507
+      ]
+    },
+    {
+      "name": "l_upper_eyelid6",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid6",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        0.01562581,
+        0.25334308,
+        0.96725029
+      ],
+      "world_y": [
+        -0.00409219,
+        0.9673765,
+        -0.25331003
+      ],
+      "world_z": [
+        -0.99986954,
+        0.0,
+        0.01615277
+      ]
+    },
+    {
+      "name": "l_upper_eyelid7",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid7",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        -0.12742652,
+        0.16438169,
+        0.97813145
+      ],
+      "world_y": [
+        0.02123546,
+        0.98639681,
+        -0.16300428
+      ],
+      "world_z": [
+        -0.99162066,
+        -0.0,
+        -0.12918383
+      ]
+    },
+    {
+      "name": "l_upper_eyelid8",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid8",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        -0.22140585,
+        0.07212726,
+        0.97251072
+      ],
+      "world_y": [
+        0.0160111,
+        0.99739544,
+        -0.0703277
+      ],
+      "world_z": [
+        -0.9750503,
+        -0.0,
+        -0.22198403
+      ]
+    },
+    {
+      "name": "l_upper_eyelid9",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid9",
+      "normalized": [
+        0.02952461,
+        0.92654698,
+        0.04486538
+      ],
+      "world": [
+        3.856804,
+        120.938094,
+        5.614155
+      ],
+      "world_x": [
+        -0.27570868,
+        -0.01679041,
+        0.96109459
+      ],
+      "world_y": [
+        -0.00462991,
+        0.99985903,
+        0.01613944
+      ],
+      "world_z": [
+        -0.96123009,
+        -0.0,
+        -0.27574755
+      ]
+    },
+    {
+      "name": "l_upper_eyelidTip1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid1|l_upper_eyelidTip1",
+      "normalized": [
+        0.03341503,
+        0.92671191,
+        0.04634305
+      ],
+      "world": [
+        4.365022,
+        120.959638,
+        5.807188
+      ],
+      "world_x": [
+        -0.84007512,
+        0.17112638,
+        -0.51477136
+      ],
+      "world_y": [
+        -0.1324312,
+        -0.98492345,
+        -0.11130034
+      ],
+      "world_z": [
+        -0.52605681,
+        -0.02532886,
+        0.85007216
+      ]
+    },
+    {
+      "name": "l_upper_eyelidTip10",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid10|l_upper_eyelidTip10",
+      "normalized": [
+        0.02733533,
+        0.92578478,
+        0.05186721
+      ],
+      "world": [
+        3.570811,
+        120.838525,
+        6.528826
+      ],
+      "world_x": [
+        0.43191439,
+        0.18339971,
+        -0.88307107
+      ],
+      "world_y": [
+        0.05065547,
+        -0.98249447,
+        -0.17927252
+      ],
+      "world_z": [
+        -0.90049097,
+        0.032698,
+        -0.43364369
+      ]
+    },
+    {
+      "name": "l_upper_eyelidTip11",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid11|l_upper_eyelidTip11",
+      "normalized": [
+        0.02735915,
+        0.92506476,
+        0.05190036
+      ],
+      "world": [
+        3.573924,
+        120.744466,
+        6.533158
+      ],
+      "world_x": [
+        0.49889167,
+        0.27428796,
+        -0.82211509
+      ],
+      "world_y": [
+        0.0833202,
+        -0.95938253,
+        -0.26952348
+      ],
+      "world_z": [
+        -0.8626499,
+        0.06596423,
+        -0.50148168
+      ]
+    },
+    {
+      "name": "l_upper_eyelidTip2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid2|l_upper_eyelidTip2",
+      "normalized": [
+        0.03283353,
+        0.92731051,
+        0.04685371
+      ],
+      "world": [
+        4.289059,
+        121.037836,
+        5.873897
+      ],
+      "world_x": [
+        -0.78346031,
+        0.08474217,
+        -0.61563683
+      ],
+      "world_y": [
+        -0.05583315,
+        -0.996251,
+        -0.06608022
+      ],
+      "world_z": [
+        -0.61892859,
+        -0.01739829,
+        0.78525455
+      ]
+    },
+    {
+      "name": "l_upper_eyelidTip3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid3|l_upper_eyelidTip3",
+      "normalized": [
+        0.03215848,
+        0.92773003,
+        0.04748064
+      ],
+      "world": [
+        4.200875,
+        121.092639,
+        5.955794
+      ],
+      "world_x": [
+        -0.66797962,
+        -0.00897243,
+        -0.74412548
+      ],
+      "world_y": [
+        0.01164017,
+        -0.99993096,
+        0.0016078
+      ],
+      "world_z": [
+        -0.74408853,
+        -0.00758777,
+        0.66803794
+      ]
+    },
+    {
+      "name": "l_upper_eyelidTip4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid4|l_upper_eyelidTip4",
+      "normalized": [
+        0.03136937,
+        0.92796958,
+        0.04823715
+      ],
+      "world": [
+        4.097792,
+        121.123932,
+        6.05462
+      ],
+      "world_x": [
+        -0.49639744,
+        -0.08817935,
+        -0.86360523
+      ],
+      "world_y": [
+        0.05173158,
+        -0.9960644,
+        0.0719691
+      ],
+      "world_z": [
+        -0.86655261,
+        -0.00895039,
+        0.49900547
+      ]
+    },
+    {
+      "name": "l_upper_eyelidTip5",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid5|l_upper_eyelidTip5",
+      "normalized": [
+        0.03049886,
+        0.92802384,
+        0.04907676
+      ],
+      "world": [
+        3.984073,
+        121.13102,
+        6.164301
+      ],
+      "world_x": [
+        -0.30121196,
+        -0.13725785,
+        -0.94362685
+      ],
+      "world_y": [
+        0.05397368,
+        -0.99045361,
+        0.12684041
+      ],
+      "world_z": [
+        -0.95202847,
+        -0.01272517,
+        0.30574478
+      ]
+    },
+    {
+      "name": "l_upper_eyelidTip6",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid6|l_upper_eyelidTip6",
+      "normalized": [
+        0.02960595,
+        0.92786586,
+        0.0499008
+      ],
+      "world": [
+        3.86743,
+        121.110383,
+        6.271949
+      ],
+      "world_x": [
+        -0.12970132,
+        -0.13312658,
+        -0.98257564
+      ],
+      "world_y": [
+        0.02721033,
+        -0.99105073,
+        0.13068304
+      ],
+      "world_z": [
+        -0.99117968,
+        -0.00978645,
+        0.13216301
+      ]
+    },
+    {
+      "name": "l_upper_eyelidTip7",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid7|l_upper_eyelidTip7",
+      "normalized": [
+        0.02877294,
+        0.92751664,
+        0.05063523
+      ],
+      "world": [
+        3.758611,
+        121.064764,
+        6.36789
+      ],
+      "world_x": [
+        0.04677304,
+        -0.07992405,
+        -0.99570298
+      ],
+      "world_y": [
+        0.0120016,
+        -0.99667702,
+        0.08056601
+      ],
+      "world_z": [
+        -0.99883344,
+        -0.01571835,
+        -0.04565839
+      ]
+    },
+    {
+      "name": "l_upper_eyelidTip8",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid8|l_upper_eyelidTip8",
+      "normalized": [
+        0.02807678,
+        0.92701864,
+        0.05122487
+      ],
+      "world": [
+        3.667669,
+        120.999708,
+        6.444916
+      ],
+      "world_x": [
+        0.20102517,
+        -0.00524979,
+        -0.97957201
+      ],
+      "world_y": [
+        0.0082157,
+        -0.99994143,
+        0.00704496
+      ],
+      "world_z": [
+        -0.97955162,
+        -0.00946409,
+        -0.20097026
+      ]
+    },
+    {
+      "name": "l_upper_eyelidTip9",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_eye|l_upper_eyelid9|l_upper_eyelidTip9",
+      "normalized": [
+        0.02757895,
+        0.92642849,
+        0.05164776
+      ],
+      "world": [
+        3.602636,
+        120.922615,
+        6.50016
+      ],
+      "world_x": [
+        0.32684641,
+        0.09013644,
+        -0.94076928
+      ],
+      "world_y": [
+        0.02521611,
+        -0.99591879,
+        -0.08665969
+      ],
+      "world_z": [
+        -0.94474101,
+        0.00460187,
+        -0.32778537
+      ]
+    },
+    {
+      "name": "l_upper_lip1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_upper_lip1",
+      "normalized": [
+        0.0143548,
+        0.88245829,
+        0.05148416
+      ],
+      "world": [
+        1.875122,
+        115.178645,
+        6.478788
+      ],
+      "world_x": [
+        0.86263815,
+        -0.08835854,
+        -0.49804437
+      ],
+      "world_y": [
+        0.07652074,
+        0.99608874,
+        -0.04417927
+      ],
+      "world_z": [
+        0.5,
+        -0.0,
+        0.8660254
+      ]
+    },
+    {
+      "name": "l_upper_lip2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_upper_lip2",
+      "normalized": [
+        0.01275576,
+        0.88252472,
+        0.05458117
+      ],
+      "world": [
+        1.666234,
+        115.187322,
+        6.88336
+      ],
+      "world_x": [
+        0.86159844,
+        -0.10098266,
+        -0.49744409
+      ],
+      "world_y": [
+        0.08745355,
+        0.99488819,
+        -0.05049133
+      ],
+      "world_z": [
+        0.5,
+        -0.0,
+        0.8660254
+      ]
+    },
+    {
+      "name": "l_upper_lip3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_upper_lip3",
+      "normalized": [
+        0.01044724,
+        0.88383412,
+        0.05779454
+      ],
+      "world": [
+        1.364665,
+        115.358374,
+        7.303133
+      ],
+      "world_x": [
+        0.85863395,
+        -0.1291897,
+        -0.4960421
+      ],
+      "world_y": [
+        0.11258357,
+        0.99161887,
+        -0.06337944
+      ],
+      "world_z": [
+        0.50007268,
+        -0.00142645,
+        0.86598226
+      ]
+    },
+    {
+      "name": "l_upper_lip4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_upper_lip4",
+      "normalized": [
+        0.00558659,
+        0.88492062,
+        0.05937813
+      ],
+      "world": [
+        0.729703,
+        115.500307,
+        7.510003
+      ],
+      "world_x": [
+        0.97123433,
+        -0.01403351,
+        -0.2377119
+      ],
+      "world_y": [
+        0.01363191,
+        0.99990153,
+        -0.00333322
+      ],
+      "world_z": [
+        0.23773526,
+        -3.13e-06,
+        0.97132999
+      ]
+    },
+    {
+      "name": "l_upper_nose",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|l_upper_nose",
+      "normalized": [
+        0.01245183,
+        0.91941163,
+        0.05938305
+      ],
+      "world": [
+        1.626532,
+        120.005979,
+        7.510646
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "l_upperarm",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm",
+      "normalized": [
+        0.0968102,
+        0.79450021,
+        -0.03372946
+      ],
+      "world": [
+        12.64654,
+        103.688395,
+        -4.652945
+      ],
+      "world_x": [
+        0.99867049,
+        0.00146447,
+        -0.05152767
+      ],
+      "world_y": [
+        -0.00146253,
+        0.99999893,
+        7.546e-05
+      ],
+      "world_z": [
+        0.05152773,
+        0.0,
+        0.99867156
+      ]
+    },
+    {
+      "name": "l_upperarm1_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_upperarm1_twist",
+      "normalized": [
+        0.12320815,
+        0.79453892,
+        -0.0350915
+      ],
+      "world": [
+        16.09499,
+        103.693452,
+        -4.830872
+      ],
+      "world_x": [
+        1.0,
+        -1.7e-06,
+        -2.34e-06
+      ],
+      "world_y": [
+        2.34e-06,
+        -0.0,
+        1.0
+      ],
+      "world_z": [
+        -1.7e-06,
+        -1.0,
+        0.0
+      ]
+    },
+    {
+      "name": "l_upperarm2_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_upperarm2_twist",
+      "normalized": [
+        0.1496061,
+        0.79457763,
+        -0.03645354
+      ],
+      "world": [
+        19.54344,
+        103.698509,
+        -5.008799
+      ],
+      "world_x": [
+        1.0,
+        -1.7e-06,
+        -2.34e-06
+      ],
+      "world_y": [
+        2.34e-06,
+        -0.0,
+        1.0
+      ],
+      "world_z": [
+        -1.7e-06,
+        -1.0,
+        0.0
+      ]
+    },
+    {
+      "name": "l_upperarm3_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_upperarm3_twist",
+      "normalized": [
+        0.17600405,
+        0.79461634,
+        -0.03781557
+      ],
+      "world": [
+        22.99189,
+        103.703565,
+        -5.186726
+      ],
+      "world_x": [
+        1.0,
+        -1.7e-06,
+        -2.34e-06
+      ],
+      "world_y": [
+        2.34e-06,
+        -0.0,
+        1.0
+      ],
+      "world_z": [
+        -1.7e-06,
+        -1.0,
+        0.0
+      ]
+    },
+    {
+      "name": "l_upperarm4_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|l_clavicle|l_upperarm|l_upperarm4_twist",
+      "normalized": [
+        0.202402,
+        0.79465505,
+        -0.03917761
+      ],
+      "world": [
+        26.44034,
+        103.708622,
+        -5.364654
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -6.4e-07
+      ],
+      "world_y": [
+        6.4e-07,
+        -0.0,
+        1.0
+      ],
+      "world_z": [
+        -0.0,
+        -1.0,
+        -0.0
+      ]
+    },
+    {
+      "name": "lower_teeth",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|lower_teeth",
+      "normalized": [
+        -0.00035256,
+        0.88294891,
+        0.02635186
+      ],
+      "world": [
+        -0.046147,
+        115.242736,
+        3.195674
+      ],
+      "world_x": [
+        0.0,
+        -0.04682327,
+        0.99890319
+      ],
+      "world_y": [
+        -1.0,
+        -0.0,
+        0.0
+      ],
+      "world_z": [
+        0.0,
+        -0.99890319,
+        -0.04682327
+      ]
+    },
+    {
+      "name": "neck1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1",
+      "normalized": [
+        1.958e-05,
+        0.81656927,
+        -0.03583947
+      ],
+      "world": [
+        0.002466,
+        106.571347,
+        -4.928582
+      ],
+      "world_x": [
+        -0.00657817,
+        0.90937044,
+        0.41593525
+      ],
+      "world_y": [
+        0.01438024,
+        0.41598726,
+        -0.90925673
+      ],
+      "world_z": [
+        -0.99987496,
+        0.0,
+        -0.0158134
+      ]
+    },
+    {
+      "name": "neck2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2",
+      "normalized": [
+        -0.00025823,
+        0.85497399,
+        -0.01827361
+      ],
+      "world": [
+        -0.033825,
+        111.588281,
+        -2.633896
+      ],
+      "world_x": [
+        -0.00030503,
+        0.98141422,
+        0.19190109
+      ],
+      "world_y": [
+        5.964e-05,
+        -0.19190108,
+        0.98141427
+      ],
+      "world_z": [
+        0.99999995,
+        0.0003108,
+        -0.0
+      ]
+    },
+    {
+      "name": "nose_base",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|nose_root|nose_base",
+      "normalized": [
+        -0.00143029,
+        0.89672282,
+        0.06435846
+      ],
+      "world": [
+        -0.186935,
+        117.042067,
+        8.160599
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "nose_root",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|nose_root",
+      "normalized": [
+        -0.00068841,
+        0.89463325,
+        0.05921347
+      ],
+      "world": [
+        -0.090021,
+        116.769099,
+        7.488493
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "nose_tip",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|nose_root|nose_tip",
+      "normalized": [
+        -0.00072356,
+        0.90477341,
+        0.06439565
+      ],
+      "world": [
+        -0.094612,
+        118.093741,
+        8.165458
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        1.0
+      ]
+    },
+    {
+      "name": "nose_upper",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|nose_root|nose_upper",
+      "normalized": [
+        -0.00280588,
+        0.91953407,
+        0.06071914
+      ],
+      "world": [
+        -0.366632,
+        120.021974,
+        7.685183
+      ],
+      "world_x": [
+        -1.0,
+        0.0,
+        -0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "origin",
+      "node": "|origin",
+      "normalized": [
+        7e-07,
+        0.00076359,
+        0.00188892
+      ],
+      "world": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "world_x": [
+        0.0,
+        0.99999838,
+        -0.00179756
+      ],
+      "world_y": [
+        -1.0,
+        0.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.00179756,
+        0.99999838
+      ]
+    },
+    {
+      "name": "pelvis",
+      "node": "|origin|pelvis",
+      "normalized": [
+        1.958e-05,
+        0.53849266,
+        -0.01599753
+      ],
+      "world": [
+        0.002466,
+        70.245296,
+        -2.336564
+      ],
+      "world_x": [
+        0.0,
+        0.78045597,
+        -0.62521074
+      ],
+      "world_y": [
+        0.0,
+        0.62521074,
+        0.78045597
+      ],
+      "world_z": [
+        1.0,
+        -0.0,
+        -0.0
+      ]
+    },
+    {
+      "name": "r_ankle",
+      "node": "|origin|pelvis|spine1|hipswing|r_thigh|r_knee|r_ankle",
+      "normalized": [
+        -0.05559695,
+        0.05798929,
+        -0.03953065
+      ],
+      "world": [
+        -7.262902,
+        7.475579,
+        -5.410773
+      ],
+      "world_x": [
+        -0.08705848,
+        -0.46905373,
+        0.87886826
+      ],
+      "world_y": [
+        -0.04623699,
+        0.88316963,
+        0.46676927
+      ],
+      "world_z": [
+        -0.99512962,
+        -0.0,
+        -0.09857504
+      ]
+    },
+    {
+      "name": "r_ankle_RFL",
+      "node": "|r_heel_RFL|r_outerBank_RFL|r_innerBank_RFL|r_toeTip_RFL|r_toe_RFL|r_ankle_RFL",
+      "normalized": [
+        -0.07087382,
+        0.10353803,
+        -0.02843778
+      ],
+      "world": [
+        -9.258569,
+        13.425759,
+        -3.961675
+      ],
+      "world_x": [
+        0.03007013,
+        -0.61703989,
+        0.78635715
+      ],
+      "world_y": [
+        0.99926966,
+        -0.0,
+        -0.03821186
+      ],
+      "world_z": [
+        0.02357824,
+        0.78693187,
+        0.61658924
+      ]
+    },
+    {
+      "name": "r_brow1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_brow1",
+      "normalized": [
+        -0.01825956,
+        0.94307954,
+        0.05573279
+      ],
+      "world": [
+        -2.385398,
+        123.097796,
+        7.0338
+      ],
+      "world_x": [
+        -0.99781888,
+        0.0660112,
+        0.0
+      ],
+      "world_y": [
+        0.0660112,
+        0.99781888,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_brow2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_brow2",
+      "normalized": [
+        -0.02455906,
+        0.94349629,
+        0.05275638
+      ],
+      "world": [
+        -3.208322,
+        123.152237,
+        6.644981
+      ],
+      "world_x": [
+        -0.99762507,
+        0.06887829,
+        0.0
+      ],
+      "world_y": [
+        0.06887829,
+        0.99762507,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_brow3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_brow3",
+      "normalized": [
+        -0.02982519,
+        0.94387806,
+        0.0487701
+      ],
+      "world": [
+        -3.896254,
+        123.202109,
+        6.124241
+      ],
+      "world_x": [
+        -0.9998015,
+        0.01992396,
+        -0.0
+      ],
+      "world_y": [
+        0.01992396,
+        0.9998015,
+        0.0
+      ],
+      "world_z": [
+        -0.0,
+        0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_brow4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_brow4",
+      "normalized": [
+        -0.03444109,
+        0.94369322,
+        0.04339383
+      ],
+      "world": [
+        -4.499244,
+        123.177962,
+        5.421922
+      ],
+      "world_x": [
+        -0.97682326,
+        -0.21404745,
+        0.0
+      ],
+      "world_y": [
+        -0.21404745,
+        0.97682326,
+        0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_brow5",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_brow5",
+      "normalized": [
+        -0.03857843,
+        0.94196,
+        0.03604042
+      ],
+      "world": [
+        -5.039718,
+        122.951546,
+        4.461322
+      ],
+      "world_x": [
+        -0.82670709,
+        -0.56263255,
+        0.0
+      ],
+      "world_y": [
+        -0.56263255,
+        0.82670709,
+        0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_brow_end",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_brow_end",
+      "normalized": [
+        -0.04183151,
+        0.93866351,
+        0.02791291
+      ],
+      "world": [
+        -5.464678,
+        122.520916,
+        3.399598
+      ],
+      "world_x": [
+        -0.70240565,
+        -0.71177687,
+        0.0
+      ],
+      "world_y": [
+        -0.71177687,
+        0.70240565,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_chin",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|r_chin",
+      "normalized": [
+        -0.00927835,
+        0.84887001,
+        0.04906802
+      ],
+      "world": [
+        -1.212153,
+        110.790899,
+        6.163159
+      ],
+      "world_x": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "world_z": [
+        -0.0,
+        0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_clavicle",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle",
+      "normalized": [
+        -0.01485027,
+        0.79712638,
+        0.01056804
+      ],
+      "world": [
+        -1.940031,
+        104.03146,
+        1.133782
+      ],
+      "world_x": [
+        -0.88093084,
+        -0.02647865,
+        -0.47250368
+      ],
+      "world_y": [
+        -0.02333404,
+        0.99964938,
+        -0.01251565
+      ],
+      "world_z": [
+        0.47266941,
+        0.0,
+        -0.88123982
+      ]
+    },
+    {
+      "name": "r_ear_base",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_ear_base",
+      "normalized": [
+        -0.04426,
+        0.90747798,
+        -0.00497635
+      ],
+      "world": [
+        -5.781919,
+        118.447048,
+        -0.896832
+      ],
+      "world_x": [
+        -0.2588159,
+        0.0049268,
+        -0.9659141
+      ],
+      "world_y": [
+        0.00127515,
+        0.99998786,
+        0.00475892
+      ],
+      "world_z": [
+        0.96592583,
+        -0.0,
+        -0.25881905
+      ]
+    },
+    {
+      "name": "r_ear_base1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_ear_base1",
+      "normalized": [
+        -0.04364117,
+        0.90389189,
+        -0.00524804
+      ],
+      "world": [
+        -5.70108,
+        117.978586,
+        -0.932323
+      ],
+      "world_x": [
+        -0.25881905,
+        -0.0,
+        -0.96592583
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.96592583,
+        -0.0,
+        -0.25881905
+      ]
+    },
+    {
+      "name": "r_eye",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_y": [
+        -0.0,
+        -0.99989999,
+        -0.01414229
+      ],
+      "world_z": [
+        -0.0,
+        0.01414229,
+        -0.99989999
+      ]
+    },
+    {
+      "name": "r_hand",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand",
+      "normalized": [
+        -0.35254472,
+        0.79487272,
+        -0.03361066
+      ],
+      "world": [
+        -46.054155,
+        103.737057,
+        -4.637425
+      ],
+      "world_x": [
+        -0.97781657,
+        -0.20943255,
+        -0.00357111
+      ],
+      "world_y": [
+        -0.20943116,
+        0.97782309,
+        -0.00076487
+      ],
+      "world_z": [
+        0.00365211,
+        0.0,
+        -0.99999333
+      ]
+    },
+    {
+      "name": "r_handTip",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_handTip",
+      "normalized": [
+        -0.37950861,
+        0.78909749,
+        -0.03370913
+      ],
+      "world": [
+        -49.576535,
+        102.98262,
+        -4.650289
+      ],
+      "world_x": [
+        1.0,
+        6.9e-07,
+        -0.0
+      ],
+      "world_y": [
+        -0.0,
+        1.096e-05,
+        -1.0
+      ],
+      "world_z": [
+        -6.9e-07,
+        1.0,
+        1.096e-05
+      ]
+    },
+    {
+      "name": "r_heel_RFL",
+      "node": "|r_heel_RFL",
+      "normalized": [
+        -0.06329818,
+        0.00076359,
+        -0.06734457
+      ],
+      "world": [
+        -8.268938,
+        -0.0,
+        -9.044196
+      ],
+      "world_x": [
+        0.99980349,
+        -0.0,
+        0.01982396
+      ],
+      "world_y": [
+        -0.0,
+        -1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.01982396,
+        0.0,
+        -0.99980349
+      ]
+    },
+    {
+      "name": "r_index_01",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_index_01",
+      "normalized": [
+        -0.36685367,
+        0.79463315,
+        -0.01727282
+      ],
+      "world": [
+        -47.923379,
+        103.705761,
+        -2.50316
+      ],
+      "world_x": [
+        -0.99585893,
+        0.01984501,
+        0.08871956
+      ],
+      "world_y": [
+        0.01976672,
+        0.99980307,
+        -0.00176099
+      ],
+      "world_z": [
+        -0.08873704,
+        -0.0,
+        -0.99605509
+      ]
+    },
+    {
+      "name": "r_index_02",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_index_01|r_index_02",
+      "normalized": [
+        -0.40171131,
+        0.79532778,
+        -0.01416741
+      ],
+      "world": [
+        -52.476946,
+        103.796503,
+        -2.09749
+      ],
+      "world_x": [
+        -0.99136955,
+        -0.09908586,
+        -0.0858394
+      ],
+      "world_y": [
+        -0.0987165,
+        0.99507889,
+        -0.00854753
+      ],
+      "world_z": [
+        0.08626391,
+        -0.0,
+        -0.99627232
+      ]
+    },
+    {
+      "name": "r_index_03",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_index_01|r_index_02|r_index_03",
+      "normalized": [
+        -0.42436554,
+        0.79306352,
+        -0.01612896
+      ],
+      "world": [
+        -55.436341,
+        103.500716,
+        -2.353734
+      ],
+      "world_x": [
+        -0.99121599,
+        -0.09548353,
+        -0.09150822
+      ],
+      "world_y": [
+        -0.09507921,
+        0.99543101,
+        -0.00877763
+      ],
+      "world_z": [
+        0.09192824,
+        -0.0,
+        -0.99576563
+      ]
+    },
+    {
+      "name": "r_index_04",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_index_01|r_index_02|r_index_03|r_index_04",
+      "normalized": [
+        -0.44287406,
+        0.7912806,
+        -0.01783765
+      ],
+      "world": [
+        -57.85417,
+        103.267807,
+        -2.576946
+      ],
+      "world_x": [
+        -0.99323184,
+        -0.0713293,
+        -0.09166599
+      ],
+      "world_y": [
+        -0.07102745,
+        0.99745282,
+        -0.00655517
+      ],
+      "world_z": [
+        0.09190007,
+        -0.0,
+        -0.99576823
+      ]
+    },
+    {
+      "name": "r_index_05",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_index_01|r_index_02|r_index_03|r_index_04|r_index_05",
+      "normalized": [
+        -0.45681699,
+        0.79027929,
+        -0.01912445
+      ],
+      "world": [
+        -59.67558,
+        103.137002,
+        -2.745045
+      ],
+      "world_x": [
+        0.98447522,
+        0.17054677,
+        0.04150119
+      ],
+      "world_y": [
+        -0.04476193,
+        0.01531716,
+        0.99888025
+      ],
+      "world_z": [
+        0.16972012,
+        -0.98523052,
+        0.02271337
+      ]
+    },
+    {
+      "name": "r_innerBank_RFL",
+      "node": "|r_heel_RFL|r_outerBank_RFL|r_innerBank_RFL",
+      "normalized": [
+        -0.02837039,
+        0.00076359,
+        0.07856647
+      ],
+      "world": [
+        -3.706208,
+        -0.0,
+        10.016638
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        0.0
+      ],
+      "world_y": [
+        -0.0,
+        -1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_inner_cheek",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_inner_cheek",
+      "normalized": [
+        -0.0274614,
+        0.90250563,
+        0.05225981
+      ],
+      "world": [
+        -3.587463,
+        117.797494,
+        6.580114
+      ],
+      "world_x": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_inner_cheek_smile",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|r_inner_cheek_smile",
+      "normalized": [
+        -0.02445753,
+        0.87864171,
+        0.04701076
+      ],
+      "world": [
+        -3.195058,
+        114.680072,
+        5.894413
+      ],
+      "world_x": [
+        -0.63735192,
+        0.22449018,
+        -0.73714767
+      ],
+      "world_y": [
+        0.0023766,
+        0.95719106,
+        0.28944711
+      ],
+      "world_z": [
+        0.77056919,
+        0.18272777,
+        -0.61060108
+      ]
+    },
+    {
+      "name": "r_inner_eyelid",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_inner_eyelid",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        0.2474185,
+        -0.29804103,
+        0.92193038
+      ],
+      "world_y": [
+        0.07725172,
+        0.95455306,
+        0.28785522
+      ],
+      "world_z": [
+        -0.96582413,
+        0.0,
+        0.25919827
+      ]
+    },
+    {
+      "name": "r_inner_eyelidTip",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_inner_eyelid|r_inner_eyelidTip",
+      "normalized": [
+        -0.02771302,
+        0.9243574,
+        0.0516698
+      ],
+      "world": [
+        -3.620333,
+        120.652062,
+        6.503038
+      ],
+      "world_x": [
+        0.52077817,
+        -0.35405381,
+        0.77681143
+      ],
+      "world_y": [
+        0.1086263,
+        0.93002938,
+        0.35106364
+      ],
+      "world_z": [
+        -0.84675287,
+        -0.09844413,
+        0.52279855
+      ]
+    },
+    {
+      "name": "r_knee",
+      "node": "|origin|pelvis|spine1|hipswing|r_thigh|r_knee",
+      "normalized": [
+        -0.05559695,
+        0.27750122,
+        -0.01334655
+      ],
+      "world": [
+        -7.262902,
+        36.151137,
+        -1.990259
+      ],
+      "world_x": [
+        0.0,
+        -0.99296078,
+        -0.11844358
+      ],
+      "world_y": [
+        0.0,
+        0.11844358,
+        -0.99296078
+      ],
+      "world_z": [
+        1.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "name": "r_knee_twist1",
+      "node": "|origin|pelvis|spine1|hipswing|r_thigh|r_knee|r_knee_twist1",
+      "normalized": [
+        -0.05559695,
+        0.22262324,
+        -0.01989258
+      ],
+      "world": [
+        -7.262902,
+        28.982247,
+        -2.845388
+      ],
+      "world_x": [
+        -1.3e-07,
+        0.99527491,
+        0.09709714
+      ],
+      "world_y": [
+        1.0,
+        -4e-08,
+        1.73e-06
+      ],
+      "world_z": [
+        1.72e-06,
+        0.09709714,
+        -0.99527491
+      ]
+    },
+    {
+      "name": "r_knee_twist2",
+      "node": "|origin|pelvis|spine1|hipswing|r_thigh|r_knee|r_knee_twist2",
+      "normalized": [
+        -0.05559695,
+        0.16774526,
+        -0.0264386
+      ],
+      "world": [
+        -7.262902,
+        21.813358,
+        -3.700516
+      ],
+      "world_x": [
+        -1.3e-07,
+        0.99527491,
+        0.09709714
+      ],
+      "world_y": [
+        1.0,
+        4e-08,
+        9.3e-07
+      ],
+      "world_z": [
+        9.2e-07,
+        0.09709714,
+        -0.99527491
+      ]
+    },
+    {
+      "name": "r_knee_twist3",
+      "node": "|origin|pelvis|spine1|hipswing|r_thigh|r_knee|r_knee_twist3",
+      "normalized": [
+        -0.05559695,
+        0.11286727,
+        -0.03298463
+      ],
+      "world": [
+        -7.262902,
+        14.644468,
+        -4.555644
+      ],
+      "world_x": [
+        -1.3e-07,
+        0.99527491,
+        0.09709714
+      ],
+      "world_y": [
+        1.0,
+        -1.1e-07,
+        2.52e-06
+      ],
+      "world_z": [
+        2.52e-06,
+        0.09709714,
+        -0.99527491
+      ]
+    },
+    {
+      "name": "r_lip_corner1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|r_lip_corner1",
+      "normalized": [
+        -0.0192183,
+        0.87728989,
+        0.05046815
+      ],
+      "world": [
+        -2.510641,
+        114.50348,
+        6.346063
+      ],
+      "world_x": [
+        -0.53746431,
+        0.0,
+        -0.8432865
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "world_z": [
+        0.8432865,
+        0.0,
+        -0.53746431
+      ]
+    },
+    {
+      "name": "r_lower_cheek",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_lower_cheek",
+      "normalized": [
+        -0.03711088,
+        0.88510456,
+        0.03301638
+      ],
+      "world": [
+        -4.848006,
+        115.524335,
+        4.066281
+      ],
+      "world_x": [
+        -0.16146638,
+        0.0,
+        -0.98687821
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.98687821,
+        -0.0,
+        -0.16146638
+      ]
+    },
+    {
+      "name": "r_lower_eyelid1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid1",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.87963295,
+        -0.32721683,
+        0.34521734
+      ],
+      "world_y": [
+        -0.3045991,
+        0.94494928,
+        0.11954178
+      ],
+      "world_z": [
+        -0.36532896,
+        -0.0,
+        -0.93087848
+      ]
+    },
+    {
+      "name": "r_lower_eyelid2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid2",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.7555612,
+        -0.47910589,
+        0.44674917
+      ],
+      "world_y": [
+        -0.41240773,
+        0.87775711,
+        0.24384896
+      ],
+      "world_z": [
+        -0.50896674,
+        -0.0,
+        -0.86078619
+      ]
+    },
+    {
+      "name": "r_lower_eyelid3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid3",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.61195765,
+        -0.57182406,
+        0.54637448
+      ],
+      "world_y": [
+        -0.42655074,
+        0.82037628,
+        0.38083753
+      ],
+      "world_z": [
+        -0.66600473,
+        -0.0,
+        -0.74594752
+      ]
+    },
+    {
+      "name": "r_lower_eyelid4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid4",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.45961949,
+        -0.61214274,
+        0.64345256
+      ],
+      "world_y": [
+        -0.35580613,
+        0.79074729,
+        0.49811718
+      ],
+      "world_z": [
+        -0.81372718,
+        -0.0,
+        -0.58124701
+      ]
+    },
+    {
+      "name": "r_lower_eyelid5",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid5",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.30969912,
+        -0.61573065,
+        0.72454277
+      ],
+      "world_y": [
+        -0.24200725,
+        0.78795671,
+        0.56617729
+      ],
+      "world_z": [
+        -0.91952104,
+        -0.0,
+        -0.39304078
+      ]
+    },
+    {
+      "name": "r_lower_eyelid6",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid6",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.17023037,
+        -0.59541046,
+        0.78518024
+      ],
+      "world_y": [
+        -0.1261566,
+        0.80342167,
+        0.58189185
+      ],
+      "world_z": [
+        -0.97729531,
+        -0.0,
+        -0.21188173
+      ]
+    },
+    {
+      "name": "r_lower_eyelid7",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid7",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.04708804,
+        -0.55487455,
+        0.83060036
+      ],
+      "world_y": [
+        -0.03140628,
+        0.83193403,
+        0.55398503
+      ],
+      "world_z": [
+        -0.9983969,
+        0.0,
+        -0.05660069
+      ]
+    },
+    {
+      "name": "r_lower_eyelid8",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid8",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        0.0592632,
+        -0.49133781,
+        0.86895053
+      ],
+      "world_y": [
+        0.03343202,
+        0.87096909,
+        0.49019909
+      ],
+      "world_z": [
+        -0.9976824,
+        0.0,
+        0.06804283
+      ]
+    },
+    {
+      "name": "r_lower_eyelid9",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid9",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        0.15651923,
+        -0.40232868,
+        0.90201628
+      ],
+      "world_y": [
+        0.06878481,
+        0.9154953,
+        0.39640511
+      ],
+      "world_z": [
+        -0.9852768,
+        0.0,
+        0.17096672
+      ]
+    },
+    {
+      "name": "r_lower_eyelidTip1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid1|r_lower_eyelidTip1",
+      "normalized": [
+        -0.03356445,
+        0.92507759,
+        0.04639852
+      ],
+      "world": [
+        -4.384725,
+        120.746142,
+        5.814434
+      ],
+      "world_x": [
+        -0.80535293,
+        -0.30620142,
+        0.50758975
+      ],
+      "world_y": [
+        -0.23289852,
+        0.95084821,
+        0.20407341
+      ],
+      "world_z": [
+        -0.54512837,
+        0.04613422,
+        -0.83708225
+      ]
+    },
+    {
+      "name": "r_lower_eyelidTip2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid2|r_lower_eyelidTip2",
+      "normalized": [
+        -0.03313051,
+        0.92430062,
+        0.04694002
+      ],
+      "world": [
+        -4.328038,
+        120.644645,
+        5.885173
+      ],
+      "world_x": [
+        -0.71836292,
+        -0.38521357,
+        0.57927992
+      ],
+      "world_y": [
+        -0.26905159,
+        0.92174038,
+        0.27929539
+      ],
+      "world_z": [
+        -0.64153407,
+        0.04477926,
+        -0.76578643
+      ]
+    },
+    {
+      "name": "r_lower_eyelidTip3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid3|r_lower_eyelidTip3",
+      "normalized": [
+        -0.03259368,
+        0.92372712,
+        0.04754029
+      ],
+      "world": [
+        -4.257909,
+        120.569725,
+        5.963587
+      ],
+      "world_x": [
+        -0.59151189,
+        -0.45288361,
+        0.66709079
+      ],
+      "world_y": [
+        -0.26601478,
+        0.89064118,
+        0.36877422
+      ],
+      "world_z": [
+        -0.76115033,
+        0.04067833,
+        -0.64729858
+      ]
+    },
+    {
+      "name": "r_lower_eyelidTip4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid4|r_lower_eyelidTip4",
+      "normalized": [
+        -0.03196653,
+        0.92335291,
+        0.04820564
+      ],
+      "world": [
+        -4.175983,
+        120.520841,
+        6.050505
+      ],
+      "world_x": [
+        -0.43009492,
+        -0.5199368,
+        0.73802716
+      ],
+      "world_y": [
+        -0.236796,
+        0.85385034,
+        0.46353776
+      ],
+      "world_z": [
+        -0.87117508,
+        0.02460335,
+        -0.49035564
+      ]
+    },
+    {
+      "name": "r_lower_eyelidTip5",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid5|r_lower_eyelidTip5",
+      "normalized": [
+        -0.03128746,
+        0.9231173,
+        0.04888696
+      ],
+      "world": [
+        -4.087274,
+        120.490063,
+        6.139507
+      ],
+      "world_x": [
+        -0.27310853,
+        -0.55296705,
+        0.78717163
+      ],
+      "world_y": [
+        -0.1659101,
+        0.83309359,
+        0.52766363
+      ],
+      "world_z": [
+        -0.94756824,
+        0.01350971,
+        -0.31926779
+      ]
+    },
+    {
+      "name": "r_lower_eyelidTip6",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid6|r_lower_eyelidTip6",
+      "normalized": [
+        -0.03057612,
+        0.92298329,
+        0.04955408
+      ],
+      "world": [
+        -3.994349,
+        120.472557,
+        6.226655
+      ],
+      "world_x": [
+        -0.12012736,
+        -0.55452448,
+        0.82345129
+      ],
+      "world_y": [
+        -0.07196624,
+        0.83213967,
+        0.54987674
+      ],
+      "world_z": [
+        -0.99014659,
+        0.00679455,
+        -0.13986978
+      ]
+    },
+    {
+      "name": "r_lower_eyelidTip7",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid7|r_lower_eyelidTip7",
+      "normalized": [
+        -0.02985409,
+        0.92299259,
+        0.05017942
+      ],
+      "world": [
+        -3.900029,
+        120.473773,
+        6.308345
+      ],
+      "world_x": [
+        0.10715698,
+        -0.51938137,
+        0.84779737
+      ],
+      "world_y": [
+        0.01073529,
+        0.85326186,
+        0.52137217
+      ],
+      "world_z": [
+        -0.99418416,
+        -0.04676732,
+        0.09700867
+      ]
+    },
+    {
+      "name": "r_lower_eyelidTip8",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid8|r_lower_eyelidTip8",
+      "normalized": [
+        -0.02914869,
+        0.92323994,
+        0.0507139
+      ],
+      "world": [
+        -3.80788,
+        120.506084,
+        6.378166
+      ],
+      "world_x": [
+        0.29968849,
+        -0.47890701,
+        0.82512719
+      ],
+      "world_y": [
+        0.06481536,
+        0.87310171,
+        0.48321049
+      ],
+      "world_z": [
+        -0.95183285,
+        -0.0913317,
+        0.29269906
+      ]
+    },
+    {
+      "name": "r_lower_eyelidTip9",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_lower_eyelid9|r_lower_eyelidTip9",
+      "normalized": [
+        -0.02844232,
+        0.92372237,
+        0.05120928
+      ],
+      "world": [
+        -3.715604,
+        120.569105,
+        6.44288
+      ],
+      "world_x": [
+        0.42648657,
+        -0.43107371,
+        0.79516329
+      ],
+      "world_y": [
+        0.09571384,
+        0.89569806,
+        0.43423938
+      ],
+      "world_z": [
+        -0.8994154,
+        -0.10908913,
+        0.42326292
+      ]
+    },
+    {
+      "name": "r_lower_lip1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|r_lower_lip1",
+      "normalized": [
+        -0.01697929,
+        0.87474699,
+        0.05017759
+      ],
+      "world": [
+        -2.218151,
+        114.171292,
+        6.308107
+      ],
+      "world_x": [
+        -0.69036629,
+        0.08202864,
+        -0.71879461
+      ],
+      "world_y": [
+        0.05682129,
+        0.99662997,
+        0.05916112
+      ],
+      "world_z": [
+        0.72122516,
+        0.0,
+        -0.69270071
+      ]
+    },
+    {
+      "name": "r_lower_lip2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|r_lower_lip2",
+      "normalized": [
+        -0.01385816,
+        0.87355955,
+        0.05321414
+      ],
+      "world": [
+        -1.810428,
+        114.016174,
+        6.70478
+      ],
+      "world_x": [
+        -0.73488799,
+        0.08310373,
+        -0.67307757
+      ],
+      "world_y": [
+        0.06128392,
+        0.9965409,
+        0.05612942
+      ],
+      "world_z": [
+        0.67541389,
+        0.0,
+        -0.73743886
+      ]
+    },
+    {
+      "name": "r_lower_lip3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|r_lower_lip3",
+      "normalized": [
+        -0.01027198,
+        0.87309797,
+        0.05501184
+      ],
+      "world": [
+        -1.341954,
+        113.955875,
+        6.93962
+      ],
+      "world_x": [
+        -0.7370695,
+        0.11136059,
+        -0.66657886
+      ],
+      "world_y": [
+        0.07995894,
+        0.9937724,
+        0.0776079
+      ],
+      "world_z": [
+        0.67107013,
+        0.00390348,
+        -0.7413836
+      ]
+    },
+    {
+      "name": "r_lower_lip4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|r_lower_lip4",
+      "normalized": [
+        -0.00617768,
+        0.87246119,
+        0.05572304
+      ],
+      "world": [
+        -0.807102,
+        113.872691,
+        7.032527
+      ],
+      "world_x": [
+        -0.96752075,
+        0.11569733,
+        -0.22476149
+      ],
+      "world_y": [
+        0.11205367,
+        0.99328051,
+        0.0289447
+      ],
+      "world_z": [
+        0.22660003,
+        0.00281925,
+        -0.97398382
+      ]
+    },
+    {
+      "name": "r_lowerarm",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm",
+      "normalized": [
+        -0.23011418,
+        0.79475583,
+        -0.04066
+      ],
+      "world": [
+        -30.060655,
+        103.721787,
+        -5.558303
+      ],
+      "world_x": [
+        -0.99834603,
+        0.00095324,
+        0.05748304
+      ],
+      "world_y": [
+        0.00095166,
+        0.99999955,
+        -5.48e-05
+      ],
+      "world_z": [
+        -0.05748306,
+        0.0,
+        -0.99834648
+      ]
+    },
+    {
+      "name": "r_lowerarm1_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_lowerarm1_twist",
+      "normalized": [
+        -0.25460029,
+        0.7947792,
+        -0.03925013
+      ],
+      "world": [
+        -33.259355,
+        103.724841,
+        -5.374127
+      ],
+      "world_x": [
+        1.0,
+        1.902e-05,
+        5.48e-06
+      ],
+      "world_y": [
+        5.47e-06,
+        0.00021073,
+        -0.99999998
+      ],
+      "world_z": [
+        -1.903e-05,
+        0.99999998,
+        0.00021073
+      ]
+    },
+    {
+      "name": "r_lowerarm2_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_lowerarm2_twist",
+      "normalized": [
+        -0.2790864,
+        0.79480258,
+        -0.03784026
+      ],
+      "world": [
+        -36.458055,
+        103.727895,
+        -5.189952
+      ],
+      "world_x": [
+        1.0,
+        1.902e-05,
+        5.48e-06
+      ],
+      "world_y": [
+        5.47e-06,
+        0.00017074,
+        -0.99999999
+      ],
+      "world_z": [
+        -1.903e-05,
+        0.99999999,
+        0.00017074
+      ]
+    },
+    {
+      "name": "r_lowerarm3_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_lowerarm3_twist",
+      "normalized": [
+        -0.30357251,
+        0.79482596,
+        -0.03643039
+      ],
+      "world": [
+        -39.656755,
+        103.730949,
+        -5.005776
+      ],
+      "world_x": [
+        1.0,
+        1.902e-05,
+        5.48e-06
+      ],
+      "world_y": [
+        5.47e-06,
+        9.982e-05,
+        -1.0
+      ],
+      "world_z": [
+        -1.903e-05,
+        0.99999999,
+        9.982e-05
+      ]
+    },
+    {
+      "name": "r_lowerarm4_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_lowerarm4_twist",
+      "normalized": [
+        -0.32805862,
+        0.79484934,
+        -0.03502053
+      ],
+      "world": [
+        -42.855455,
+        103.734003,
+        -4.821601
+      ],
+      "world_x": [
+        1.0,
+        1.902e-05,
+        5.48e-06
+      ],
+      "world_y": [
+        5.48e-06,
+        1.096e-05,
+        -1.0
+      ],
+      "world_z": [
+        -1.902e-05,
+        1.0,
+        1.096e-05
+      ]
+    },
+    {
+      "name": "r_mandible",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|r_mandible",
+      "normalized": [
+        -0.03919213,
+        0.88046549,
+        0.00396728
+      ],
+      "world": [
+        -5.119887,
+        114.918318,
+        0.271503
+      ],
+      "world_x": [
+        -0.25881905,
+        0.0,
+        -0.96592583
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "world_z": [
+        0.96592583,
+        0.0,
+        -0.25881905
+      ]
+    },
+    {
+      "name": "r_middle_01",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_middle_01",
+      "normalized": [
+        -0.36694287,
+        0.79700434,
+        -0.0273737
+      ],
+      "world": [
+        -47.935031,
+        104.015517,
+        -3.822671
+      ],
+      "world_x": [
+        -0.99858666,
+        -0.0087447,
+        -0.05242339
+      ],
+      "world_y": [
+        -0.00873268,
+        0.99996176,
+        -0.00045844
+      ],
+      "world_z": [
+        0.05242539,
+        -0.0,
+        -0.99862484
+      ]
+    },
+    {
+      "name": "r_middle_02",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_middle_01|r_middle_02",
+      "normalized": [
+        -0.40124483,
+        0.79670395,
+        -0.02917447
+      ],
+      "world": [
+        -52.416008,
+        103.976276,
+        -4.057912
+      ],
+      "world_x": [
+        -0.98843711,
+        -0.12735487,
+        -0.08229716
+      ],
+      "world_y": [
+        -0.12691573,
+        0.99185722,
+        -0.01056699
+      ],
+      "world_z": [
+        0.08297279,
+        -0.0,
+        -0.99655181
+      ]
+    },
+    {
+      "name": "r_middle_03",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_middle_01|r_middle_02|r_middle_03",
+      "normalized": [
+        -0.42826283,
+        0.79322282,
+        -0.03142399
+      ],
+      "world": [
+        -55.945457,
+        103.521526,
+        -4.351773
+      ],
+      "world_x": [
+        -0.99185323,
+        -0.10054704,
+        -0.07821427
+      ],
+      "world_y": [
+        -0.10023587,
+        0.99493231,
+        -0.00790427
+      ],
+      "world_z": [
+        0.07861265,
+        -0.0,
+        -0.99690524
+      ]
+    },
+    {
+      "name": "r_middle_04",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_middle_01|r_middle_02|r_middle_03|r_middle_04",
+      "normalized": [
+        -0.44585547,
+        0.79143941,
+        -0.03281128
+      ],
+      "world": [
+        -58.24364,
+        103.288552,
+        -4.533
+      ],
+      "world_x": [
+        -0.9942966,
+        -0.07226011,
+        -0.07843943
+      ],
+      "world_y": [
+        -0.0720363,
+        0.99738582,
+        -0.0056829
+      ],
+      "world_z": [
+        0.07864503,
+        -0.0,
+        -0.99690268
+      ]
+    },
+    {
+      "name": "r_middle_05",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_middle_01|r_middle_02|r_middle_03|r_middle_04|r_middle_05",
+      "normalized": [
+        -0.46210413,
+        0.79025854,
+        -0.03409313
+      ],
+      "world": [
+        -60.366256,
+        103.134292,
+        -4.700452
+      ],
+      "world_x": [
+        0.98183661,
+        0.18662506,
+        0.03417538
+      ],
+      "world_y": [
+        -0.03910392,
+        0.02279063,
+        0.99897521
+      ],
+      "world_z": [
+        0.18565493,
+        -0.98216683,
+        0.02967445
+      ]
+    },
+    {
+      "name": "r_nostril",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|nose_root|r_nostril",
+      "normalized": [
+        -0.01324782,
+        0.90276325,
+        0.06189042
+      ],
+      "world": [
+        -1.730698,
+        117.831147,
+        7.838191
+      ],
+      "world_x": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        3e-08
+      ],
+      "world_z": [
+        0.0,
+        3e-08,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_outerBank_RFL",
+      "node": "|r_heel_RFL|r_outerBank_RFL",
+      "normalized": [
+        -0.11092911,
+        0.00076359,
+        0.07628068
+      ],
+      "world": [
+        -14.491122,
+        -0.0,
+        9.718038
+      ],
+      "world_x": [
+        1.0,
+        -0.0,
+        0.0
+      ],
+      "world_y": [
+        -0.0,
+        -1.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_outer_eyelid",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_outer_eyelid",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.96407128,
+        -0.13116802,
+        0.23100112
+      ],
+      "world_y": [
+        -0.12755739,
+        0.99136015,
+        0.03056403
+      ],
+      "world_z": [
+        -0.23301433,
+        -0.0,
+        -0.9724733
+      ]
+    },
+    {
+      "name": "r_outer_eyelidTip",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_outer_eyelid|r_outer_eyelidTip",
+      "normalized": [
+        -0.03393532,
+        0.92597418,
+        0.04587386
+      ],
+      "world": [
+        -4.433173,
+        120.863266,
+        5.745896
+      ],
+      "world_x": [
+        -0.85447036,
+        -0.23985549,
+        0.46081422
+      ],
+      "world_y": [
+        -0.2042082,
+        0.97070657,
+        0.12660078
+      ],
+      "world_z": [
+        -0.47768129,
+        0.01407458,
+        -0.87842045
+      ]
+    },
+    {
+      "name": "r_pinky_01",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_pinky_01",
+      "normalized": [
+        -0.36355544,
+        0.79441154,
+        -0.05143143
+      ],
+      "world": [
+        -47.492521,
+        103.676812,
+        -6.96541
+      ],
+      "world_x": [
+        -0.98530548,
+        0.00298121,
+        -0.17077534
+      ],
+      "world_y": [
+        0.00293741,
+        0.99999556,
+        0.00050912
+      ],
+      "world_z": [
+        0.1707761,
+        0.0,
+        -0.98530986
+      ]
+    },
+    {
+      "name": "r_pinky_02",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_pinky_01|r_pinky_02",
+      "normalized": [
+        -0.39745942,
+        0.79451412,
+        -0.05730774
+      ],
+      "world": [
+        -51.921508,
+        103.690212,
+        -7.733052
+      ],
+      "world_x": [
+        -0.98681857,
+        -0.12393182,
+        -0.10406733
+      ],
+      "world_y": [
+        -0.12324838,
+        0.99229074,
+        -0.01299745
+      ],
+      "world_z": [
+        0.10487585,
+        -0.0,
+        -0.99448532
+      ]
+    },
+    {
+      "name": "r_pinky_03",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_pinky_01|r_pinky_02|r_pinky_03",
+      "normalized": [
+        -0.41590805,
+        0.79219721,
+        -0.05925329
+      ],
+      "world": [
+        -54.331512,
+        103.387547,
+        -7.987205
+      ],
+      "world_x": [
+        -0.99129393,
+        -0.10640036,
+        -0.07755836
+      ],
+      "world_y": [
+        -0.10607619,
+        0.99432337,
+        -0.00829935
+      ],
+      "world_z": [
+        0.07800115,
+        0.0,
+        -0.99695327
+      ]
+    },
+    {
+      "name": "r_pinky_04",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_pinky_01|r_pinky_02|r_pinky_03|r_pinky_04",
+      "normalized": [
+        -0.42830835,
+        0.79086623,
+        -0.06022348
+      ],
+      "world": [
+        -55.951404,
+        103.213676,
+        -8.113945
+      ],
+      "world_x": [
+        -0.99251845,
+        -0.09424851,
+        -0.0776167
+      ],
+      "world_y": [
+        -0.09396163,
+        0.9955487,
+        -0.00734797
+      ],
+      "world_z": [
+        0.07796374,
+        -0.0,
+        -0.9969562
+      ]
+    },
+    {
+      "name": "r_pinky_05",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_pinky_01|r_pinky_02|r_pinky_03|r_pinky_04|r_pinky_05",
+      "normalized": [
+        -0.43959894,
+        0.78979409,
+        -0.06110643
+      ],
+      "world": [
+        -57.426329,
+        103.073618,
+        -8.229287
+      ],
+      "world_x": [
+        0.98587498,
+        0.15800402,
+        0.05554498
+      ],
+      "world_y": [
+        -0.04974798,
+        -0.04041341,
+        0.99794383
+      ],
+      "world_z": [
+        0.1599239,
+        -0.98661111,
+        -0.03198219
+      ]
+    },
+    {
+      "name": "r_ring_01",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_ring_01",
+      "normalized": [
+        -0.36945044,
+        0.7973645,
+        -0.04039055
+      ],
+      "world": [
+        -48.262603,
+        104.062566,
+        -5.523105
+      ],
+      "world_x": [
+        -0.99539506,
+        -0.02870344,
+        -0.09145917
+      ],
+      "world_y": [
+        -0.02858304,
+        0.99958797,
+        -0.00262627
+      ],
+      "world_z": [
+        0.09149687,
+        -0.0,
+        -0.99580536
+      ]
+    },
+    {
+      "name": "r_ring_02",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_ring_01|r_ring_02",
+      "normalized": [
+        -0.39926805,
+        0.79650467,
+        -0.04313026
+      ],
+      "world": [
+        -52.157774,
+        103.950244,
+        -5.881002
+      ],
+      "world_x": [
+        -0.98675751,
+        -0.12298685,
+        -0.10575375
+      ],
+      "world_y": [
+        -0.12228656,
+        0.9924083,
+        -0.01310582
+      ],
+      "world_z": [
+        0.10656274,
+        0.0,
+        -0.99430598
+      ]
+    },
+    {
+      "name": "r_ring_03",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_ring_01|r_ring_02|r_ring_03",
+      "normalized": [
+        -0.42158955,
+        0.79372258,
+        -0.04552252
+      ],
+      "world": [
+        -55.073705,
+        103.58681,
+        -6.193511
+      ],
+      "world_x": [
+        -0.99220285,
+        -0.11185579,
+        -0.05497082
+      ],
+      "world_y": [
+        -0.11168452,
+        0.99372445,
+        -0.00618764
+      ],
+      "world_z": [
+        0.05531797,
+        0.0,
+        -0.99846879
+      ]
+    },
+    {
+      "name": "r_ring_04",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_ring_01|r_ring_02|r_ring_03|r_ring_04",
+      "normalized": [
+        -0.43891672,
+        0.7917692,
+        -0.0464825
+      ],
+      "world": [
+        -57.33721,
+        103.331635,
+        -6.318915
+      ],
+      "world_x": [
+        -0.99625047,
+        -0.06663377,
+        -0.05518094
+      ],
+      "world_y": [
+        -0.06653179,
+        0.9977775,
+        -0.0036851
+      ],
+      "world_z": [
+        0.05530386,
+        0.0,
+        -0.99846957
+      ]
+    },
+    {
+      "name": "r_ring_05",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_ring_01|r_ring_02|r_ring_03|r_ring_04|r_ring_05",
+      "normalized": [
+        -0.45432195,
+        0.79073883,
+        -0.04733577
+      ],
+      "world": [
+        -59.349645,
+        103.197034,
+        -6.430381
+      ],
+      "world_x": [
+        0.96943693,
+        0.24260412,
+        0.03654156
+      ],
+      "world_y": [
+        -0.04135328,
+        0.01476927,
+        0.99903542
+      ],
+      "world_z": [
+        0.24183041,
+        -0.97001294,
+        0.02435035
+      ]
+    },
+    {
+      "name": "r_thigh",
+      "node": "|origin|pelvis|spine1|hipswing|r_thigh",
+      "normalized": [
+        -0.05409695,
+        0.53955456,
+        -0.01845708
+      ],
+      "world": [
+        -7.066952,
+        70.384016,
+        -2.657863
+      ],
+      "world_x": [
+        -0.00572284,
+        -0.99979352,
+        0.01949781
+      ],
+      "world_y": [
+        -0.28157332,
+        0.02032033,
+        0.95932453
+      ],
+      "world_z": [
+        -0.95952265,
+        0.0,
+        -0.28163148
+      ]
+    },
+    {
+      "name": "r_thigh_twist1",
+      "node": "|origin|pelvis|spine1|hipswing|r_thigh|r_thigh_twist1",
+      "normalized": [
+        -0.05439695,
+        0.48714389,
+        -0.01743497
+      ],
+      "world": [
+        -7.106142,
+        63.53744,
+        -2.524343
+      ],
+      "world_x": [
+        -1.2e-07,
+        0.99999838,
+        -0.00179756
+      ],
+      "world_y": [
+        1.0,
+        -1e-08,
+        -6.751e-05
+      ],
+      "world_z": [
+        -6.751e-05,
+        -0.00179756,
+        -0.99999838
+      ]
+    },
+    {
+      "name": "r_thigh_twist2",
+      "node": "|origin|pelvis|spine1|hipswing|r_thigh|r_thigh_twist2",
+      "normalized": [
+        -0.05469695,
+        0.43473323,
+        -0.01641287
+      ],
+      "world": [
+        -7.145332,
+        56.690864,
+        -2.390822
+      ],
+      "world_x": [
+        -7e-08,
+        0.99999838,
+        -0.00179756
+      ],
+      "world_y": [
+        1.0,
+        -4e-08,
+        -5.972e-05
+      ],
+      "world_z": [
+        -5.972e-05,
+        -0.00179756,
+        -0.99999838
+      ]
+    },
+    {
+      "name": "r_thigh_twist3",
+      "node": "|origin|pelvis|spine1|hipswing|r_thigh|r_thigh_twist3",
+      "normalized": [
+        -0.05499695,
+        0.38232256,
+        -0.01539076
+      ],
+      "world": [
+        -7.184522,
+        49.844288,
+        -2.257301
+      ],
+      "world_x": [
+        0.0,
+        0.99999838,
+        -0.00179756
+      ],
+      "world_y": [
+        1.0,
+        -9e-08,
+        -5.195e-05
+      ],
+      "world_z": [
+        -5.195e-05,
+        -0.00179756,
+        -0.99999838
+      ]
+    },
+    {
+      "name": "r_thigh_twist4",
+      "node": "|origin|pelvis|spine1|hipswing|r_thigh|r_thigh_twist4",
+      "normalized": [
+        -0.05529695,
+        0.32991189,
+        -0.01436866
+      ],
+      "world": [
+        -7.223712,
+        42.997713,
+        -2.12378
+      ],
+      "world_x": [
+        3e-08,
+        0.99999838,
+        -0.00179756
+      ],
+      "world_y": [
+        1.0,
+        -1.1e-07,
+        -4.419e-05
+      ],
+      "world_z": [
+        -4.419e-05,
+        -0.00179756,
+        -0.99999838
+      ]
+    },
+    {
+      "name": "r_thumb_01",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_thumb_01",
+      "normalized": [
+        -0.35682297,
+        0.78468715,
+        -0.01555461
+      ],
+      "world": [
+        -46.613036,
+        102.406483,
+        -2.278704
+      ],
+      "world_x": [
+        -0.59160834,
+        -0.15057604,
+        0.79203941
+      ],
+      "world_y": [
+        -0.09010943,
+        0.98859843,
+        0.12063761
+      ],
+      "world_z": [
+        -0.80117405,
+        0.0,
+        -0.5984314
+      ]
+    },
+    {
+      "name": "r_thumb_02",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_thumb_01|r_thumb_02",
+      "normalized": [
+        -0.37378358,
+        0.78037034,
+        0.00715209
+      ],
+      "world": [
+        -48.828655,
+        101.842564,
+        0.687546
+      ],
+      "world_x": [
+        -0.85441815,
+        -0.06710709,
+        0.51523418
+      ],
+      "world_y": [
+        -0.05746706,
+        0.99774578,
+        0.03465398
+      ],
+      "world_z": [
+        -0.51639825,
+        -0.0,
+        -0.85634855
+      ]
+    },
+    {
+      "name": "r_thumb_03",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_thumb_01|r_thumb_02|r_thumb_03",
+      "normalized": [
+        -0.39396632,
+        0.77878516,
+        0.01932276
+      ],
+      "world": [
+        -51.465193,
+        101.635487,
+        2.27744
+      ],
+      "world_x": [
+        -0.85440017,
+        -0.03798637,
+        0.51822523
+      ],
+      "world_y": [
+        -0.032479,
+        0.99927826,
+        0.01969971
+      ],
+      "world_z": [
+        -0.51859953,
+        -0.0,
+        -0.85501727
+      ]
+    },
+    {
+      "name": "r_thumb_04",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_lowerarm|r_hand|r_thumb_01|r_thumb_02|r_thumb_03|r_thumb_04",
+      "normalized": [
+        -0.40804899,
+        0.77815905,
+        0.02786442
+      ],
+      "world": [
+        -53.304857,
+        101.553696,
+        3.393264
+      ],
+      "world_x": [
+        0.92492623,
+        0.30708078,
+        0.22408226
+      ],
+      "world_y": [
+        0.21197264,
+        -0.90593299,
+        0.36654196
+      ],
+      "world_z": [
+        0.3155615,
+        -0.29152497,
+        -0.90301392
+      ]
+    },
+    {
+      "name": "r_toe",
+      "node": "|origin|pelvis|spine1|hipswing|r_thigh|r_knee|r_ankle|r_toe",
+      "normalized": [
+        -0.06359695,
+        0.01488688,
+        0.04123054
+      ],
+      "world": [
+        -8.307968,
+        1.844972,
+        5.139324
+      ],
+      "world_x": [
+        -0.0936688,
+        -0.31155401,
+        0.94560047
+      ],
+      "world_y": [
+        -0.03071145,
+        0.95022844,
+        0.31003663
+      ],
+      "world_z": [
+        -0.99512962,
+        -0.0,
+        -0.09857504
+      ]
+    },
+    {
+      "name": "r_toeTip",
+      "node": "|origin|pelvis|spine1|hipswing|r_thigh|r_knee|r_ankle|r_toe|r_toeTip",
+      "normalized": [
+        -0.06784312,
+        0.00076359,
+        0.08409628
+      ],
+      "world": [
+        -8.862659,
+        0.0,
+        10.739014
+      ],
+      "world_x": [
+        -0.0936688,
+        -0.31155401,
+        0.94560047
+      ],
+      "world_y": [
+        -0.03071145,
+        0.95022844,
+        0.31003663
+      ],
+      "world_z": [
+        -0.99512962,
+        -0.0,
+        -0.09857504
+      ]
+    },
+    {
+      "name": "r_toeTip_RFL",
+      "node": "|r_heel_RFL|r_outerBank_RFL|r_innerBank_RFL|r_toeTip_RFL",
+      "normalized": [
+        -0.06601908,
+        0.0009425,
+        0.13600495
+      ],
+      "world": [
+        -8.624378,
+        0.023372,
+        17.520013
+      ],
+      "world_x": [
+        0.01767088,
+        -0.38855012,
+        0.92125813
+      ],
+      "world_y": [
+        -0.01164682,
+        -0.92141948,
+        -0.38839477
+      ],
+      "world_z": [
+        0.99977602,
+        -0.00386646,
+        -0.02080766
+      ]
+    },
+    {
+      "name": "r_toe_RFL",
+      "node": "|r_heel_RFL|r_outerBank_RFL|r_innerBank_RFL|r_toeTip_RFL|r_toe_RFL",
+      "normalized": [
+        -0.06775546,
+        0.03109283,
+        0.06435989
+      ],
+      "world": [
+        -8.851208,
+        3.962007,
+        8.160786
+      ],
+      "world_x": [
+        -0.24591873,
+        -0.38763246,
+        0.88840591
+      ],
+      "world_y": [
+        -0.01935152,
+        -0.9144067,
+        -0.4043339
+      ],
+      "world_z": [
+        0.96909726,
+        -0.11662528,
+        0.21736846
+      ]
+    },
+    {
+      "name": "r_undereye_1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_undereye_1",
+      "normalized": [
+        -0.02428912,
+        0.91588315,
+        0.05491748
+      ],
+      "world": [
+        -3.173058,
+        119.545043,
+        6.927293
+      ],
+      "world_x": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_undereye_2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_undereye_2",
+      "normalized": [
+        -0.03909356,
+        0.91135134,
+        0.03552666
+      ],
+      "world": [
+        -5.107011,
+        118.953037,
+        4.394208
+      ],
+      "world_x": [
+        -1.0,
+        -2.843e-05,
+        0.0
+      ],
+      "world_y": [
+        -2.843e-05,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_undereye_3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_undereye_3",
+      "normalized": [
+        -0.02624486,
+        0.92161759,
+        0.05321063
+      ],
+      "world": [
+        -3.428543,
+        120.294151,
+        6.704322
+      ],
+      "world_x": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_undereye_4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_undereye_4",
+      "normalized": [
+        -0.03047571,
+        0.91914468,
+        0.05031768
+      ],
+      "world": [
+        -3.981232,
+        119.971107,
+        6.326406
+      ],
+      "world_x": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_undereye_5",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_undereye_5",
+      "normalized": [
+        -0.03632783,
+        0.92058636,
+        0.04412707
+      ],
+      "world": [
+        -4.745714,
+        120.159438,
+        5.517707
+      ],
+      "world_x": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_undereye_6",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_undereye_6",
+      "normalized": [
+        -0.02243645,
+        0.93140854,
+        0.05465861
+      ],
+      "world": [
+        -2.931039,
+        121.573174,
+        6.893477
+      ],
+      "world_x": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_undereye_7",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_undereye_7",
+      "normalized": [
+        -0.02851792,
+        0.93518901,
+        0.05066739
+      ],
+      "world": [
+        -3.725481,
+        122.067029,
+        6.372091
+      ],
+      "world_x": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_undereye_8",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_undereye_8",
+      "normalized": [
+        -0.03553814,
+        0.93466216,
+        0.04296468
+      ],
+      "world": [
+        -4.642554,
+        121.998206,
+        5.36586
+      ],
+      "world_x": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_upper_cheek",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_upper_cheek",
+      "normalized": [
+        -0.04309333,
+        0.90239472,
+        0.03041535
+      ],
+      "world": [
+        -5.629513,
+        117.783005,
+        3.726501
+      ],
+      "world_x": [
+        -0.70710617,
+        4.021e-05,
+        -0.70710739
+      ],
+      "world_y": [
+        5.687e-05,
+        1.0,
+        0.0
+      ],
+      "world_z": [
+        0.70710739,
+        -4.021e-05,
+        -0.70710617
+      ]
+    },
+    {
+      "name": "r_upper_eyelid1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid1",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.93430969,
+        0.05132221,
+        0.3527484
+      ],
+      "world_y": [
+        0.04801411,
+        0.99868215,
+        -0.01812772
+      ],
+      "world_z": [
+        -0.35321388,
+        -0.0,
+        -0.9355426
+      ]
+    },
+    {
+      "name": "r_upper_eyelid10",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid10",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        0.28870544,
+        -0.0996294,
+        0.95222012
+      ],
+      "world_y": [
+        0.02890737,
+        0.99502461,
+        0.09534348
+      ],
+      "world_z": [
+        -0.95698147,
+        0.0,
+        0.29014905
+      ]
+    },
+    {
+      "name": "r_upper_eyelid11",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid11",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        0.28082424,
+        -0.19457529,
+        0.93982881
+      ],
+      "world_y": [
+        0.05570614,
+        0.98088759,
+        0.1864306
+      ],
+      "world_z": [
+        -0.95814121,
+        0.0,
+        0.28629605
+      ]
+    },
+    {
+      "name": "r_upper_eyelid2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid2",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.83890171,
+        0.22431594,
+        0.49590955
+      ],
+      "world_y": [
+        0.19309989,
+        0.97451647,
+        -0.11414934
+      ],
+      "world_z": [
+        -0.50887754,
+        -0.0,
+        -0.86083892
+      ]
+    },
+    {
+      "name": "r_upper_eyelid3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid3",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.67339841,
+        0.34468562,
+        0.65400795
+      ],
+      "world_y": [
+        0.24726351,
+        0.93871818,
+        -0.24014357
+      ],
+      "world_z": [
+        -0.69670319,
+        -0.0,
+        -0.71735951
+      ]
+    },
+    {
+      "name": "r_upper_eyelid4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid4",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.45873433,
+        0.38896892,
+        0.79891551
+      ],
+      "world_y": [
+        0.193686,
+        0.92125088,
+        -0.3373167
+      ],
+      "world_z": [
+        -0.86720733,
+        -0.0,
+        -0.49794724
+      ]
+    },
+    {
+      "name": "r_upper_eyelid5",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid5",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.23626803,
+        0.35895493,
+        0.90295558
+      ],
+      "world_y": [
+        0.0908653,
+        0.93335489,
+        -0.34726379
+      ],
+      "world_z": [
+        -0.96743006,
+        -0.0,
+        -0.25313847
+      ]
+    },
+    {
+      "name": "r_upper_eyelid6",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid6",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        -0.0399475,
+        0.27958648,
+        0.95928911
+      ],
+      "world_y": [
+        0.01163269,
+        0.96012051,
+        -0.27934437
+      ],
+      "world_z": [
+        -0.99913406,
+        0.0,
+        -0.04160676
+      ]
+    },
+    {
+      "name": "r_upper_eyelid7",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid7",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        0.11124486,
+        0.18090535,
+        0.97718874
+      ],
+      "world_y": [
+        -0.02046241,
+        0.98350051,
+        -0.17974436
+      ],
+      "world_z": [
+        -0.99358234,
+        0.0,
+        0.11311113
+      ]
+    },
+    {
+      "name": "r_upper_eyelid8",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid8",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        0.21047397,
+        0.08275041,
+        0.9740909
+      ],
+      "world_y": [
+        -0.01747675,
+        0.9965703,
+        -0.08088383
+      ],
+      "world_z": [
+        -0.97744323,
+        0.0,
+        0.21119831
+      ]
+    },
+    {
+      "name": "r_upper_eyelid9",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid9",
+      "normalized": [
+        -0.02955044,
+        0.92657077,
+        0.0448232
+      ],
+      "world": [
+        -3.860362,
+        120.941201,
+        5.608644
+      ],
+      "world_x": [
+        0.2660484,
+        -0.00958507,
+        0.96391202
+      ],
+      "world_y": [
+        0.00255021,
+        0.99995406,
+        0.00923958
+      ],
+      "world_z": [
+        -0.9639563,
+        0.0,
+        0.26606062
+      ]
+    },
+    {
+      "name": "r_upper_eyelidTip1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid1|r_upper_eyelidTip1",
+      "normalized": [
+        -0.03342101,
+        0.92678338,
+        0.04628453
+      ],
+      "world": [
+        -4.365986,
+        120.968975,
+        5.799543
+      ],
+      "world_x": [
+        -0.84007512,
+        -0.17112638,
+        0.51477136
+      ],
+      "world_y": [
+        -0.1324312,
+        0.98492345,
+        0.11130034
+      ],
+      "world_z": [
+        -0.52605681,
+        0.02532886,
+        -0.85007216
+      ]
+    },
+    {
+      "name": "r_upper_eyelidTip10",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid10|r_upper_eyelidTip10",
+      "normalized": [
+        -0.02744976,
+        0.92584585,
+        0.05175174
+      ],
+      "world": [
+        -3.585943,
+        120.846502,
+        6.513743
+      ],
+      "world_x": [
+        0.43191439,
+        -0.18339971,
+        0.88307107
+      ],
+      "world_y": [
+        0.05065547,
+        0.98249447,
+        0.17927252
+      ],
+      "world_z": [
+        -0.90049097,
+        -0.032698,
+        0.43364369
+      ]
+    },
+    {
+      "name": "r_upper_eyelidTip11",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid11|r_upper_eyelidTip11",
+      "normalized": [
+        -0.02747049,
+        0.92512963,
+        0.05178414
+      ],
+      "world": [
+        -3.58865,
+        120.75294,
+        6.517975
+      ],
+      "world_x": [
+        0.49889167,
+        -0.27428796,
+        0.82211509
+      ],
+      "world_y": [
+        0.08332016,
+        0.95938253,
+        0.2695235
+      ],
+      "world_z": [
+        -0.8626499,
+        -0.06596427,
+        0.50148167
+      ]
+    },
+    {
+      "name": "r_upper_eyelidTip2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid2|r_upper_eyelidTip2",
+      "normalized": [
+        -0.03285524,
+        0.92745445,
+        0.0467768
+      ],
+      "world": [
+        -4.292079,
+        121.056639,
+        5.86385
+      ],
+      "world_x": [
+        -0.78346031,
+        -0.08474217,
+        0.61563683
+      ],
+      "world_y": [
+        -0.05583315,
+        0.996251,
+        0.06608022
+      ],
+      "world_z": [
+        -0.61892859,
+        0.01739829,
+        -0.78525455
+      ]
+    },
+    {
+      "name": "r_upper_eyelidTip3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid3|r_upper_eyelidTip3",
+      "normalized": [
+        -0.03219452,
+        0.92792417,
+        0.04739114
+      ],
+      "world": [
+        -4.205766,
+        121.118,
+        5.944103
+      ],
+      "world_x": [
+        -0.66797962,
+        0.00897243,
+        0.74412548
+      ],
+      "world_y": [
+        0.01164017,
+        0.99993096,
+        -0.0016078
+      ],
+      "world_z": [
+        -0.74408853,
+        0.00758777,
+        -0.66803794
+      ]
+    },
+    {
+      "name": "r_upper_eyelidTip4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid4|r_upper_eyelidTip4",
+      "normalized": [
+        -0.03144012,
+        0.92817306,
+        0.04811419
+      ],
+      "world": [
+        -4.107217,
+        121.150514,
+        6.038558
+      ],
+      "world_x": [
+        -0.49639744,
+        0.08817935,
+        0.86360523
+      ],
+      "world_y": [
+        0.05173158,
+        0.9960644,
+        -0.0719691
+      ],
+      "world_z": [
+        -0.86655261,
+        0.00895039,
+        -0.49900547
+      ]
+    },
+    {
+      "name": "r_upper_eyelidTip5",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid5|r_upper_eyelidTip5",
+      "normalized": [
+        -0.03061982,
+        0.92819544,
+        0.04891008
+      ],
+      "world": [
+        -4.000058,
+        121.153437,
+        6.142527
+      ],
+      "world_x": [
+        -0.30121196,
+        0.13725785,
+        0.94362685
+      ],
+      "world_y": [
+        0.05397368,
+        0.99045361,
+        -0.12684041
+      ],
+      "world_z": [
+        -0.95202847,
+        0.01272517,
+        -0.30574478
+      ]
+    },
+    {
+      "name": "r_upper_eyelidTip6",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid6|r_upper_eyelidTip6",
+      "normalized": [
+        -0.02975452,
+        0.92799911,
+        0.04972398
+      ],
+      "world": [
+        -3.887022,
+        121.12779,
+        6.24885
+      ],
+      "world_x": [
+        -0.12970132,
+        0.13312658,
+        0.98257564
+      ],
+      "world_y": [
+        0.0272103,
+        0.99105073,
+        -0.13068305
+      ],
+      "world_z": [
+        -0.99117968,
+        0.00978642,
+        -0.13216301
+      ]
+    },
+    {
+      "name": "r_upper_eyelidTip7",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid7|r_upper_eyelidTip7",
+      "normalized": [
+        -0.02890539,
+        0.92761974,
+        0.05048938
+      ],
+      "world": [
+        -3.776097,
+        121.078231,
+        6.348836
+      ],
+      "world_x": [
+        0.04677304,
+        0.07992405,
+        0.99570298
+      ],
+      "world_y": [
+        0.0120016,
+        0.99667702,
+        -0.08056601
+      ],
+      "world_z": [
+        -0.99883344,
+        0.01571835,
+        0.04565839
+      ]
+    },
+    {
+      "name": "r_upper_eyelidTip8",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid8|r_upper_eyelidTip8",
+      "normalized": [
+        -0.028195,
+        0.92710368,
+        0.05109627
+      ],
+      "world": [
+        -3.683297,
+        121.010816,
+        6.428116
+      ],
+      "world_x": [
+        0.20102517,
+        0.00524979,
+        0.97957201
+      ],
+      "world_y": [
+        0.00821568,
+        0.99994143,
+        -0.00704496
+      ],
+      "world_z": [
+        -0.97955162,
+        0.00946406,
+        0.20097026
+      ]
+    },
+    {
+      "name": "r_upper_eyelidTip9",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_eye|r_upper_eyelid9|r_upper_eyelidTip9",
+      "normalized": [
+        -0.02770077,
+        0.92650413,
+        0.05152468
+      ],
+      "world": [
+        -3.618733,
+        120.932496,
+        6.484081
+      ],
+      "world_x": [
+        0.32684641,
+        -0.09013644,
+        0.94076928
+      ],
+      "world_y": [
+        0.02521611,
+        0.99591879,
+        0.08665969
+      ],
+      "world_z": [
+        -0.94474101,
+        -0.00460187,
+        0.32778537
+      ]
+    },
+    {
+      "name": "r_upper_lip1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_upper_lip1",
+      "normalized": [
+        -0.01707627,
+        0.8804706,
+        0.05158197
+      ],
+      "world": [
+        -2.23082,
+        114.918986,
+        6.491565
+      ],
+      "world_x": [
+        -0.86263815,
+        -0.08835854,
+        -0.49804437
+      ],
+      "world_y": [
+        -0.07652074,
+        0.99608874,
+        -0.04417927
+      ],
+      "world_z": [
+        0.5,
+        -0.0,
+        -0.8660254
+      ]
+    },
+    {
+      "name": "r_upper_lip2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_upper_lip2",
+      "normalized": [
+        -0.01410999,
+        0.88243736,
+        0.05475403
+      ],
+      "world": [
+        -1.843325,
+        115.17591,
+        6.905942
+      ],
+      "world_x": [
+        -0.86159844,
+        -0.10098266,
+        -0.49744409
+      ],
+      "world_y": [
+        -0.08745355,
+        0.99488819,
+        -0.05049133
+      ],
+      "world_z": [
+        0.5,
+        0.0,
+        -0.8660254
+      ]
+    },
+    {
+      "name": "r_upper_lip3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_upper_lip3",
+      "normalized": [
+        -0.01160681,
+        0.88372019,
+        0.05808998
+      ],
+      "world": [
+        -1.516327,
+        115.34349,
+        7.341727
+      ],
+      "world_x": [
+        -0.85863395,
+        -0.1291897,
+        -0.4960421
+      ],
+      "world_y": [
+        -0.11258357,
+        0.99161887,
+        -0.06337944
+      ],
+      "world_z": [
+        0.50007268,
+        0.00142645,
+        -0.86598226
+      ]
+    },
+    {
+      "name": "r_upper_lip4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_upper_lip4",
+      "normalized": [
+        -0.00685704,
+        0.88492032,
+        0.05959725
+      ],
+      "world": [
+        -0.895849,
+        115.500268,
+        7.538627
+      ],
+      "world_x": [
+        -0.97123433,
+        -0.01403351,
+        -0.2377119
+      ],
+      "world_y": [
+        -0.01363191,
+        0.99990153,
+        -0.00333322
+      ],
+      "world_z": [
+        0.23773526,
+        3.13e-06,
+        -0.97132999
+      ]
+    },
+    {
+      "name": "r_upper_nose",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|r_upper_nose",
+      "normalized": [
+        -0.01593733,
+        0.91918521,
+        0.05876121
+      ],
+      "world": [
+        -2.082036,
+        119.976401,
+        7.429412
+      ],
+      "world_x": [
+        -1.0,
+        0.0,
+        0.0
+      ],
+      "world_y": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "r_upperarm",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm",
+      "normalized": [
+        -0.09791696,
+        0.7946296,
+        -0.03398633
+      ],
+      "world": [
+        -12.791302,
+        103.705297,
+        -4.6865
+      ],
+      "world_x": [
+        -0.99872773,
+        0.0009536,
+        -0.05041846
+      ],
+      "world_y": [
+        0.00095239,
+        0.99999955,
+        4.808e-05
+      ],
+      "world_z": [
+        0.05041848,
+        0.0,
+        -0.99872818
+      ]
+    },
+    {
+      "name": "r_upperarm1_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_upperarm1_twist",
+      "normalized": [
+        -0.12435641,
+        0.79465485,
+        -0.03532106
+      ],
+      "world": [
+        -16.245173,
+        103.708595,
+        -4.86086
+      ],
+      "world_x": [
+        1.0,
+        -1.625e-05,
+        -3.46e-06
+      ],
+      "world_y": [
+        -3.46e-06,
+        2.317e-05,
+        -1.0
+      ],
+      "world_z": [
+        1.625e-05,
+        1.0,
+        2.317e-05
+      ]
+    },
+    {
+      "name": "r_upperarm2_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_upperarm2_twist",
+      "normalized": [
+        -0.15079585,
+        0.79468009,
+        -0.03665579
+      ],
+      "world": [
+        -19.699044,
+        103.711893,
+        -5.035221
+      ],
+      "world_x": [
+        1.0,
+        -1.625e-05,
+        -3.46e-06
+      ],
+      "world_y": [
+        -3.46e-06,
+        8.657e-05,
+        -1.0
+      ],
+      "world_z": [
+        1.625e-05,
+        1.0,
+        8.657e-05
+      ]
+    },
+    {
+      "name": "r_upperarm3_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_upperarm3_twist",
+      "normalized": [
+        -0.1772353,
+        0.79470534,
+        -0.03799053
+      ],
+      "world": [
+        -23.152914,
+        103.715191,
+        -5.209582
+      ],
+      "world_x": [
+        1.0,
+        -1.625e-05,
+        -3.47e-06
+      ],
+      "world_y": [
+        -3.46e-06,
+        0.00014947,
+        -0.99999999
+      ],
+      "world_z": [
+        1.625e-05,
+        0.99999999,
+        0.00014947
+      ]
+    },
+    {
+      "name": "r_upperarm4_twist",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|r_clavicle|r_upperarm|r_upperarm4_twist",
+      "normalized": [
+        -0.20367474,
+        0.79473058,
+        -0.03932526
+      ],
+      "world": [
+        -26.606785,
+        103.718489,
+        -5.383942
+      ],
+      "world_x": [
+        1.0,
+        -1.795e-05,
+        -5.17e-06
+      ],
+      "world_y": [
+        -5.16e-06,
+        0.00021363,
+        -0.99999998
+      ],
+      "world_z": [
+        1.795e-05,
+        0.99999998,
+        0.00021363
+      ]
+    },
+    {
+      "name": "spine1",
+      "node": "|origin|pelvis|spine1",
+      "normalized": [
+        1.958e-05,
+        0.56241,
+        -0.03515733
+      ],
+      "world": [
+        0.002466,
+        73.369696,
+        -4.839471
+      ],
+      "world_x": [
+        0.0,
+        1.0,
+        -0.0
+      ],
+      "world_y": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "spine3",
+      "node": "|origin|pelvis|spine1|spine3",
+      "normalized": [
+        1.958e-05,
+        0.64376813,
+        -0.03515849
+      ],
+      "world": [
+        0.002466,
+        83.997773,
+        -4.839623
+      ],
+      "world_x": [
+        0.0,
+        0.99995165,
+        -0.0098337
+      ],
+      "world_y": [
+        0.0,
+        0.0098337,
+        0.99995165
+      ],
+      "world_z": [
+        1.0,
+        -0.0,
+        -0.0
+      ]
+    },
+    {
+      "name": "spine5",
+      "node": "|origin|pelvis|spine1|spine3|spine5",
+      "normalized": [
+        1.958e-05,
+        0.71301463,
+        -0.03583947
+      ],
+      "world": [
+        0.002466,
+        93.043669,
+        -4.928582
+      ],
+      "world_x": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "world_y": [
+        0.0,
+        0.0,
+        1.0
+      ],
+      "world_z": [
+        1.0,
+        -0.0,
+        -0.0
+      ]
+    },
+    {
+      "name": "spine5_Tip",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip",
+      "normalized": [
+        1.958e-05,
+        0.81556927,
+        -0.03583947
+      ],
+      "world": [
+        0.002466,
+        106.440714,
+        -4.928582
+      ],
+      "world_x": [
+        0.0,
+        1.0,
+        0.0
+      ],
+      "world_y": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.0,
+        -1.0
+      ]
+    },
+    {
+      "name": "tongue1",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|tongue1",
+      "normalized": [
+        -0.00026422,
+        0.87221006,
+        0.00632438
+      ],
+      "world": [
+        -0.034607,
+        113.839885,
+        0.579419
+      ],
+      "world_x": [
+        -0.00108578,
+        0.77734432,
+        0.62907442
+      ],
+      "world_y": [
+        0.00134169,
+        0.62907536,
+        -0.77734317
+      ],
+      "world_z": [
+        -0.99999851,
+        0.0,
+        -0.00172599
+      ]
+    },
+    {
+      "name": "tongue2",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|tongue1|tongue2",
+      "normalized": [
+        -0.00027867,
+        0.88255831,
+        0.01469882
+      ],
+      "world": [
+        -0.036495,
+        115.191711,
+        1.673399
+      ],
+      "world_x": [
+        -0.0023904,
+        0.23768543,
+        0.97133924
+      ],
+      "world_y": [
+        0.00058493,
+        0.97134218,
+        -0.23768471
+      ],
+      "world_z": [
+        -0.99999697,
+        0.0,
+        -0.00246093
+      ]
+    },
+    {
+      "name": "tongue3",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|tongue1|tongue2|tongue3",
+      "normalized": [
+        -0.00030613,
+        0.88528853,
+        0.0258563
+      ],
+      "world": [
+        -0.040082,
+        115.548368,
+        3.130937
+      ],
+      "world_x": [
+        -0.00070632,
+        -0.06989103,
+        0.99755438
+      ],
+      "world_y": [
+        -4.949e-05,
+        0.99755463,
+        0.06989102
+      ],
+      "world_z": [
+        -0.99999975,
+        -0.0,
+        -0.00070805
+      ]
+    },
+    {
+      "name": "tongue4",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|jaw|tongue1|tongue2|tongue3|tongue4",
+      "normalized": [
+        -0.00031814,
+        0.88409966,
+        0.04282508
+      ],
+      "world": [
+        -0.041652,
+        115.393062,
+        5.347623
+      ],
+      "world_x": [
+        -0.0,
+        -0.17865446,
+        0.98391188
+      ],
+      "world_y": [
+        1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_z": [
+        0.0,
+        0.98391188,
+        0.17865446
+      ]
+    },
+    {
+      "name": "upper_teeth",
+      "node": "|origin|pelvis|spine1|spine3|spine5|spine5_Tip|neck1|neck2|head1|upper_teeth",
+      "normalized": [
+        -0.00027072,
+        0.89273078,
+        0.02594815
+      ],
+      "world": [
+        -0.035457,
+        116.520573,
+        3.142935
+      ],
+      "world_x": [
+        -0.0,
+        -0.04682327,
+        0.99890319
+      ],
+      "world_y": [
+        -1.0,
+        -0.0,
+        -0.0
+      ],
+      "world_z": [
+        -0.0,
+        -0.99890319,
+        -0.04682327
+      ]
+    }
+  ],
+  "mesh": "|Lost_Soul_Kid:Lost_Soul_Kid",
+  "scene": "C:\\Users\\Aaron\\Downloads\\rig_new.ma",
+  "vertex_count": 29094
+}

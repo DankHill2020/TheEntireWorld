@@ -1,0 +1,59 @@
+{
+  "model": "gpt-6.1-sol",
+  "entry_point": "first_time_plan",
+  "phase_seconds": {},
+  "planning_timings": [],
+  "workflow_status": "plan_approval_required",
+  "approval_id": "020cda0293733074c68417248176574fdfa432fb4dba180d0d59b2f55e6a7e2d",
+  "errors": [],
+  "elapsed_seconds": 6.61,
+  "preview_ok": false,
+  "live_fixture_mutated": false,
+  "changed_paths": [],
+  "timings": [
+    {
+      "stage": "project_edit_plan",
+      "label": "Resolving project edit plan",
+      "model": "deterministic",
+      "elapsed_ms": 0.016799999999983495
+    },
+    {
+      "stage": "plan_symbol_evidence",
+      "label": "Resolving chunk symbol and API evidence",
+      "model": "deterministic_federated_evidence",
+      "elapsed_ms": 54.75479999999999
+    },
+    {
+      "stage": "implementation_plan_semantic_audit",
+      "label": "Using fully materialized semantic plan audit",
+      "model": "deterministic_owner_coverage",
+      "elapsed_ms": 0.0
+    },
+    {
+      "stage": "implementation_plan_dependency_audit",
+      "label": "Resolving cross-file declaration contracts",
+      "model": "openai:gpt-6.1-sol",
+      "elapsed_ms": 6236.3164,
+      "prompt_chars": 18547,
+      "response_chars": 331,
+      "estimated_response_tokens": 82,
+      "output_chars_per_second": 53.08,
+      "num_ctx": 3072,
+      "model_call_skipped": false,
+      "response_rejected": false,
+      "call_error": "",
+      "time_to_first_token_ms": null,
+      "prompt_ingestion_ms": null,
+      "generation_ms": null,
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "tokens_per_second": 0.0,
+      "inference": {},
+      "repair_owner": "",
+      "failure_fingerprint": "394e6fd79552",
+      "strategy_transition": ""
+    }
+  ],
+  "hidden_checks": {},
+  "changes": []
+}

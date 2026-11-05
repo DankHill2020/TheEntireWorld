@@ -224,7 +224,9 @@ for the independent checks to perform before running an installer.
 
 ## Documentation
 
+- [Tech Connector UI library](tools/tech_connector/docs/ui/README.md)
 - [Core overview](tools/tech_connector/README.md)
+- [Desktop user guide](tools/tech_connector/docs/UI_USER_GUIDE.md)
 - [UI features](tools/tech_connector/docs/UI_FEATURES_GUIDE.md)
 - [Package architecture](tools/tech_connector/docs/PACKAGE_ARCHITECTURE.md)
 - [Engine authoring experience](tools/tech_connector/docs/TC_ENGINE_AUTHORING_EXPERIENCE.md)

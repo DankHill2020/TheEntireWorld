@@ -1,6 +1,7 @@
 """Project-edit workflow phase: _run_attempt_validate_phase."""
 
 from __future__ import annotations
+import os
 from tech_connector.services import project_edit_workflow_runner_dependencies as _deps
 from tech_connector.services.project_edit_workflow_runner_control import (
     _WorkflowReturn,
@@ -747,6 +748,10 @@ class _ProjectEditAttemptValidatePhase:
                                 )
                             ):
                                 self.remaining_candidates = [self.test_alternative]
+                                # Consume the fallback. An unchanged test must not
+                                # re-enter this production-to-test transition and
+                                # clear the no-progress history on every retry.
+                                self.test_alternative = None
                                 self.causal_repair_escalated = True
                                 self.rejection_feedback = "The selected production callable was validator-proven unchanged. Repair the paired generated test method's setup or expected value instead. Return exactly that test method."
                                 self.seen_analysis_failures.clear()
@@ -1119,7 +1124,19 @@ class _ProjectEditAttemptValidatePhase:
                 self.error_blob,
             )
         )
+        # Only widen to an already approved class boundary, never to another
+        # file or an unapproved class. This experiment preserves failing tests.
+        self.shared_state_coherent_keys = set()
+        if os.environ.get('TECH_CONNECTOR_COHERENT_SHARED_STATE_REPAIR') == '1' and self.shared_state_assertion_failure and not self.harness_oracle_invalid:
+            from tech_connector.services.shared_class_state_service import approved_shared_state_class_keys
+            self.shared_state_coherent_keys = approved_shared_state_class_keys(
+                self.generated_files, self.implementation_plan, self.callable_targets)
+            for key in self.shared_state_coherent_keys:
+                if key not in self.class_targets:
+                    self.class_targets.append(key)
         self.coherent_class_repair_required = bool(
+            self.shared_state_coherent_keys
+            or
             "[repair-scope:class]" in self.error_blob
             or "approved synchronization boundary is missing" in self.error_blob
             or len(self.unique_missing_class_declarations) >= 2

@@ -9,13 +9,16 @@ import re
 import sqlite3
 import sys
 import argparse
-from dataclasses import dataclass
+import ctypes
+from ctypes import wintypes
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 # Allow importing sibling packages when run from the knowledge/ directory
 _TOOLS_ROOT = next(
-    candidate for candidate in Path(__file__).resolve().parents if candidate.name.lower() == "tools"
+    (candidate for candidate in Path(__file__).resolve().parents if candidate.name.lower() == "tools"),
+    Path(__file__).resolve().parents[2],
 )
 if str(_TOOLS_ROOT) not in sys.path:
     sys.path.insert(0, str(_TOOLS_ROOT))
@@ -121,6 +124,9 @@ class PythonCall:
     name: str
     lineno: int
     col_offset: int
+    argument_names: list[str] = field(default_factory=list)
+    assigned_targets: list[str] = field(default_factory=list)
+    ui_callback: str = ""
 
 
 @dataclass
@@ -143,6 +149,8 @@ class PythonSymbol:
     maya_cmds: list[str]
     unreal_refs: list[str]
     string_literals: list[str]
+    return_provenance: list[dict] = field(default_factory=list)
+    data_flows: list[dict] = field(default_factory=list)
 
 def _process_is_alive(pid: int) -> bool:
     if pid <= 0:
@@ -162,6 +170,42 @@ def _process_is_alive(pid: int) -> bool:
     return True
 
 
+def _windows_process_start_time(pid: int) -> float | None:
+    """Return a process creation timestamp to detect reused Windows PIDs."""
+    if os.name != "nt":
+        return None
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.GetProcessTimes.argtypes = [
+        wintypes.HANDLE,
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+        ctypes.POINTER(wintypes.FILETIME),
+    ]
+    kernel32.GetProcessTimes.restype = wintypes.BOOL
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return None
+    try:
+        created = wintypes.FILETIME()
+        exited = wintypes.FILETIME()
+        kernel = wintypes.FILETIME()
+        user = wintypes.FILETIME()
+        if not kernel32.GetProcessTimes(
+            handle, ctypes.byref(created), ctypes.byref(exited),
+            ctypes.byref(kernel), ctypes.byref(user),
+        ):
+            return None
+        ticks = (created.dwHighDateTime << 32) | created.dwLowDateTime
+        return ticks / 10_000_000 - 11_644_473_600
+    finally:
+        kernel32.CloseHandle(handle)
+
+
 def _remove_stale_build_lock() -> bool:
     try:
         raw_owner = LOCK_PATH.read_text(encoding="utf-8").strip()
@@ -177,7 +221,14 @@ def _remove_stale_build_lock() -> bool:
             return True
         owner_pid = 0
     if owner_pid and _process_is_alive(owner_pid):
-        return False
+        try:
+            lock_mtime = LOCK_PATH.stat().st_mtime
+        except OSError:
+            return False
+        started = _windows_process_start_time(owner_pid)
+        # A newer process inherited the old PID; it cannot own this lock.
+        if started is None or started <= lock_mtime + 1.0:
+            return False
     try:
         LOCK_PATH.unlink(missing_ok=True)
         return True
@@ -199,6 +250,20 @@ def acquire_build_lock():
                 continue
             return False
     return False
+
+
+def build_lock_failure_message() -> str:
+    """Distinguish an active indexer from a lock that could not be cleared."""
+    try:
+        modified = LOCK_PATH.stat().st_mtime
+        owner_pid = int(LOCK_PATH.read_text(encoding="utf-8").strip())
+    except (OSError, ValueError):
+        return f"Knowledge index lock is unavailable: {LOCK_PATH}"
+    if _process_is_alive(owner_pid):
+        started = _windows_process_start_time(owner_pid)
+        if started is None or started <= modified + 1.0:
+            return f"Knowledge index build already running (process {owner_pid}): {LOCK_PATH}"
+    return f"Could not clear stale knowledge index lock: {LOCK_PATH}"
 
 
 def release_build_lock():
@@ -565,20 +630,167 @@ def call_name(node: ast.AST) -> str:
     return ""
 
 
+def _target_names(node: ast.AST) -> list[str]:
+    if isinstance(node, ast.Name):
+        return [node.id]
+    if isinstance(node, (ast.Tuple, ast.List)):
+        return [name for item in node.elts for name in _target_names(item)]
+    if isinstance(node, ast.Subscript):
+        try:
+            return [ast.unparse(node)]
+        except Exception:
+            return []
+    return []
+
+
+def _owned_nodes(node: ast.AST) -> list[ast.AST]:
+    """Return AST nodes owned by one scope, excluding nested definitions."""
+
+    owned: list[ast.AST] = []
+
+    class Visitor(ast.NodeVisitor):
+        def visit_FunctionDef(self, child):  # noqa: N802 - ast visitor API
+            if child is node:
+                for statement in child.body:
+                    self.visit(statement)
+
+        visit_AsyncFunctionDef = visit_FunctionDef
+
+        def visit_ClassDef(self, child):  # noqa: N802 - ast visitor API
+            if child is node:
+                for statement in child.body:
+                    self.visit(statement)
+
+        def visit_Lambda(self, child):  # noqa: N802 - ast visitor API
+            if child is node:
+                self.visit(child.body)
+
+        def generic_visit(self, child):
+            owned.append(child)
+            super().generic_visit(child)
+
+    Visitor().visit(node)
+    return owned
+
+
+def extract_return_provenance(node: ast.AST) -> list[dict]:
+    """Describe stable tuple positions, dict keys, and named return values."""
+
+    rows: list[dict] = []
+    for child in _owned_nodes(node):
+        if not isinstance(child, ast.Return) or child.value is None:
+            continue
+        value = child.value
+        if isinstance(value, (ast.Tuple, ast.List)):
+            for position, item in enumerate(value.elts):
+                rows.append({
+                    "kind": "tuple_position",
+                    "position": position,
+                    "name": call_name(item) or (item.id if isinstance(item, ast.Name) else ""),
+                    "line": int(getattr(child, "lineno", 0) or 0),
+                })
+        elif isinstance(value, ast.Dict):
+            for key in value.keys:
+                if isinstance(key, ast.Constant) and isinstance(key.value, (str, int)):
+                    rows.append({
+                        "kind": "dict_key",
+                        "key": str(key.value),
+                        "name": str(key.value),
+                        "line": int(getattr(child, "lineno", 0) or 0),
+                    })
+        elif isinstance(value, ast.Name):
+            rows.append({
+                "kind": "named_return",
+                "name": value.id,
+                "line": int(getattr(child, "lineno", 0) or 0),
+            })
+    unique = {json.dumps(row, sort_keys=True): row for row in rows}
+    return list(unique.values())
+
+
+def extract_data_flows(node: ast.AST) -> list[dict]:
+    """Capture assigned-call values passed into later calls in the same scope."""
+
+    assigned: dict[str, dict] = {}
+    flows: list[dict] = []
+    owned = _owned_nodes(node)
+    calls = sorted(
+        (child for child in owned if isinstance(child, ast.Call)),
+        key=lambda child: (int(getattr(child, "lineno", 0) or 0), int(getattr(child, "col_offset", 0) or 0)),
+    )
+    targets_by_call: dict[int, list[tuple[str, int | None]]] = {}
+    for child in owned:
+        if not isinstance(child, (ast.Assign, ast.AnnAssign)) or not isinstance(child.value, ast.Call):
+            continue
+        targets = child.targets if isinstance(child, ast.Assign) else [child.target]
+        bindings: list[tuple[str, int | None]] = []
+        for target in targets:
+            if isinstance(target, ast.Name):
+                bindings.append((target.id, None))
+            elif isinstance(target, (ast.Tuple, ast.List)):
+                bindings.extend(
+                    (item.id, position)
+                    for position, item in enumerate(target.elts)
+                    if isinstance(item, ast.Name)
+                )
+        targets_by_call[id(child.value)] = bindings
+    for call in calls:
+        callee = call_name(call.func)
+        line = int(getattr(call, "lineno", 0) or 0)
+        for variable, position in targets_by_call.get(id(call), []):
+            assigned[variable] = {
+                "producer_call": callee,
+                "producer_line": line,
+                "tuple_position": position,
+            }
+        arguments = [(f"${position}", value) for position, value in enumerate(call.args)]
+        arguments.extend((str(keyword.arg or ""), keyword.value) for keyword in call.keywords if keyword.arg)
+        for argument, value in arguments:
+            variable = value.id if isinstance(value, ast.Name) else ""
+            source = assigned.get(variable)
+            if not source:
+                continue
+            flows.append({
+                **source,
+                "consumer_call": callee,
+                "consumer_line": line,
+                "consumer_argument": argument,
+                "variable": variable,
+            })
+    unique = {json.dumps(row, sort_keys=True): row for row in flows}
+    return list(unique.values())
+
+
 def extract_call_sites(node: ast.AST) -> list[PythonCall]:
     calls: list[PythonCall] = []
-    for n in ast.walk(node):
+    assigned_by_call: dict[int, list[str]] = {}
+    owned = _owned_nodes(node)
+    for child in owned:
+        if not isinstance(child, (ast.Assign, ast.AnnAssign)) or not isinstance(child.value, ast.Call):
+            continue
+        targets = child.targets if isinstance(child, ast.Assign) else [child.target]
+        assigned_by_call[id(child.value)] = [name for target in targets for name in _target_names(target)]
+    for n in owned:
         if isinstance(n, ast.Call):
             name = call_name(n.func)
             if name:
+                ui_callback = ""
+                if isinstance(n.func, ast.Attribute) and n.func.attr == "connect" and n.args:
+                    ui_callback = call_name(n.args[0])
                 calls.append(PythonCall(
                     name=name,
                     lineno=getattr(n, "lineno", 0),
                     col_offset=getattr(n, "col_offset", 0),
+                    argument_names=[
+                        *[f"${position}" for position, _value in enumerate(n.args)],
+                        *[str(keyword.arg) for keyword in n.keywords if keyword.arg],
+                    ],
+                    assigned_targets=assigned_by_call.get(id(n), []),
+                    ui_callback=ui_callback,
                 ))
     deduped: dict[tuple, PythonCall] = {}
     for item in calls:
-        deduped[(item.name, item.lineno, item.col_offset)] = item
+        deduped[(item.name, item.lineno, item.col_offset, tuple(item.assigned_targets), item.ui_callback)] = item
     return sorted(deduped.values(), key=lambda item: (item.lineno, item.col_offset, item.name))
 
 
@@ -740,6 +952,8 @@ def extract_python_symbols(text: str) -> list[PythonSymbol]:
                 maya_cmds=maya_cmds,
                 unreal_refs=unreal_refs,
                 string_literals=strings,
+                return_provenance=(extract_return_provenance(node) if kind in {"function", "method"} else []),
+                data_flows=(extract_data_flows(node) if kind in {"function", "method"} else []),
             ))
 
     StackVisitor().visit(tree)
@@ -789,6 +1003,8 @@ def extract_python_symbols(text: str) -> list[PythonSymbol]:
                 if c.startswith("unreal.") or "unreal" in c.lower()
             }),
             string_literals=sorted(set(module_strings))[:200],
+            return_provenance=extract_return_provenance(tree),
+            data_flows=extract_data_flows(tree),
         ))
     return symbols
 
@@ -877,6 +1093,8 @@ def init_db(conn: sqlite3.Connection):
         maya_cmds_json TEXT,
         unreal_refs_json TEXT,
         string_literals_json TEXT,
+        return_provenance_json TEXT,
+        data_flows_json TEXT,
         searchable_text TEXT,
         FOREIGN KEY(file_id) REFERENCES files(id)
     );
@@ -887,6 +1105,9 @@ def init_db(conn: sqlite3.Connection):
         call_name TEXT NOT NULL,
         call_lineno INTEGER,
         call_col INTEGER,
+        argument_names_json TEXT,
+        assigned_targets_json TEXT,
+        ui_callback TEXT,
         FOREIGN KEY(symbol_id) REFERENCES symbols(id)
     );
 
@@ -1006,7 +1227,7 @@ def init_db(conn: sqlite3.Connection):
 
     cur.execute("PRAGMA table_info(symbols)")
     symbol_columns = {row[1] for row in cur.fetchall()}
-    for col_name in ("parent_qualname", "parent_kind"):
+    for col_name in ("parent_qualname", "parent_kind", "return_provenance_json", "data_flows_json"):
         if col_name not in symbol_columns:
             cur.execute(f"ALTER TABLE symbols ADD COLUMN {col_name} TEXT")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_symbols_parent ON symbols(parent_qualname)")
@@ -1032,9 +1253,15 @@ def init_db(conn: sqlite3.Connection):
 
     cur.execute("PRAGMA table_info(symbol_calls)")
     call_columns = {row[1] for row in cur.fetchall()}
-    for col_name in ("call_lineno", "call_col"):
+    for col_name, col_type in (
+        ("call_lineno", "INTEGER"),
+        ("call_col", "INTEGER"),
+        ("argument_names_json", "TEXT"),
+        ("assigned_targets_json", "TEXT"),
+        ("ui_callback", "TEXT"),
+    ):
         if col_name not in call_columns:
-            cur.execute(f"ALTER TABLE symbol_calls ADD COLUMN {col_name} INTEGER")
+            cur.execute(f"ALTER TABLE symbol_calls ADD COLUMN {col_name} {col_type}")
     cur.execute("CREATE INDEX IF NOT EXISTS idx_symbol_calls_lineno ON symbol_calls(call_lineno)")
 
     # Backward-compatible graph tables for dead-code / unused-file analysis.
@@ -1102,41 +1329,6 @@ def clear_file(conn: sqlite3.Connection, path: Path, *, commit: bool = True):
     cur.execute("DELETE FROM files WHERE id = ?", (file_id,))
     if commit:
         conn.commit()
-
-
-def clear_files(conn: sqlite3.Connection, paths: list[Path]) -> int:
-    """Bulk-remove indexed files and all dependent rows in one transaction."""
-    values = [(str(path),) for path in dict.fromkeys(paths)]
-    if not values:
-        return 0
-    cur = conn.cursor()
-    cur.execute("CREATE TEMP TABLE IF NOT EXISTS stale_file_ids(id INTEGER PRIMARY KEY)")
-    cur.execute("DELETE FROM stale_file_ids")
-    cur.executemany(
-        "INSERT OR IGNORE INTO stale_file_ids SELECT id FROM files WHERE path = ?",
-        values,
-    )
-    count = int(cur.execute("SELECT COUNT(*) FROM stale_file_ids").fetchone()[0])
-    cur.execute(
-        "DELETE FROM symbol_calls WHERE symbol_id IN "
-        "(SELECT id FROM symbols WHERE file_id IN (SELECT id FROM stale_file_ids))"
-    )
-    cur.execute("DELETE FROM imports WHERE file_id IN (SELECT id FROM stale_file_ids)")
-    cur.execute(
-        "DELETE FROM file_dependencies WHERE source_file_id IN (SELECT id FROM stale_file_ids) "
-        "OR target_file_id IN (SELECT id FROM stale_file_ids)"
-    )
-    cur.execute("DELETE FROM module_resolution_errors WHERE source_file_id IN (SELECT id FROM stale_file_ids)")
-    cur.execute("DELETE FROM chunks WHERE file_id IN (SELECT id FROM stale_file_ids)")
-    cur.execute(
-        "DELETE FROM symbol_lookup WHERE symbol_id IN "
-        "(SELECT id FROM symbols WHERE file_id IN (SELECT id FROM stale_file_ids))"
-    )
-    cur.execute("DELETE FROM symbols WHERE file_id IN (SELECT id FROM stale_file_ids)")
-    cur.execute("DELETE FROM files WHERE id IN (SELECT id FROM stale_file_ids)")
-    cur.execute("DELETE FROM stale_file_ids")
-    conn.commit()
-    return count
 
 
 def clear_files(conn: sqlite3.Connection, paths: list[Path]) -> int:
@@ -1317,9 +1509,10 @@ def index_file(conn: sqlite3.Connection, root: Path, path: Path, *, symbols_only
                     start_line, end_line, source,
                     decorators_json, calls_json, imports_json,
                     maya_cmds_json, unreal_refs_json, string_literals_json,
+                    return_provenance_json, data_flows_json,
                     searchable_text
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, (
                 file_id, sym.name, sym.qualname, sym.parent_qualname, sym.parent_kind, sym.kind, sym.signature, sym.docstring,
                 sym.start_line, sym.end_line, sym.source,
@@ -1329,6 +1522,8 @@ def index_file(conn: sqlite3.Connection, root: Path, path: Path, *, symbols_only
                 json.dumps(sym.maya_cmds),
                 json.dumps(sym.unreal_refs),
                 json.dumps(sym.string_literals),
+                json.dumps(sym.return_provenance),
+                json.dumps(sym.data_flows),
                 searchable,
             ))
 
@@ -1344,8 +1539,18 @@ def index_file(conn: sqlite3.Connection, root: Path, path: Path, *, symbols_only
             if not symbols_only:
                 for call in sym.call_sites:
                     cur.execute(
-                        "INSERT INTO symbol_calls(symbol_id, call_name, call_lineno, call_col) VALUES (?, ?, ?, ?)",
-                        (symbol_id, call.name, call.lineno, call.col_offset)
+                        """
+                        INSERT INTO symbol_calls(
+                            symbol_id, call_name, call_lineno, call_col,
+                            argument_names_json, assigned_targets_json, ui_callback
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            symbol_id, call.name, call.lineno, call.col_offset,
+                            json.dumps(call.argument_names),
+                            json.dumps(call.assigned_targets),
+                            call.ui_callback,
+                        )
                     )
 
             # Auto-populate capability registry
@@ -1860,7 +2065,7 @@ def main(argv: list[str] | None = None):
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
     if not acquire_build_lock():
-        print(f"[ERROR] Knowledge index build already running: {LOCK_PATH}")
+        print(f"[ERROR] {build_lock_failure_message()}")
         sys.exit(2)
 
     conn = None

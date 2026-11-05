@@ -2147,6 +2147,10 @@ def _reconcile_existing_explicit_symbols(
                         or method.name in {"__init__", "__len__"}
                     )
                 ]
+            if isinstance(node, ast.ClassDef):
+                from tech_connector.services.class_plan_evidence_service import overlay_constructor_interface
+                existing_symbol['inferred_callable_signatures'] = overlay_constructor_interface(
+                    existing_symbol.get('inferred_callable_signatures') or [], name, requirement_text)
             reconciled.append(existing_symbol)
             continue
         reconciled.append(value)
@@ -2457,6 +2461,8 @@ def build_deterministic_project_edit_chunk_plan(
             retained_symbols.append(value)
         item["public_symbols"] = retained_symbols
 
+    from tech_connector.services.explicit_edit_scope_service import retire_requested_private_declarations
+    retire_requested_private_declarations(combined_requirement_text,manifest)
     declarations = _chunk_manifest_declarations(manifest)
     declaration_by_id = {
         item["declaration_id"]: item for item in declarations
@@ -2536,6 +2542,7 @@ def build_deterministic_project_edit_chunk_plan(
     assignments: list[dict[str, Any]] = []
     unresolved: list[dict[str, Any]] = []
     active_declarations_by_path: dict[str, list[str]] = {}
+    active_explicit_function_id = ""
     declaration_actions = (
         r"\b(?:add|create|implement|define|write|build|introduce|provide)\b"
     )
@@ -2612,6 +2619,17 @@ def build_deterministic_project_edit_chunk_plan(
             and not explicitly_mentioned_paths
             and not named_owner_mentioned
         )
+        explicit_file_scope = bool(
+            re.fullmatch(
+                r"\s*(?:modify|edit|change|touch)\s+only\s+"
+                r"(?:[A-Za-z_][A-Za-z0-9_./\\-]*\.py\s*"
+                r"(?:(?:,|and|&)\s*)?)+",
+                text,
+                flags=re.IGNORECASE,
+            )
+            and explicitly_mentioned_paths
+            and not named_owner_mentioned
+        )
         unscoped_host_independence = bool(
             re.search(
                 r"\b(?:work|run|import|execute)\s+without\b"
@@ -2679,6 +2697,26 @@ def build_deterministic_project_edit_chunk_plan(
             and len(explicitly_introduced_callable_ids) == 1
         ):
             owners = explicitly_introduced_callable_ids
+            active_explicit_function_id = owners[0]
+        if (
+            not explicit_owner
+            and not owners
+            and active_explicit_function_id
+            and not named_owner_mentioned
+            and not unscoped_input_immutability
+            and not unscoped_host_independence
+            and re.search(
+                r"^\s*(?:return\s+a\s+tuple\s+of\s+dicts?\s+with\s+exactly\b"
+                r"|each\s+output_path\b)",
+                text,
+                flags=re.IGNORECASE,
+            )
+        ):
+            # Exact output-row schemas and their immediately following path
+            # rule belong to the most recently introduced public function.
+            # A file-level manifest guess can otherwise place a consumer's
+            # result contract on its upstream selector.
+            owners = [active_explicit_function_id]
         non_error_classes = [
             item
             for item in file_declarations
@@ -2717,7 +2755,8 @@ def build_deterministic_project_edit_chunk_plan(
                 r"|\bdocstrings?\b[^.!?\n]{0,80}\b"
                 r"(?:where applicable|public callables?|parameters?|returns?)\b"
                 r"|\b(?:complete|explicit|full)\b[^.!?\n]{0,80}\b"
-                r"(?:type hints?|annotations?)\b",
+                r"(?:type hints?|annotations?)\b"
+                r"|\btype hints?\b[^.!?\n]{0,120}\bdocstrings?\b",
                 text,
                 flags=re.IGNORECASE,
             )
@@ -2740,7 +2779,7 @@ def build_deterministic_project_edit_chunk_plan(
                 if item["owner"] != "<module>"
             ]
             multi_owner_proven = len(owners) > 1
-        elif not explicit_owner and unscoped_file_scope:
+        elif not explicit_owner and (unscoped_file_scope or explicit_file_scope):
             owners = [
                 item["declaration_id"]
                 for item in file_declarations
@@ -3264,6 +3303,13 @@ def build_deterministic_project_edit_chunk_plan(
             )
             owners = list(dict.fromkeys(owners))
             multi_owner_proven = len(owners) > 1
+
+        if not explicit_owner:
+            from tech_connector.services.proof_collaborator_service import imported_helper_consumer_owner
+            consumer_owner = imported_helper_consumer_owner(text, declarations)
+            if consumer_owner:
+                owners = [consumer_owner]
+                multi_owner_proven = False
 
         if owners and (len(owners) == 1 or multi_owner_proven):
             owner_id = owners[0]

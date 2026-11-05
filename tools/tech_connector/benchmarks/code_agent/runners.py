@@ -171,6 +171,7 @@ def run_tech_connector(
     attempt_dir: Path,
     *,
     model: str,
+    manager_model: str = "",
     repetition: int,
     timeout_seconds: int,
     llm_timeout_seconds: int,
@@ -182,6 +183,7 @@ def run_tech_connector(
     :param workspace: Disposable source workspace.
     :param attempt_dir: Directory for adapter logs and metadata.
     :param model: Tech Connector model route.
+    :param manager_model: Optional model for planning and reasoning stages.
     :param repetition: One-based repetition number.
     :param timeout_seconds: Whole-attempt timeout.
     :param llm_timeout_seconds: Per-model-call timeout.
@@ -197,6 +199,7 @@ def run_tech_connector(
                 "workspace": str(workspace),
                 "prompt": case.prompt,
                 "model": model,
+                "manager_model": manager_model,
                 "proof_model": proof_model,
                 "llm_timeout": llm_timeout_seconds,
                 "max_attempts": 5,
@@ -210,6 +213,11 @@ def run_tech_connector(
     current_python_path = environment.get("PYTHONPATH", "")
     environment["PYTHONPATH"] = os.pathsep.join(
         item for item in (repository_root, current_python_path) if item
+    )
+    # Keep the product's runtime intelligence cache out of the disposable
+    # source tree so it cannot be mistaken for an agent file edit.
+    environment["TECH_CONNECTOR_INTELLIGENCE_DIR"] = str(
+        (attempt_dir / "runtime_intelligence").resolve()
     )
     command = [
         sys.executable,

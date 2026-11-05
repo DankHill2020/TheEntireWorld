@@ -11,6 +11,15 @@ import traceback
 from typing import Any
 
 
+def _benchmark_resource_overrides(environment: dict[str, str]) -> dict[str, int]:
+    """Read explicit process-only resource experiments without saving UI settings."""
+    value=environment.get('TECH_CONNECTOR_BENCH_OLLAMA_NUM_GPU','').strip()
+    if not value:return {}
+    layers=int(value)
+    if not 0<=layers<=999:raise ValueError('Benchmark GPU layer override must be between 0 and 999.')
+    return {'ollama_num_gpu':layers}
+
+
 def _safe_change_path(workspace: Path, raw_path: str) -> Path:
     """Resolve a generated change path without permitting workspace escape.
 
@@ -101,7 +110,18 @@ def run_worker(request_path: Path, result_path: Path) -> int:
     )
     from tech_connector.services.settings_service import load_settings
 
+    if os.environ.get("TECH_CONNECTOR_BENCH_TRACE_STAGES") == "1":
+        from tech_connector.benchmarks.code_agent.stage_trace import enable_stage_trace
+        enable_stage_trace(result_path.parent / "model_stages.jsonl")
+
     settings = dict(load_settings())
+    resource_overrides = _benchmark_resource_overrides(dict(os.environ))
+    settings.update(resource_overrides)
+    # Benchmarks must not inherit an unrelated saved UI manager selection.
+    settings.pop("project_edit_manager_model", None)
+    manager_model = str(request.get("manager_model") or "").strip()
+    if manager_model:
+        settings["project_edit_manager_model"] = manager_model
     explicit_cloud = _is_explicit_cloud_model(model)
     if model == "ollama:auto-local":
         from tech_connector.services.ollama_service import hardware_aware_local_models
@@ -121,14 +141,17 @@ def run_worker(request_path: Path, result_path: Path) -> int:
         # Ollama inference.
         if explicit_cloud:
             settings["model_source_mode"] = "auto_with_local_fallback"
+            # A named benchmark model stays pinned while varying depth. The UI
+            # may auto-select models; silently doing that here invalidates timing comparisons.
+            settings["auto_select_openai_model_by_depth"] = False
         selected_model = model
     settings["model"] = selected_model
     settings["cloud_provider_model"] = selected_model
     settings["openai_store_responses"] = False
     benchmark_depth = os.environ.get("TECH_CONNECTOR_BENCH_CODE_DEPTH", "").strip().lower()
-    if explicit_cloud and selected_model.startswith("openai:") and benchmark_depth in {
+    if resource_overrides or (explicit_cloud and selected_model.startswith("openai:") and benchmark_depth in {
         "fast", "balanced", "deep", "maximum",
-    }:
+    }):
         # Benchmark-only process override: exercise the same visible profile
         # mapping without changing the signed-in user's saved preferences.
         from tech_connector.services import settings_service
@@ -137,7 +160,9 @@ def run_worker(request_path: Path, result_path: Path) -> int:
 
         def load_benchmark_settings(*, credential_store=None) -> dict:
             loaded = dict(original_load_settings(credential_store=credential_store))
-            loaded["code_prompt_depth"] = benchmark_depth
+            if benchmark_depth:
+                loaded["code_prompt_depth"] = benchmark_depth
+            loaded.update(resource_overrides)
             return loaded
 
         settings_service.load_settings = load_benchmark_settings
@@ -154,6 +179,29 @@ def run_worker(request_path: Path, result_path: Path) -> int:
             }, indent=2), encoding="utf-8")
             return 3
         settings["local_behavior_harness_model"] = proof_model.removeprefix("ollama:")
+
+    if os.environ.get("TECH_CONNECTOR_BENCH_LOCAL_SOURCE_REASONING") == "1":
+        # Disposable worker experiment: retain ordinary production route defaults.
+        from tech_connector.services import project_edit_workflow_part_08 as query_module
+        original_generate = query_module.generate_llm_response
+
+        def generate_with_source_reasoning(**kwargs: Any) -> str:
+            if str(kwargs.get("model", "")).removeprefix("ollama:") == "qwen3.5:4b" and not kwargs.get("response_format"):
+                options = dict(kwargs.get("options") or {})
+                options.update(think=True, num_predict=max(4096, int(options.get("num_predict") or 0)))
+                kwargs["options"] = options
+            return original_generate(**kwargs)
+
+        query_module.generate_llm_response = generate_with_source_reasoning
+        resource_overrides["local_source_reasoning_probe"] = 1
+
+    compiler_probe_names = []
+    if os.environ.get('TECH_CONNECTOR_BENCH_DISABLE_SOLUTION_COMPILERS') == '1':
+        import atexit
+        from tech_connector.benchmarks.code_agent.compiler_ablation import disabled_solution_compilers
+        compiler_probe_guard=disabled_solution_compilers()
+        compiler_probe_names=compiler_probe_guard.__enter__()
+        atexit.register(compiler_probe_guard.__exit__,None,None,None)
 
     started = time.perf_counter()
     workflows = []
@@ -243,6 +291,8 @@ def run_worker(request_path: Path, result_path: Path) -> int:
             "ok": bool(workflow.ok),
             "model": report_model,
             "selected_initial_model": selected_model,
+            "benchmark_resource_overrides": resource_overrides,
+            "benchmark_solution_compilers_disabled": compiler_probe_names,
             "selected_proof_model": settings.get("local_behavior_harness_model") or selected_model,
             "wall_seconds": round(time.perf_counter() - started, 6),
             "input_tokens": tokens["input_tokens"],
@@ -253,7 +303,7 @@ def run_worker(request_path: Path, result_path: Path) -> int:
             "approval_round_trips": max(0, len(workflows) - 1),
             "workflow_statuses": [item.status for item in workflows],
             "timings": all_timings,
-            "implementation_plan": workflow.implementation_plan,
+            "implementation_plan": next((item.implementation_plan for item in reversed(workflows) if item.implementation_plan), None),
             "provider_route": {
                 "provider": resolved_route.provider,
                 "model": resolved_route.model,

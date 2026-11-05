@@ -1,0 +1,11 @@
+cmake_minimum_required(VERSION 3.24)
+project(terrain_contacts LANGUAGES C CXX)
+set(TC_GRAPH_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(TC_RUNTIME_BUILD_PLAYER ON CACHE BOOL "" FORCE)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+set(KINGDOM_NATIVE_SOURCE "${CMAKE_CURRENT_LIST_DIR}/../../../../game_engine/native" CACHE PATH "Kingdom source")
+add_subdirectory("${KINGDOM_NATIVE_SOURCE}" kingdom)
+add_executable(terrain_contact_checks terrain_contacts.cpp)
+target_compile_features(terrain_contact_checks PRIVATE cxx_std_23)
+target_link_libraries(terrain_contact_checks PRIVATE tc_runtime_core)
+

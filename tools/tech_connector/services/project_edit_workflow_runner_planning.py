@@ -1,6 +1,8 @@
 """Project-edit workflow phase: _run_planning_phase."""
 
 from __future__ import annotations
+import ast
+import os
 import re
 from typing import Any
 
@@ -20,17 +22,38 @@ def _declaration_surface_timeout(selected_model: str) -> int:
     return 90 if explicit_cloud else 60
 
 
+def _is_unrequested_data_owner(source: str, owner: str, requirements: str) -> bool:
+    """Recognize an existing passive dataclass untouched by explicit requirements."""
+    if re.search(r'\b' + re.escape(owner) + r'\b', requirements):
+        return False
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return False
+    for node in tree.body:
+        if not isinstance(node, ast.ClassDef) or node.name != owner:
+            continue
+        decorators = [item.func if isinstance(item, ast.Call) else item for item in node.decorator_list]
+        if not any(isinstance(item, ast.Name) and item.id == 'dataclass' or
+                   isinstance(item, ast.Attribute) and item.attr == 'dataclass' for item in decorators):
+            return False
+        return all(isinstance(item, (ast.AnnAssign, ast.Pass)) or
+                   isinstance(item, ast.Expr) and isinstance(item.value, ast.Constant) and
+                   isinstance(item.value.value, str) for item in node.body)
+    return False
+
+
 def _is_self_contained_offline_snapshot_request(prompt: str) -> bool:
     """Do not resolve host APIs for explicitly host-free snapshot helpers."""
 
     return bool(
-        re.search(r"\bpure[- ]python\b", prompt, flags=re.IGNORECASE)
-        and re.search(r"\bsnapshot\b", prompt, flags=re.IGNORECASE)
-        and re.search(
-            r"\bwithout\b[^.!?\n]{0,80}\b(?:installed|running)\b",
+        re.search(
+            r"\b(?:offline|pure[- ]python|host[- ]free)\b"
+            r"[^.!?\n]{0,100}\b(?:helper|module|function|snapshot|plan)s?\b",
             prompt,
             flags=re.IGNORECASE,
         )
+        and re.search(r"\b[\w./\\-]+\.py\b", prompt)
         and not re.search(
             r"\b(?:bpy|pyfbsdk|maya\.cmds|unreal|substance_painter)\."
             r"|\b(?:use|using|call|invoke)\s+[A-Z][A-Za-z0-9_]*\."
@@ -43,41 +66,62 @@ def _is_self_contained_offline_snapshot_request(prompt: str) -> bool:
     )
 
 
-def _is_file_scope_requirement(text: str) -> bool:
-    """Identify a file-target directive with no executable behavior clause."""
+def _is_self_contained_traceback_fix(prompt: str) -> bool:
+    """A local traceback fix needs its named file, not unrelated host catalog APIs."""
+    return bool(
+        re.search(r"^\s*(?:debug|fix|repair)\b", prompt, flags=re.IGNORECASE)
+        and re.search(r"\b[\w./\\-]+\.py\b", prompt)
+        and re.search(r"\b(?:Traceback|TypeError|ValueError|IndexError|KeyError|AttributeError|crash(?:es|ed)?)\b", prompt)
+        and not re.search(
+            r"\b(?:use|using|call|invoke|integrate|wire)\b[^.!?\n]{0,100}"
+            r"\b(?:existing|installed|host|Maya|Blender|Unreal|MotionBuilder|API|SDK|plugin|adapter|bridge)\b"
+            r"|\b(?:bpy|pyfbsdk|maya\.cmds|unreal|substance_painter)\.",
+            prompt,
+            flags=re.IGNORECASE,
+        )
+    )
 
-    if re.fullmatch(
-        r"\s*(?:modify|edit|change|touch)\s+only\s+"
-        r"(?:(?:those|these|the\s+(?:named|listed|specified|requested))\s+)?"
-        r"(?:files|modules|paths)\s*",
-        text,
-        flags=re.IGNORECASE,
-    ):
-        return True
-    text = re.sub(r",\s+and\s+", ", ", text, flags=re.IGNORECASE)
-    file_list = r"(?:[\w./\\-]+\.py\s*(?:(?:,|and|&)\s*)?)+"
-    if re.fullmatch(
-        r"\s*(?:fix|edit|modify|update|repair)\s+"
-        + file_list + r"\s*",
-        text,
-        flags=re.IGNORECASE,
-    ):
-        return True
-    umbrella = re.fullmatch(
-        r"\s*(?:fix|edit|modify|update|repair)\s+(?:the\s+)?"
-        r"(?P<subject>[\w -]{3,120}?)\s+across\s+" + file_list + r"\s*",
-        text,
-        flags=re.IGNORECASE,
+
+def _is_local_registry_cleanup_request(prompt: str) -> bool:
+    """A named registry cleanup does not require unrelated DCC API search."""
+
+    return bool(
+        re.search(r"^\s*(?:clean\s+up|tidy|refactor)\b", prompt, re.IGNORECASE)
+        and re.search(r"\b[\w./\\-]*registry\.py\b", prompt, re.IGNORECASE)
+        and not re.search(
+            r"\b(?:use|call|invoke|integrate|wire)\b[^.!?\n]{0,100}"
+            r"\b(?:existing|installed|host|Maya|Blender|Unreal|MotionBuilder|API|SDK|plugin|adapter|bridge)\b"
+            r"|\b(?:bpy|pyfbsdk|maya\.cmds|unreal|substance_painter)\.",
+            prompt,
+            re.IGNORECASE,
+        )
     )
-    if not umbrella:
-        return False
-    # An umbrella scope sentence is not a second executable operation. Keep
-    # actual behavior clauses on the callable owners instead.
-    return not re.search(
-        r"\b(?:to|by|that|which|when|while|must|should)\b",
-        umbrella.group("subject"),
-        flags=re.IGNORECASE,
+
+
+def _is_local_code_cleanup_request(prompt: str) -> bool:
+    """Avoid external API acquisition for a named file's local cleanup."""
+
+    return bool(
+        re.search(r"^\s*(?:clean\s+up|tidy|refactor)\s+[\w./\\-]+\.py\b", prompt, re.IGNORECASE)
+        and re.search(
+            r"\b(?:unused\s+imports?|dead\s+imports?|duplicate|shadowing|stale\s+code)\b",
+            prompt,
+            re.IGNORECASE,
+        )
+        and not re.search(
+            r"\b(?:use|call|invoke|integrate|wire)\b[^.!?\n]{0,100}"
+            r"\b(?:existing|installed|host|Maya|Blender|Unreal|MotionBuilder|API|SDK|plugin|adapter|bridge)\b"
+            r"|\b(?:bpy|pyfbsdk|maya\.cmds|unreal|substance_painter)\.",
+            prompt,
+            re.IGNORECASE,
+        )
     )
+
+
+def _is_file_scope_requirement(text: str) -> bool:
+    """Identify exact file-only directives through the shared plan contract policy."""
+    from tech_connector.services.file_scope_requirement_service import is_file_scope_requirement
+    return is_file_scope_requirement(text)
 
 
 def _is_module_constant_requirement(text: str) -> bool:
@@ -87,52 +131,192 @@ def _is_module_constant_requirement(text: str) -> bool:
         r"\s*[A-Z][A-Z0-9_]*(?:\[['\"][^'\"]+['\"]\])?\s+"
         r"(?:must|should)\b",
         text,
+    ) or re.search(
+        r"\b(?:duplicate|stale|missing)\b[^\n]{0,120}"
+        r"\b(?:registry\s+entr(?:y|ies)|mapping\s+entr(?:y|ies))\b",
+        text,
+        re.IGNORECASE,
     ))
 
 
-def _recover_unique_callable_owner_assignments(
-    assignments: list[dict[str, Any]],
-    declarations: list[dict[str, Any]],
-) -> list[str]:
-    """Move executable module-only work to the sole approved owner in a file."""
+def _explicit_preserved_owner_ids(text: str, declarations: list[dict[str, Any]]) -> list[str]:
+    """Resolve an exact name-preservation list only when every owner is unique."""
+    match=re.fullmatch(r"\s*(?:keep|preserve|retain)\s+(?:(?:both|the)\s+)?(?:(?:public|function|callable)\s+)?names?\s+([A-Za-z_]\w*(?:\s*(?:,|and|&|\+)\s*[A-Za-z_]\w*)*)\s*",text,re.I)
+    if not match:return []
+    names=re.split(r'\s*(?:,|\band\b|&|\+)\s*',match.group(1))
+    result=[]
+    for name in names:
+        rows=[row for row in declarations if row.get('owner')==name and row.get('declaration_id')]
+        if len(rows)!=1:return []
+        result.append(str(rows[0]['declaration_id']))
+    return list(dict.fromkeys(result))
 
-    by_id = {
-        str(row.get("declaration_id") or ""): row
-        for row in declarations
-        if isinstance(row, dict)
-    }
-    recovered: list[str] = []
+
+def _is_public_surface_requirement(text: str) -> bool:
+    """A declaration-preservation clause does not demand a new body."""
+
+    return bool(re.match(r"\s*(?:keep|preserve|retain)\b", text, re.IGNORECASE)
+                and re.search(r"\bpublic\b", text, re.IGNORECASE))
+
+
+def _assign_module_constant_owner(assignment: dict[str, Any]) -> None:
+    """Put module registry changes on the module chunk, never a callable."""
+
+    declaration_ids = [str(value) for value in assignment.get("declaration_ids") or []]
+    prefixes = {match.group(1) for value in declaration_ids
+                if (match := re.match(r"^(D\d+)_", value))}
+    if len(prefixes) == 1 and len(declaration_ids) == len(
+        [value for value in declaration_ids if re.match(r"^D\d+_", value)]
+    ):
+        assignment["declaration_ids"] = [next(iter(prefixes)) + "_MODULE"]
+        assignment["reason"] = "Named module registry constant belongs to module scope"
+
+
+def _is_local_dcc_owner_clause(text: str, owner_names: set[str]) -> bool:
+    """Treat a DCC location plus approved local signature as owner context."""
+
+    match = re.fullmatch(
+        r"\s*in\s+(?:Blender|Maya|Unreal|MotionBuilder|Substance\s+Painter)'s\s+"
+        r"([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\)\s*[.,;:]?\s*",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return bool(match and match.group(1).casefold() in owner_names)
+
+
+def _recover_unique_callable_owner_assignments(assignments, declarations, requirement_texts=None):
+    """Resolve unique executable owners in both module-only and mixed plans."""
+    by_id={str(row.get('declaration_id') or ''):row for row in declarations if isinstance(row,dict)}
+    recovered=[]
     for assignment in assignments:
-        if str(assignment.get("semantic_role") or "") not in {
-            "behavior", "integration", "interaction"
-        }:
-            continue
-        assigned_rows = [by_id.get(str(value)) for value in assignment.get("declaration_ids") or []]
-        if not assigned_rows or any(
-            row is None or str(row.get("owner") or "") != "<module>"
-            for row in assigned_rows
-        ):
-            continue
-        paths = {str(row.get("path") or "") for row in assigned_rows if row is not None}
-        if len(paths) != 1:
-            continue
-        path = next(iter(paths))
-        candidates = [
-            row for row in declarations
-            if str(row.get("path") or "") == path
-            and str(row.get("owner") or "") not in {"", "<module>"}
-        ]
-        if len({str(row.get("owner") or "") for row in candidates}) != 1:
-            continue
-        assignment["declaration_ids"] = list(dict.fromkeys(
-            str(row.get("declaration_id") or "") for row in candidates
-        ))
-        assignment["reason"] = (
-            "Recovered the file's unique approved callable owner from "
-            "module-only behavior assignment"
-        )
-        recovered.append(str(assignment.get("requirement_id") or ""))
+        if str(assignment.get('semantic_role') or '') not in {'behavior','integration','interaction'}:continue
+        requirement_id=str(assignment.get('requirement_id') or '')
+        text=(requirement_texts or {}).get(requirement_id,'')
+        if re.search(r'\b(?:__main__|entry\s*point|module[- ]level|imports?|constants?|exports?|registration|initiali[sz]ation|configure\s+the\s+module)\b',text,re.I):continue
+        resolved=[];changed=False
+        for value in assignment.get('declaration_ids') or []:
+            row=by_id.get(str(value))
+            if row is None or str(row.get('owner') or '')!='<module>':resolved.append(value);continue
+            candidates=[item for item in declarations if str(item.get('path') or '')==str(row.get('path') or '') and str(item.get('owner') or '') not in {'','<module>'}]
+            if len({str(item.get('owner') or '') for item in candidates})==1:
+                resolved.extend(str(item.get('declaration_id') or '') for item in candidates);changed=True
+            else:resolved.append(value)
+        if changed:
+            assignment['declaration_ids']=list(dict.fromkeys(resolved))
+            assignment['reason']='Recovered uniquely identified callable owners for module behavior assignments'
+            recovered.append(requirement_id)
     return recovered
+
+
+def _registry_lookup_owner(
+    requirement_text: str,
+    declarations: list[dict[str, Any]],
+) -> str:
+    """Resolve registry lookup behavior to its sole static registry reader."""
+
+    if not re.search(r"\b(?:lookup|unknown\s+action|registered\s+callable)\b", requirement_text, re.IGNORECASE):
+        return ""
+    candidates: list[str] = []
+    for row in declarations:
+        owner = str(row.get("owner") or "")
+        path = str(row.get("path") or "")
+        if not owner or owner == "<module>" or not path.endswith(".py"):
+            continue
+        try:
+            tree = ast.parse(_deps.Path(path).read_text(encoding="utf-8"))
+        except (OSError, SyntaxError, UnicodeError):
+            continue
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or node.name != owner:
+                continue
+            if any(
+                isinstance(child, ast.Name) and child.id == "ACTIONS"
+                for child in ast.walk(node)
+            ):
+                candidates.append(str(row.get("declaration_id") or ""))
+    return candidates[0] if len(set(candidates)) == 1 else ""
+
+
+def _try_cloud_chunk_plan_batch(
+    *,
+    cloud_active: bool,
+    unresolved: list[dict[str, Any]],
+    plan: Any,
+    manifest: list[dict[str, Any]],
+    grounding_packet: Any,
+    selected_model: str,
+    settings: dict[str, Any],
+    timeout: int,
+) -> tuple[list[dict[str, Any]], dict[str, Any], list[str]] | None:
+    """Validate a bounded cloud ownership batch before accepting any row."""
+
+    if not cloud_active or not 2 <= len(unresolved) <= 8:
+        return None
+    stage = _deps.build_project_edit_chunk_plan_stage(
+        plan, manifest, unresolved, grounding_packet=grounding_packet
+    )
+    response, timing = _deps._query_stage(
+        stage,
+        selected_model=selected_model,
+        settings=settings,
+        timeout=timeout,
+    )
+    assignments, errors = _deps.parse_project_edit_chunk_plan(
+        response, stage=stage
+    )
+    timing.update({
+        "attempt": 1,
+        "owner": "cloud_requirement_batch",
+        "requirement_count": len(unresolved),
+        "failure_fingerprint": _deps._checkpoint_hash(errors),
+    })
+    return assignments if not errors else [], timing, errors
+
+
+def _cloud_requirement_groups(
+    unresolved: list[dict[str, Any]],
+) -> list[list[dict[str, Any]]]:
+    """Keep cloud requests bounded while covering larger DCC edit plans."""
+
+    return [unresolved[index:index + 8] for index in range(0, len(unresolved), 8)]
+
+
+def _resolve_cloud_requirement_groups(
+    *,
+    cloud_active: bool,
+    unresolved: list[dict[str, Any]],
+    plan: Any,
+    manifest: list[dict[str, Any]],
+    grounding_packet: Any,
+    selected_model: str,
+    settings: dict[str, Any],
+    timeout: int,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
+    """Accept complete cloud groups and leave failed groups for exact retries."""
+
+    assignments: list[dict[str, Any]] = []
+    timings: list[dict[str, Any]] = []
+    failed_groups = 0
+    for group in _cloud_requirement_groups(unresolved) if cloud_active else []:
+        result = _try_cloud_chunk_plan_batch(
+            cloud_active=True,
+            unresolved=group,
+            plan=plan,
+            manifest=manifest,
+            grounding_packet=grounding_packet,
+            selected_model=selected_model,
+            settings=settings,
+            timeout=timeout,
+        )
+        if result is None:
+            continue
+        group_assignments, timing, errors = result
+        timings.append(timing)
+        if errors:
+            failed_groups += 1
+        else:
+            assignments.extend(group_assignments)
+    return assignments, timings, failed_groups
 
 
 class _ProjectEditPlanningPhase:
@@ -554,6 +738,12 @@ class _ProjectEditPlanningPhase:
             self.manifest = [
                 dict(item) for item in self.early_cached_approval.get("manifest", [])
             ]
+        from .local_edit_model_role_service import local_edit_model
+        routed_local_model=local_edit_model(self.selected_model,self.settings,self.manifest)
+        if routed_local_model!=self.selected_model:
+            self.timings.append({'stage':'local_edit_model_role','model':routed_local_model,'previous_model':self.selected_model,'elapsed_ms':0,'model_call_skipped':True})
+            self.selected_model=routed_local_model
+            self.settings={**self.settings,'model':routed_local_model}
         from tech_connector.services.symbol_evidence_service import (
             build_symbol_evidence_packet,
             extract_symbol_evidence_queries,
@@ -569,7 +759,12 @@ class _ProjectEditPlanningPhase:
                     self.user_prompt,
                     flags=_deps.re.IGNORECASE,
                 )
-            ) and not _is_self_contained_offline_snapshot_request(self.user_prompt)
+            ) and not (
+                _is_self_contained_offline_snapshot_request(self.user_prompt)
+                or _is_self_contained_traceback_fix(self.user_prompt)
+                or _is_local_registry_cleanup_request(self.user_prompt)
+                or _is_local_code_cleanup_request(self.user_prompt)
+            )
             if self.requires_external_grounding:
                 self.preplan_grounding = self.build_symbol_evidence_packet(
                     self.user_prompt,
@@ -673,6 +868,10 @@ class _ProjectEditPlanningPhase:
         _deps._enrich_manifest_with_explicit_declarations(
             self.manifest, self.requirement_ledger
         )
+        from tech_connector.services.manifest_import_ownership_service import verified_local_manifest_symbols
+        self.manifest, ownership_notes=verified_local_manifest_symbols(self.manifest,self.user_prompt)
+        for ownership_note in ownership_notes:
+            if self.status_callback:self.status_callback(ownership_note)
         self.ledger_by_id = {
             str(item.get("id") or item.get("requirement_id") or ""): item
             for item in self.requirement_ledger
@@ -694,6 +893,14 @@ class _ProjectEditPlanningPhase:
                 if requirement_id in self.ledger_by_id
             ]
             self.public_symbols = list(self.manifest_item.get("public_symbols") or [])
+            if os.environ.get('TECH_CONNECTOR_SINGLE_CLASS_PLAN_EVIDENCE', '1') == '1':
+                from tech_connector.services.project_edit_agent_part_04 import _reconcile_existing_explicit_symbols
+                evidence_item = dict(self.manifest_item)
+                evidence_path = _deps.Path(str(evidence_item.get('absolute_path') or evidence_item.get('path') or ''))
+                if not evidence_path.is_absolute(): evidence_path = _deps.Path(self.root) / evidence_path
+                evidence_item['absolute_path'] = str(evidence_path.absolute().resolve())
+                self.public_symbols = _reconcile_existing_explicit_symbols(evidence_item, str(self.original_prompt or self.prompt))
+                self.manifest_item['public_symbols'] = self.public_symbols
             for self.symbol_index, self.raw_symbol in enumerate(self.public_symbols):
                 self.symbol = self.raw_symbol
                 if not isinstance(self.symbol, dict):
@@ -745,6 +952,15 @@ class _ProjectEditPlanningPhase:
                 self.owner_text = " ".join(
                     (str(item.get("text") or "") for item in self.owner_requirements)
                 )
+                owner_path = _deps.Path(str(self.manifest_item.get('absolute_path') or self.manifest_item.get('path') or ''))
+                if not owner_path.is_absolute():
+                    owner_path = _deps.Path(self.root) / owner_path
+                try:
+                    passive_owner = _is_unrequested_data_owner(owner_path.read_text(encoding='utf-8'), self.owner, self.owner_text)
+                except (OSError, UnicodeError):
+                    passive_owner = False
+                if passive_owner:
+                    continue
                 self.has_explicit_method = bool(
                     _deps.re.search(
                         f"\\b{_deps.re.escape(self.owner)}\\.([a-z_][A-Za-z0-9_]*)\\s*\\(|\\b(?:define|implement|provide|expose|add)\\w*\\s+(?:a\\s+|an\\s+|the\\s+)?(?:public\\s+)?(?:method|function|callable\\s+)?([a-z_][A-Za-z0-9_]*)\\s*\\(",
@@ -752,6 +968,17 @@ class _ProjectEditPlanningPhase:
                         flags=_deps.re.IGNORECASE,
                     )
                 )
+                if not self.has_explicit_method and os.environ.get('TECH_CONNECTOR_CLASS_SURFACE_EVIDENCE', '1') == '1':
+                    from tech_connector.services.class_surface_evidence_service import has_explicit_class_callable
+                    try:
+                        original_class_source = owner_path.read_text(encoding='utf-8')
+                    except (OSError, UnicodeError):
+                        original_class_source = ''
+                    self.has_explicit_method = has_explicit_class_callable(original_class_source, self.owner, self.owner_text)
+                    if self.has_explicit_method:
+                        self.timings.append({'stage':'declaration_surface_evidence','model':'deterministic',
+                            'owner':self.owner,'model_call_skipped':True,
+                            'reason':'Original Python declarations and literal requested APIs already identify callable surface.'})
                 if self.has_explicit_method:
                     continue
                 self.unnamed_behavior_owners.append(
@@ -1785,6 +2012,10 @@ class _ProjectEditPlanningPhase:
                 str(requirement.get("text") or "")
             ):
                 requirement["semantic_role"] = "constant"
+            elif isinstance(requirement, dict) and _is_public_surface_requirement(
+                str(requirement.get("text") or "")
+            ):
+                requirement["semantic_role"] = "export"
         self.chunk_generated_by_path: dict[str, str] = {}
         if self.early_cached_approval:
             self.chunk_plan = [
@@ -1797,6 +2028,15 @@ class _ProjectEditPlanningPhase:
                     self.manifest, self.requirement_ledger
                 )
             )
+            if os.environ.get('TECH_CONNECTOR_SINGLE_CLASS_PLAN_EVIDENCE', '1') == '1':
+                from tech_connector.services.class_plan_evidence_service import resolve_single_class_plan
+                proven_assignments, self.unresolved_requirements = resolve_single_class_plan(
+                    self.manifest, self.requirement_ledger, self.unresolved_requirements)
+                self.chunk_plan.extend(proven_assignments)
+                if proven_assignments:
+                    self.timings.append({'stage':'single_class_plan_evidence','model':'deterministic',
+                        'model_call_skipped':True,'resolved_requirements':len(proven_assignments),
+                        'reason':'One existing named class, explicit APIs, no competing executable module owner.'})
             self.section_assignments, self.unresolved_requirements = (
                 _deps._resolve_structurally_sectioned_module_requirements(
                     self.manifest, self.requirement_ledger, self.unresolved_requirements
@@ -1835,6 +2075,9 @@ class _ProjectEditPlanningPhase:
                     self.assignment["semantic_role"] = "structure"
                 elif _is_module_constant_requirement(self.requirement_text):
                     self.assignment["semantic_role"] = "constant"
+                    _assign_module_constant_owner(self.assignment)
+                elif _is_public_surface_requirement(self.requirement_text):
+                    self.assignment["semantic_role"] = "export"
                 elif _deps.re.search(
                     r"\bimports?\b",
                     self.requirement_text,
@@ -1982,9 +2225,40 @@ class _ProjectEditPlanningPhase:
                 )
             )
         self.unresolved_plan_failures: list[str] = []
+        (
+            self.cloud_batch_assignments,
+            self.cloud_batch_timings,
+            self.cloud_failed_groups,
+        ) = _resolve_cloud_requirement_groups(
+            cloud_active=self.resolved_route.cloud_active,
+            unresolved=self.unresolved_requirements,
+            plan=self.plan,
+            manifest=self.manifest,
+            grounding_packet=self.preplan_grounding,
+            selected_model=self.selected_model,
+            settings=self.settings,
+            timeout=self.timeout,
+        )
+        self.timings.extend(self.cloud_batch_timings)
+        self.chunk_plan.extend(self.cloud_batch_assignments)
+        self.cloud_batch_resolved_ids = {
+            str(item["requirement_id"])
+            for item in self.cloud_batch_assignments
+        }
+        if self.cloud_failed_groups and self.status_callback:
+            self.status_callback(
+                "Cloud ownership batch was incomplete; retrying exact "
+                "requirements individually."
+            )
         for self.unresolved_index, self.unresolved_requirement in enumerate(
             self.unresolved_requirements, start=1
         ):
+            if str(
+                self.unresolved_requirement.get("id")
+                or self.unresolved_requirement.get("requirement_id")
+                or ""
+            ) in self.cloud_batch_resolved_ids:
+                continue
             self.requirement_stage = _deps.build_project_edit_chunk_plan_stage(
                 self.plan,
                 self.manifest,
@@ -2035,6 +2309,31 @@ class _ProjectEditPlanningPhase:
                             "to named modules without model ownership inference"
                         )
                     continue
+            preserved_ids = _explicit_preserved_owner_ids(str(self.unresolved_requirement.get("text") or ""), self.allowed_declarations)
+            if preserved_ids:
+                self.chunk_plan.append({"requirement_id": self.requirement_id,
+                    "declaration_ids": preserved_ids, "semantic_role": "export",
+                    "reason": "Explicit names map uniquely to approved callable declarations"})
+                if self.status_callback:
+                    self.status_callback(f"Resolved name-preservation requirement {self.requirement_id} from exact approved declarations")
+                continue
+            self.registry_lookup_owner = _registry_lookup_owner(
+                str(self.unresolved_requirement.get("text") or ""),
+                self.allowed_declarations,
+            )
+            if self.registry_lookup_owner:
+                self.chunk_plan.append({
+                    "requirement_id": self.requirement_id,
+                    "declaration_ids": [self.registry_lookup_owner],
+                    "semantic_role": "behavior",
+                    "reason": "Sole approved callable reading the registry constant",
+                })
+                if self.status_callback:
+                    self.status_callback(
+                        f"Resolved registry lookup requirement {self.requirement_id} "
+                        "to its sole static reader"
+                    )
+                continue
             self.prior_failure_fingerprints: set[str] = set()
             for self.chunk_plan_attempt in range(1, 4):
                 if self.status_callback:
@@ -2074,6 +2373,12 @@ class _ProjectEditPlanningPhase:
                 ):
                     for assignment in self.resolved_assignment:
                         assignment["semantic_role"] = "constant"
+                        _assign_module_constant_owner(assignment)
+                elif _is_public_surface_requirement(
+                    str(self.unresolved_requirement.get("text") or "")
+                ):
+                    for assignment in self.resolved_assignment:
+                        assignment["semantic_role"] = "export"
                 self.chunk_plan_timing.update(
                     {
                         "attempt": self.chunk_plan_attempt,
@@ -2144,6 +2449,7 @@ class _ProjectEditPlanningPhase:
         recovered_ids = _recover_unique_callable_owner_assignments(
             self.chunk_plan,
             list((self.chunk_plan_stage.metadata or {}).get("declarations", [])),
+            {str(row.get('id') or row.get('requirement_id') or ''):str(row.get('text') or '') for row in self.requirement_ledger},
         )
         if self.status_callback:
             for requirement_id in recovered_ids:
@@ -2184,7 +2490,7 @@ class _ProjectEditPlanningPhase:
                 )
             }
             self.status_callback(
-                f"Accepted chunk ownership plan ({len(self.chunk_plan) - len(self.unresolved_requirements)} deterministic, {len(self.unresolved_requirements)} reasoned): "
+                f"Accepted chunk ownership plan ({len(self.chunk_plan)} resolved assignments): "
                 + "; ".join(
                     (
                         f"{assignment['requirement_id']}->"
@@ -2220,6 +2526,8 @@ class _ProjectEditPlanningPhase:
                 plan=self.plan,
                 grounding_packet=self.preplan_grounding,
             )
+        from .plan_requirement_role_normalization_service import normalize_plan_requirement_roles
+        self.implementation_plan=normalize_plan_requirement_roles(self.implementation_plan)
         self.evidence_started = _deps.time.perf_counter()
         self.unresolved_plan_evidence: list[str] = []
         self.planned_owner_names = {
@@ -2276,6 +2584,18 @@ class _ProjectEditPlanningPhase:
         def _requires_callable_evidence(text: str) -> bool:
             lowered_text = text.casefold()
             if self.explicit_delegation_spec is not None:
+                return False
+            if _is_local_dcc_owner_clause(
+                text,
+                {
+                    str(item.get("owner") or "").rsplit(".", 1)[-1].casefold()
+                    for item in (self.chunk_plan_stage.metadata or {}).get(
+                        "declarations", []
+                    )
+                    if isinstance(item, _deps.Mapping)
+                    and str(item.get("owner") or "") not in {"", "<module>"}
+                },
+            ):
                 return False
             if _deps.re.search(
                 "\\b[A-Z][A-Za-z0-9_]*\\s+must\\s+(?:expose|define|implement|provide)\\s+[a-z_][A-Za-z0-9_]*\\s*\\(",

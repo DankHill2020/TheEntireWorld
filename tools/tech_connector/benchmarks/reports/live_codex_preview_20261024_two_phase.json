@@ -1,0 +1,68 @@
+{
+  "model": "gpt-6.1-sol",
+  "entry_point": "two_phase_workflow",
+  "phase_seconds": {
+    "planning": 21.48,
+    "approved_edit": 27.67
+  },
+  "workflow_status": "preview_ok",
+  "approval_id": "c867b601d9e1c73cc5fbe3d24f10d99d95e1d07026e17b9c58cbcf3b716a7c7a",
+  "errors": [],
+  "elapsed_seconds": 49.15,
+  "preview_ok": true,
+  "live_fixture_mutated": false,
+  "changed_paths": [
+    "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_nc0k5syn\\blender_tools\\mesh.py",
+    "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_nc0k5syn\\maya_tools\\rig.py"
+  ],
+  "timings": [
+    {
+      "stage": "approved_plan_cache",
+      "model": "deterministic",
+      "elapsed_ms": 34.11
+    },
+    {
+      "stage": "codex_single_turn_preview",
+      "model": "gpt-6.1-sol",
+      "approved_file_count": 2,
+      "exit_code": 0,
+      "event_types": [
+        "thread.started",
+        "turn.started",
+        "item.completed",
+        "item.started",
+        "item.completed",
+        "item.started",
+        "item.completed",
+        "item.started",
+        "item.completed",
+        "item.started",
+        "item.completed",
+        "item.completed",
+        "turn.completed"
+      ],
+      "preview_ok": true,
+      "elapsed_ms": 27625.9
+    }
+  ],
+  "hidden_checks": {
+    "blender_segments": true,
+    "maya_joint_names": true
+  },
+  "changes": [
+    {
+      "action": "modify",
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_nc0k5syn\\blender_tools\\mesh.py",
+      "target_symbol": "",
+      "original_content": "def normalized_bevel_segments(value):\n    \"\"\"Return a safe Blender bevel segment count.\"\"\"\n    return value\n",
+      "new_content": "def normalized_bevel_segments(value: int) -> int:\n    \"\"\"Clamp an integer bevel segment count to the inclusive range 1..12.\n\n    :param value: Segment count; must be an int and must not be bool.\n    :return: The segment count clamped to 1..12.\n    :raises TypeError: If value is not an int or is a bool.\n    \"\"\"\n    if not isinstance(value, int) or isinstance(value, bool):\n        raise TypeError(\"value must be an int, not bool\")\n    return max(1, min(12, value))\n"
+    },
+    {
+      "action": "modify",
+      "path": "C:\\Users\\Aaron\\AppData\\Local\\Temp\\tc_cloud_live_nc0k5syn\\maya_tools\\rig.py",
+      "target_symbol": "",
+      "original_content": "def export_joint_names(names):\n    \"\"\"Return Maya joint names ready for export.\"\"\"\n    return names\n",
+      "new_content": "from typing import Iterable, List\n\n\ndef export_joint_names(names: Iterable[str]) -> List[str]:\n    \"\"\"Strip joint names and reject blank or case-insensitively duplicate names.\n\n    :param names: Joint names in the desired export order.\n    :return: A new list of stripped names in input order.\n    :raises ValueError: If a stripped name is blank or duplicates another name\n        when compared case-insensitively.\n    \"\"\"\n    result = []\n    seen = set()\n    for name in names:\n        stripped = name.strip()\n        key = stripped.casefold()\n        if not stripped:\n            raise ValueError(\"joint names must not be blank\")\n        if key in seen:\n            raise ValueError(\"joint names must be unique ignoring case\")\n        seen.add(key)\n        result.append(stripped)\n    return result\n"
+    }
+  ]
+}

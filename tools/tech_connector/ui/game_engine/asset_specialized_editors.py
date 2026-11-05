@@ -38,6 +38,7 @@ from tech_connector.game_engine.runtime.graph_debugger_service import default_gr
 from tech_connector.game_engine.deformation.skinning_tool_service import normalize_skin_weights
 from tech_connector.game_engine.assets.animation_asset_service import evaluate_animation_controller, evaluate_blend_space, validate_animation_clip, validate_blend_space
 
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
     QColor, QKeySequence, QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient, QShortcut,
@@ -46,9 +47,10 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout,
     QGraphicsItem, QGraphicsRectItem, QGraphicsScene, QGraphicsSimpleTextItem,
     QGraphicsView, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton,
-    QLineEdit, QPlainTextEdit, QSlider, QSpinBox, QTableWidget, QTableWidgetItem, QTreeWidget,
+    QLineEdit, QPlainTextEdit, QSlider, QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
+from tech_connector.ui.game_engine.skeleton_viewport import SkeletonViewportWidget, load_obj_preview
 
 try:
     from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
@@ -1199,12 +1201,11 @@ def _render_json(value: Any) -> str:
     return str(value)
 
 
-def _json_value(value: str) -> Any:
-    import json
-    try:
-        return json.loads(str(value))
-    except json.JSONDecodeError:
-        return str(value)
+def _json_value(text: str) -> Any:
+    value = str(text).strip()
+    if not value: return None
+    try: return json.loads(value)
+    except Exception: return value
 
 
 def _dotted_value(values: dict[str, Any], path: str) -> Any:
@@ -2493,10 +2494,11 @@ class MeshInspectionEditorWidget(QWidget):
         "web": (500_000, 64 * 1024 * 1024),
     }
 
-    def __init__(self, source_path: str | Path, asset_type: str, parent=None) -> None:
+    def __init__(self, source_path: str | Path, asset_type: str, parent=None, *, database: AssetDatabase | None = None) -> None:
         super().__init__(parent)
         self.source_path = Path(source_path)
         self.asset_type = str(asset_type)
+        self.database = database
         self._values: dict[str, Any] = {}
         self._statistics: dict[str, Any] = {}
         self._loading = False
@@ -2512,7 +2514,7 @@ class MeshInspectionEditorWidget(QWidget):
         controls.addWidget(QLabel("LOD")); controls.addWidget(self.lod)
         controls.addWidget(QLabel("Budget")); controls.addWidget(self.platform)
         controls.addStretch(1); root.addLayout(controls)
-        self.canvas = MeshInspectionCanvas(self); root.addWidget(self.canvas, 2)
+        self.canvas = SkeletonViewportWidget(self); root.addWidget(self.canvas, 2)
         self.summary = QLabel(self); self.summary.setWordWrap(True); self.summary.setAccessibleName("Mesh performance summary"); root.addWidget(self.summary)
         self.metrics = QTableWidget(0, 3, self)
         self.metrics.setHorizontalHeaderLabels(["Metric", "Value", "Meaning"])
@@ -2527,6 +2529,32 @@ class MeshInspectionEditorWidget(QWidget):
         self._values = dict(values or {})
         preview = dict(self._values.get("mesh_preview") or {})
         self._statistics = self._inspect_source(self._values)
+        geometry = self._values.get("source_geometry") or self._values.get("source_path") or self.source_path
+        geometry_path = Path(str(geometry))
+        if not geometry_path.is_absolute():
+            geometry_path = self.source_path.parent / geometry_path
+        vertices, faces, status = load_obj_preview(geometry_path)
+        self.canvas.set_mesh(vertices, faces, status)
+        if vertices:
+            self._statistics.update({
+                "vertices": len(vertices),
+                "triangles": len(faces),
+                "source_bytes": geometry_path.stat().st_size,
+                "bounds": {
+                    "minimum": [min(vertex[axis] for vertex in vertices) for axis in range(3)],
+                    "maximum": [max(vertex[axis] for vertex in vertices) for axis in range(3)],
+                },
+            })
+        skeleton_id = str(self._values.get("skeleton_id") or "")
+        skeleton = self.database.asset(skeleton_id) if self.database and skeleton_id else None
+        if skeleton is not None:
+            try:
+                payload = json.loads(skeleton.source_path.read_text(encoding="utf-8"))
+                self.canvas.set_bones(list(dict(payload.get("properties") or {}).get("bones") or []))
+            except (OSError, ValueError, TypeError):
+                self.canvas.set_bones([])
+        else:
+            self.canvas.set_bones([])
         self._loading = True
         mode_index = self.mode.findData(str(preview.get("visualization") or "lit"))
         self.mode.setCurrentIndex(max(0, mode_index))
@@ -5063,6 +5091,9 @@ class BlendSpaceEditorWidget(QWidget):
         self._loading = False
         self._values: dict[str, Any] = {}
         layout = QVBoxLayout(self)
+        from .blend_space_plot import BlendSpacePlot
+        self.plot = BlendSpacePlot(self)
+        self.plot.positionChanged.connect(self._set_plot_position)
         title = QLabel("Blend Space Preview")
         title.setStyleSheet("font-size: 16px; font-weight: 600;")
         layout.addWidget(title)
@@ -5076,6 +5107,7 @@ class BlendSpaceEditorWidget(QWidget):
         self.y = QDoubleSpinBox(); self.y.setDecimals(3); self.y.setKeyboardTracking(False)
         controls.addWidget(self.x_label); controls.addWidget(self.x); controls.addWidget(self.y_label); controls.addWidget(self.y); controls.addStretch(1)
         layout.addLayout(controls)
+        layout.addWidget(self.plot)
         self.samples = QTableWidget(0, 6)
         self.samples.setHorizontalHeaderLabels(("Sample", "Animation Clip", "X", "Y", "Rate", "Mirror"))
         self.samples.setAlternatingRowColors(True)
@@ -5131,9 +5163,16 @@ class BlendSpaceEditorWidget(QWidget):
     def validation_issues(self) -> list[str]:
         return [item.message for item in validate_blend_space(self.settings())]
 
+    def _set_plot_position(self, x: float, y: float) -> None:
+        with QSignalBlocker(self.x), QSignalBlocker(self.y):
+            self.x.setValue(x)
+            self.y.setValue(y)
+        self._refresh_preview()
+
     def _refresh_preview(self, *_args) -> None:
         if self._loading: return
         values = self.settings(); weights = evaluate_blend_space(values, x=self.x.value(), y=self.y.value())
+        self.plot.set_preview(values, weights, self.x.value(), self.y.value())
         self.weights.setText("Weights • " + ("  ·  ".join(f"{name}: {weight:.1%}" for name, weight in weights.items()) if weights else "No samples"))
         issues = validate_blend_space(values)
         self.diagnostics.setText("Ready to cook" if not issues else "  •  ".join(f"{item.severity.title()}: {item.message}" for item in issues))
@@ -5460,12 +5499,18 @@ class AnimationControllerDebuggerWidget(QWidget):
         return {_table_text(self.parameters, row, 0): _json_value(_table_text(self.parameters, row, 1)) for row in range(self.parameters.rowCount())}
 
     def _tick(self) -> None:
-        self._time = (self._time + 0.1) % 1.0; self._evaluate()
+        self._time += 0.1; self._evaluate()
 
     def _evaluate(self) -> None:
         result = evaluate_animation_controller(self._values, parameter_values=self._parameter_values(), layer_id=str(self.layer.currentData() or ""), current_state=self._state, normalized_time=self._time)
         if result["transitioned"]:
             self.trace.insertItem(0, f"{result['previous_state']} -> {result['current_state']} ({result['transition_id'] or 'transition'})"); self._time = 0.0
+        if result.get("consumed_triggers"):
+            blocker = QSignalBlocker(self.parameters)
+            for row in range(self.parameters.rowCount()):
+                if _table_text(self.parameters, row, 0) in result["consumed_triggers"]:
+                    self.parameters.item(row, 1).setText("false")
+            del blocker
         self._state = str(result["current_state"] or ""); self.current.setText(f"ACTIVE: {self._state or 'None'} - t={self._time:.2f} - motion={result['motion'] or 'None'}")
         self.canvas.set_preview(self._state, self._time, dict(result.get("root_motion") or {}))
 
@@ -6046,33 +6091,76 @@ class AnimationCompressionEditorWidget(QWidget):
 
 class SkeletonHierarchyEditorWidget(QWidget):
     changed = Signal()
+    poseUpdateRequested = Signal()
     def __init__(self, parent=None) -> None:
-        super().__init__(parent); root = QVBoxLayout(self); self._loading = False
-        self.table = QTableWidget(0, 6, self); self.table.setHorizontalHeaderLabels(["Bone", "Parent", "Role", "Importance", "Reference Pose JSON", "Always Evaluate"]); root.addWidget(self.table, 1)
-        controls = QHBoxLayout(); add = QPushButton("+ Bone"); remove = QPushButton("Delete"); controls.addWidget(add); controls.addWidget(remove); controls.addStretch(1); root.addLayout(controls); add.clicked.connect(self._add); remove.clicked.connect(self._remove); self.table.itemChanged.connect(self._edited)
+        super().__init__(parent)
+        root = QVBoxLayout(self)
+        self._loading = False
+        split = QSplitter(Qt.Horizontal, self)
+        self.table = QTableWidget(0, 6, split)
+        self.table.setHorizontalHeaderLabels(["Bone", "Parent", "Role", "Importance", "Reference Pose JSON", "Always Evaluate"])
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.viewport = SkeletonViewportWidget(split)
+        split.addWidget(self.table)
+        split.addWidget(self.viewport)
+        split.setStretchFactor(0, 1)
+        split.setStretchFactor(1, 1)
+        root.addWidget(split, 1)
+        controls = QHBoxLayout(); add = QPushButton("+ Bone"); remove = QPushButton("Delete"); controls.addWidget(add); controls.addWidget(remove); controls.addStretch(1); root.addLayout(controls)
+        self.update_pose_button = QPushButton("Update Pose from Asset…", self)
+        controls.addWidget(self.update_pose_button)
+        self.update_pose_button.clicked.connect(self.poseUpdateRequested.emit)
+        add.clicked.connect(self._add); remove.clicked.connect(self._remove)
+        self.table.itemChanged.connect(self._edited)
+        self.table.currentCellChanged.connect(self._select_table_bone)
+        self.viewport.boneSelected.connect(self._select_viewport_bone)
     def load_settings(self, values: dict[str, Any]) -> None:
         preserve = set(str(name) for name in values.get("preserve_bones") or ()); self._loading = True; self.table.setRowCount(0)
         for index, raw in enumerate(values.get("bones") or []):
-            data = dict(raw); name = str(data.get("name") or data.get("id") or f"bone_{index}"); self._append(name, str(data.get("parent") or data.get("parent_id") or ""), str(data.get("role") or data.get("semantic_role") or ""), float(data.get("importance", 1.0)), data.get("reference_pose") or data.get("transform") or {}, name in preserve)
+            data = dict(raw); name = str(data.get("name") or data.get("id") or f"bone_{index}"); self._append(name, str(data.get("parent") or data.get("parent_id") or ""), str(data.get("role") or data.get("semantic_role") or ""), float(data.get("importance", 1.0)), data.get("reference_pose") or data.get("transform") or {}, name in preserve, data)
         self._loading = False
+        self._refresh_viewport()
     def settings(self) -> dict[str, Any]:
         bones = []; preserve = []
         for row in range(self.table.rowCount()):
-            name = _table_text(self.table, row, 0); bones.append({"name": name, "parent": _table_text(self.table, row, 1), "role": _table_text(self.table, row, 2), "importance": _safe_float(_table_text(self.table, row, 3), 1.0), "reference_pose": _json_value(_table_text(self.table, row, 4)) or {}})
+            name = _table_text(self.table, row, 0)
+            source = self.table.item(row, 0).data(Qt.UserRole) or {}
+            bone = dict(source)
+            bone.update({"name": name, "parent": _table_text(self.table, row, 1), "role": _table_text(self.table, row, 2), "importance": _safe_float(_table_text(self.table, row, 3), 1.0), "reference_pose": _json_value(_table_text(self.table, row, 4)) or {}})
+            bones.append(bone)
             if _table_bool(self.table, row, 5): preserve.append(name)
         return {"bones": bones, "preserve_bones": preserve}
     def validation_issues(self) -> list[str]:
         return [item.message for item in validate_skeleton_properties(self.settings()) if item.severity == "error" and item.code not in {"missing_socket_bone", "unknown_retarget_bone"}]
-    def _append(self, name: str, parent: str, role: str, importance: float, pose: Any, preserve: bool) -> None:
+    def _append(self, name: str, parent: str, role: str, importance: float, pose: Any, preserve: bool, source: dict[str, Any] | None = None) -> None:
         row = self.table.rowCount(); self.table.insertRow(row)
         for column, value in enumerate((name, parent, role, importance, _json_text(pose), "Yes" if preserve else "No")): self.table.setItem(row, column, QTableWidgetItem(str(value)))
-    def _add(self) -> None: self._append(f"bone_{self.table.rowCount()}", "", "", 1.0, {}, False); self.changed.emit()
+        self.table.item(row, 0).setData(Qt.UserRole, dict(source or {}))
+    def _add(self) -> None:
+        self._append(f"bone_{self.table.rowCount()}", "", "", 1.0, {}, False)
+        self._refresh_viewport(); self.changed.emit()
     def _remove(self) -> None:
         rows = sorted({item.row() for item in self.table.selectedItems()}, reverse=True)
         for row in rows: self.table.removeRow(row)
-        if rows: self.changed.emit()
+        if rows: self._refresh_viewport(); self.changed.emit()
     def _edited(self, *_args) -> None:
-        if not self._loading: self.changed.emit()
+        if not self._loading:
+            self._refresh_viewport(); self.changed.emit()
+
+    def _refresh_viewport(self) -> None:
+        self.viewport.set_bones(self.settings()["bones"])
+        self._select_table_bone(self.table.currentRow())
+
+    def _select_table_bone(self, row: int, *_args) -> None:
+        self.viewport.set_selected_bone(_table_text(self.table, row, 0) if row >= 0 else "")
+
+    def _select_viewport_bone(self, name: str) -> None:
+        for row in range(self.table.rowCount()):
+            if _table_text(self.table, row, 0) == name:
+                self.table.setCurrentCell(row, 0)
+                self.table.selectRow(row)
+                self.table.scrollToItem(self.table.item(row, 0))
+                break
 
 
 class SkeletonSocketsEditorWidget(QWidget):
@@ -6185,13 +6273,6 @@ class SkinExportEditorWidget(QWidget):
         return ["Choose an export destination before using a package-specific format."] if self.format.currentText() != "tcskin" and not self.destination.text().strip() else []
     def _edited(self, *_args) -> None:
         if not self._loading: self.changed.emit()
-
-
-def _json_value(text: str) -> Any:
-    value = str(text).strip()
-    if not value: return None
-    try: return json.loads(value)
-    except Exception: return value
 
 
 def _json_text(value: Any) -> str:

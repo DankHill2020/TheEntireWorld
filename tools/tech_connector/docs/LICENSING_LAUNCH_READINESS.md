@@ -14,8 +14,11 @@ It does not claim that every Tech Connector product feature is production-ready.
   signing keys and backend issuance code are excluded from the repository.
 - Desktop and headless startup paths fail closed without a valid entitlement;
   source-development bypasses cannot unlock a frozen build.
-- Desktop terms and entitlement preflight now completes before the main window
+- Desktop entitlement preflight now completes before the main window
   constructs or schedules indexers, watchers, DCC services, or model runtimes.
+  The local Community terms notice appears only for a verified Community grant;
+  paid Indie, Enterprise, and Custom grants rely on their verified-account
+  agreement and skip that notice.
   Candidate projects are authorized before they become active, and cancelling
   project registration preserves the prior workspace.
 - Browser authentication, verified email, protected refresh credentials,

@@ -74,6 +74,8 @@ CASES = (
 )
 
 
+
+
 _HIDDEN_CHECKS = {
     "blender_selection": """from blender_tools.selection import selected_mesh_names
 class FakeObject:
@@ -244,6 +246,9 @@ def run(model: str, case_filter: str = "") -> list[dict[str, object]]:
                 "case": name,
                 "model": model,
                 "provider": route.provider,
+                "resolved_model": getattr(
+                    workflow, "focused_tool_loop_resolved_model", route.model,
+                ),
                 "cloud_active": route.cloud_active,
                 "seconds": round(time.perf_counter() - started, 3),
                 "preview_ok": bool(result and result.ok),
@@ -255,6 +260,10 @@ def run(model: str, case_filter: str = "") -> list[dict[str, object]]:
                 )),
                 "hidden_behavior": hidden,
                 "failed_source": approved_source[:4000] if hidden and not hidden["passed"] else "",
+                "failed_proposal": (
+                    str(getattr(workflow, "focused_tool_loop_last_candidate", ""))[:6000]
+                    if not (result and result.ok) else ""
+                ),
                 "diagnostics": workflow.focused_tool_loop_diagnostics,
             })
     return results

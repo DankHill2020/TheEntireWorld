@@ -14,7 +14,7 @@ Use the top menu for entry points and the workspace tabs for ongoing work. Some 
 | **Search / Symbols** | Find text and symbols in indexed project folders; inspect callers and implementations. |
 | **Pipelines** | Build, save, test, and run function graphs. See the [pipeline walkthrough](../UI_USER_GUIDE.md#build-and-verify-a-pipeline). |
 | **Ophanim (Image & Texture Review Suite)** | Open image, texture, PSD, markup, and PBR review tools. |
-| **The Garden (World Editor)** | Open the single DCC, level, asset, Play, and build workspace. Its Assets browser has a [separate guide](ASSETS.md). |
+| **The Garden (World Editor)** | Open the single DCC, level, asset, runtime, Play, build, and packaging workspace. Garden includes the former Kingdom feature set; Kingdom is no longer a separate product. Its Assets browser has a [separate guide](ASSETS.md). |
 | **DCC Driver Suite / Second Screen** | Open the bridge powered control surface for connected applications. |
 | **Terminal Tools** | Open a terminal or stage a prompt, selection, or file command there. A staged command needs its output checked. |
 | **Tech Connector Tools** | Licensing, installation, diagnostics, mobile second screen, logs, and VCS controls. |

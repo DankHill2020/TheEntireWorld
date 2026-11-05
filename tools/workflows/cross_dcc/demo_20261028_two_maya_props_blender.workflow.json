@@ -1,0 +1,5810 @@
+{
+  "schema": "ai_studio.workflow.v1",
+  "source": "prompt_demo_20261028",
+  "naming": {
+    "function_suffix": "_git_ingest",
+    "original_function": "demo_20261028_two_maya_props_blender"
+  },
+  "host": "cross_dcc",
+  "goal": "Export two separate static meshes named Crate_A and Barrel_B from Maya to Blender, clean names and apply transforms in Blender, re-export each as FBX, then import both into Unreal at /Game/TechConnector/Demo/TwoMayaProps and validate registry readback.",
+  "module": "workflows.cross_dcc.demo_20261028_two_maya_props_blender",
+  "function": "demo_20261028_two_maya_props_blender",
+  "function_path": "workflows.cross_dcc.demo_20261028_two_maya_props_blender.demo_20261028_two_maya_props_blender",
+  "selected_capabilities": [
+    {
+      "name": "stage_01_maya_animation_export",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\maya_tools\\Animation\\anim_export\\bridge_export.py",
+      "params": [
+        {
+          "name": "export_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "start_frame",
+          "annotation": "int",
+          "required": false,
+          "default": 1
+        },
+        {
+          "name": "end_frame",
+          "annotation": "int",
+          "required": false,
+          "default": 120
+        },
+        {
+          "name": "selected_only",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "nodes",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "bake_animation",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "use_animation_range",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "maya",
+      "provider_id": "maya",
+      "package": "",
+      "operation": "animation.export",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "maya_tools.Animation.anim_export.bridge_export.export_fbx",
+      "module": "",
+      "start_line": 11,
+      "source_kind": "callable_definition"
+    },
+    {
+      "name": "stage_02_blender_io_import_fbx",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\blender_tools\\io.py",
+      "params": [
+        {
+          "name": "filepath",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "use_image_search",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "armatures",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "animations",
+          "annotation": "Any"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "blender",
+      "provider_id": "blender",
+      "package": "",
+      "operation": "io.import_fbx",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "blender_tools.io.import_fbx",
+      "module": "",
+      "start_line": 9,
+      "source_kind": "callable_definition"
+    },
+    {
+      "name": "stage_03_blender_pipeline_process_meshes_for_transfer",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\blender_tools\\pipeline_transfer.py",
+      "params": [
+        {
+          "name": "objects",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "clean_names",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "apply_transforms",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "lod_count",
+          "annotation": "int",
+          "required": false,
+          "default": 0
+        },
+        {
+          "name": "ensure_material_slots",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "create_collision",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "bevel_width",
+          "annotation": "float",
+          "required": false,
+          "default": 0.0
+        },
+        {
+          "name": "bevel_segments",
+          "annotation": "int",
+          "required": false,
+          "default": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "export_objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "materials",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "collision",
+          "annotation": "Any"
+        },
+        {
+          "name": "lods",
+          "annotation": "Any"
+        },
+        {
+          "name": "bevels",
+          "annotation": "Any"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "blender",
+      "provider_id": "blender",
+      "package": "",
+      "operation": "pipeline.process_meshes_for_transfer",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "blender_tools.pipeline_transfer.process_meshes_for_transfer",
+      "module": "",
+      "start_line": 8,
+      "source_kind": "callable_definition"
+    },
+    {
+      "name": "stage_04_blender_blender_export_fbx",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\tech_connector\\game_engine\\integration\\dcc_operation_service.py",
+      "params": [
+        {
+          "name": "output_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "selection",
+          "annotation": "list[str]",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "settings",
+          "annotation": "dict[str, Any]",
+          "required": false,
+          "default": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "blender",
+      "provider_id": "blender",
+      "package": "",
+      "operation": "blender.export_fbx",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "ai_studio.blender.generated.blender_export_fbx",
+      "module": "",
+      "start_line": 2935,
+      "source_kind": "operation_implementation"
+    },
+    {
+      "name": "stage_05_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+      "params": [
+        {
+          "name": "source_file",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": "/Game/AIStudio/Imports"
+        },
+        {
+          "name": "subject",
+          "annotation": "str",
+          "required": false,
+          "default": "asset"
+        },
+        {
+          "name": "skeleton_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "replace_existing",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "save",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "assemble_lods",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "asset_path",
+          "annotation": "str"
+        },
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "unreal",
+      "provider_id": "unreal",
+      "package": "",
+      "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "module": "",
+      "start_line": 31,
+      "source_kind": "callable_definition"
+    },
+    {
+      "name": "stage_06_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+      "params": [
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "assets",
+          "annotation": "list[dict[str, Any]]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "unreal",
+      "provider_id": "unreal",
+      "package": "",
+      "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "module": "",
+      "start_line": 188,
+      "source_kind": "callable_definition"
+    },
+    {
+      "name": "stage_07_maya_animation_export",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\maya_tools\\Animation\\anim_export\\bridge_export.py",
+      "params": [
+        {
+          "name": "export_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "start_frame",
+          "annotation": "int",
+          "required": false,
+          "default": 1
+        },
+        {
+          "name": "end_frame",
+          "annotation": "int",
+          "required": false,
+          "default": 120
+        },
+        {
+          "name": "selected_only",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "nodes",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "bake_animation",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "use_animation_range",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "maya",
+      "provider_id": "maya",
+      "package": "",
+      "operation": "animation.export",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "maya_tools.Animation.anim_export.bridge_export.export_fbx",
+      "module": "",
+      "start_line": 11,
+      "source_kind": "callable_definition"
+    },
+    {
+      "name": "stage_08_blender_io_import_fbx",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\blender_tools\\io.py",
+      "params": [
+        {
+          "name": "filepath",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "use_image_search",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "armatures",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "animations",
+          "annotation": "Any"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "blender",
+      "provider_id": "blender",
+      "package": "",
+      "operation": "io.import_fbx",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "blender_tools.io.import_fbx",
+      "module": "",
+      "start_line": 9,
+      "source_kind": "callable_definition"
+    },
+    {
+      "name": "stage_09_blender_pipeline_process_meshes_for_transfer",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\blender_tools\\pipeline_transfer.py",
+      "params": [
+        {
+          "name": "objects",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "clean_names",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "apply_transforms",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "lod_count",
+          "annotation": "int",
+          "required": false,
+          "default": 0
+        },
+        {
+          "name": "ensure_material_slots",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "create_collision",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "bevel_width",
+          "annotation": "float",
+          "required": false,
+          "default": 0.0
+        },
+        {
+          "name": "bevel_segments",
+          "annotation": "int",
+          "required": false,
+          "default": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "export_objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "materials",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "collision",
+          "annotation": "Any"
+        },
+        {
+          "name": "lods",
+          "annotation": "Any"
+        },
+        {
+          "name": "bevels",
+          "annotation": "Any"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "blender",
+      "provider_id": "blender",
+      "package": "",
+      "operation": "pipeline.process_meshes_for_transfer",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "blender_tools.pipeline_transfer.process_meshes_for_transfer",
+      "module": "",
+      "start_line": 8,
+      "source_kind": "callable_definition"
+    },
+    {
+      "name": "stage_10_blender_blender_export_fbx",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\tech_connector\\game_engine\\integration\\dcc_operation_service.py",
+      "params": [
+        {
+          "name": "output_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "selection",
+          "annotation": "list[str]",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "settings",
+          "annotation": "dict[str, Any]",
+          "required": false,
+          "default": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "blender",
+      "provider_id": "blender",
+      "package": "",
+      "operation": "blender.export_fbx",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "ai_studio.blender.generated.blender_export_fbx",
+      "module": "",
+      "start_line": 2935,
+      "source_kind": "operation_implementation"
+    },
+    {
+      "name": "stage_11_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+      "params": [
+        {
+          "name": "source_file",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": "/Game/AIStudio/Imports"
+        },
+        {
+          "name": "subject",
+          "annotation": "str",
+          "required": false,
+          "default": "asset"
+        },
+        {
+          "name": "skeleton_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "replace_existing",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "save",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "assemble_lods",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "asset_path",
+          "annotation": "str"
+        },
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "unreal",
+      "provider_id": "unreal",
+      "package": "",
+      "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "module": "",
+      "start_line": 31,
+      "source_kind": "callable_definition"
+    },
+    {
+      "name": "stage_12_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+      "kind": "function",
+      "signature": "",
+      "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+      "params": [
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "assets",
+          "annotation": "list[dict[str, Any]]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "return_annotation": "dict[str, Any]",
+      "contract": {},
+      "host": "unreal",
+      "provider_id": "unreal",
+      "package": "",
+      "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "pipeline_operation": "dcc_operation",
+      "function_path": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "module": "",
+      "start_line": 188,
+      "source_kind": "callable_definition"
+    }
+  ],
+  "slots": {
+    "step1_export_path": "${pipeline_workspace}/Crate_A_maya.fbx",
+    "step1_start_frame": "1",
+    "step1_end_frame": "120",
+    "step1_selected_only": "True",
+    "step1_nodes": "{'$pipeline_context': 'dcc_export_scope_v1', 'host': 'maya', 'scope': 'named_object', 'subject': 'static_mesh', 'name': 'Crate_A', 'label': 'Named mesh Crate_A'}",
+    "step1_bake_animation": "False",
+    "step1_use_animation_range": "False",
+    "step2_use_image_search": "True",
+    "step3_clean_names": "True",
+    "step3_apply_transforms": "True",
+    "step3_lod_count": "0",
+    "step3_ensure_material_slots": "False",
+    "step3_create_collision": "False",
+    "step3_bevel_width": "0.0",
+    "step3_bevel_segments": "2",
+    "step4_output_path": "${pipeline_workspace}/Crate_A_blender.fbx",
+    "step4_settings": "{'axis_forward': '-Y', 'axis_up': 'Z', 'apply_unit_scale': True, 'bake_animation': False}",
+    "step5_destination_path": "/Game/TechConnector/Demo/TwoMayaProps",
+    "step5_subject": "static_mesh",
+    "step5_skeleton_path": "",
+    "step5_replace_existing": "False",
+    "step5_save": "True",
+    "step5_assemble_lods": "False",
+    "step6_destination_path": "/Game/TechConnector/Demo/TwoMayaProps",
+    "step7_export_path": "${pipeline_workspace}/Barrel_B_maya.fbx",
+    "step7_start_frame": "1",
+    "step7_end_frame": "120",
+    "step7_selected_only": "True",
+    "step7_nodes": "{'$pipeline_context': 'dcc_export_scope_v1', 'host': 'maya', 'scope': 'named_object', 'subject': 'static_mesh', 'name': 'Barrel_B', 'label': 'Named mesh Barrel_B'}",
+    "step7_bake_animation": "False",
+    "step7_use_animation_range": "False",
+    "step8_use_image_search": "True",
+    "step9_clean_names": "True",
+    "step9_apply_transforms": "True",
+    "step9_lod_count": "0",
+    "step9_ensure_material_slots": "False",
+    "step9_create_collision": "False",
+    "step9_bevel_width": "0.0",
+    "step9_bevel_segments": "2",
+    "step10_output_path": "${pipeline_workspace}/Barrel_B_blender.fbx",
+    "step10_settings": "{'axis_forward': '-Y', 'axis_up': 'Z', 'apply_unit_scale': True, 'bake_animation': False}",
+    "step11_destination_path": "/Game/TechConnector/Demo/TwoMayaProps",
+    "step11_subject": "static_mesh",
+    "step11_skeleton_path": "",
+    "step11_replace_existing": "False",
+    "step11_save": "True",
+    "step11_assemble_lods": "False",
+    "step12_destination_path": "/Game/TechConnector/Demo/TwoMayaProps"
+  },
+  "links": [
+    {
+      "from": "step1.fbx_path",
+      "to": "step2.filepath"
+    },
+    {
+      "from": "step2.objects",
+      "to": "step3.objects"
+    },
+    {
+      "from": "step3.export_objects",
+      "to": "step4.selection"
+    },
+    {
+      "from": "step4.fbx_path",
+      "to": "step5.source_file"
+    },
+    {
+      "from": "step5.imported_paths",
+      "to": "step6.imported_paths"
+    },
+    {
+      "from": "step7.fbx_path",
+      "to": "step8.filepath"
+    },
+    {
+      "from": "step8.objects",
+      "to": "step9.objects"
+    },
+    {
+      "from": "step9.export_objects",
+      "to": "step10.selection"
+    },
+    {
+      "from": "step10.fbx_path",
+      "to": "step11.source_file"
+    },
+    {
+      "from": "step11.imported_paths",
+      "to": "step12.imported_paths"
+    }
+  ],
+  "validation": {
+    "imports_checked_by_test": true,
+    "scene_objects_checked_at_runtime": true
+  },
+  "prompt_graph_validated": true,
+  "nodes": [
+    {
+      "id": "step1",
+      "label": "stage_01_maya_animation_export",
+      "name": "stage_01_maya_animation_export",
+      "host": "maya",
+      "package": "maya",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "animation.export",
+      "callable": "maya_tools.Animation.anim_export.bridge_export.export_fbx",
+      "params": [
+        {
+          "name": "export_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "start_frame",
+          "annotation": "int",
+          "required": false,
+          "default": 1
+        },
+        {
+          "name": "end_frame",
+          "annotation": "int",
+          "required": false,
+          "default": 120
+        },
+        {
+          "name": "selected_only",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "nodes",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "bake_animation",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "use_animation_range",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "literal_values": {
+        "start_frame": 1,
+        "end_frame": 120,
+        "selected_only": true,
+        "nodes": {
+          "$pipeline_context": "dcc_export_scope_v1",
+          "host": "maya",
+          "scope": "named_object",
+          "subject": "static_mesh",
+          "name": "Crate_A",
+          "label": "Named mesh Crate_A"
+        },
+        "bake_animation": false,
+        "use_animation_range": false,
+        "export_path": "${pipeline_workspace}/Crate_A_maya.fbx"
+      },
+      "literal_value_provenance": {
+        "start_frame": "operation_default",
+        "end_frame": "operation_default",
+        "selected_only": "operation_default",
+        "nodes": "user_prompt_named_asset",
+        "bake_animation": "planned_value",
+        "use_animation_range": "operation_default",
+        "export_path": "generated_pipeline_workspace"
+      },
+      "literal_value_details": {
+        "start_frame": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `start_frame`: 1.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        },
+        "end_frame": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `end_frame`: 120.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        },
+        "selected_only": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `selected_only`: True.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "nodes": {
+          "source": "user_prompt_named_asset",
+          "resolution": "Resolve exactly this named mesh in the live maya scene.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "bake_animation": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "use_animation_range": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `use_animation_range`: False.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "export_path": {
+          "source": "generated_pipeline_workspace",
+          "resolution": "Maya Export FBX writes `export_path` under the pipeline's disposable workspace.",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "maya.operations.animation.export",
+        "host": "maya",
+        "operation": "animation.export",
+        "label": "Maya Export FBX",
+        "callable": "maya_tools.Animation.anim_export.bridge_export.export_fbx",
+        "provider": "registered_operation",
+        "role": "export",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "maya_scene"
+        ],
+        "produces": [
+          "fbx_path"
+        ],
+        "required": [
+          "export_path"
+        ],
+        "optional": {
+          "start_frame": 1,
+          "end_frame": 120,
+          "selected_only": true,
+          "nodes": [],
+          "bake_animation": true,
+          "use_animation_range": false
+        },
+        "preconditions": [],
+        "validation": [
+          "export file exists"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:maya",
+        "metadata": {
+          "description": "Export selected Maya meshes or baked rig animation to FBX.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      },
+      "x": 60,
+      "y": 60
+    },
+    {
+      "id": "step2",
+      "label": "stage_02_blender_io_import_fbx",
+      "name": "stage_02_blender_io_import_fbx",
+      "host": "blender",
+      "package": "blender",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "io.import_fbx",
+      "callable": "blender_tools.io.import_fbx",
+      "params": [
+        {
+          "name": "filepath",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "use_image_search",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "armatures",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "animations",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "use_image_search": true,
+        "filepath": {
+          "from_action": "stage_01_maya_animation_export",
+          "result_path": "fbx_path"
+        }
+      },
+      "literal_value_provenance": {
+        "use_image_search": "operation_default",
+        "filepath": "upstream_result_reference"
+      },
+      "literal_value_details": {
+        "use_image_search": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "filepath": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.io.import_fbx",
+        "host": "blender",
+        "operation": "io.import_fbx",
+        "label": "Blender Import FBX",
+        "callable": "blender_tools.io.import_fbx",
+        "provider": "registered_operation",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path"
+        ],
+        "produces": [
+          "blender_scene",
+          "objects",
+          "meshes",
+          "armatures",
+          "animations"
+        ],
+        "required": [
+          "filepath"
+        ],
+        "optional": {
+          "use_image_search": true
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object count is reported"
+        ],
+        "rollback": [],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Import an FBX file into the Blender scene.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      },
+      "x": 360,
+      "y": 60
+    },
+    {
+      "id": "step3",
+      "label": "stage_03_blender_pipeline_process_meshes_for_transfer",
+      "name": "stage_03_blender_pipeline_process_meshes_for_transfer",
+      "host": "blender",
+      "package": "blender",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "pipeline.process_meshes_for_transfer",
+      "callable": "blender_tools.pipeline_transfer.process_meshes_for_transfer",
+      "params": [
+        {
+          "name": "objects",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "clean_names",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "apply_transforms",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "lod_count",
+          "annotation": "int",
+          "required": false,
+          "default": 0
+        },
+        {
+          "name": "ensure_material_slots",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "create_collision",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "bevel_width",
+          "annotation": "float",
+          "required": false,
+          "default": 0.0
+        },
+        {
+          "name": "bevel_segments",
+          "annotation": "int",
+          "required": false,
+          "default": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "export_objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "materials",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "collision",
+          "annotation": "Any"
+        },
+        {
+          "name": "lods",
+          "annotation": "Any"
+        },
+        {
+          "name": "bevels",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "objects": {
+          "from_action": "stage_02_blender_io_import_fbx",
+          "result_path": "objects"
+        },
+        "clean_names": true,
+        "apply_transforms": true,
+        "lod_count": 0,
+        "ensure_material_slots": false,
+        "create_collision": false,
+        "bevel_width": 0.0,
+        "bevel_segments": 2
+      },
+      "literal_value_provenance": {
+        "objects": "upstream_result_reference",
+        "clean_names": "operation_default",
+        "apply_transforms": "operation_default",
+        "lod_count": "operation_default",
+        "ensure_material_slots": "operation_default",
+        "create_collision": "operation_default",
+        "bevel_width": "operation_default",
+        "bevel_segments": "operation_default"
+      },
+      "literal_value_details": {
+        "objects": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "clean_names": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "apply_transforms": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "lod_count": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        },
+        "ensure_material_slots": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "create_collision": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "bevel_width": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "float"
+        },
+        "bevel_segments": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.pipeline.process_meshes_for_transfer",
+        "host": "blender",
+        "operation": "pipeline.process_meshes_for_transfer",
+        "label": "Blender Prepare Meshes for Transfer",
+        "callable": "blender_tools.pipeline_transfer.process_meshes_for_transfer",
+        "provider": "registered_operation",
+        "role": "process",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "objects"
+        ],
+        "produces": [
+          "blender_scene",
+          "export_objects",
+          "meshes",
+          "materials",
+          "collision",
+          "lods",
+          "bevels"
+        ],
+        "required": [],
+        "optional": {
+          "objects": [],
+          "clean_names": true,
+          "apply_transforms": true,
+          "lod_count": 0,
+          "ensure_material_slots": false,
+          "create_collision": false,
+          "bevel_width": 0.0,
+          "bevel_segments": 2
+        },
+        "preconditions": [],
+        "validation": [
+          "processed mesh names, transforms, angle-limited bevels, LODs, materials, and collision are reported"
+        ],
+        "rollback": [
+          "discard unsaved Blender scene changes or remove reported objects"
+        ],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Clean mesh names, apply transforms, add an optional angle-limited bevel, generate LOD copies, ensure material slots, and create UCX collision meshes before export.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      },
+      "x": 660,
+      "y": 60
+    },
+    {
+      "id": "step4",
+      "label": "stage_04_blender_blender_export_fbx",
+      "name": "stage_04_blender_blender_export_fbx",
+      "host": "blender",
+      "package": "blender",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "blender.export_fbx",
+      "callable": "ai_studio.blender.generated.blender_export_fbx",
+      "params": [
+        {
+          "name": "output_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "selection",
+          "annotation": "list[str]",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "settings",
+          "annotation": "dict[str, Any]",
+          "required": false,
+          "default": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "literal_values": {
+        "selection": {
+          "from_action": "stage_03_blender_pipeline_process_meshes_for_transfer",
+          "result_path": "export_objects"
+        },
+        "settings": {
+          "axis_forward": "-Y",
+          "axis_up": "Z",
+          "apply_unit_scale": true,
+          "bake_animation": false
+        },
+        "output_path": "${pipeline_workspace}/Crate_A_blender.fbx"
+      },
+      "literal_value_provenance": {
+        "selection": "upstream_result_reference",
+        "settings": "planned_value",
+        "output_path": "generated_pipeline_workspace"
+      },
+      "literal_value_details": {
+        "selection": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "settings": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "dict[str, Any]"
+        },
+        "output_path": {
+          "source": "generated_pipeline_workspace",
+          "resolution": "Blender Export Unreal FBX writes `output_path` under the pipeline's disposable workspace.",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.blender.export_fbx",
+        "host": "blender",
+        "operation": "blender.export_fbx",
+        "label": "Blender Export Unreal FBX",
+        "callable": "ai_studio.blender.generated.blender_export_fbx",
+        "provider": "registered_operation",
+        "role": "export",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "export_objects"
+        ],
+        "produces": [
+          "fbx_path"
+        ],
+        "required": [
+          "output_path"
+        ],
+        "optional": {
+          "selection": "",
+          "settings": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        },
+        "preconditions": [],
+        "validation": [
+          "export file exists"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Export a cleaned Blender animation/armature as Unreal-compatible FBX with recorded export settings.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      },
+      "x": 60,
+      "y": 260
+    },
+    {
+      "id": "step5",
+      "label": "stage_05_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+      "name": "stage_05_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+      "host": "unreal",
+      "package": "unreal",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "callable": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "params": [
+        {
+          "name": "source_file",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": "/Game/AIStudio/Imports"
+        },
+        {
+          "name": "subject",
+          "annotation": "str",
+          "required": false,
+          "default": "asset"
+        },
+        {
+          "name": "skeleton_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "replace_existing",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "save",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "assemble_lods",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "asset_path",
+          "annotation": "str"
+        },
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "destination_path": "/Game/TechConnector/Demo/TwoMayaProps",
+        "subject": "static_mesh",
+        "skeleton_path": "",
+        "replace_existing": false,
+        "save": true,
+        "assemble_lods": false,
+        "source_file": {
+          "from_action": "stage_04_blender_blender_export_fbx",
+          "result_path": "fbx_path"
+        }
+      },
+      "literal_value_provenance": {
+        "destination_path": "user_prompt",
+        "subject": "planned_value",
+        "skeleton_path": "operation_default",
+        "replace_existing": "operation_default",
+        "save": "operation_default",
+        "assemble_lods": "operation_default",
+        "source_file": "upstream_result_reference"
+      },
+      "literal_value_details": {
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "subject": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "skeleton_path": {
+          "source": "operation_default",
+          "resolution": "unreal_tools.asset_transfer_adapter.import_fbx_verified uses its registered default for `skeleton_path`: ''.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "replace_existing": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "save": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "assemble_lods": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "source_file": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "label": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "callable": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "provider": "unreal_tools",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path",
+          "destination_path"
+        ],
+        "produces": [
+          "asset_path",
+          "imported_paths",
+          "asset_count"
+        ],
+        "required": [
+          "source_file"
+        ],
+        "optional": {
+          "destination_path": "/Game/AIStudio/Imports",
+          "subject": "asset",
+          "skeleton_path": "",
+          "replace_existing": false,
+          "save": true,
+          "assemble_lods": false
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object paths resolve in EditorAssetLibrary"
+        ],
+        "rollback": [
+          "unreal_tools.asset_transfer_adapter.rollback_imported_assets"
+        ],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 31
+          },
+          "docstring": "Import an FBX with explicit options and verify the resulting asset."
+        },
+        "executable": true
+      },
+      "x": 360,
+      "y": 260
+    },
+    {
+      "id": "step6",
+      "label": "stage_06_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+      "name": "stage_06_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+      "host": "unreal",
+      "package": "unreal",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "callable": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "params": [
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "assets",
+          "annotation": "list[dict[str, Any]]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "imported_paths": {
+          "from_action": "stage_05_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+          "result_path": "imported_paths"
+        },
+        "destination_path": "/Game/TechConnector/Demo/TwoMayaProps"
+      },
+      "literal_value_provenance": {
+        "imported_paths": "upstream_result_reference",
+        "destination_path": "user_prompt"
+      },
+      "literal_value_details": {
+        "imported_paths": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "Registry validation inherits the explicit Unreal import destination so readback is scoped to the requested content folder.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.registry_readback",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "label": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "callable": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "provider": "unreal_tools",
+        "role": "validate",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "imported_paths"
+        ],
+        "produces": [
+          "assets",
+          "asset_count"
+        ],
+        "required": [],
+        "optional": {
+          "imported_paths": [],
+          "destination_path": ""
+        },
+        "preconditions": [],
+        "validation": [
+          "all requested paths resolve in Asset Registry"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 188
+          },
+          "docstring": "Prove imported packages resolve through the Asset Registry."
+        },
+        "executable": true
+      },
+      "x": 660,
+      "y": 260
+    },
+    {
+      "id": "step7",
+      "label": "stage_07_maya_animation_export",
+      "name": "stage_07_maya_animation_export",
+      "host": "maya",
+      "package": "maya",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "animation.export",
+      "callable": "maya_tools.Animation.anim_export.bridge_export.export_fbx",
+      "params": [
+        {
+          "name": "export_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "start_frame",
+          "annotation": "int",
+          "required": false,
+          "default": 1
+        },
+        {
+          "name": "end_frame",
+          "annotation": "int",
+          "required": false,
+          "default": 120
+        },
+        {
+          "name": "selected_only",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "nodes",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "bake_animation",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "use_animation_range",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "literal_values": {
+        "start_frame": 1,
+        "end_frame": 120,
+        "selected_only": true,
+        "nodes": {
+          "$pipeline_context": "dcc_export_scope_v1",
+          "host": "maya",
+          "scope": "named_object",
+          "subject": "static_mesh",
+          "name": "Barrel_B",
+          "label": "Named mesh Barrel_B"
+        },
+        "bake_animation": false,
+        "use_animation_range": false,
+        "export_path": "${pipeline_workspace}/Barrel_B_maya.fbx"
+      },
+      "literal_value_provenance": {
+        "start_frame": "operation_default",
+        "end_frame": "operation_default",
+        "selected_only": "operation_default",
+        "nodes": "user_prompt_named_asset",
+        "bake_animation": "planned_value",
+        "use_animation_range": "operation_default",
+        "export_path": "generated_pipeline_workspace"
+      },
+      "literal_value_details": {
+        "start_frame": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `start_frame`: 1.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        },
+        "end_frame": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `end_frame`: 120.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        },
+        "selected_only": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `selected_only`: True.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "nodes": {
+          "source": "user_prompt_named_asset",
+          "resolution": "Resolve exactly this named mesh in the live maya scene.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "bake_animation": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "use_animation_range": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `use_animation_range`: False.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "export_path": {
+          "source": "generated_pipeline_workspace",
+          "resolution": "Maya Export FBX writes `export_path` under the pipeline's disposable workspace.",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "maya.operations.animation.export",
+        "host": "maya",
+        "operation": "animation.export",
+        "label": "Maya Export FBX",
+        "callable": "maya_tools.Animation.anim_export.bridge_export.export_fbx",
+        "provider": "registered_operation",
+        "role": "export",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "maya_scene"
+        ],
+        "produces": [
+          "fbx_path"
+        ],
+        "required": [
+          "export_path"
+        ],
+        "optional": {
+          "start_frame": 1,
+          "end_frame": 120,
+          "selected_only": true,
+          "nodes": [],
+          "bake_animation": true,
+          "use_animation_range": false
+        },
+        "preconditions": [],
+        "validation": [
+          "export file exists"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:maya",
+        "metadata": {
+          "description": "Export selected Maya meshes or baked rig animation to FBX.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      },
+      "x": 60,
+      "y": 460
+    },
+    {
+      "id": "step8",
+      "label": "stage_08_blender_io_import_fbx",
+      "name": "stage_08_blender_io_import_fbx",
+      "host": "blender",
+      "package": "blender",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "io.import_fbx",
+      "callable": "blender_tools.io.import_fbx",
+      "params": [
+        {
+          "name": "filepath",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "use_image_search",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "armatures",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "animations",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "use_image_search": true,
+        "filepath": {
+          "from_action": "stage_07_maya_animation_export",
+          "result_path": "fbx_path"
+        }
+      },
+      "literal_value_provenance": {
+        "use_image_search": "operation_default",
+        "filepath": "upstream_result_reference"
+      },
+      "literal_value_details": {
+        "use_image_search": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "filepath": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.io.import_fbx",
+        "host": "blender",
+        "operation": "io.import_fbx",
+        "label": "Blender Import FBX",
+        "callable": "blender_tools.io.import_fbx",
+        "provider": "registered_operation",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path"
+        ],
+        "produces": [
+          "blender_scene",
+          "objects",
+          "meshes",
+          "armatures",
+          "animations"
+        ],
+        "required": [
+          "filepath"
+        ],
+        "optional": {
+          "use_image_search": true
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object count is reported"
+        ],
+        "rollback": [],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Import an FBX file into the Blender scene.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      },
+      "x": 360,
+      "y": 460
+    },
+    {
+      "id": "step9",
+      "label": "stage_09_blender_pipeline_process_meshes_for_transfer",
+      "name": "stage_09_blender_pipeline_process_meshes_for_transfer",
+      "host": "blender",
+      "package": "blender",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "pipeline.process_meshes_for_transfer",
+      "callable": "blender_tools.pipeline_transfer.process_meshes_for_transfer",
+      "params": [
+        {
+          "name": "objects",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "clean_names",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "apply_transforms",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "lod_count",
+          "annotation": "int",
+          "required": false,
+          "default": 0
+        },
+        {
+          "name": "ensure_material_slots",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "create_collision",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "bevel_width",
+          "annotation": "float",
+          "required": false,
+          "default": 0.0
+        },
+        {
+          "name": "bevel_segments",
+          "annotation": "int",
+          "required": false,
+          "default": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "export_objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "materials",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "collision",
+          "annotation": "Any"
+        },
+        {
+          "name": "lods",
+          "annotation": "Any"
+        },
+        {
+          "name": "bevels",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "objects": {
+          "from_action": "stage_08_blender_io_import_fbx",
+          "result_path": "objects"
+        },
+        "clean_names": true,
+        "apply_transforms": true,
+        "lod_count": 0,
+        "ensure_material_slots": false,
+        "create_collision": false,
+        "bevel_width": 0.0,
+        "bevel_segments": 2
+      },
+      "literal_value_provenance": {
+        "objects": "upstream_result_reference",
+        "clean_names": "operation_default",
+        "apply_transforms": "operation_default",
+        "lod_count": "operation_default",
+        "ensure_material_slots": "operation_default",
+        "create_collision": "operation_default",
+        "bevel_width": "operation_default",
+        "bevel_segments": "operation_default"
+      },
+      "literal_value_details": {
+        "objects": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "clean_names": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "apply_transforms": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "lod_count": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        },
+        "ensure_material_slots": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "create_collision": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "bevel_width": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "float"
+        },
+        "bevel_segments": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.pipeline.process_meshes_for_transfer",
+        "host": "blender",
+        "operation": "pipeline.process_meshes_for_transfer",
+        "label": "Blender Prepare Meshes for Transfer",
+        "callable": "blender_tools.pipeline_transfer.process_meshes_for_transfer",
+        "provider": "registered_operation",
+        "role": "process",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "objects"
+        ],
+        "produces": [
+          "blender_scene",
+          "export_objects",
+          "meshes",
+          "materials",
+          "collision",
+          "lods",
+          "bevels"
+        ],
+        "required": [],
+        "optional": {
+          "objects": [],
+          "clean_names": true,
+          "apply_transforms": true,
+          "lod_count": 0,
+          "ensure_material_slots": false,
+          "create_collision": false,
+          "bevel_width": 0.0,
+          "bevel_segments": 2
+        },
+        "preconditions": [],
+        "validation": [
+          "processed mesh names, transforms, angle-limited bevels, LODs, materials, and collision are reported"
+        ],
+        "rollback": [
+          "discard unsaved Blender scene changes or remove reported objects"
+        ],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Clean mesh names, apply transforms, add an optional angle-limited bevel, generate LOD copies, ensure material slots, and create UCX collision meshes before export.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      },
+      "x": 660,
+      "y": 460
+    },
+    {
+      "id": "step10",
+      "label": "stage_10_blender_blender_export_fbx",
+      "name": "stage_10_blender_blender_export_fbx",
+      "host": "blender",
+      "package": "blender",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "blender.export_fbx",
+      "callable": "ai_studio.blender.generated.blender_export_fbx",
+      "params": [
+        {
+          "name": "output_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "selection",
+          "annotation": "list[str]",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "settings",
+          "annotation": "dict[str, Any]",
+          "required": false,
+          "default": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "literal_values": {
+        "selection": {
+          "from_action": "stage_09_blender_pipeline_process_meshes_for_transfer",
+          "result_path": "export_objects"
+        },
+        "settings": {
+          "axis_forward": "-Y",
+          "axis_up": "Z",
+          "apply_unit_scale": true,
+          "bake_animation": false
+        },
+        "output_path": "${pipeline_workspace}/Barrel_B_blender.fbx"
+      },
+      "literal_value_provenance": {
+        "selection": "upstream_result_reference",
+        "settings": "planned_value",
+        "output_path": "generated_pipeline_workspace"
+      },
+      "literal_value_details": {
+        "selection": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "settings": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "dict[str, Any]"
+        },
+        "output_path": {
+          "source": "generated_pipeline_workspace",
+          "resolution": "Blender Export Unreal FBX writes `output_path` under the pipeline's disposable workspace.",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.blender.export_fbx",
+        "host": "blender",
+        "operation": "blender.export_fbx",
+        "label": "Blender Export Unreal FBX",
+        "callable": "ai_studio.blender.generated.blender_export_fbx",
+        "provider": "registered_operation",
+        "role": "export",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "export_objects"
+        ],
+        "produces": [
+          "fbx_path"
+        ],
+        "required": [
+          "output_path"
+        ],
+        "optional": {
+          "selection": "",
+          "settings": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        },
+        "preconditions": [],
+        "validation": [
+          "export file exists"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Export a cleaned Blender animation/armature as Unreal-compatible FBX with recorded export settings.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      },
+      "x": 60,
+      "y": 660
+    },
+    {
+      "id": "step11",
+      "label": "stage_11_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+      "name": "stage_11_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+      "host": "unreal",
+      "package": "unreal",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "callable": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+      "params": [
+        {
+          "name": "source_file",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": "/Game/AIStudio/Imports"
+        },
+        {
+          "name": "subject",
+          "annotation": "str",
+          "required": false,
+          "default": "asset"
+        },
+        {
+          "name": "skeleton_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "replace_existing",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "save",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "assemble_lods",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "asset_path",
+          "annotation": "str"
+        },
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "destination_path": "/Game/TechConnector/Demo/TwoMayaProps",
+        "subject": "static_mesh",
+        "skeleton_path": "",
+        "replace_existing": false,
+        "save": true,
+        "assemble_lods": false,
+        "source_file": {
+          "from_action": "stage_10_blender_blender_export_fbx",
+          "result_path": "fbx_path"
+        }
+      },
+      "literal_value_provenance": {
+        "destination_path": "user_prompt",
+        "subject": "planned_value",
+        "skeleton_path": "operation_default",
+        "replace_existing": "operation_default",
+        "save": "operation_default",
+        "assemble_lods": "operation_default",
+        "source_file": "upstream_result_reference"
+      },
+      "literal_value_details": {
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "subject": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "skeleton_path": {
+          "source": "operation_default",
+          "resolution": "unreal_tools.asset_transfer_adapter.import_fbx_verified uses its registered default for `skeleton_path`: ''.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "replace_existing": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "save": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "assemble_lods": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "source_file": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "label": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "callable": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "provider": "unreal_tools",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path",
+          "destination_path"
+        ],
+        "produces": [
+          "asset_path",
+          "imported_paths",
+          "asset_count"
+        ],
+        "required": [
+          "source_file"
+        ],
+        "optional": {
+          "destination_path": "/Game/AIStudio/Imports",
+          "subject": "asset",
+          "skeleton_path": "",
+          "replace_existing": false,
+          "save": true,
+          "assemble_lods": false
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object paths resolve in EditorAssetLibrary"
+        ],
+        "rollback": [
+          "unreal_tools.asset_transfer_adapter.rollback_imported_assets"
+        ],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 31
+          },
+          "docstring": "Import an FBX with explicit options and verify the resulting asset."
+        },
+        "executable": true
+      },
+      "x": 360,
+      "y": 660
+    },
+    {
+      "id": "step12",
+      "label": "stage_12_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+      "name": "stage_12_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+      "host": "unreal",
+      "package": "unreal",
+      "type": "DCC Command",
+      "detail": "",
+      "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "callable": "unreal_tools.asset_transfer_adapter.registry_readback",
+      "params": [
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "assets",
+          "annotation": "list[dict[str, Any]]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "imported_paths": {
+          "from_action": "stage_11_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+          "result_path": "imported_paths"
+        },
+        "destination_path": "/Game/TechConnector/Demo/TwoMayaProps"
+      },
+      "literal_value_provenance": {
+        "imported_paths": "upstream_result_reference",
+        "destination_path": "user_prompt"
+      },
+      "literal_value_details": {
+        "imported_paths": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "Registry validation inherits the explicit Unreal import destination so readback is scoped to the requested content folder.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.registry_readback",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "label": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "callable": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "provider": "unreal_tools",
+        "role": "validate",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "imported_paths"
+        ],
+        "produces": [
+          "assets",
+          "asset_count"
+        ],
+        "required": [],
+        "optional": {
+          "imported_paths": [],
+          "destination_path": ""
+        },
+        "preconditions": [],
+        "validation": [
+          "all requested paths resolve in Asset Registry"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 188
+          },
+          "docstring": "Prove imported packages resolve through the Asset Registry."
+        },
+        "executable": true
+      },
+      "x": 660,
+      "y": 660
+    }
+  ],
+  "steps": [
+    {
+      "step_index": 1,
+      "symbol": {
+        "name": "stage_01_maya_animation_export",
+        "kind": "function",
+        "host": "maya",
+        "provider_id": "maya",
+        "pipeline_operation": "dcc_operation",
+        "operation": "animation.export",
+        "function_path": "maya_tools.Animation.anim_export.bridge_export.export_fbx",
+        "file_path": "C:\\depot\\tools\\maya_tools\\Animation\\anim_export\\bridge_export.py",
+        "start_line": 11,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "export_path",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "start_frame",
+            "annotation": "int",
+            "required": false,
+            "default": 1
+          },
+          {
+            "name": "end_frame",
+            "annotation": "int",
+            "required": false,
+            "default": 120
+          },
+          {
+            "name": "selected_only",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "nodes",
+            "annotation": "list[str]",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "bake_animation",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "use_animation_range",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "name": "fbx_path",
+            "annotation": "str"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "export_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "start_frame",
+          "annotation": "int",
+          "required": false,
+          "default": 1
+        },
+        {
+          "name": "end_frame",
+          "annotation": "int",
+          "required": false,
+          "default": 120
+        },
+        {
+          "name": "selected_only",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "nodes",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "bake_animation",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "use_animation_range",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "literal_values": {
+        "start_frame": 1,
+        "end_frame": 120,
+        "selected_only": true,
+        "nodes": {
+          "$pipeline_context": "dcc_export_scope_v1",
+          "host": "maya",
+          "scope": "named_object",
+          "subject": "static_mesh",
+          "name": "Crate_A",
+          "label": "Named mesh Crate_A"
+        },
+        "bake_animation": false,
+        "use_animation_range": false,
+        "export_path": "${pipeline_workspace}/Crate_A_maya.fbx"
+      },
+      "literal_value_provenance": {
+        "start_frame": "operation_default",
+        "end_frame": "operation_default",
+        "selected_only": "operation_default",
+        "nodes": "user_prompt_named_asset",
+        "bake_animation": "planned_value",
+        "use_animation_range": "operation_default",
+        "export_path": "generated_pipeline_workspace"
+      },
+      "literal_value_details": {
+        "start_frame": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `start_frame`: 1.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        },
+        "end_frame": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `end_frame`: 120.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        },
+        "selected_only": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `selected_only`: True.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "nodes": {
+          "source": "user_prompt_named_asset",
+          "resolution": "Resolve exactly this named mesh in the live maya scene.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "bake_animation": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "use_animation_range": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `use_animation_range`: False.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "export_path": {
+          "source": "generated_pipeline_workspace",
+          "resolution": "Maya Export FBX writes `export_path` under the pipeline's disposable workspace.",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "maya.operations.animation.export",
+        "host": "maya",
+        "operation": "animation.export",
+        "label": "Maya Export FBX",
+        "callable": "maya_tools.Animation.anim_export.bridge_export.export_fbx",
+        "provider": "registered_operation",
+        "role": "export",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "maya_scene"
+        ],
+        "produces": [
+          "fbx_path"
+        ],
+        "required": [
+          "export_path"
+        ],
+        "optional": {
+          "start_frame": 1,
+          "end_frame": 120,
+          "selected_only": true,
+          "nodes": [],
+          "bake_animation": true,
+          "use_animation_range": false
+        },
+        "preconditions": [],
+        "validation": [
+          "export file exists"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:maya",
+        "metadata": {
+          "description": "Export selected Maya meshes or baked rig animation to FBX.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 2,
+      "symbol": {
+        "name": "stage_02_blender_io_import_fbx",
+        "kind": "function",
+        "host": "blender",
+        "provider_id": "blender",
+        "pipeline_operation": "dcc_operation",
+        "operation": "io.import_fbx",
+        "function_path": "blender_tools.io.import_fbx",
+        "file_path": "C:\\depot\\tools\\blender_tools\\io.py",
+        "start_line": 9,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "filepath",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "use_image_search",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "blender_scene",
+            "annotation": "Any"
+          },
+          {
+            "name": "objects",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "meshes",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "armatures",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "animations",
+            "annotation": "Any"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "filepath",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "use_image_search",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "armatures",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "animations",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "use_image_search": true,
+        "filepath": {
+          "from_action": "stage_01_maya_animation_export",
+          "result_path": "fbx_path"
+        }
+      },
+      "literal_value_provenance": {
+        "use_image_search": "operation_default",
+        "filepath": "upstream_result_reference"
+      },
+      "literal_value_details": {
+        "use_image_search": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "filepath": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.io.import_fbx",
+        "host": "blender",
+        "operation": "io.import_fbx",
+        "label": "Blender Import FBX",
+        "callable": "blender_tools.io.import_fbx",
+        "provider": "registered_operation",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path"
+        ],
+        "produces": [
+          "blender_scene",
+          "objects",
+          "meshes",
+          "armatures",
+          "animations"
+        ],
+        "required": [
+          "filepath"
+        ],
+        "optional": {
+          "use_image_search": true
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object count is reported"
+        ],
+        "rollback": [],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Import an FBX file into the Blender scene.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 3,
+      "symbol": {
+        "name": "stage_03_blender_pipeline_process_meshes_for_transfer",
+        "kind": "function",
+        "host": "blender",
+        "provider_id": "blender",
+        "pipeline_operation": "dcc_operation",
+        "operation": "pipeline.process_meshes_for_transfer",
+        "function_path": "blender_tools.pipeline_transfer.process_meshes_for_transfer",
+        "file_path": "C:\\depot\\tools\\blender_tools\\pipeline_transfer.py",
+        "start_line": 8,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "objects",
+            "annotation": "list[str]",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "clean_names",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "apply_transforms",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "lod_count",
+            "annotation": "int",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "ensure_material_slots",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "create_collision",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "bevel_width",
+            "annotation": "float",
+            "required": false,
+            "default": 0.0
+          },
+          {
+            "name": "bevel_segments",
+            "annotation": "int",
+            "required": false,
+            "default": 2
+          }
+        ],
+        "outputs": [
+          {
+            "name": "blender_scene",
+            "annotation": "Any"
+          },
+          {
+            "name": "export_objects",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "meshes",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "materials",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "collision",
+            "annotation": "Any"
+          },
+          {
+            "name": "lods",
+            "annotation": "Any"
+          },
+          {
+            "name": "bevels",
+            "annotation": "Any"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "objects",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "clean_names",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "apply_transforms",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "lod_count",
+          "annotation": "int",
+          "required": false,
+          "default": 0
+        },
+        {
+          "name": "ensure_material_slots",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "create_collision",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "bevel_width",
+          "annotation": "float",
+          "required": false,
+          "default": 0.0
+        },
+        {
+          "name": "bevel_segments",
+          "annotation": "int",
+          "required": false,
+          "default": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "export_objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "materials",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "collision",
+          "annotation": "Any"
+        },
+        {
+          "name": "lods",
+          "annotation": "Any"
+        },
+        {
+          "name": "bevels",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "objects": {
+          "from_action": "stage_02_blender_io_import_fbx",
+          "result_path": "objects"
+        },
+        "clean_names": true,
+        "apply_transforms": true,
+        "lod_count": 0,
+        "ensure_material_slots": false,
+        "create_collision": false,
+        "bevel_width": 0.0,
+        "bevel_segments": 2
+      },
+      "literal_value_provenance": {
+        "objects": "upstream_result_reference",
+        "clean_names": "operation_default",
+        "apply_transforms": "operation_default",
+        "lod_count": "operation_default",
+        "ensure_material_slots": "operation_default",
+        "create_collision": "operation_default",
+        "bevel_width": "operation_default",
+        "bevel_segments": "operation_default"
+      },
+      "literal_value_details": {
+        "objects": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "clean_names": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "apply_transforms": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "lod_count": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        },
+        "ensure_material_slots": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "create_collision": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "bevel_width": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "float"
+        },
+        "bevel_segments": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.pipeline.process_meshes_for_transfer",
+        "host": "blender",
+        "operation": "pipeline.process_meshes_for_transfer",
+        "label": "Blender Prepare Meshes for Transfer",
+        "callable": "blender_tools.pipeline_transfer.process_meshes_for_transfer",
+        "provider": "registered_operation",
+        "role": "process",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "objects"
+        ],
+        "produces": [
+          "blender_scene",
+          "export_objects",
+          "meshes",
+          "materials",
+          "collision",
+          "lods",
+          "bevels"
+        ],
+        "required": [],
+        "optional": {
+          "objects": [],
+          "clean_names": true,
+          "apply_transforms": true,
+          "lod_count": 0,
+          "ensure_material_slots": false,
+          "create_collision": false,
+          "bevel_width": 0.0,
+          "bevel_segments": 2
+        },
+        "preconditions": [],
+        "validation": [
+          "processed mesh names, transforms, angle-limited bevels, LODs, materials, and collision are reported"
+        ],
+        "rollback": [
+          "discard unsaved Blender scene changes or remove reported objects"
+        ],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Clean mesh names, apply transforms, add an optional angle-limited bevel, generate LOD copies, ensure material slots, and create UCX collision meshes before export.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 4,
+      "symbol": {
+        "name": "stage_04_blender_blender_export_fbx",
+        "kind": "function",
+        "host": "blender",
+        "provider_id": "blender",
+        "pipeline_operation": "dcc_operation",
+        "operation": "blender.export_fbx",
+        "function_path": "ai_studio.blender.generated.blender_export_fbx",
+        "file_path": "C:\\depot\\tools\\tech_connector\\game_engine\\integration\\dcc_operation_service.py",
+        "start_line": 2935,
+        "source_kind": "operation_implementation",
+        "params": [
+          {
+            "name": "output_path",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "selection",
+            "annotation": "list[str]",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "settings",
+            "annotation": "dict[str, Any]",
+            "required": false,
+            "default": {
+              "axis_forward": "-Y",
+              "axis_up": "Z",
+              "apply_unit_scale": true,
+              "bake_animation": true
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "name": "fbx_path",
+            "annotation": "str"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "output_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "selection",
+          "annotation": "list[str]",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "settings",
+          "annotation": "dict[str, Any]",
+          "required": false,
+          "default": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "literal_values": {
+        "selection": {
+          "from_action": "stage_03_blender_pipeline_process_meshes_for_transfer",
+          "result_path": "export_objects"
+        },
+        "settings": {
+          "axis_forward": "-Y",
+          "axis_up": "Z",
+          "apply_unit_scale": true,
+          "bake_animation": false
+        },
+        "output_path": "${pipeline_workspace}/Crate_A_blender.fbx"
+      },
+      "literal_value_provenance": {
+        "selection": "upstream_result_reference",
+        "settings": "planned_value",
+        "output_path": "generated_pipeline_workspace"
+      },
+      "literal_value_details": {
+        "selection": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "settings": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "dict[str, Any]"
+        },
+        "output_path": {
+          "source": "generated_pipeline_workspace",
+          "resolution": "Blender Export Unreal FBX writes `output_path` under the pipeline's disposable workspace.",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.blender.export_fbx",
+        "host": "blender",
+        "operation": "blender.export_fbx",
+        "label": "Blender Export Unreal FBX",
+        "callable": "ai_studio.blender.generated.blender_export_fbx",
+        "provider": "registered_operation",
+        "role": "export",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "export_objects"
+        ],
+        "produces": [
+          "fbx_path"
+        ],
+        "required": [
+          "output_path"
+        ],
+        "optional": {
+          "selection": "",
+          "settings": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        },
+        "preconditions": [],
+        "validation": [
+          "export file exists"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Export a cleaned Blender animation/armature as Unreal-compatible FBX with recorded export settings.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 5,
+      "symbol": {
+        "name": "stage_05_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+        "kind": "function",
+        "host": "unreal",
+        "provider_id": "unreal",
+        "pipeline_operation": "dcc_operation",
+        "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "function_path": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "start_line": 31,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "source_file",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "destination_path",
+            "annotation": "str",
+            "required": false,
+            "default": "/Game/AIStudio/Imports"
+          },
+          {
+            "name": "subject",
+            "annotation": "str",
+            "required": false,
+            "default": "asset"
+          },
+          {
+            "name": "skeleton_path",
+            "annotation": "str",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "replace_existing",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "save",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "assemble_lods",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "name": "asset_path",
+            "annotation": "str"
+          },
+          {
+            "name": "imported_paths",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "asset_count",
+            "annotation": "int"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "source_file",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": "/Game/AIStudio/Imports"
+        },
+        {
+          "name": "subject",
+          "annotation": "str",
+          "required": false,
+          "default": "asset"
+        },
+        {
+          "name": "skeleton_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "replace_existing",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "save",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "assemble_lods",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "asset_path",
+          "annotation": "str"
+        },
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "destination_path": "/Game/TechConnector/Demo/TwoMayaProps",
+        "subject": "static_mesh",
+        "skeleton_path": "",
+        "replace_existing": false,
+        "save": true,
+        "assemble_lods": false,
+        "source_file": {
+          "from_action": "stage_04_blender_blender_export_fbx",
+          "result_path": "fbx_path"
+        }
+      },
+      "literal_value_provenance": {
+        "destination_path": "user_prompt",
+        "subject": "planned_value",
+        "skeleton_path": "operation_default",
+        "replace_existing": "operation_default",
+        "save": "operation_default",
+        "assemble_lods": "operation_default",
+        "source_file": "upstream_result_reference"
+      },
+      "literal_value_details": {
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "subject": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "skeleton_path": {
+          "source": "operation_default",
+          "resolution": "unreal_tools.asset_transfer_adapter.import_fbx_verified uses its registered default for `skeleton_path`: ''.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "replace_existing": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "save": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "assemble_lods": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "source_file": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "label": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "callable": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "provider": "unreal_tools",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path",
+          "destination_path"
+        ],
+        "produces": [
+          "asset_path",
+          "imported_paths",
+          "asset_count"
+        ],
+        "required": [
+          "source_file"
+        ],
+        "optional": {
+          "destination_path": "/Game/AIStudio/Imports",
+          "subject": "asset",
+          "skeleton_path": "",
+          "replace_existing": false,
+          "save": true,
+          "assemble_lods": false
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object paths resolve in EditorAssetLibrary"
+        ],
+        "rollback": [
+          "unreal_tools.asset_transfer_adapter.rollback_imported_assets"
+        ],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 31
+          },
+          "docstring": "Import an FBX with explicit options and verify the resulting asset."
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 6,
+      "symbol": {
+        "name": "stage_06_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+        "kind": "function",
+        "host": "unreal",
+        "provider_id": "unreal",
+        "pipeline_operation": "dcc_operation",
+        "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "function_path": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "start_line": 188,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "imported_paths",
+            "annotation": "list[str]",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "destination_path",
+            "annotation": "str",
+            "required": false,
+            "default": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "assets",
+            "annotation": "list[dict[str, Any]]"
+          },
+          {
+            "name": "asset_count",
+            "annotation": "int"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "assets",
+          "annotation": "list[dict[str, Any]]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "imported_paths": {
+          "from_action": "stage_05_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+          "result_path": "imported_paths"
+        },
+        "destination_path": "/Game/TechConnector/Demo/TwoMayaProps"
+      },
+      "literal_value_provenance": {
+        "imported_paths": "upstream_result_reference",
+        "destination_path": "user_prompt"
+      },
+      "literal_value_details": {
+        "imported_paths": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "Registry validation inherits the explicit Unreal import destination so readback is scoped to the requested content folder.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.registry_readback",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "label": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "callable": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "provider": "unreal_tools",
+        "role": "validate",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "imported_paths"
+        ],
+        "produces": [
+          "assets",
+          "asset_count"
+        ],
+        "required": [],
+        "optional": {
+          "imported_paths": [],
+          "destination_path": ""
+        },
+        "preconditions": [],
+        "validation": [
+          "all requested paths resolve in Asset Registry"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 188
+          },
+          "docstring": "Prove imported packages resolve through the Asset Registry."
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 7,
+      "symbol": {
+        "name": "stage_07_maya_animation_export",
+        "kind": "function",
+        "host": "maya",
+        "provider_id": "maya",
+        "pipeline_operation": "dcc_operation",
+        "operation": "animation.export",
+        "function_path": "maya_tools.Animation.anim_export.bridge_export.export_fbx",
+        "file_path": "C:\\depot\\tools\\maya_tools\\Animation\\anim_export\\bridge_export.py",
+        "start_line": 11,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "export_path",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "start_frame",
+            "annotation": "int",
+            "required": false,
+            "default": 1
+          },
+          {
+            "name": "end_frame",
+            "annotation": "int",
+            "required": false,
+            "default": 120
+          },
+          {
+            "name": "selected_only",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "nodes",
+            "annotation": "list[str]",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "bake_animation",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "use_animation_range",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "name": "fbx_path",
+            "annotation": "str"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "export_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "start_frame",
+          "annotation": "int",
+          "required": false,
+          "default": 1
+        },
+        {
+          "name": "end_frame",
+          "annotation": "int",
+          "required": false,
+          "default": 120
+        },
+        {
+          "name": "selected_only",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "nodes",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "bake_animation",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "use_animation_range",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "literal_values": {
+        "start_frame": 1,
+        "end_frame": 120,
+        "selected_only": true,
+        "nodes": {
+          "$pipeline_context": "dcc_export_scope_v1",
+          "host": "maya",
+          "scope": "named_object",
+          "subject": "static_mesh",
+          "name": "Barrel_B",
+          "label": "Named mesh Barrel_B"
+        },
+        "bake_animation": false,
+        "use_animation_range": false,
+        "export_path": "${pipeline_workspace}/Barrel_B_maya.fbx"
+      },
+      "literal_value_provenance": {
+        "start_frame": "operation_default",
+        "end_frame": "operation_default",
+        "selected_only": "operation_default",
+        "nodes": "user_prompt_named_asset",
+        "bake_animation": "planned_value",
+        "use_animation_range": "operation_default",
+        "export_path": "generated_pipeline_workspace"
+      },
+      "literal_value_details": {
+        "start_frame": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `start_frame`: 1.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        },
+        "end_frame": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `end_frame`: 120.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        },
+        "selected_only": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `selected_only`: True.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "nodes": {
+          "source": "user_prompt_named_asset",
+          "resolution": "Resolve exactly this named mesh in the live maya scene.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "bake_animation": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "use_animation_range": {
+          "source": "operation_default",
+          "resolution": "Maya Export FBX uses its registered default for `use_animation_range`: False.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "export_path": {
+          "source": "generated_pipeline_workspace",
+          "resolution": "Maya Export FBX writes `export_path` under the pipeline's disposable workspace.",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "maya.operations.animation.export",
+        "host": "maya",
+        "operation": "animation.export",
+        "label": "Maya Export FBX",
+        "callable": "maya_tools.Animation.anim_export.bridge_export.export_fbx",
+        "provider": "registered_operation",
+        "role": "export",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "maya_scene"
+        ],
+        "produces": [
+          "fbx_path"
+        ],
+        "required": [
+          "export_path"
+        ],
+        "optional": {
+          "start_frame": 1,
+          "end_frame": 120,
+          "selected_only": true,
+          "nodes": [],
+          "bake_animation": true,
+          "use_animation_range": false
+        },
+        "preconditions": [],
+        "validation": [
+          "export file exists"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:maya",
+        "metadata": {
+          "description": "Export selected Maya meshes or baked rig animation to FBX.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 8,
+      "symbol": {
+        "name": "stage_08_blender_io_import_fbx",
+        "kind": "function",
+        "host": "blender",
+        "provider_id": "blender",
+        "pipeline_operation": "dcc_operation",
+        "operation": "io.import_fbx",
+        "function_path": "blender_tools.io.import_fbx",
+        "file_path": "C:\\depot\\tools\\blender_tools\\io.py",
+        "start_line": 9,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "filepath",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "use_image_search",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          }
+        ],
+        "outputs": [
+          {
+            "name": "blender_scene",
+            "annotation": "Any"
+          },
+          {
+            "name": "objects",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "meshes",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "armatures",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "animations",
+            "annotation": "Any"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "filepath",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "use_image_search",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "armatures",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "animations",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "use_image_search": true,
+        "filepath": {
+          "from_action": "stage_07_maya_animation_export",
+          "result_path": "fbx_path"
+        }
+      },
+      "literal_value_provenance": {
+        "use_image_search": "operation_default",
+        "filepath": "upstream_result_reference"
+      },
+      "literal_value_details": {
+        "use_image_search": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "filepath": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.io.import_fbx",
+        "host": "blender",
+        "operation": "io.import_fbx",
+        "label": "Blender Import FBX",
+        "callable": "blender_tools.io.import_fbx",
+        "provider": "registered_operation",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path"
+        ],
+        "produces": [
+          "blender_scene",
+          "objects",
+          "meshes",
+          "armatures",
+          "animations"
+        ],
+        "required": [
+          "filepath"
+        ],
+        "optional": {
+          "use_image_search": true
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object count is reported"
+        ],
+        "rollback": [],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Import an FBX file into the Blender scene.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 9,
+      "symbol": {
+        "name": "stage_09_blender_pipeline_process_meshes_for_transfer",
+        "kind": "function",
+        "host": "blender",
+        "provider_id": "blender",
+        "pipeline_operation": "dcc_operation",
+        "operation": "pipeline.process_meshes_for_transfer",
+        "function_path": "blender_tools.pipeline_transfer.process_meshes_for_transfer",
+        "file_path": "C:\\depot\\tools\\blender_tools\\pipeline_transfer.py",
+        "start_line": 8,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "objects",
+            "annotation": "list[str]",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "clean_names",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "apply_transforms",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "lod_count",
+            "annotation": "int",
+            "required": false,
+            "default": 0
+          },
+          {
+            "name": "ensure_material_slots",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "create_collision",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "bevel_width",
+            "annotation": "float",
+            "required": false,
+            "default": 0.0
+          },
+          {
+            "name": "bevel_segments",
+            "annotation": "int",
+            "required": false,
+            "default": 2
+          }
+        ],
+        "outputs": [
+          {
+            "name": "blender_scene",
+            "annotation": "Any"
+          },
+          {
+            "name": "export_objects",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "meshes",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "materials",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "collision",
+            "annotation": "Any"
+          },
+          {
+            "name": "lods",
+            "annotation": "Any"
+          },
+          {
+            "name": "bevels",
+            "annotation": "Any"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "objects",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "clean_names",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "apply_transforms",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "lod_count",
+          "annotation": "int",
+          "required": false,
+          "default": 0
+        },
+        {
+          "name": "ensure_material_slots",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "create_collision",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "bevel_width",
+          "annotation": "float",
+          "required": false,
+          "default": 0.0
+        },
+        {
+          "name": "bevel_segments",
+          "annotation": "int",
+          "required": false,
+          "default": 2
+        }
+      ],
+      "outputs": [
+        {
+          "name": "blender_scene",
+          "annotation": "Any"
+        },
+        {
+          "name": "export_objects",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "meshes",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "materials",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "collision",
+          "annotation": "Any"
+        },
+        {
+          "name": "lods",
+          "annotation": "Any"
+        },
+        {
+          "name": "bevels",
+          "annotation": "Any"
+        }
+      ],
+      "literal_values": {
+        "objects": {
+          "from_action": "stage_08_blender_io_import_fbx",
+          "result_path": "objects"
+        },
+        "clean_names": true,
+        "apply_transforms": true,
+        "lod_count": 0,
+        "ensure_material_slots": false,
+        "create_collision": false,
+        "bevel_width": 0.0,
+        "bevel_segments": 2
+      },
+      "literal_value_provenance": {
+        "objects": "upstream_result_reference",
+        "clean_names": "operation_default",
+        "apply_transforms": "operation_default",
+        "lod_count": "operation_default",
+        "ensure_material_slots": "operation_default",
+        "create_collision": "operation_default",
+        "bevel_width": "operation_default",
+        "bevel_segments": "operation_default"
+      },
+      "literal_value_details": {
+        "objects": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "clean_names": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "apply_transforms": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "lod_count": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        },
+        "ensure_material_slots": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "create_collision": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "bevel_width": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "float"
+        },
+        "bevel_segments": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "int"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.pipeline.process_meshes_for_transfer",
+        "host": "blender",
+        "operation": "pipeline.process_meshes_for_transfer",
+        "label": "Blender Prepare Meshes for Transfer",
+        "callable": "blender_tools.pipeline_transfer.process_meshes_for_transfer",
+        "provider": "registered_operation",
+        "role": "process",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "objects"
+        ],
+        "produces": [
+          "blender_scene",
+          "export_objects",
+          "meshes",
+          "materials",
+          "collision",
+          "lods",
+          "bevels"
+        ],
+        "required": [],
+        "optional": {
+          "objects": [],
+          "clean_names": true,
+          "apply_transforms": true,
+          "lod_count": 0,
+          "ensure_material_slots": false,
+          "create_collision": false,
+          "bevel_width": 0.0,
+          "bevel_segments": 2
+        },
+        "preconditions": [],
+        "validation": [
+          "processed mesh names, transforms, angle-limited bevels, LODs, materials, and collision are reported"
+        ],
+        "rollback": [
+          "discard unsaved Blender scene changes or remove reported objects"
+        ],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Clean mesh names, apply transforms, add an optional angle-limited bevel, generate LOD copies, ensure material slots, and create UCX collision meshes before export.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 10,
+      "symbol": {
+        "name": "stage_10_blender_blender_export_fbx",
+        "kind": "function",
+        "host": "blender",
+        "provider_id": "blender",
+        "pipeline_operation": "dcc_operation",
+        "operation": "blender.export_fbx",
+        "function_path": "ai_studio.blender.generated.blender_export_fbx",
+        "file_path": "C:\\depot\\tools\\tech_connector\\game_engine\\integration\\dcc_operation_service.py",
+        "start_line": 2935,
+        "source_kind": "operation_implementation",
+        "params": [
+          {
+            "name": "output_path",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "selection",
+            "annotation": "list[str]",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "settings",
+            "annotation": "dict[str, Any]",
+            "required": false,
+            "default": {
+              "axis_forward": "-Y",
+              "axis_up": "Z",
+              "apply_unit_scale": true,
+              "bake_animation": true
+            }
+          }
+        ],
+        "outputs": [
+          {
+            "name": "fbx_path",
+            "annotation": "str"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "output_path",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "selection",
+          "annotation": "list[str]",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "settings",
+          "annotation": "dict[str, Any]",
+          "required": false,
+          "default": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        }
+      ],
+      "outputs": [
+        {
+          "name": "fbx_path",
+          "annotation": "str"
+        }
+      ],
+      "literal_values": {
+        "selection": {
+          "from_action": "stage_09_blender_pipeline_process_meshes_for_transfer",
+          "result_path": "export_objects"
+        },
+        "settings": {
+          "axis_forward": "-Y",
+          "axis_up": "Z",
+          "apply_unit_scale": true,
+          "bake_animation": false
+        },
+        "output_path": "${pipeline_workspace}/Barrel_B_blender.fbx"
+      },
+      "literal_value_provenance": {
+        "selection": "upstream_result_reference",
+        "settings": "planned_value",
+        "output_path": "generated_pipeline_workspace"
+      },
+      "literal_value_details": {
+        "selection": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "settings": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "dict[str, Any]"
+        },
+        "output_path": {
+          "source": "generated_pipeline_workspace",
+          "resolution": "Blender Export Unreal FBX writes `output_path` under the pipeline's disposable workspace.",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "blender.operations.blender.export_fbx",
+        "host": "blender",
+        "operation": "blender.export_fbx",
+        "label": "Blender Export Unreal FBX",
+        "callable": "ai_studio.blender.generated.blender_export_fbx",
+        "provider": "registered_operation",
+        "role": "export",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "export_objects"
+        ],
+        "produces": [
+          "fbx_path"
+        ],
+        "required": [
+          "output_path"
+        ],
+        "optional": {
+          "selection": "",
+          "settings": {
+            "axis_forward": "-Y",
+            "axis_up": "Z",
+            "apply_unit_scale": true,
+            "bake_animation": true
+          }
+        },
+        "preconditions": [],
+        "validation": [
+          "export file exists"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "tech_connector.game_engine.integration.dcc_operation_service:blender",
+        "metadata": {
+          "description": "Export a cleaned Blender animation/armature as Unreal-compatible FBX with recorded export settings.",
+          "execution_mode": "host_native",
+          "implementation_evidence": [],
+          "validation_receipt": {},
+          "evidence_level": "registered_callable",
+          "live_validated": false
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 11,
+      "symbol": {
+        "name": "stage_11_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+        "kind": "function",
+        "host": "unreal",
+        "provider_id": "unreal",
+        "pipeline_operation": "dcc_operation",
+        "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "function_path": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "start_line": 31,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "source_file",
+            "annotation": "str",
+            "required": true
+          },
+          {
+            "name": "destination_path",
+            "annotation": "str",
+            "required": false,
+            "default": "/Game/AIStudio/Imports"
+          },
+          {
+            "name": "subject",
+            "annotation": "str",
+            "required": false,
+            "default": "asset"
+          },
+          {
+            "name": "skeleton_path",
+            "annotation": "str",
+            "required": false,
+            "default": ""
+          },
+          {
+            "name": "replace_existing",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          },
+          {
+            "name": "save",
+            "annotation": "bool",
+            "required": false,
+            "default": true
+          },
+          {
+            "name": "assemble_lods",
+            "annotation": "bool",
+            "required": false,
+            "default": false
+          }
+        ],
+        "outputs": [
+          {
+            "name": "asset_path",
+            "annotation": "str"
+          },
+          {
+            "name": "imported_paths",
+            "annotation": "list[str]"
+          },
+          {
+            "name": "asset_count",
+            "annotation": "int"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "source_file",
+          "annotation": "str",
+          "required": true
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": "/Game/AIStudio/Imports"
+        },
+        {
+          "name": "subject",
+          "annotation": "str",
+          "required": false,
+          "default": "asset"
+        },
+        {
+          "name": "skeleton_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        },
+        {
+          "name": "replace_existing",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        },
+        {
+          "name": "save",
+          "annotation": "bool",
+          "required": false,
+          "default": true
+        },
+        {
+          "name": "assemble_lods",
+          "annotation": "bool",
+          "required": false,
+          "default": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "asset_path",
+          "annotation": "str"
+        },
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "destination_path": "/Game/TechConnector/Demo/TwoMayaProps",
+        "subject": "static_mesh",
+        "skeleton_path": "",
+        "replace_existing": false,
+        "save": true,
+        "assemble_lods": false,
+        "source_file": {
+          "from_action": "stage_10_blender_blender_export_fbx",
+          "result_path": "fbx_path"
+        }
+      },
+      "literal_value_provenance": {
+        "destination_path": "user_prompt",
+        "subject": "planned_value",
+        "skeleton_path": "operation_default",
+        "replace_existing": "operation_default",
+        "save": "operation_default",
+        "assemble_lods": "operation_default",
+        "source_file": "upstream_result_reference"
+      },
+      "literal_value_details": {
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "subject": {
+          "source": "planned_value",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "skeleton_path": {
+          "source": "operation_default",
+          "resolution": "unreal_tools.asset_transfer_adapter.import_fbx_verified uses its registered default for `skeleton_path`: ''.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        },
+        "replace_existing": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "save": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "assemble_lods": {
+          "source": "operation_default",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "bool"
+        },
+        "source_file": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": true,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "label": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "callable": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        "provider": "unreal_tools",
+        "role": "import",
+        "phase_order": 0,
+        "formats": [
+          "fbx"
+        ],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "fbx_path",
+          "destination_path"
+        ],
+        "produces": [
+          "asset_path",
+          "imported_paths",
+          "asset_count"
+        ],
+        "required": [
+          "source_file"
+        ],
+        "optional": {
+          "destination_path": "/Game/AIStudio/Imports",
+          "subject": "asset",
+          "skeleton_path": "",
+          "replace_existing": false,
+          "save": true,
+          "assemble_lods": false
+        },
+        "preconditions": [],
+        "validation": [
+          "imported object paths resolve in EditorAssetLibrary"
+        ],
+        "rollback": [
+          "unreal_tools.asset_transfer_adapter.rollback_imported_assets"
+        ],
+        "mutates_project": true,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 31
+          },
+          "docstring": "Import an FBX with explicit options and verify the resulting asset."
+        },
+        "executable": true
+      }
+    },
+    {
+      "step_index": 12,
+      "symbol": {
+        "name": "stage_12_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+        "kind": "function",
+        "host": "unreal",
+        "provider_id": "unreal",
+        "pipeline_operation": "dcc_operation",
+        "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "function_path": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "file_path": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "start_line": 188,
+        "source_kind": "callable_definition",
+        "params": [
+          {
+            "name": "imported_paths",
+            "annotation": "list[str]",
+            "required": false,
+            "default": []
+          },
+          {
+            "name": "destination_path",
+            "annotation": "str",
+            "required": false,
+            "default": ""
+          }
+        ],
+        "outputs": [
+          {
+            "name": "assets",
+            "annotation": "list[dict[str, Any]]"
+          },
+          {
+            "name": "asset_count",
+            "annotation": "int"
+          }
+        ],
+        "return_annotation": "dict[str, Any]"
+      },
+      "params": [
+        {
+          "name": "imported_paths",
+          "annotation": "list[str]",
+          "required": false,
+          "default": []
+        },
+        {
+          "name": "destination_path",
+          "annotation": "str",
+          "required": false,
+          "default": ""
+        }
+      ],
+      "outputs": [
+        {
+          "name": "assets",
+          "annotation": "list[dict[str, Any]]"
+        },
+        {
+          "name": "asset_count",
+          "annotation": "int"
+        }
+      ],
+      "literal_values": {
+        "imported_paths": {
+          "from_action": "stage_11_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+          "result_path": "imported_paths"
+        },
+        "destination_path": "/Game/TechConnector/Demo/TwoMayaProps"
+      },
+      "literal_value_provenance": {
+        "imported_paths": "upstream_result_reference",
+        "destination_path": "user_prompt"
+      },
+      "literal_value_details": {
+        "imported_paths": {
+          "source": "upstream_result_reference",
+          "resolution": "",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "list[str]"
+        },
+        "destination_path": {
+          "source": "user_prompt",
+          "resolution": "Registry validation inherits the explicit Unreal import destination so readback is scoped to the requested content folder.",
+          "required": false,
+          "missing": false,
+          "question": "",
+          "expected_type": "str"
+        }
+      },
+      "unresolved_inputs": [],
+      "operation_contract": {
+        "key": "unreal.unreal_tools_functions.unreal_tools.asset_transfer_adapter.registry_readback",
+        "host": "unreal",
+        "operation": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "label": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "callable": "unreal_tools.asset_transfer_adapter.registry_readback",
+        "provider": "unreal_tools",
+        "role": "validate",
+        "phase_order": 0,
+        "formats": [],
+        "subjects": [
+          "asset",
+          "animation",
+          "static_mesh",
+          "skeletal_mesh"
+        ],
+        "consumes": [
+          "imported_paths"
+        ],
+        "produces": [
+          "assets",
+          "asset_count"
+        ],
+        "required": [],
+        "optional": {
+          "imported_paths": [],
+          "destination_path": ""
+        },
+        "preconditions": [],
+        "validation": [
+          "all requested paths resolve in Asset Registry"
+        ],
+        "rollback": [],
+        "mutates_project": false,
+        "implementation_state": "implemented",
+        "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+        "metadata": {
+          "kind": "unreal_tools_function",
+          "name": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "module": "unreal_tools.asset_transfer_adapter",
+          "function": "unreal_tools.asset_transfer_adapter.registry_readback",
+          "location": "unreal_tools",
+          "source": "C:\\depot\\tools\\unreal_tools\\asset_transfer_adapter.py",
+          "implementation_state": "implemented",
+          "implementation_quality": {
+            "implemented": true,
+            "state": "implemented",
+            "reasons": [],
+            "line": 188
+          },
+          "docstring": "Prove imported packages resolve through the Asset Registry."
+        },
+        "executable": true
+      }
+    }
+  ],
+  "data_links": [
+    {
+      "from_step": 1,
+      "from_output": "fbx_path",
+      "to_step": 2,
+      "to_input": "filepath",
+      "reason": "Bind typed `fbx_path` output from the planned upstream action."
+    },
+    {
+      "from_step": 2,
+      "from_output": "objects",
+      "to_step": 3,
+      "to_input": "objects",
+      "reason": "Bind typed `objects` output from the planned upstream action."
+    },
+    {
+      "from_step": 3,
+      "from_output": "export_objects",
+      "to_step": 4,
+      "to_input": "selection",
+      "reason": "Bind typed `export_objects` output from the planned upstream action."
+    },
+    {
+      "from_step": 4,
+      "from_output": "fbx_path",
+      "to_step": 5,
+      "to_input": "source_file",
+      "reason": "Bind typed `fbx_path` output from the planned upstream action."
+    },
+    {
+      "from_step": 5,
+      "from_output": "imported_paths",
+      "to_step": 6,
+      "to_input": "imported_paths",
+      "reason": "Bind typed `imported_paths` output from the planned upstream action."
+    },
+    {
+      "from_step": 7,
+      "from_output": "fbx_path",
+      "to_step": 8,
+      "to_input": "filepath",
+      "reason": "Bind typed `fbx_path` output from the planned upstream action."
+    },
+    {
+      "from_step": 8,
+      "from_output": "objects",
+      "to_step": 9,
+      "to_input": "objects",
+      "reason": "Bind typed `objects` output from the planned upstream action."
+    },
+    {
+      "from_step": 9,
+      "from_output": "export_objects",
+      "to_step": 10,
+      "to_input": "selection",
+      "reason": "Bind typed `export_objects` output from the planned upstream action."
+    },
+    {
+      "from_step": 10,
+      "from_output": "fbx_path",
+      "to_step": 11,
+      "to_input": "source_file",
+      "reason": "Bind typed `fbx_path` output from the planned upstream action."
+    },
+    {
+      "from_step": 11,
+      "from_output": "imported_paths",
+      "to_step": 12,
+      "to_input": "imported_paths",
+      "reason": "Bind typed `imported_paths` output from the planned upstream action."
+    }
+  ],
+  "flow_links": [
+    {
+      "from_step": 1,
+      "to_step": 2,
+      "reason": "Preserve the planned cross-DCC execution order."
+    },
+    {
+      "from_step": 2,
+      "to_step": 3,
+      "reason": "Preserve the planned cross-DCC execution order."
+    },
+    {
+      "from_step": 3,
+      "to_step": 4,
+      "reason": "Preserve the planned cross-DCC execution order."
+    },
+    {
+      "from_step": 4,
+      "to_step": 5,
+      "reason": "Preserve the planned cross-DCC execution order."
+    },
+    {
+      "from_step": 5,
+      "to_step": 6,
+      "reason": "Preserve the planned cross-DCC execution order."
+    },
+    {
+      "from_step": 7,
+      "to_step": 8,
+      "reason": "Preserve the planned cross-DCC execution order."
+    },
+    {
+      "from_step": 8,
+      "to_step": 9,
+      "reason": "Preserve the planned cross-DCC execution order."
+    },
+    {
+      "from_step": 9,
+      "to_step": 10,
+      "reason": "Preserve the planned cross-DCC execution order."
+    },
+    {
+      "from_step": 10,
+      "to_step": 11,
+      "reason": "Preserve the planned cross-DCC execution order."
+    },
+    {
+      "from_step": 11,
+      "to_step": 12,
+      "reason": "Preserve the planned cross-DCC execution order."
+    }
+  ],
+  "demo_subject": "two static props; Maya Crate_A and Barrel_B",
+  "prompt_flow_summary": {
+    "route": "pipeline_graph",
+    "framework": "dynamic_typed_pipeline_v1",
+    "timings_ms": {
+      "context_build_ms": 7.439,
+      "understanding_validation_ms": 0.043,
+      "route_classification_ms": 96.574,
+      "action_planning_ms": 26.181,
+      "workflow_materialization_ms": 34.833,
+      "total_ms": 174.851
+    },
+    "ui_materialization": {
+      "ok": true,
+      "node_count": 12,
+      "link_count": 20,
+      "execution_order": [
+        "stage_01_maya_animation_export",
+        "stage_02_blender_io_import_fbx",
+        "stage_03_blender_pipeline_process_meshes_for_transfer",
+        "stage_04_blender_blender_export_fbx",
+        "stage_05_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+        "stage_06_unreal_unreal_tools_asset_transfer_adapter_registry_readback",
+        "stage_07_maya_animation_export",
+        "stage_08_blender_io_import_fbx",
+        "stage_09_blender_pipeline_process_meshes_for_transfer",
+        "stage_10_blender_blender_export_fbx",
+        "stage_11_unreal_unreal_tools_asset_transfer_adapter_import_fbx_verified",
+        "stage_12_unreal_unreal_tools_asset_transfer_adapter_registry_readback"
+      ]
+    },
+    "python_round_trip_node_count": 12,
+    "semantic_verification_run": false
+  }
+}

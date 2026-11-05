@@ -182,36 +182,80 @@ class MainWindowWorkflowsMixin(MainWindowWorkflowAuthoringMixin):
         return False
 
     def refresh_workflows_list(self):
-        self.workflows_list.clear()
-        self.loaded_workflows = {}
+        selected = {item.data(Qt.UserRole) for item in self.workflows_list.selectedItems()}
+        manifest_cache = getattr(self, "_workflow_manifest_cache", {}) or {}
+        refreshed_cache = {}
+        discovered = []
 
-        roots = self.project_roots() if hasattr(self, "project_roots") else []
-        if not roots:
-            return
-
-        project_root = Path(roots[0])
-        workflows_dir = project_root / "workflows"
-        if not workflows_dir.exists() or not workflows_dir.is_dir():
-            return
-
-        for path in workflows_dir.rglob("*.workflow.json"):
-            if not path.is_file():
+        roots = list(self.all_roots() if hasattr(self, "all_roots") else
+                     self.project_roots() if hasattr(self, "project_roots") else [])
+        roots.append(Path(__file__).resolve().parents[2])  # Shipped tools workflows.
+        seen_roots: set[Path] = set()
+        for root in roots:
+            project_root = Path(root).expanduser().resolve()
+            if project_root in seen_roots:
                 continue
-            try:
-                import json
+            seen_roots.add(project_root)
+            workflows_dir = project_root / "workflows"
+            if not workflows_dir.is_dir():
+                continue
+            for path in sorted(workflows_dir.rglob("*.workflow.json")):
+                if not path.is_file():
+                    continue
+                try:
+                    import json
+                    path_key = str(path)
+                    stat = path.stat()
+                    signature = (int(stat.st_mtime_ns), int(stat.st_size))
+                    cached = manifest_cache.get(path_key)
+                    if cached and cached[0] == signature:
+                        data = cached[1]
+                    else:
+                        data = json.loads(path.read_text(encoding="utf-8"))
+                    refreshed_cache[path_key] = (signature, data)
+                    discovered.append((path_key, path, data))
+                except (OSError, UnicodeDecodeError, ValueError, TypeError):
+                    continue
+        self._workflow_manifest_cache = refreshed_cache
+        self.loaded_workflows = {path_key: data for path_key, _path, data in discovered}
 
-                data = json.loads(path.read_text(encoding="utf-8"))
+        # Rebuilding a long QListWidget one row at a time used to fire selection
+        # handlers repeatedly, causing detail/code panes to repaint during the
+        # scan. Publish the completed snapshot as one UI update instead.
+        self.workflows_list.setUpdatesEnabled(False)
+        self.workflows_list.blockSignals(True)
+        try:
+            self.workflows_list.clear()
+            for path_key, path, data in discovered:
                 host = data.get("host", "unknown")
                 func = data.get("function", "unnamed")
-                display_name = f"[{host}] {func}"
-
-                item = QListWidgetItem(display_name)
-                item.setData(Qt.UserRole, str(path))
+                item = QListWidgetItem(f"[{host}] {func}")
+                item.setData(Qt.UserRole, path_key)
+                item.setToolTip(f"{path}\n{data.get('goal', '')}")
                 self.workflows_list.addItem(item)
+                if path_key in selected:
+                    item.setSelected(True)
+        finally:
+            self.workflows_list.blockSignals(False)
+            self.workflows_list.setUpdatesEnabled(True)
+        if hasattr(self, "wf_filter_input"):
+            self.filter_workflows(self.wf_filter_input.text())
+        if selected and self.workflows_list.selectedItems() and hasattr(self, "wf_header"):
+            self.on_workflow_selection_changed()
+        self._pipeline_library_loaded = True
 
-                self.loaded_workflows[str(path)] = data
-            except Exception:
-                pass
+    def ensure_pipeline_library_loaded(self) -> None:
+        """Populate the library after the Pipelines workspace has painted."""
+
+        if getattr(self, "_pipeline_library_loaded", False):
+            return
+        if getattr(self, "_pipeline_library_loading", False):
+            return
+        self._pipeline_library_loading = True
+        try:
+            self.refresh_workflows_list()
+        finally:
+            self._pipeline_library_loading = False
 
     def _report_workflow_error(self, label: str, exc: BaseException):
         from tech_connector.services.chat_report_service import format_error_report
@@ -312,7 +356,7 @@ class MainWindowWorkflowsMixin(MainWindowWorkflowAuthoringMixin):
 
         # Display source code
         manifest_path = Path(manifest_path_str)
-        code_path = manifest_path.with_suffix(".py")
+        code_path = manifest_path.with_name(manifest_path.name.removesuffix(".workflow.json") + ".py")
         if code_path.exists():
             try:
                 self.wf_code_preview.setPlainText(code_path.read_text(encoding="utf-8"))
@@ -500,6 +544,10 @@ class MainWindowWorkflowsMixin(MainWindowWorkflowAuthoringMixin):
     # Pipeline run path: DCC bridge first, terminal only as fallback
     # ------------------------------------------------------------------
     def _pipeline_project_root(self, manifest_path_str: str = "") -> Path:
+        if manifest_path_str:
+            manifest = Path(manifest_path_str).expanduser().resolve()
+            if manifest.parent.parent.name == "workflows":
+                return manifest.parent.parent.parent
         roots = self.project_roots() if hasattr(self, "project_roots") else []
         if roots:
             return Path(roots[0]).expanduser().resolve()
@@ -570,7 +618,7 @@ class MainWindowWorkflowsMixin(MainWindowWorkflowAuthoringMixin):
         if not data:
             return None
         manifest_path = Path(manifest_path_str)
-        py_path = manifest_path.with_suffix(".py")
+        py_path = manifest_path.with_name(manifest_path.name.removesuffix(".workflow.json") + ".py")
         if not py_path.exists():
             maybe = data.get("code_path") or data.get("source_path")
             if maybe:
@@ -1014,7 +1062,7 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
 
         manifest_path = Path(manifest_path_str)
         project_root = manifest_path.parent.parent.parent
-        slug = manifest_path.stem
+        slug = manifest_path.name.removesuffix(".workflow.json")
         host = manifest_path.parent.name
         test_file = project_root / "tests" / f"test_workflow_{host}_{slug}.py"
 
@@ -1146,7 +1194,11 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
 
                 view = getattr(self, "wf_node_view", None)
                 if view and hasattr(view, "refresh_node_literals"):
-                    view.refresh_node_literals(step, emit_signal=False)
+                    view.refresh_node_literals(
+                        step,
+                        emit_signal=False,
+                        validate=False,
+                    )
 
             data_links = list(data.get("data_links") or [])
             if not data_links:
@@ -1247,39 +1299,76 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
         if not selected:
             return
 
-        manifest_path_str = selected[0].data(Qt.UserRole)
-        manifest_path = Path(manifest_path_str)
-        py_path = manifest_path.with_suffix(".py")
+        manifests: list[Path] = []
+        seen: set[str] = set()
+        for item in selected:
+            value = str(item.data(Qt.UserRole) or "").strip()
+            if not value:
+                continue
+            manifest = Path(value).expanduser().resolve()
+            key = str(manifest).casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            manifests.append(manifest)
+        if not manifests:
+            return
 
-        slug = manifest_path.stem
-        host = manifest_path.parent.name
-        project_root = manifest_path.parent.parent.parent
-        test_path = project_root / "tests" / f"test_workflow_{host}_{slug}.py"
+        targets: list[tuple[Path, Path, Path]] = []
+        for manifest_path in manifests:
+            py_path = manifest_path.with_name(
+                manifest_path.name.removesuffix(".workflow.json") + ".py"
+            )
+            slug = manifest_path.name.removesuffix(".workflow.json")
+            host = manifest_path.parent.name
+            project_root = manifest_path.parent.parent.parent
+            test_path = project_root / "tests" / f"test_workflow_{host}_{slug}.py"
+            targets.append((manifest_path, py_path, test_path))
+
+        preview_names = [manifest.name for manifest, _py, _test in targets[:8]]
+        preview = "\n".join(f"- {name}" for name in preview_names)
+        if len(targets) > len(preview_names):
+            preview += f"\n- …and {len(targets) - len(preview_names)} more"
+        noun = "pipeline" if len(targets) == 1 else "pipelines"
 
         reply = QMessageBox.question(
             self,
             "Confirm Delete",
-            f"Are you sure you want to delete this pipeline?\n\nThis will delete:\n"
-            f"- {manifest_path.name}\n- {py_path.name}\n- {test_path.name}",
+            f"Delete {len(targets)} selected {noun}?\n\n{preview}\n\n"
+            "Each pipeline's manifest, generated Python file, and generated test file will be removed.",
             QMessageBox.Yes | QMessageBox.No,
             QMessageBox.No,
         )
 
         if reply == QMessageBox.Yes:
-            try:
-                if manifest_path.exists():
-                    manifest_path.unlink()
-                if py_path.exists():
-                    py_path.unlink()
-                if test_path.exists():
-                    test_path.unlink()
-                self.refresh_workflows_list()
-                QMessageBox.information(
-                    self, "Success", "Pipeline deleted successfully."
-                )
-            except Exception as e:
+            failures: list[str] = []
+            deleted = 0
+            for manifest_path, py_path, test_path in targets:
+                pipeline_failed = False
+                for path in (manifest_path, py_path, test_path):
+                    try:
+                        if path.exists():
+                            path.unlink()
+                    except Exception as exc:
+                        pipeline_failed = True
+                        failures.append(f"{path}: {exc}")
+                if not pipeline_failed:
+                    deleted += 1
+            self.refresh_workflows_list()
+            if failures:
+                detail = "\n".join(failures[:12])
+                if len(failures) > 12:
+                    detail += f"\n…and {len(failures) - 12} more error(s)"
                 QMessageBox.critical(
-                    self, "Error Deleting", f"Failed to delete pipeline files:\n{e}"
+                    self,
+                    "Error Deleting",
+                    f"Deleted {deleted} of {len(targets)} selected {noun}.\n\n{detail}",
+                )
+            else:
+                QMessageBox.information(
+                    self,
+                    "Success",
+                    f"{len(targets)} selected {noun} deleted successfully.",
                 )
 
     def export_selected_workflow(self):
@@ -1289,7 +1378,7 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             return
 
         manifest_path = Path(selected[0].data(Qt.UserRole))
-        py_path = manifest_path.with_suffix(".py")
+        py_path = manifest_path.with_name(manifest_path.name.removesuffix(".workflow.json") + ".py")
         if not py_path.exists():
             QMessageBox.warning(
                 self, "Not Found", f"Workflow .py not found:\n{py_path}"
@@ -1321,7 +1410,7 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             return
 
         manifest_path = Path(selected[0].data(Qt.UserRole))
-        py_path = manifest_path.with_suffix(".py")
+        py_path = manifest_path.with_name(manifest_path.name.removesuffix(".workflow.json") + ".py")
         if not py_path.exists():
             QMessageBox.warning(
                 self, "Not Found", f"Workflow .py not found:\n{py_path}"
@@ -1511,15 +1600,32 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
     def _pipeline_symbol_inventory(self) -> list[dict]:
         """Return one live inventory shared by the selector and graph menu."""
 
+        current = getattr(self, "all_discovered_symbols", []) or []
+        cached = getattr(self, "_cached_discovered_symbols", []) or []
+        prior = getattr(self, "_pipeline_symbol_inventory_cache", None)
+        if prior is not None:
+            previous_current, previous_cached, merged, current_len, cached_len = prior
+            if (
+                cached is previous_cached
+                and len(cached) == cached_len
+                and (
+                    (current is previous_current and len(current) == current_len)
+                    or (current is merged and len(current) == len(merged))
+                )
+            ):
+                return merged
+
         merged: list[dict] = []
         seen: set[tuple[str, ...]] = set()
-        for collection in (
-            getattr(self, "all_discovered_symbols", []) or [],
-            getattr(self, "_cached_discovered_symbols", []) or [],
-        ):
+        seen_objects: set[int] = set()
+        for collection in (current, cached):
             for symbol in collection:
                 if not isinstance(symbol, dict):
                     continue
+                object_id = id(symbol)
+                if object_id in seen_objects:
+                    continue
+                seen_objects.add(object_id)
                 identity = tuple(
                     str(symbol.get(key) or "").replace("\\", "/").casefold()
                     for key in (
@@ -1536,6 +1642,9 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                     continue
                 seen.add(identity)
                 merged.append(symbol)
+        self._pipeline_symbol_inventory_cache = (
+            current, cached, merged, len(current), len(cached)
+        )
         return merged
 
     def _ensure_pipeline_symbols_available_nonblocking(self) -> bool:
@@ -1548,8 +1657,10 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
         self._refresh_pipeline_node_view_tool_symbols()
         try:
             self.start_async_symbol_indexing()
-            self._report_workflow_builder_event("Function list is preparing in the background.")
-            self._poll_pipeline_symbol_cache_for_graph()
+            if not getattr(self, "_pipeline_symbol_poll_active", False):
+                self._pipeline_symbol_poll_active = True
+                self._report_workflow_builder_event("Function list is preparing in the background.")
+                self._poll_pipeline_symbol_cache_for_graph()
         except Exception as exc:
             self._report_workflow_builder_event(f"Could not start function discovery: {exc}")
         return False
@@ -1595,6 +1706,7 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
     def _poll_pipeline_symbol_cache_for_graph(self, attempts: int = 0):
         symbols = self._pipeline_symbol_inventory()
         if symbols:
+            self._pipeline_symbol_poll_active = False
             self.all_discovered_symbols = symbols
             self._refresh_pipeline_node_view_tool_symbols()
             try:
@@ -1605,6 +1717,8 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
         thread = getattr(self, "_indexing_thread", None)
         if thread is not None and getattr(thread, "is_alive", lambda: False)() and attempts < 240:
             QTimer.singleShot(500, lambda: self._poll_pipeline_symbol_cache_for_graph(attempts + 1))
+        else:
+            self._pipeline_symbol_poll_active = False
 
     def _workflow_intent_roots(self) -> list[str]:
         roots = []
@@ -1627,10 +1741,11 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                 normalized.append(resolved)
         return normalized
 
-    def build_pipeline_graph_from_prompt(self):
-        prompt = ""
+    def build_pipeline_graph_from_prompt(self, precomputed_flow=None, prompt_text=None):
+        prompt = str(prompt_text or "").strip()
         try:
-            prompt = self.wf_build_goal.text().strip()
+            if not prompt:
+                prompt = self.wf_build_goal.text().strip()
         except Exception:
             pass
         if not prompt:
@@ -1652,7 +1767,7 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                 resolve_pipeline_prompt_flow,
             )
             roots = self._workflow_intent_roots()
-            flow_result = resolve_pipeline_prompt_flow(
+            flow_result = precomputed_flow if isinstance(precomputed_flow, dict) else resolve_pipeline_prompt_flow(
                 prompt,
                 roots,
                 host_hint="cross_dcc",
@@ -1815,8 +1930,16 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                 step_data["operation_contract"] = planned_step.get("operation_contract") or {}
                 added_steps.append(step_data)
 
+            if len(added_steps) != len(plan.get("steps") or []):
+                raise RuntimeError(
+                    f"Only {len(added_steps)} of {len(plan.get('steps') or [])} planned nodes were added."
+                )
+
             self._apply_workflow_intent_links(added_steps, plan)
             view = getattr(self, "wf_node_view", None)
+            expected_links = len(plan.get("data_links") or []) + len(plan.get("flow_links") or [])
+            if view is None or len(getattr(view, "links", [])) < expected_links:
+                raise RuntimeError("The graph did not materialize every planned link.")
             if view and hasattr(view, "focus_all"):
                 view.focus_all()
             self.update_builder_code_preview()
@@ -1832,7 +1955,7 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                         p_name = p.get("name")
                         if not p_name or p_name.startswith("*"):
                             continue
-                        if "default" in p and p.get("default") is not None:
+                        if "default" in p:
                             continue
                         has_value = view._param_has_value_or_link(
                             step_id,
@@ -1854,15 +1977,23 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                 if hasattr(self, "workspace_tabs"):
                     self.workspace_tabs.setCurrentIndex(3)
 
+            if hasattr(self, "workspace_tabs"):
+                self.workspace_tabs.setCurrentIndex(3)
             self._report_workflow_builder_event(
-                f"Built pipeline graph from action graph: {len(added_steps)} node(s), "
-                f"{len(plan.get('data_links') or [])} data link(s), {len(plan.get('flow_links') or [])} flow link(s)."
+                f"Graph built in Pipelines: {len(added_steps)} node(s), "
+                f"{len(plan.get('data_links') or [])} data link(s), "
+                f"{len(plan.get('flow_links') or [])} flow link(s). "
+                "Unsaved draft; use Save / Compile to keep it."
             )
-            try:
-                self._last_action_graph = action_graph
-                self._last_pipeline_prompt_flow = flow_result
-            except Exception:
-                pass
+            self._last_action_graph = action_graph
+            self._last_pipeline_prompt_flow = flow_result
+            return {
+                "built": True,
+                "nodes": len(added_steps),
+                "data_links": len(plan.get("data_links") or []),
+                "flow_links": len(plan.get("flow_links") or []),
+                "saved": False,
+            }
         except Exception as exc:
             self._report_workflow_error("Build graph from prompt failed", exc)
 
@@ -1879,7 +2010,7 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
         view.links.clear()
         for step in steps:
             if hasattr(view, "refresh_node_literals"):
-                view.refresh_node_literals(step, emit_signal=False)
+                view.refresh_node_literals(step, emit_signal=False, validate=False)
 
         def step_id(step_index):
             idx = int(step_index or 0) - 1
@@ -1906,6 +2037,8 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             if source and target:
                 view.links.append(PipelineGraphLink(source, FLOW_PORT, target, FLOW_PORT, "flow"))
         view.refresh_links(rebuild=True)
+        if hasattr(view, "refresh_all_node_literals"):
+            view.refresh_all_node_literals(emit_signal=False)
         view.graphChanged.emit()
         view.orderChanged.emit(view.execution_order())
 
@@ -1918,6 +2051,14 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
         def run_indexing():
             try:
                 symbols = self.get_all_available_symbols()
+                # Prepare search labels off the UI thread before exposing the
+                # finished catalog. The first search then avoids normalizing
+                # tens of thousands of symbols while the user is typing.
+                prepared = {
+                    id(symbol): (symbol, self._build_pipeline_symbol_filter_meta(symbol))
+                    for symbol in symbols
+                }
+                self._pipeline_symbol_prepared_meta = prepared
                 self._cached_discovered_symbols = symbols
             except Exception as e:
                 print(f"Error during async symbol indexing: {e}")
@@ -1953,7 +2094,15 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
         view = getattr(self, "wf_node_view", None)
         if view is not None and hasattr(view, "set_tool_symbols"):
             try:
-                view.set_tool_symbols(self._pipeline_symbol_inventory())
+                symbols = self._pipeline_symbol_inventory()
+                if (
+                    getattr(self, "_pipeline_node_view_symbols", None) is symbols
+                    and getattr(self, "_pipeline_node_view_target", None) is view
+                ):
+                    return
+                view.set_tool_symbols(symbols)
+                self._pipeline_node_view_symbols = symbols
+                self._pipeline_node_view_target = view
             except Exception as exc:
                 self._report_workflow_builder_event(
                     f"Could not refresh graph tool inventory: {exc}"
@@ -1982,24 +2131,24 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             pass
 
     def _pipeline_symbol_filter_meta(self, idx: int, sym: dict) -> dict:
-        cache = getattr(self, "_pipeline_symbol_filter_cache", None)
-        if cache is None:
-            cache = {}
-            self._pipeline_symbol_filter_cache = cache
-        key = (
-            idx,
-            str(sym.get("name") or ""),
-            str(sym.get("kind") or ""),
-            str(sym.get("host") or ""),
-            str(sym.get("package") or sym.get("source_package") or ""),
-            str(sym.get("module") or sym.get("function_path") or ""),
-            str(sym.get("file_path") or ""),
-            str(sym.get("utility_kind") or ""),
-        )
-        cached = cache.get(key)
-        if cached:
-            return cached
+        catalog = getattr(self, "all_discovered_symbols", None)
+        if getattr(self, "_pipeline_symbol_filter_catalog", None) is not catalog:
+            self._pipeline_symbol_filter_catalog = catalog
+            self._pipeline_symbol_filter_cache = {}
+        cache = self._pipeline_symbol_filter_cache
+        cached = cache.get(idx)
+        if cached is not None and cached[0] is sym:
+            return cached[1]
 
+        prepared = getattr(self, "_pipeline_symbol_prepared_meta", {}).get(id(sym))
+        if prepared is not None and prepared[0] is sym:
+            result = prepared[1]
+        else:
+            result = self._build_pipeline_symbol_filter_meta(sym)
+        cache[idx] = (sym, result)
+        return result
+
+    def _build_pipeline_symbol_filter_meta(self, sym: dict) -> dict:
         name = str(sym.get("name") or "unnamed")
         kind = str(sym.get("kind") or "function")
         host = str(sym.get("host") or "").lower()
@@ -2022,7 +2171,7 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                 str(sym.get("signature") or "").lower(),
             )
         )
-        cached = {
+        return {
             "name_lower": name.lower(),
             "dcc_keys": dcc_keys,
             "display": f"{kind}: {name} [{file_name}] - {dcc_label}",
@@ -2031,8 +2180,6 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             "path_lower": file_path.lower(),
             "priority": 0,
         }
-        cache[key] = cached
-        return cached
 
     def filter_discovered_symbols(self, text):
         query = (text or "").strip().lower()
@@ -2068,14 +2215,27 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                 meta = self._pipeline_symbol_filter_meta(idx, sym)
                 if selected_dcc not in {"", "all"} and selected_dcc not in meta["dcc_keys"]:
                     continue
-                ratio = difflib.SequenceMatcher(None, query, meta["name_lower"]).ratio()
+                name = meta["name_lower"]
+                # Avoid constructing a costly SequenceMatcher for every symbol
+                # when a long query shares no likely prefix/suffix with it.
+                middle = len(query) // 2
+                if len(query) >= 5 and not (
+                    query[:2] in name
+                    or query[-2:] in name
+                    or query[middle - 1 : middle + 2] in name
+                ):
+                    continue
+                matcher = difflib.SequenceMatcher(None, query, name)
+                if matcher.real_quick_ratio() <= 0.4 or matcher.quick_ratio() <= 0.4:
+                    continue
+                ratio = matcher.ratio()
                 if ratio > 0.4:
                     scored_items.append((ratio, f"{meta['display']} (Fuzzy Match)", idx))
             scored_items.sort(key=lambda item: item[0], reverse=True)
             matched_items.extend((0, display, idx) for _ratio, display, idx in scored_items[:10])
 
         matched_items.sort(key=lambda item: (item[0], item[1].lower()))
-        max_items = 80 if not query else 5
+        max_items = 80 if not query else 80
         box = getattr(self, "wf_build_func_box", None)
         if box is None:
             return
@@ -2087,7 +2247,7 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                     box.addItem(display, self.all_discovered_symbols[idx])
                 except Exception:
                     box.addItem(display, idx)
-            if not query and len(matched_items) > max_items:
+            if len(matched_items) > max_items:
                 box.addItem(f"Type more to narrow {len(matched_items) - max_items} more matches...", None)
         finally:
             box.blockSignals(False)
@@ -2109,12 +2269,42 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
         # runs on the background indexing thread, so finish the inventory rather
         # than returning a misleading partial list after the interactive
         # scanner's five-second safety budget.
-        roots = self.project_roots() if hasattr(self, "project_roots") else []
+        roots = list(self.project_roots() if hasattr(self, "project_roots") else [])
+        # The selected project may configure game and art folders outside the
+        # active code root. Include those folders in the same function catalog.
+        try:
+            from tech_connector.services.project_directory_service import resolve_project_directories
+
+            directories = resolve_project_directories(getattr(self, "settings", {}) or {})
+            for directory in (
+                directories.tools_project,
+                directories.game_project,
+                directories.art_source,
+            ):
+                path = str(directory)
+                if path not in roots:
+                    roots.append(path)
+            unreal_project = str(
+                (getattr(self, "settings", {}) or {}).get("unreal_uproject_path") or ""
+            ).strip()
+            if unreal_project:
+                project_folder = str(Path(unreal_project).parent)
+                if project_folder not in roots:
+                    roots.append(project_folder)
+        except Exception:
+            pass
         symbols = list_internal_functions(
             roots,
             max_files=None,
             time_budget_seconds=None,
         )
+        # Build producer/consumer and UI-entrypoint context after the complete
+        # background inventory is available. This keeps the interactive scan
+        # fast while giving Add with Context grounded, selectable workflows.
+        from tech_connector.services.pipeline_usage_context_service import (
+            enrich_symbols_with_project_usage,
+        )
+        symbols = enrich_symbols_with_project_usage(symbols, roots)
 
         ext_tools = self.settings.get("external_tools_dir", "") or str(EXTERNAL_TOOLS_DIR)
         if Path(ext_tools).exists():

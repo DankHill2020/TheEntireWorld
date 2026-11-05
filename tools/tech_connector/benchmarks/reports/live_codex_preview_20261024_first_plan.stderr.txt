@@ -1,0 +1,6 @@
+2026-10-25T02:11:33.818589Z  WARN codex_skills::interface: ignoring interface.icon_small: icon path with '..' must resolve under plugin assets/
+2026-10-25T02:11:33.818622Z  WARN codex_skills::interface: ignoring interface.icon_large: icon path with '..' must resolve under plugin assets/
+2026-10-25T02:11:33.828337Z  WARN codex_core::shell_snapshot: Failed to create shell snapshot for powershell: Shell snapshot not supported yet for PowerShell
+2026-10-25T02:11:34.303203Z  WARN codex_skills::interface: ignoring interface.icon_small: icon path with '..' must resolve under plugin assets/
+2026-10-25T02:11:34.303233Z  WARN codex_skills::interface: ignoring interface.icon_large: icon path with '..' must resolve under plugin assets/
+2026-10-25T02:11:38.302763Z  WARN codex_core::hook_runtime: after_agent hook failed; continuing turn_id=01a170d3-d81e-7d70-bd43-05149abc9aba hook_name=legacy_notify error=The filename or extension is too long. (os error 206)

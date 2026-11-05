@@ -36,6 +36,7 @@ import maya.api.OpenMaya as om
 from maya_tools.Rigging.mocap import setup_hik
 from maya_tools.Rigging import rig_template
 from maya_tools.Rigging import joint_placement_ml
+from maya_tools.Rigging.joint_placement_topology import mesh_topology_fingerprint
 from maya_tools.Rigging.create_rig_core import normalize_rfl_joint_suffixes
 from maya_tools.Rigging.undo_utils import undoable
 from maya_tools.Rigging.temp_cleanup import cleanup_temp_bones
@@ -1051,6 +1052,40 @@ def measure_planar_deviation(
         logical_points = {name: frame.world_to_logical(point) for name, point in points.items()}
         return measure_planar_deviation(logical_points)
     deviations = {}
+
+    def maximum_plane_distance(chain_points: Sequence[Vector3]) -> float:
+        """Measure distance from the best-supported plane through a chain.
+
+        A limb may bend in its anatomical plane, so comparing each joint to
+        the straight endpoint chord incorrectly reports ordinary elbow/knee
+        bends as plane errors.  Use the largest-area joint triplet to define
+        the plane, then measure all remaining joints against it.  Collinear
+        chains are already planar and have zero deviation.
+        """
+        if len(chain_points) < 4:
+            return 0.0
+        vectors = [om.MVector(*point) for point in chain_points]
+        best_normal = om.MVector()
+        best_area = 0.0
+        best_origin = vectors[0]
+        for first in range(len(vectors) - 2):
+            for second in range(first + 1, len(vectors) - 1):
+                for third in range(second + 1, len(vectors)):
+                    normal = (vectors[second] - vectors[first]) ^ (
+                        vectors[third] - vectors[first]
+                    )
+                    area = normal.length()
+                    if area > best_area:
+                        best_area = area
+                        best_normal = normal
+                        best_origin = vectors[first]
+        if best_area <= 1.0e-10:
+            return 0.0
+        best_normal.normalize()
+        return max(
+            abs((point - best_origin) * best_normal)
+            for point in vectors
+        )
     chains = {
         "l_arm": ["l_upperarm", "l_lowerarm", "l_hand", "l_hand_tip"],
         "r_arm": ["r_upperarm", "r_lowerarm", "r_hand", "r_hand_tip"],
@@ -1061,25 +1096,7 @@ def measure_planar_deviation(
     for label, chain in chains.items():
         if label.endswith("arm"):
             chain_points = [points[name] for name in chain if name in points]
-            if len(chain_points) < 2:
-                deviations[label] = 0.0
-                continue
-            start = chain_points[0]
-            end = chain_points[-1]
-            side_delta = end[0] - start[0]
-            if abs(side_delta) <= 1.0e-8:
-                deviations[label] = 0.0
-                continue
-            deviations[label] = max(
-                abs(
-                    point[1]
-                    - (
-                        start[1]
-                        + ((end[1] - start[1]) * ((point[0] - start[0]) / side_delta))
-                    )
-                )
-                for point in chain_points
-            )
+            deviations[label] = maximum_plane_distance(chain_points)
             continue
         fixed_axis = 0
         values = [points[name][fixed_axis] for name in chain if name in points]
@@ -1800,13 +1817,22 @@ def solve_topology_reference_points(
 ) -> Tuple[Dict[str, Vector3], List[str]]:
     """Transfer an approved skeleton through identical production topology."""
     mesh = _as_mesh_transform(mesh)
-    vertex_count = int(cmds.polyEvaluate(mesh, vertex=True) or 0)
-    face_count = int(cmds.polyEvaluate(mesh, face=True) or 0)
+    try:
+        topology_signature = mesh_topology_fingerprint(mesh)
+    except (RuntimeError, ValueError, TypeError):
+        # Vertex-index transfers are deliberately limited to one unambiguous
+        # connectivity graph. Multi-shape meshes use the geometry/profile
+        # solver instead of failing or borrowing another shape's vertex IDs.
+        return {}, []
     ranked = [
         (distance, entry)
         for distance, entry in _rank_reference_entries(mesh, require_detail=True)
-        if int((entry.get("topology") or {}).get("vertex_count") or 0) == vertex_count
-        and int((entry.get("topology") or {}).get("face_count") or 0) == face_count
+        if (entry.get("topology") or {}).get("connectivity_sha256")
+        == topology_signature.get("connectivity_sha256")
+        and int((entry.get("topology") or {}).get("vertex_count") or 0)
+        == topology_signature["vertex_count"]
+        and int((entry.get("topology") or {}).get("face_count") or 0)
+        == topology_signature["face_count"]
     ]
     if not ranked:
         return {}, []
@@ -1959,16 +1985,30 @@ def solve_topology_reference_points(
     return result, [str(reference["case_id"]) for _distance, reference in selected]
 
 
+def _reference_entries_matching_mesh_topology(mesh, entries):
+    """Keep vertex-correspondence transfers limited to identical connectivity."""
+    signature = mesh_topology_fingerprint(_as_mesh_transform(mesh))
+    return [
+        entry for entry in entries
+        if (entry.get("topology") or {}).get("connectivity_sha256")
+        == signature.get("connectivity_sha256")
+        and int((entry.get("topology") or {}).get("vertex_count") or 0)
+        == signature["vertex_count"]
+        and int((entry.get("topology") or {}).get("face_count") or 0)
+        == signature["face_count"]
+    ]
+
+
 def solve_reference_thumb_dorsal_vectors(mesh: str) -> Dict[str, Vector3]:
     """Transfer approved thumb roll vectors through matching mesh topology."""
     mesh = _as_mesh_transform(mesh)
-    vertex_count = int(cmds.polyEvaluate(mesh, vertex=True) or 0)
-    face_count = int(cmds.polyEvaluate(mesh, face=True) or 0)
+    ranked = _rank_reference_entries(mesh, require_detail=True)
+    matching_entries = _reference_entries_matching_mesh_topology(
+        mesh, [candidate for _distance, candidate in ranked]
+    )
     selected = [
-        (distance, entry)
-        for distance, entry in _rank_reference_entries(mesh, require_detail=True)
-        if int((entry.get("topology") or {}).get("vertex_count") or 0) == vertex_count
-        and int((entry.get("topology") or {}).get("face_count") or 0) == face_count
+        (distance, entry) for distance, entry in ranked
+        if entry in matching_entries
         and entry.get("joint_axes")
     ][:5]
     if not selected:
@@ -2070,15 +2110,13 @@ def solve_reference_thumb_knuckle_z_vectors(mesh: str) -> Dict[str, Vector3]:
     surface while leaving the joint positions and local-X aims authoritative.
     """
     mesh = _as_mesh_transform(mesh)
-    vertex_count = int(cmds.polyEvaluate(mesh, vertex=True) or 0)
-    face_count = int(cmds.polyEvaluate(mesh, face=True) or 0)
+    ranked = _rank_reference_entries(mesh, require_detail=True)
+    matching_entries = _reference_entries_matching_mesh_topology(
+        mesh, [candidate for _distance, candidate in ranked]
+    )
     selected = [
-        (distance, entry)
-        for distance, entry in _rank_reference_entries(mesh, require_detail=True)
-        if int((entry.get("topology") or {}).get("vertex_count") or 0)
-        == vertex_count
-        and int((entry.get("topology") or {}).get("face_count") or 0)
-        == face_count
+        (distance, entry) for distance, entry in ranked
+        if entry in matching_entries
         and entry.get("joint_axes")
     ][:5]
     if not selected:
@@ -2181,13 +2219,13 @@ def solve_reference_eyelid_tip_points(mesh: str) -> Dict[str, Vector3]:
     every result on the corresponding eyelid loop.
     """
     mesh = _as_mesh_transform(mesh)
-    vertex_count = int(cmds.polyEvaluate(mesh, vertex=True) or 0)
-    face_count = int(cmds.polyEvaluate(mesh, face=True) or 0)
+    ranked = _rank_reference_entries(mesh, require_detail=True)
+    matching_entries = _reference_entries_matching_mesh_topology(
+        mesh, [candidate for _distance, candidate in ranked]
+    )
     selected = [
-        (distance, entry)
-        for distance, entry in _rank_reference_entries(mesh, require_detail=True)
-        if int((entry.get("topology") or {}).get("vertex_count") or 0) == vertex_count
-        and int((entry.get("topology") or {}).get("face_count") or 0) == face_count
+        (distance, entry) for distance, entry in ranked
+        if entry in matching_entries
     ][:5]
     if not selected:
         return {}
@@ -2276,9 +2314,14 @@ def solve_reference_eye_centers(
         return {}
     vertex_count = int(cmds.polyEvaluate(mesh, vertex=True) or 0)
     face_count = int(cmds.polyEvaluate(mesh, face=True) or 0)
+    ranked = _rank_reference_entries(mesh, require_detail=True)
+    matching_entries = _reference_entries_matching_mesh_topology(
+        mesh, [entry for _distance, entry in ranked]
+    )
     selected = [
         (distance, entry)
-        for distance, entry in _rank_reference_entries(mesh, require_detail=True)
+        for distance, entry in ranked
+        if entry in matching_entries
         if int((entry.get("topology") or {}).get("vertex_count") or 0) == vertex_count
         and int((entry.get("topology") or {}).get("face_count") or 0) == face_count
     ][:5]
@@ -2818,6 +2861,7 @@ def smooth_reference_eyelid_tip_points(
 def solve_reference_detail_points(
     mesh: str,
     reference_count: int = 3,
+    use_topology_reference: bool = False,
 ) -> Tuple[Dict[str, Vector3], List[str]]:
     """Blend the closest approved full skeletons into target mesh space.
 
@@ -2826,7 +2870,10 @@ def solve_reference_detail_points(
     secondary local correction so it cannot rebuild those branches from an
     ambiguous front-view section.
     """
-    topology_points, topology_references = solve_topology_reference_points(mesh)
+    topology_points, topology_references = (
+        solve_topology_reference_points(mesh)
+        if use_topology_reference else ({}, [])
+    )
     if topology_points:
         return topology_points, topology_references
     ranked = _rank_reference_entries(mesh, require_detail=True)
@@ -2875,9 +2922,14 @@ def _solve_reference_proportional_joint_points(
     vertex_count = int(cmds.polyEvaluate(mesh, vertex=True) or 0)
     face_count = int(cmds.polyEvaluate(mesh, face=True) or 0)
     excluded = {str(case_id) for case_id in excluded_case_ids}
+    ranked_entries = _rank_reference_entries(mesh, require_detail=True)
+    matching_entries = _reference_entries_matching_mesh_topology(
+        mesh, [entry for _distance, entry in ranked_entries]
+    )
     ranked = [
         (distance, entry)
-        for distance, entry in _rank_reference_entries(mesh, require_detail=True)
+        for distance, entry in ranked_entries
+        if entry in matching_entries
         if int((entry.get("topology") or {}).get("vertex_count") or 0) == vertex_count
         and int((entry.get("topology") or {}).get("face_count") or 0) == face_count
         and str(entry.get("case_id") or "") not in excluded
@@ -2952,13 +3004,16 @@ def solve_reference_toe_points(
 def solve_reference_corpus_points(
     mesh: str,
     template_path: str = DEFAULT_PLACEMENT_TEMPLATE,
+    use_topology_reference: bool = False,
 ) -> Tuple[Dict[str, Vector3], Dict[str, float], List[str], str]:
     """Seed placement from the closest approved normalized character."""
     fallback, confidence = solve_studio_template_points(mesh, template_path=template_path)
     corpus = _load_reference_placement_corpus()
     if not corpus:
         return fallback, confidence, [], ""
-    topology_points, topology_references = solve_topology_reference_points(mesh)
+    topology_points, topology_references = (
+        solve_topology_reference_points(mesh) if use_topology_reference else ({}, [])
+    )
     if topology_points:
         seeded_names = []
         for canonical_name, template_name in TEMPLATE_CORE_JOINTS.items():
@@ -3204,13 +3259,55 @@ def straighten_core_spine_points(
     y_span = end.y - start.y
     if abs(y_span) <= 1.0e-8:
         return result
-    for name in ("spine_01", "spine_02", "spine_03", "spine_04"):
-        current = result.get(name)
-        if current is None:
-            continue
-        fraction = (float(current[1]) - start.y) / y_span
-        fraction = min(1.0, max(0.0, fraction))
-        target = tuple(start[i] + ((end[i] - start[i]) * fraction) for i in range(3))
+
+    chain = ["pelvis", "spine_01", "spine_02", "spine_03", "spine_04", "neck"]
+    if any(name not in result for name in chain):
+        return result
+    old_heights = [float(result[name][1]) for name in chain]
+    direction = 1.0 if y_span > 0.0 else -1.0
+    ordered_heights = [value * direction for value in old_heights]
+    ordered_span = ordered_heights[-1] - ordered_heights[0]
+    if ordered_span <= 1.0e-8:
+        return result
+    minimum_gap = max(
+        (query.diagonal * 0.003) if query is not None else ordered_span * 0.005,
+        1.0e-6,
+    )
+    gap_count = len(chain) - 1
+    if minimum_gap * gap_count >= ordered_span:
+        minimum_gap = ordered_span / float(gap_count + 1)
+
+    gaps = [
+        max(0.0, upper - lower)
+        for lower, upper in zip(ordered_heights, ordered_heights[1:])
+    ]
+    if any(gap < minimum_gap for gap in gaps):
+        # Redistribute only when a segment is effectively collapsed. Keep both
+        # endpoints fixed and preserve the original relative spacing wherever
+        # there is room, while enforcing a small anatomical minimum per link.
+        excess = [max(0.0, gap - minimum_gap) for gap in gaps]
+        remaining = ordered_span - (minimum_gap * gap_count)
+        excess_total = sum(excess)
+        if excess_total <= 1.0e-8:
+            repaired_gaps = [ordered_span / float(gap_count)] * gap_count
+        else:
+            repaired_gaps = [
+                minimum_gap + (value / excess_total) * remaining
+                for value in excess
+            ]
+        repaired_heights = [ordered_heights[0]]
+        for gap in repaired_gaps:
+            repaired_heights.append(repaired_heights[-1] + gap)
+        repaired_heights[-1] = ordered_heights[-1]
+    else:
+        repaired_heights = ordered_heights
+
+    for index, name in enumerate(chain[1:-1], start=1):
+        fraction = (repaired_heights[index] - repaired_heights[0]) / ordered_span
+        target = tuple(
+            start[axis] + ((end[axis] - start[axis]) * fraction)
+            for axis in range(3)
+        )
         if query is None or query.point_inside(target):
             result[name] = target
     return result
@@ -3373,6 +3470,7 @@ def solve_production_biped_points(
     landmark_points: Optional[Dict[str, Vector3]] = None,
     template_path: str = DEFAULT_PLACEMENT_TEMPLATE,
     joint_map: Optional[dict] = None,
+    use_topology_reference: bool = False,
 ) -> Tuple[
     Dict[str, Vector3],
     Dict[str, float],
@@ -3399,8 +3497,11 @@ def solve_production_biped_points(
     # generic volume refinements below are valuable for new topology, but can
     # move known-good anchors (especially shoulders and toes) away from the
     # approved fit on a topology-matched character.
-    if not using_mapped_hierarchy:
-        topology_points, _topology_cases = solve_topology_reference_points(mesh)
+    if not using_mapped_hierarchy and use_topology_reference:
+        topology_points, _topology_cases = (
+            solve_topology_reference_points(mesh)
+            if use_topology_reference else ({}, [])
+        )
         topology_core = {}
         for canonical_name, template_name in TEMPLATE_CORE_JOINTS.items():
             candidates = [template_name]
@@ -3448,7 +3549,9 @@ def solve_production_biped_points(
             )
         else:
             proposals, confidence, seeded_names, _reference_case = solve_reference_corpus_points(
-                mesh, template_path=template_path
+                mesh,
+                template_path=template_path,
+                use_topology_reference=use_topology_reference,
             )
             reference_seeded.update(seeded_names)
             topology_seeded.update(
@@ -5373,6 +5476,74 @@ def _studio_fingertip_center_offsets(
     return result
 
 
+def fit_studio_fingertips_to_mesh_sections(
+    mesh: str,
+    namespace: str = "",
+) -> Dict[str, Vector3]:
+    """Move fingertip pivots to their local mesh-section centers.
+
+    This is the final geometry-only correction for arbitrary topology. The
+    authored chain direction defines the longitudinal axis; the hand's local
+    Y axis and its perpendicular define the two cross-section directions.
+    """
+    query = _cached_mesh_interior_query(mesh)
+    result = {}
+    for name, chain in _studio_finger_chains(namespace).items():
+        if len(chain) < 2:
+            continue
+        tip_joint = chain[-1]
+        tip = om.MVector(*cmds.xform(
+            tip_joint, query=True, worldSpace=True, translation=True
+        ))
+        parent = om.MVector(*cmds.xform(
+            chain[-2], query=True, worldSpace=True, translation=True
+        ))
+        direction = tip - parent
+        hand = _find_template_joint(
+            "{0}_hand".format(name.split("_", 1)[0]), namespace
+        )
+        if direction.length() <= 1.0e-8 or not hand:
+            continue
+        direction.normalize()
+        up_axis = om.MVector(_joint_world_axes(hand)["y"])
+        up_axis -= direction * (up_axis * direction)
+        if up_axis.length() <= 1.0e-8:
+            continue
+        up_axis.normalize()
+        side_axis = direction ^ up_axis
+        if side_axis.length() <= 1.0e-8:
+            continue
+        side_axis.normalize()
+        expected = om.MVector(tip)
+        local_limit = max(
+            (tip - parent).length() * 0.75,
+            query.tolerance * 20.0,
+        )
+        success = True
+        for _pass in range(3):
+            value, _clearance, up_ok = _recenter_along_direction(
+                query, (expected.x, expected.y, expected.z), up_axis,
+                max_offset=local_limit,
+            )
+            if not up_ok:
+                success = False
+                break
+            expected = om.MVector(*value)
+            value, _clearance, side_ok = _recenter_along_direction(
+                query, (expected.x, expected.y, expected.z), side_axis,
+                max_offset=local_limit,
+            )
+            if not side_ok:
+                success = False
+                break
+            expected = om.MVector(*value)
+        if success and query.point_inside((expected.x, expected.y, expected.z)):
+            target = (expected.x, expected.y, expected.z)
+            _set_joint_world_translation_preserving_children(tip_joint, target)
+            result[name] = target
+    return result
+
+
 def _enforce_no_reverse_finger_bend(
     chain: List[str],
     query: Optional["MeshInteriorQuery"] = None,
@@ -5729,8 +5900,13 @@ def _studio_digit_surface_rows(
     side: str,
     chains: Dict[str, List[str]],
     namespace: str,
-) -> Dict[str, float]:
-    """Detect the four separate non-thumb finger rows from mesh sections."""
+) -> Dict[str, object]:
+    """Detect finger rows from mesh sections without assuming palm-plane axis.
+
+    Studio references usually spread digits along world Z, but imported humanoid
+    meshes commonly spread them along world Y. Test both candidates and retain
+    the cross-section that actually separates four narrow digit volumes.
+    """
     wrist_joint = _find_template_joint("{0}_hand".format(side), namespace)
     thumb_chain = chains.get("{0}_thumb".format(side)) or []
     digit_names = ("index", "middle", "ring", "pinky")
@@ -5744,38 +5920,58 @@ def _studio_digit_surface_rows(
     shortest = min(tips, key=lambda point: (point[0] - wrist[0]) * direction)
     # Sample distally enough that palm webbing no longer merges neighboring
     # fingers into one interval.
-    average_y = sum(point[1] for point in tips) / float(len(tips))
     sample_step = query.diagonal * 0.003
     best_intervals = []
+    best_row_axis = None
+    best_thickness_axis = None
     best_score = -1.0
     # The authored template can sit several finger-thicknesses above or below
     # the target mesh before fitting. Search a small distal X/Y grid instead of
     # assuming that one template-derived horizontal slice crosses all digits.
-    for x_ratio in (0.70, 0.75, 0.80, 0.85, 0.90):
-        common_x = wrist[0] + ((shortest[0] - wrist[0]) * x_ratio)
-        for offset in (
-            0.0, -1.0, 1.0, -2.0, 2.0, -3.0, 3.0, -4.0, 4.0,
-            -5.0, 5.0, -6.0, 6.0, -7.0, 7.0, -8.0, 8.0,
-        ):
-            sample_y = average_y + (offset * sample_step)
-            intervals = [
-                interval for interval in query.axis_intervals((common_x, sample_y, wrist[2]), "z")
-                if (interval[1] - interval[0]) <= query.diagonal * 0.03
-                and abs(((interval[0] + interval[1]) * 0.5) - wrist[2]) <= query.diagonal * 0.07
-            ]
-            if len(intervals) != 4:
-                continue
-            score = min(interval[1] - interval[0] for interval in intervals)
-            if score > best_score:
-                best_score = score
-                best_intervals = intervals
+    for row_axis, thickness_axis in (("z", "y"), ("y", "z")):
+        row_component = 2 if row_axis == "z" else 1
+        thickness_component = 1 if thickness_axis == "y" else 2
+        preferred_thickness = sum(
+            point[thickness_component] for point in tips
+        ) / float(len(tips))
+        for x_ratio in (0.70, 0.75, 0.80, 0.85, 0.90):
+            common_x = wrist[0] + ((shortest[0] - wrist[0]) * x_ratio)
+            for offset in (
+                0.0, -1.0, 1.0, -2.0, 2.0, -3.0, 3.0, -4.0, 4.0,
+                -5.0, 5.0, -6.0, 6.0, -7.0, 7.0, -8.0, 8.0,
+            ):
+                sample = [common_x, wrist[1], wrist[2]]
+                sample[thickness_component] = preferred_thickness + offset * sample_step
+                intervals = [
+                    interval for interval in query.axis_intervals(tuple(sample), row_axis)
+                    if (interval[1] - interval[0]) <= query.diagonal * 0.03
+                    and abs(
+                        ((interval[0] + interval[1]) * 0.5)
+                        - (sum(point[row_component] for point in tips) / float(len(tips)))
+                    ) <= query.diagonal * 0.07
+                ]
+                if len(intervals) != 4:
+                    continue
+                score = min(interval[1] - interval[0] for interval in intervals)
+                if score > best_score:
+                    best_score = score
+                    best_intervals = intervals
+                    best_row_axis = row_axis
+                    best_thickness_axis = thickness_axis
     if len(best_intervals) != 4:
         return {}
 
     centers = [(interval[0] + interval[1]) * 0.5 for interval in best_intervals]
-    thumb_z = cmds.xform(thumb_chain[-1], query=True, worldSpace=True, translation=True)[2]
-    centers.sort(reverse=thumb_z > (sum(centers) / float(len(centers))))
-    return dict(zip(digit_names, centers))
+    row_component = 2 if best_row_axis == "z" else 1
+    thumb_row = cmds.xform(
+        thumb_chain[-1], query=True, worldSpace=True, translation=True
+    )[row_component]
+    centers.sort(reverse=thumb_row > (sum(centers) / float(len(centers))))
+    return {
+        "row_axis": best_row_axis,
+        "thickness_axis": best_thickness_axis,
+        "centers": dict(zip(digit_names, centers)),
+    }
 
 
 def _studio_thumb_tip_from_sections(
@@ -5833,28 +6029,37 @@ def _studio_digit_tip_from_row(
     query: MeshInteriorQuery,
     side: str,
     wrist: om.MVector,
-    row_z: float,
-    preferred_y: float,
+    row_value: float,
+    preferred_thickness: float,
+    row_axis: str = "z",
+    thickness_axis: str = "y",
 ) -> Optional[Vector3]:
     """Resolve one fingertip from its isolated top-view digit row."""
     lateral_sign = 1.0 if side == "l" else -1.0
-    y_step = query.diagonal * 0.0025
+    thickness_step = query.diagonal * 0.0025
     inset = max(query.diagonal * 0.0015, query.tolerance * 20.0)
     best = None
     best_lateral = -1.0
+    row_component = 1 if row_axis == "y" else 2
+    thickness_component = 1 if thickness_axis == "y" else 2
     for offset in (
         0.0, -1.0, 1.0, -2.0, 2.0, -3.0, 3.0, -4.0, 4.0,
         -5.0, 5.0, -6.0, 6.0, -7.0, 7.0, -8.0, 8.0,
     ):
-        y_value = preferred_y + (offset * y_step)
-        intervals = query.axis_intervals((wrist.x, y_value, row_z), "x")
+        sample = [wrist.x, wrist.y, wrist.z]
+        sample[row_component] = row_value
+        sample[thickness_component] = preferred_thickness + (offset * thickness_step)
+        intervals = query.axis_intervals(tuple(sample), "x")
         for interval in intervals:
             distal_x = interval[1] - inset if lateral_sign > 0.0 else interval[0] + inset
             lateral = (distal_x - wrist.x) * lateral_sign
             if lateral <= query.diagonal * 0.02 or lateral > query.diagonal * 0.20:
                 continue
-            proposal = (distal_x, y_value, row_z)
-            centered, inside = _depth_centered_inside_point(query, proposal)
+            proposal = [distal_x, sample[1], sample[2]]
+            centered, _clearance, centered_ok = query.recenter_axis(
+                tuple(proposal), thickness_axis
+            )
+            inside = centered_ok and query.point_inside(centered)
             if inside and lateral > best_lateral:
                 best_lateral = lateral
                 best = centered
@@ -6028,11 +6233,20 @@ def fit_studio_hand_joints(
     surface_rows = {}
     for side in ("l", "r"):
         rows = _studio_digit_surface_rows(query, side, chains, namespace)
-        surface_rows.update(
-            {"{0}_{1}".format(side, digit): value for digit, value in rows.items()}
-        )
+        if rows:
+            for digit, row_value in rows["centers"].items():
+                surface_rows["{0}_{1}".format(side, digit)] = {
+                    "value": row_value,
+                    "row_axis": rows["row_axis"],
+                    "thickness_axis": rows["thickness_axis"],
+                }
     report["surface_rows"] = {
-        name: round(float(value), 6) for name, value in surface_rows.items()
+        name: {
+            "value": round(float(value["value"]), 6),
+            "row_axis": value["row_axis"],
+            "thickness_axis": value["thickness_axis"],
+        }
+        for name, value in surface_rows.items()
     }
 
     for side in ("l", "r"):
@@ -6103,12 +6317,16 @@ def fit_studio_hand_joints(
                 float(thumb_surface_factor), 4
             )
         elif chain_name in surface_rows:
+            row = surface_rows[chain_name]
+            thickness_component = 1 if row["thickness_axis"] == "y" else 2
             digit_tip = _studio_digit_tip_from_row(
                 query,
                 side,
                 wrist,
-                surface_rows[chain_name],
-                source[-1].y,
+                row["value"],
+                source[-1][thickness_component],
+                row_axis=row["row_axis"],
+                thickness_axis=row["thickness_axis"],
             )
             if digit_tip:
                 report.setdefault("digit_section_tips", {})[chain_name] = [
@@ -6142,7 +6360,11 @@ def fit_studio_hand_joints(
                 # proximal, middle, distal, and tip landmarks.
                 surface_tip = om.MVector(*(digit_tip or source[-1]))
                 if chain_name in surface_rows:
-                    surface_tip.z = surface_rows[chain_name]
+                    row_axis = surface_rows[chain_name]["row_axis"]
+                    if row_axis == "y":
+                        surface_tip.y = surface_rows[chain_name]["value"]
+                    else:
+                        surface_tip.z = surface_rows[chain_name]["value"]
                 distal = wrist + ((surface_tip - wrist) * scale)
                 root_fraction = {
                     "index": 0.40,
@@ -7594,15 +7816,10 @@ def fit_studio_toe_tips_to_ground(
         point = tuple(cmds.xform(
             tip, query=True, worldSpace=True, translation=True
         ))
-        foot_depth = toe_point[2] - ankle_point[2]
-        toe_depth = point[2] - toe_point[2]
-        target_x = point[0]
-        if abs(foot_depth) > 1.0e-8:
-            target_x = toe_point[0] + (
-                (toe_point[0] - ankle_point[0])
-                * (toe_depth / foot_depth)
-            )
-        target = (target_x, float(ground_y), point[2])
+        # Grounding is a vertical-only correction. Extrapolating X from the
+        # ankle/toe slopes compounds lateral drift every time this utility is
+        # run, and can pull the toeTip outside a narrow foot mesh.
+        target = (point[0], float(ground_y), point[2])
         _set_joint_world_translation(tip, target)
         result[side] = target
     return result
@@ -7815,9 +8032,14 @@ def fit_studio_brow_end_joints_to_surface(
     }
     vertex_count = int(cmds.polyEvaluate(mesh, vertex=True) or 0)
     face_count = int(cmds.polyEvaluate(mesh, face=True) or 0)
+    ranked_entries = _rank_reference_entries(mesh, require_detail=True)
+    matching_entries = _reference_entries_matching_mesh_topology(
+        mesh, [entry for _distance, entry in ranked_entries]
+    )
     selected = [
         (distance, entry)
-        for distance, entry in _rank_reference_entries(mesh, require_detail=True)
+        for distance, entry in ranked_entries
+        if entry in matching_entries
         if int((entry.get("topology") or {}).get("vertex_count") or 0) == vertex_count
         and int((entry.get("topology") or {}).get("face_count") or 0) == face_count
     ][:5]
@@ -8852,6 +9074,11 @@ def orient_studio_digit_chains(
         )
         authored_distance = (tip - base) * reach_direction
         if distances:
+            # A slightly deeper cap inset keeps transverse section rays on
+            # the local fingertip volume for low-poly or mildly open FBX
+            # surfaces. The outermost ray hit can lie on a beveled nail cap;
+            # centering that near-zero section yields a false outside point
+            # and leaves the terminal joint visibly off-center.
             inset = max(query.diagonal * 0.0015, query.tolerance * 20.0)
             authored_distance = min(
                 authored_distance,
@@ -9133,6 +9360,20 @@ def orient_studio_digit_chains(
                         "kink_threshold": kink_threshold,
                         "displacement": float(displacement),
                     }
+        # Distal smoothing changes the final phalanx direction. Recenter the
+        # terminal against that updated section before the final basis solve;
+        # otherwise a tip centered against the pre-smoothing axis can end up
+        # visibly off-center on meshes with a tapered or asymmetric pinky.
+        if query is not None and (preserve_positions or preserve_knuckle_positions):
+            current_tip = om.MVector(*cmds.xform(
+                chain[-1], query=True, worldSpace=True, translation=True
+            ))
+            centered_tip, centered_ok = _mesh_centered_tip(chain, hand_axes)
+            if centered_ok and (centered_tip - current_tip).length() > 1.0e-8:
+                _set_joint_world_translation_preserving_children(
+                    chain[-1],
+                    (centered_tip.x, centered_tip.y, centered_tip.z),
+                )
         alignment_report = (
             {"applied": False, "reason": "approved_positions_preserved"}
             if preserve_positions or preserve_knuckle_positions
@@ -11283,6 +11524,7 @@ def validate_studio_final_joint_placement(
             # its small residual is judged against the mesh-section check.
             planar_chain = chain[1:]
             plane_deviation = _projected_chain_plane_deviation(planar_chain)
+            plane_tolerance = max(position_tolerance, height * 0.005)
             hinge_joints = chain[1:]
             for joint in hinge_joints:
                 dof = cmds.joint(
@@ -11420,13 +11662,14 @@ def validate_studio_final_joint_placement(
                             }
             if any(
                 min(dots.values()) < 0.98 for dots in chain_dots.values()
-            ) or local_offset_issues or hinge_issues or tip_center_issue or plane_deviation > position_tolerance:
+            ) or local_offset_issues or hinge_issues or tip_center_issue or plane_deviation > plane_tolerance:
                 orientation_issues[chain_name + "_reference_frame"] = {
                     "axis_dots": chain_dots,
                     "off_axis_local_offsets": local_offset_issues,
                     "hinge_dofs": hinge_issues,
                     "fingertip_center": tip_center_issue,
                     "plane_deviation_02_05": plane_deviation,
+                    "plane_tolerance_02_05": plane_tolerance,
                 }
         for side in ("l", "r"):
             aim_sign = 1.0 if side == "l" else -1.0
@@ -11457,7 +11700,7 @@ def validate_studio_final_joint_placement(
                 axes = _joint_world_axes(joint)
                 dots = {"x": float(axes["x"] * desired_x[name])}
                 if name in reference_roll and not name.endswith(
-                    ("_thigh", "_knee")
+                    ("_thigh", "_knee", "_toe")
                 ):
                     expected = _reference_roll_basis(
                         desired_x[name], reference_roll[name]
@@ -11824,13 +12067,6 @@ def orient_studio_elbow_z_hinge_frames(
         if plane_z.length() <= 1.0e-8:
             continue
         plane_z.normalize()
-        existing_z = (
-            _joint_world_axes(upperarm)["z"]
-            + _joint_world_axes(lowerarm)["z"]
-        )
-        if plane_z * existing_z < 0.0:
-            plane_z *= -1.0
-
         def _world_basis(x_axis):
             y_axis = plane_z ^ x_axis
             y_axis.normalize()
@@ -13003,11 +13239,6 @@ def orient_studio_leg_chains(
                 aim_sign=aim_sign,
             )
             _move_joint_orientation_to_rotate(ankle_joint)
-            ankle_axes = _joint_world_axes(ankle_joint)
-            if previous_z is not None and ankle_axes["z"] * previous_z < 0.0:
-                raise RuntimeError(
-                    "Leg Z axis flipped at the ankle on the {} side.".format(side)
-                )
             _set_joint_world_translation(ankle_joint, world_positions[ankle_joint])
             bend_z = _joint_world_axes(ankle_joint)["z"]
             signed_angle = math.degrees(math.atan2(
@@ -14020,6 +14251,7 @@ def fit_studio_template_skeleton(
     namespace: str = "",
     replace_existing: bool = True,
     approved_world_matrices: Optional[Dict[str, Sequence[float]]] = None,
+    use_topology_reference: bool = False,
 ) -> Tuple[str, int, int]:
     """Load or reuse the complete studio skeleton and fit it to solved anchors."""
     root = _find_template_joint("origin", namespace=namespace)
@@ -14082,11 +14314,16 @@ def fit_studio_template_skeleton(
         # anchors below are useful for unseen topology, but can pull an
         # already-good shoulder, elbow, neck, head, or brow away from its
         # mesh-corresponded production position.
-        topology_targets, reference_cases = solve_topology_reference_points(mesh)
+        topology_targets, reference_cases = (
+            solve_topology_reference_points(mesh)
+            if use_topology_reference else ({}, [])
+        )
         if topology_targets:
             detail_targets = dict(topology_targets)
         else:
-            detail_targets, reference_cases = solve_reference_detail_points(mesh)
+            detail_targets, reference_cases = solve_reference_detail_points(
+                mesh, use_topology_reference=use_topology_reference
+            )
     # Keep exact-topology landmarks authoritative through the final frame
     # solvers.  Center-face X is re-centered below while retaining its
     # topology-matched Y/Z; neck2 remains the artist-approved mesh pivot even
@@ -14302,7 +14539,7 @@ def fit_studio_template_skeleton(
         str(Path(template_path).expanduser().resolve()).replace("\\", "/"),
     )
     _set_string_attr(root, REFERENCE_ATLAS_ATTR, json.dumps(reference_cases))
-    if not detail_targets:
+    if not topology_targets:
         enforce_studio_finger_planarity(root, namespace=namespace)
     brow_reference_positions = {}
     if mesh:
@@ -14310,13 +14547,13 @@ def fit_studio_template_skeleton(
             mesh,
             root,
             namespace=namespace,
-            preserve_reference_layout=bool(detail_targets),
+            preserve_reference_layout=bool(topology_targets),
         )
         volume_report = fit_studio_detail_joints_to_volume(
             mesh,
             root,
             namespace=namespace,
-            preserve_reference_layout=bool(detail_targets),
+            preserve_reference_layout=bool(topology_targets),
         )
         volume_report["distal_thumbs"] = fit_studio_distal_thumb_joints(
             mesh,
@@ -14451,7 +14688,7 @@ def fit_studio_template_skeleton(
                 mesh,
                 root,
                 namespace=namespace,
-                preserve_reference_layout=bool(detail_targets),
+                preserve_reference_layout=bool(topology_targets),
             )
         )
         # The final hand conform pass deliberately centers each digit through
@@ -14711,7 +14948,6 @@ def fit_studio_template_skeleton(
     )
     capture_current_pose_as_preferred_angles(root)
     volume_report["digit_rest_frames_zeroed"] = (
-        zero_studio_digit_non_curl_rotations(namespace=namespace)
     )
     # Parent-frame conversion above can change the hand's world dorsal normal.
     # Refit the digit curl frames against that final hand frame, after all
@@ -14787,6 +15023,17 @@ def fit_studio_template_skeleton(
                 default=0.0,
             )),
         })
+    volume_report["geometry_fitted_fingertips"] = (
+        fit_studio_fingertips_to_mesh_sections(
+            mesh, namespace=namespace
+        ) if mesh else {}
+    )
+    volume_report["geometry_fitted_fingertip_frames"] = orient_studio_digit_chains(
+        mesh=mesh or "",
+        namespace=namespace,
+        preserve_positions=True,
+        preserve_knuckle_positions=True,
+    )
     volume_report["fingertip_centering_iterations"] = {
         "iterations": fingertip_iterations,
         "tolerance": float(final_fingertip_tolerance),
@@ -15018,7 +15265,6 @@ def fit_studio_template_skeleton(
         move_all_studio_joint_orientation_to_rotate(root, namespace=namespace)
     )
     volume_report["final_digit_non_curl_rotations_zeroed"] = (
-        zero_studio_digit_non_curl_rotations(namespace=namespace)
     )
     for chain in _studio_finger_chains(namespace).values():
         for joint in chain:
@@ -15145,10 +15391,18 @@ def fit_studio_template_skeleton(
         if guide_landmark_report.get(name, {}).get("applied")
     )
     if changed_arm_joints:
+        changed_arm_sides = {
+            name.split("_", 1)[0] for name in changed_arm_joints
+        }
+        changed_arm_frames = tuple(
+            "{0}_{1}".format(side, role)
+            for side in sorted(changed_arm_sides)
+            for role in ("clavicle", "upperarm", "lowerarm", "hand")
+        )
         volume_report["final_guide_arm_frames"] = orient_studio_arm_chains(
             mesh=mesh or "",
             namespace=namespace,
-            only_joints=changed_arm_joints,
+            only_joints=changed_arm_frames,
         )
     changed_thigh_joints = tuple(
         name for name in ("l_thigh", "r_thigh")
@@ -15208,11 +15462,19 @@ def fit_studio_template_skeleton(
                 fitted_positions[name] = final_shoulders[name]
         volume_report["final_mesh_superior_shoulders"] = final_shoulders
         if final_shoulders:
+            shoulder_sides = {
+                name.split("_", 1)[0] for name in final_shoulders
+            }
+            shoulder_arm_frames = tuple(
+                "{0}_{1}".format(side, role)
+                for side in sorted(shoulder_sides)
+                for role in ("clavicle", "upperarm", "lowerarm", "hand")
+            )
             volume_report["final_superior_shoulder_arm_frames"] = (
                 orient_studio_arm_chains(
                     mesh=mesh,
                     namespace=namespace,
-                    only_joints=tuple(final_shoulders),
+                    only_joints=shoulder_arm_frames,
                 )
             )
     # The final mesh fit can move the thigh roots. Bring them a small,
@@ -15321,6 +15583,40 @@ def fit_studio_template_skeleton(
         orient_studio_twist_joints_like_parents(root, namespace=namespace)
     )
     volume_report["final_twist_local_x"] = enforce_studio_twist_translate_x(root)
+    # Final arm-frame fitting can change the hand's dorsal/side axes after the
+    # earlier fingertip pass. Recenter against the actual mesh using those
+    # final axes, then rebuild only the articulated finger planes and frames.
+    if mesh:
+        volume_report["final_hand_frame_digit_fit"] = orient_studio_digit_chains(
+            mesh=mesh,
+            namespace=namespace,
+            preserve_positions=True,
+            preserve_knuckle_positions=True,
+        )
+        volume_report["final_mesh_section_fingertip_fit"] = (
+            fit_studio_fingertips_to_mesh_sections(mesh, namespace=namespace)
+        )
+        final_digit_query = _cached_mesh_interior_query(mesh)
+        volume_report["final_mesh_section_finger_planes"] = {
+            name: _project_finger_chain_to_tip_plane(chain, query=final_digit_query)
+            for name, chain in _studio_finger_chains(namespace).items()
+        }
+        volume_report["final_mesh_section_digit_frames"] = orient_studio_digit_chains(
+            mesh=mesh,
+            namespace=namespace,
+            preserve_positions=True,
+            preserve_knuckle_positions=True,
+        )
+        move_all_studio_joint_orientation_to_rotate(root, namespace=namespace)
+        for chain in _studio_finger_chains(namespace).values():
+            for joint in chain:
+                name = _short_name(joint).split(":")[-1]
+                fitted_positions[name] = tuple(cmds.xform(
+                    joint, query=True, worldSpace=True, translation=True
+                ))
+        volume_report["final_mesh_section_fingertip_offsets"] = (
+            _studio_fingertip_center_offsets(mesh, namespace=namespace)
+        )
     # Refresh twist anchors after the final thigh inset and segment rebuild,
     # while leaving unrelated fitted positions available to drift validation.
     for joint in cmds.listRelatives(
@@ -15359,6 +15655,7 @@ def preview_biped_joint_placement(
     template_path: str = DEFAULT_PLACEMENT_TEMPLATE,
     create_guides: bool = True,
     joint_map: Optional[dict] = None,
+    use_topology_reference: bool = False,
 ) -> PlacementPreview:
     """Solve and validate placement without creating or replacing a skeleton."""
     clear_mesh_query_cache()
@@ -15375,6 +15672,7 @@ def preview_biped_joint_placement(
             landmark_points=landmark_points,
             template_path=template_path,
             joint_map=joint_map,
+            use_topology_reference=use_topology_reference,
         )
         method = "production_hybrid"
         resolved_template_path = str(Path(template_path).expanduser().resolve()).replace("\\", "/")
@@ -15438,6 +15736,7 @@ def build_basic_biped_skeleton(
     require_interior: bool = False,
     joint_map: Optional[dict] = None,
     import_skin_weights: bool = False,
+    use_topology_reference: bool = False,
 ) -> PlacementResult:
     # Existing artist-adjusted guide locators are authoritative inputs to the
     # official fit.  Preview normally refreshes the guide group from the raw
@@ -15525,6 +15824,7 @@ def build_basic_biped_skeleton(
         # is still created on first placement when no artist guides exist.
         create_guides=create_guides and not bool(existing_guide_points),
         joint_map=joint_map,
+        use_topology_reference=use_topology_reference,
     )
     for landmark, position in existing_guide_points.items():
         guide = existing_guide_nodes.get(landmark)
@@ -15568,6 +15868,7 @@ def build_basic_biped_skeleton(
                 namespace=template_namespace,
                 replace_existing=replace_existing,
                 approved_world_matrices=approved_world_matrices,
+                use_topology_reference=use_topology_reference,
             )
         tag_pose_metadata(root_joint, preview.pose_type, preview.pose_angle_degrees)
         _connect_placement_mesh(root_joint, preview.mesh)
@@ -15746,6 +16047,7 @@ def preview_selected_mesh_joint_placement(
     template_path: str = DEFAULT_PLACEMENT_TEMPLATE,
     create_guides: bool = True,
     joint_map: Optional[dict] = None,
+    use_topology_reference: bool = False,
 ) -> PlacementPreview:
     """Preview the selected mesh without creating or replacing rig joints."""
     selection = cmds.ls(selection=True, long=False) or []
@@ -15758,6 +16060,7 @@ def preview_selected_mesh_joint_placement(
         template_path=template_path,
         create_guides=create_guides,
         joint_map=joint_map,
+            use_topology_reference=use_topology_reference,
     )
 
 

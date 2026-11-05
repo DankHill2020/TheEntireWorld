@@ -621,6 +621,34 @@ def enforce_project_edit_requested_test_contracts(
     return updated, fixes
 
 
+def _disposable_test_commands(test_paths: list[str]) -> list[list[str]]:
+    """Run generated proof modules together while preserving ordinary test scope."""
+
+    groups: dict[str, list[str]] = {}
+    for value in test_paths:
+        path = Path(value)
+        groups.setdefault(path.parent.as_posix() or ".", []).append(path.name)
+    commands: list[list[str]] = []
+    for directory, names in groups.items():
+        if (
+            Path(directory).name == "__tech_connector_validation__"
+            and len(names) > 1
+            and all(name.startswith("test_requirement_contract_")
+                    and name.endswith(".py") for name in names)
+        ):
+            commands.append([
+                "python", "-m", "unittest", "discover", "-s", directory,
+                "-p", "test_requirement_contract_*.py",
+            ])
+        else:
+            commands.extend(
+                ["python", "-m", "unittest", "discover", "-s", directory,
+                 "-p", name]
+                for name in names
+            )
+    return commands
+
+
 def _validate_candidate_changes_in_disposable_workspace(
     changes: list[dict[str, Any]],
     *,
@@ -857,7 +885,9 @@ def _validate_candidate_changes_in_disposable_workspace(
                             unavailable_host_roots.add(imported_root)
         if path.suffix.lower() == ".py":
             python_paths.append(relative_text)
-            if _is_test_path(path):
+            # Only the path *inside* the project can identify a test. A user
+            # workspace may itself live beneath a parent named "tests".
+            if _is_test_path(relative):
                 test_paths.append(relative_text)
 
     for host_root in sorted(unavailable_host_roots):
@@ -897,18 +927,7 @@ def _validate_candidate_changes_in_disposable_workspace(
     commands: list[list[str]] = []
     if python_paths:
         commands.append(["python", "-m", "py_compile", *python_paths])
-    for test_path in test_paths:
-        test = Path(test_path)
-        commands.append([
-            "python",
-            "-m",
-            "unittest",
-            "discover",
-            "-s",
-            test.parent.as_posix() or ".",
-            "-p",
-            test.name,
-        ])
+    commands.extend(_disposable_test_commands(test_paths))
     for verification_path, verification_symbol in verification_targets:
         commands.append([
             "python",
@@ -1068,6 +1087,7 @@ def enforce_project_edit_explicit_cleanup(
     generated_files: list[tuple[str, str, str]],
     *,
     request_prompt: str,
+    private_declarations_only: bool = False,
 ) -> tuple[list[tuple[str, str, str]], list[str]]:
     """Apply explicit identifier cleanup without rewriting unrelated source."""
 
@@ -1088,7 +1108,7 @@ def enforce_project_edit_explicit_cleanup(
 
         lines = source.splitlines(keepends=True)
         deletion_ranges: list[tuple[int, int, str]] = []
-        for identifier in removed_identifiers:
+        for identifier in ([] if private_declarations_only else removed_identifiers):
             statements = [
                 node for node in ast.walk(tree)
                 if isinstance(node, ast.stmt)
@@ -1110,12 +1130,28 @@ def enforce_project_edit_explicit_cleanup(
                 ):
                     deletion_ranges.append(statement_range)
 
+        # A requested unused private top-level helper can be removed as a
+        # declaration. Refuse this shortcut if any other supplied owner uses it.
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith('_') or node.name not in removed_identifiers:
+                continue
+            referenced=False
+            for other_path, _before, other_source in generated_files:
+                try: other_tree=ast.parse(other_source)
+                except SyntaxError:
+                    referenced=True;break
+                nodes=[item for statement in other_tree.body if not (other_path==path_text and isinstance(statement,(ast.FunctionDef,ast.AsyncFunctionDef)) and statement.name==node.name) for item in ast.walk(statement)]
+                if any(isinstance(item,ast.Name) and isinstance(item.ctx,ast.Load) and item.id==node.name or isinstance(item,ast.Attribute) and item.attr==node.name for item in nodes):
+                    referenced=True;break
+            if not referenced:
+                first=min([node.lineno,*[decorator.lineno for decorator in node.decorator_list]])-1
+                deletion_ranges.append((first,int(node.end_lineno or node.lineno),node.name))
         for start, end, identifier in sorted(deletion_ranges, reverse=True):
             del lines[start:end]
             fixes.append(f"{Path(path_text).name}: removed statement using {identifier}")
         cleaned = "".join(lines)
 
-        rename_map = dict(rename_pairs)
+        rename_map = {} if private_declarations_only else dict(rename_pairs)
         if rename_map:
             rewritten = [
                 tokenize.TokenInfo(

@@ -1,0 +1,597 @@
+{
+  "runs": [
+    {
+      "experiment": "body_reference_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 14.752515,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ]
+    },
+    {
+      "experiment": "body_reference_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 9.814266,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ]
+    },
+    {
+      "experiment": "contract_first_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "behavioral_proof_deferred",
+      "strict_completion": false,
+      "seconds": 65.550303,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "contract_first_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "behavioral_proof_deferred",
+      "strict_completion": false,
+      "seconds": 53.477243,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "doc_feedback_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 15.030828,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ]
+    },
+    {
+      "experiment": "doc_feedback_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 15.245788,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ]
+    },
+    {
+      "experiment": "fixture_preflight_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "behavioral_proof_deferred",
+      "strict_completion": false,
+      "seconds": 84.49183,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "fixture_preflight_probe",
+      "case": "game_multifile_damage_professional",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "behavioral_proof_deferred",
+      "strict_completion": false,
+      "seconds": 127.124821,
+      "hidden_passed": 8,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "full_proof_context_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 34.506346,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "full_proof_context_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 33.490119,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "interpretation_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 22.176167,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ]
+    },
+    {
+      "experiment": "interpretation_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 58.910089,
+      "hidden_passed": 9,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_cloud",
+      "case": "debug_pipeline_falsey_step_result_professional",
+      "model": "openai:gpt-6.1-sol",
+      "repeat": 1,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 29.819169,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_cloud",
+      "case": "debug_pipeline_falsey_step_result_professional",
+      "model": "openai:gpt-6.1-sol",
+      "repeat": 2,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 33.762361,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "openai:gpt-6.1-sol",
+      "repeat": 1,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 30.01713,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "openai:gpt-6.1-sol",
+      "repeat": 2,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 35.934435,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_cloud",
+      "case": "gameplay_spawn_budget",
+      "model": "openai:gpt-6.1-sol",
+      "repeat": 1,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 37.044092,
+      "hidden_passed": 8,
+      "hidden_total": 8,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_cloud",
+      "case": "gameplay_spawn_budget",
+      "model": "openai:gpt-6.1-sol",
+      "repeat": 2,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 33.191605,
+      "hidden_passed": 8,
+      "hidden_total": 8,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_cloud",
+      "case": "game_multifile_damage_professional",
+      "model": "openai:gpt-6.1-sol",
+      "repeat": 1,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 37.088712,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_cloud",
+      "case": "game_multifile_damage_professional",
+      "model": "openai:gpt-6.1-sol",
+      "repeat": 2,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 42.916768,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_cloud",
+      "case": "game_multifile_damage_rough",
+      "model": "openai:gpt-6.1-sol",
+      "repeat": 1,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 58.712838,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_cloud",
+      "case": "game_multifile_damage_rough",
+      "model": "openai:gpt-6.1-sol",
+      "repeat": 2,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 73.795233,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_local",
+      "case": "debug_pipeline_falsey_step_result_professional",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 38.651499,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_local",
+      "case": "debug_pipeline_falsey_step_result_professional",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 34.659495,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 35.744868,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 22.863047,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ]
+    },
+    {
+      "experiment": "matched_local",
+      "case": "gameplay_spawn_budget",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 111.542857,
+      "hidden_passed": 8,
+      "hidden_total": 8,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_local",
+      "case": "gameplay_spawn_budget",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "preview_ok",
+      "strict_completion": false,
+      "seconds": 70.393045,
+      "hidden_passed": 7,
+      "hidden_total": 8,
+      "quality_issues": []
+    },
+    {
+      "experiment": "matched_local",
+      "case": "game_multifile_damage_professional",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 25.919544,
+      "hidden_passed": 8,
+      "hidden_total": 11,
+      "quality_issues": [
+        "game/combat.py:apply_hit: generic docstring"
+      ]
+    },
+    {
+      "experiment": "matched_local",
+      "case": "game_multifile_damage_professional",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 24.126888,
+      "hidden_passed": 8,
+      "hidden_total": 11,
+      "quality_issues": [
+        "game/combat.py:apply_hit: generic docstring"
+      ]
+    },
+    {
+      "experiment": "matched_local",
+      "case": "game_multifile_damage_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "behavioral_proof_deferred",
+      "strict_completion": false,
+      "seconds": 30.495775,
+      "hidden_passed": 8,
+      "hidden_total": 11,
+      "quality_issues": [
+        "game/combat.py:apply_hit: generic docstring",
+        "game/replay.py:simulate_hits: generic docstring"
+      ]
+    },
+    {
+      "experiment": "matched_local",
+      "case": "game_multifile_damage_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "repair_analysis_failed",
+      "strict_completion": false,
+      "seconds": 144.101237,
+      "hidden_passed": 0,
+      "hidden_total": 11,
+      "quality_issues": [
+        "game/combat.py:apply_hit: generic docstring",
+        "game/replay.py:simulate_hits: generic docstring"
+      ]
+    },
+    {
+      "experiment": "modern_4b_probe",
+      "case": "debug_pipeline_falsey_step_result_professional",
+      "model": "qwen3.5:4b",
+      "repeat": 1,
+      "status": "behavioral_proof_deferred",
+      "strict_completion": false,
+      "seconds": 142.147462,
+      "hidden_passed": 4,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "modern_4b_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen3.5:4b",
+      "repeat": 1,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 26.981861,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ]
+    },
+    {
+      "experiment": "owner_suite_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 64.417019,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "owner_suite_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 55.419904,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "planned_code_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 25.807774,
+      "hidden_passed": 1,
+      "hidden_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ]
+    },
+    {
+      "experiment": "planned_code_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "symbol_repair_stalled",
+      "strict_completion": false,
+      "seconds": 25.604971,
+      "hidden_passed": 1,
+      "hidden_total": 11,
+      "quality_issues": [
+        "pipeline/results.py:record_step: vague docstring"
+      ]
+    },
+    {
+      "experiment": "reference_integrity_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "behavioral_proof_deferred",
+      "strict_completion": false,
+      "seconds": 99.146266,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "reference_integrity_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "behavioral_proof_deferred",
+      "strict_completion": false,
+      "seconds": 86.938075,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "structured_revision_probe",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "preview_ok",
+      "strict_completion": false,
+      "seconds": 61.932423,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "structured_revision_probe",
+      "case": "game_multifile_damage_professional",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "symbol_repair_unmapped",
+      "strict_completion": false,
+      "seconds": 152.39408,
+      "hidden_passed": 8,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "suite_revision_local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 1,
+      "status": "behavioral_proof_deferred",
+      "strict_completion": false,
+      "seconds": 65.161145,
+      "hidden_passed": 10,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "suite_revision_local",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "qwen2.5-coder:7b",
+      "repeat": 2,
+      "status": "behavioral_proof_deferred",
+      "strict_completion": false,
+      "seconds": 65.145534,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "suite_revision_cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "openai:gpt-6.1-sol",
+      "repeat": 1,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 30.557481,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    },
+    {
+      "experiment": "suite_revision_cloud",
+      "case": "debug_pipeline_falsey_step_result_rough",
+      "model": "openai:gpt-6.1-sol",
+      "repeat": 2,
+      "status": "preview_ok",
+      "strict_completion": true,
+      "seconds": 40.388625,
+      "hidden_passed": 11,
+      "hidden_total": 11,
+      "quality_issues": []
+    }
+  ],
+  "unit_tests": {
+    "passed": 649,
+    "seconds": 50.604
+  },
+  "experimental_flags_required": true,
+  "demo_ready": false,
+  "notes": [
+    "Hidden evaluators unchanged. preview_ok alone does not imply completion.",
+    "Experiments used different source revisions; do not pool them as a speed comparison.",
+    "Cloud fast profile and local balanced profile are recorded, not equal reasoning budgets.",
+    "Owner suites remain opt-in after failed local probes.",
+    "GitHub publication requested after reliability work; not yet performed."
+  ]
+}

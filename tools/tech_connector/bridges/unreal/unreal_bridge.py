@@ -512,18 +512,18 @@ print(json.dumps(result))
         not have Tech Connector's `unreal_dynamic_exec.py` on Unreal's Python path.
         In that case, fall back to the bridge server's legacy `eval` endpoint.
         """
-        haystack = " ".join(
-            str(response.get(key) or "")
-            for key in ("error", "raw", "data", "result")
-        ).lower()
-        return (
-            "unreal_dynamic_exec" in haystack
-            and (
-                "no module named" in haystack
-                or "modulenotfounderror" in haystack
-                or "import" in haystack
-            )
-        )
+        runner = response.get("python_runner")
+        haystack = " ".join((
+            str(response.get("error") or ""),
+            str(runner.get("error") or "") if isinstance(runner, dict) else "",
+        )).lower()
+        # Raw request envelopes contain the helper's name and the user's
+        # import script. Searching those fields can mistake an operation error
+        # for a missing helper and execute a mutating import a second time.
+        missing_module = "no module named" in haystack or "modulenotfounderror" in haystack
+        helper_module = "unreal_dynamic_exec" in haystack or "tech_connector" in haystack
+        missing_symbol = "cannot import name" in haystack and "run_python" in haystack
+        return (missing_module and helper_module) or missing_symbol
 
     def _normalize_execute_python_response(
         self,

@@ -69,6 +69,7 @@ def transfer_fbx_to_engine(
         output_fbx=engine,
         start_frame=int(start),
         end_frame=int(end),
+        mapping_profile=transfer["mapping_profile"],
         overwrite=overwrite,
     )
     if not export.get("ok"):

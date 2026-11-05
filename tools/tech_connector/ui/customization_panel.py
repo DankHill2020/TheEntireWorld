@@ -1366,7 +1366,7 @@ class CustomizationPanel(QDialog):
         form = QFormLayout(content)
         form.setSpacing(12)
 
-        header = QLabel("<h2>🔑 Streamlined 1-Click Connected Accounts</h2>")
+        header = QLabel("<h2>Connected service setup links</h2>")
         header.setStyleSheet("color: #f5fff8;")
         form.addRow(header)
 
@@ -1374,47 +1374,36 @@ class CustomizationPanel(QDialog):
         self.atl_url_input = QLineEdit()
         self.atl_url_input.setPlaceholderText("Paste any Jira or Confluence URL (e.g. https://theentireworldstudios.atlassian.net)")
         self.atl_url_input.textChanged.connect(self._on_atl_url_changed)
-        form.addRow("Atlassian URL / Project:", self.atl_url_input)
-        sub = QLabel("Sign in with 1-click to automatically connect your Slack, Discord, Jira, Confluence, and ClickUp accounts with zero manual token copying.")
+        form.addRow("Atlassian URL preview:", self.atl_url_input)
+        sub = QLabel("These links open the providers' setup pages. They do not connect Tech Connector automatically. Add credentials in Connected Applications > Messaging or Services, then check Capability Status.")
         sub.setWordWrap(True)
         sub.setStyleSheet("color: #8fd6a5; font-size: 11px;")
         form.addRow(sub)
 
-        # 1-Click OAuth Buttons
-        btn_slack = QPushButton("💬 Sign in with Slack")
+        # Provider setup links. OAuth callback/token exchange is not implemented.
+        btn_slack = QPushButton("Open Slack app setup")
         btn_slack.setStyleSheet("padding: 10px; background: #4A154B; color: #ffffff; font-weight: bold; border-radius: 6px;")
         btn_slack.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(get_slack_oauth_authorize_url())))
         form.addRow("Slack Workspace:", btn_slack)
 
-        btn_discord = QPushButton("🎮 Sign in with Discord")
+        btn_discord = QPushButton("Open Discord developer portal")
         btn_discord.setStyleSheet("padding: 10px; background: #5865F2; color: #ffffff; font-weight: bold; border-radius: 6px;")
         btn_discord.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(get_discord_oauth_authorize_url())))
         form.addRow("Discord Server:", btn_discord)
 
-        btn_atl = QPushButton("📋 Sign in with Atlassian (Jira & Confluence)")
+        btn_atl = QPushButton("Open Atlassian API token setup")
         btn_atl.setStyleSheet("padding: 10px; background: #0052CC; color: #ffffff; font-weight: bold; border-radius: 6px;")
         btn_atl.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(get_atlassian_oauth_authorize_url())))
         form.addRow("Atlassian Cloud:", btn_atl)
 
-        btn_cu = QPushButton("🎯 Sign in with ClickUp")
+        btn_cu = QPushButton("Open ClickUp app settings")
         btn_cu.setStyleSheet("padding: 10px; background: #7B68EE; color: #ffffff; font-weight: bold; border-radius: 6px;")
         btn_cu.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(get_clickup_oauth_authorize_url())))
         form.addRow("ClickUp Workspace:", btn_cu)
 
-        # User Property Defaults
-        form.addRow(QLabel("<h3>⚙️ User Property Defaults</h3>"))
-
-        self.atl_def_priority = QLineEdit()
-        self.atl_def_priority.setPlaceholderText("Medium")
-        form.addRow("Atlassian Default Priority:", self.atl_def_priority)
-
-        self.atl_def_assignee = QLineEdit()
-        self.atl_def_assignee.setPlaceholderText("currentUser")
-        form.addRow("Atlassian Default Assignee:", self.atl_def_assignee)
-
-        self.cu_def_list = QLineEdit()
-        self.cu_def_list.setPlaceholderText("Default List ID")
-        form.addRow("ClickUp Default List ID:", self.cu_def_list)
+        directions = QLabel("Set Jira/Confluence defaults in Atlassian Settings and the ClickUp List ID in ClickUp Settings under Connected Applications > Services. Values entered on this setup-link page are only a preview.")
+        directions.setWordWrap(True)
+        form.addRow(directions)
 
         scroll.setWidget(content)
         layout.addWidget(scroll)
@@ -1425,4 +1414,4 @@ class CustomizationPanel(QDialog):
         res = parse_atlassian_input_url(text)
         if res.get("site_url"):
             if hasattr(self, "console_label"):
-                self.console_label.setText(f"Status: Configured Atlassian Site: {res['site_url']} | Project: {res.get('project_key') or 'KAN'}")
+                self.console_label.setText(f"Preview only: Atlassian site {res['site_url']} | project {res.get('project_key') or 'not detected'}")

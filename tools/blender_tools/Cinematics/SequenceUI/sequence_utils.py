@@ -10,6 +10,7 @@ from typing import Any, Iterable, Mapping
 from utilities.sequence_workspace import (
     entry_output_path, new_document, new_entry, normalize_document, safe_name,
 )
+from blender_tools.io import export_fbx_file
 
 
 SCENE_DOCUMENT_KEY = "tc_sequence_workspace"
@@ -227,13 +228,12 @@ def export_entry(entry: Mapping[str, Any], *, default_directory: str = "", bpy_m
         bpy.context.view_layer.objects.active = nodes[0]
         scene.frame_start = int(entry.get("start_frame") or scene.frame_start)
         scene.frame_end = int(entry.get("end_frame") or scene.frame_end)
-        result = bpy.ops.export_scene.fbx(
-            filepath=str(path), use_selection=True, object_types={"ARMATURE", "MESH", "EMPTY", "CAMERA"},
+        export_fbx_file(
+            str(path), bpy_module=bpy, use_selection=True,
+            object_types={"ARMATURE", "MESH", "EMPTY", "CAMERA"},
             bake_anim=True, bake_anim_use_all_actions=False, bake_anim_use_nla_strips=False,
             bake_anim_simplify_factor=0.0, add_leaf_bones=False,
         )
-        if "FINISHED" not in set(result):
-            raise RuntimeError(f"Blender FBX export did not finish: {result}")
     return {"ok": True, "filepath": str(path), "nodes": [str(item.name) for item in nodes]}
 
 

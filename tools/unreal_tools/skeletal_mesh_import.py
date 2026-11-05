@@ -3,22 +3,8 @@
 from __future__ import annotations
 
 import os
-import re
 from typing import Any
-
-
-def sanitize_rig_name(value: str) -> str:
-    name = re.sub(r"[^A-Za-z0-9_]+", "_", str(value or "").strip())
-    name = re.sub(r"_+", "_", name).strip("_")
-    for prefix in ("SKM_", "SK_", "PHYS_"):
-        if name.upper().startswith(prefix):
-            name = name[len(prefix):]
-            break
-    if not name:
-        raise ValueError("Rig name is required.")
-    if name[0].isdigit():
-        name = "Rig_" + name
-    return name
+from utilities.rig_naming import sanitize_rig_name
 
 
 def character_asset_folder(parent_path: str, rig_name: str) -> str:

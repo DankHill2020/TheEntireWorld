@@ -1295,9 +1295,29 @@ def extract_project_edit_artifact_requirements(prompt: str) -> list[dict[str, st
     text = " ".join(str(prompt or "").split())
     raw_sentences = [
         part.strip(" .")
-        for part in re.split(r"(?<=[.!?])\s+|;\s+", text)
+        for part in re.split(r"(?<=[!?])\s+|(?<!\.)\.(?!\.)\s+|;\s+", text)
         if part.strip(" .")
     ]
+    # Preserve the argument of a nearby explicit None boundary. Without it,
+    # "Reject None" can make a proof model reject an unrelated argument.
+    for sentence_index in range(1, len(raw_sentences)):
+        sentence = raw_sentences[sentence_index]
+        if not re.match(r"^Reject\s+None\b", sentence, re.IGNORECASE):
+            continue
+        previous = raw_sentences[sentence_index - 1]
+        subject = re.search(
+            r"\bwhen\s+([A-Za-z_][A-Za-z0-9_]*)\s+is\s+not\s+None\b",
+            previous,
+            re.IGNORECASE,
+        )
+        if subject:
+            raw_sentences[sentence_index] = re.sub(
+                r"^Reject\s+None\b",
+                f"Reject {subject.group(1)}=None",
+                sentence,
+                count=1,
+                flags=re.IGNORECASE,
+            )
     declaration_sentences: list[str] = []
     declaration_start_pattern = re.compile(
         r"\b[A-Za-z_][A-Za-z0-9_]*\.py\b\s+"
@@ -1366,10 +1386,10 @@ def extract_project_edit_artifact_requirements(prompt: str) -> list[dict[str, st
                 additive_part = f"{action_match.group(1)} {additive_part}"
             sentences.append(additive_part)
     action_clause_pattern = (
-        r"(?:add|allow|apply|build|check|connect|construct|create|define|detect|"
-        r"emit|ensure|execute|export|generate|import|include|load|normalize|"
+        r"(?:add|allow|apply|build|check|connect|consume|construct|create|define|detect|"
+        r"emit|ensure|execute|export|generate|implement|import|include|load|normalize|remove|fix|call|propagate|"
         r"persist|preserve|provide|raise|read|reject|report|return|run|save|set|stop|"
-        r"stream|update|validate|verify|wire|write)"
+        r"stream|strip|trim|update|validate|verify|wire|write)"
     )
     atomic_sentences: list[str] = []
     for sentence in sentences:
@@ -1509,36 +1529,56 @@ def extract_project_edit_artifact_requirements(prompt: str) -> list[dict[str, st
     unique = scope_expanded
     ledger: list[dict[str, str]] = []
     active_file_context = ""
+    active_parameters: set[str] = set()
     action_prefix = re.compile(
         rf"^\s*(?:In\s+[A-Za-z_][A-Za-z0-9_./\\-]*\.py\s+)?"
         rf"(?:Test proof\s*:|{action_clause_pattern}\b)",
         flags=re.IGNORECASE,
     )
     for index, requirement in enumerate(unique, start=1):
+        imported_helper_usage=bool(re.match(r"^\s*use\s+(?:the\s+)?imported\s+[A-Za-z_]\w*\b",requirement,re.IGNORECASE) and not re.search(r"\b(?:throughout|everywhere|project[- ]wide|all\s+(?:files|modules))\b",requirement,re.IGNORECASE))
+        imported_helper_usage = imported_helper_usage or bool(re.match(r'^\s*use\s+(?:(?:the|that)\s+)?(?:(?:imported|existing|shared)\s+)?[A-Za-z_]\w*\s+(?:for|to|with|when)\b',requirement,re.I) and not re.search(r'\b(?:throughout|everywhere|project[- ]wide|all\s+(?:files|modules))\b',requirement,re.I))
         explicit_files = re.findall(
             r"\b([A-Za-z_][A-Za-z0-9_./\\-]*\.py)\b",
             requirement,
         )
         explicit_file = explicit_files[0] if len(set(explicit_files)) == 1 else ""
+        parameter_continuation=bool(active_file_context and any(re.search(r'\b'+re.escape(name)+r'\b',requirement,re.I) for name in active_parameters) and not re.search(r'\b(?:throughout|everywhere|project[- ]wide|all\s+(?:files|modules))\b',requirement,re.I))
         if explicit_file:
+            if explicit_file!=active_file_context:active_parameters=set()
             active_file_context = explicit_file
-        elif not action_prefix.search(requirement):
+            signature=re.search(r'\b(?:implement|def|function|fix|leave\s+exactly\s+one)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)',requirement,re.I)
+            if signature:
+                try:
+                    arguments=ast.parse('def '+signature.group(1)+'('+signature.group(2)+'):\n pass').body[0].args
+                    active_parameters={argument.arg for argument in [*arguments.posonlyargs,*arguments.args,*arguments.kwonlyargs]}
+                except SyntaxError:active_parameters=set()
+        elif not action_prefix.search(requirement) and not imported_helper_usage and not parameter_continuation:
             active_file_context = ""
+            active_parameters=set()
         inherit_file_context = bool(
             active_file_context
             and not explicit_file
-            and action_prefix.search(requirement)
-            and not re.match(
+            and (action_prefix.search(requirement) or imported_helper_usage or parameter_continuation)
+            and (imported_helper_usage or parameter_continuation or not re.match(
                 r"^\s*(?:use|do\s+not|must\s+not|never|without)\b",
                 requirement,
                 flags=re.IGNORECASE,
-            )
+            ))
         )
         requirement_text = (
             f"In {active_file_context} {requirement}"
             if inherit_file_context
             else requirement
         )
+        if inherit_file_context:
+            signature = re.search(r'\b(?:implement|def|function|fix|leave\s+exactly\s+one)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)', requirement, re.I)
+            if signature:
+                try:
+                    arguments = ast.parse('def '+signature.group(1)+'('+signature.group(2)+'):\n pass').body[0].args
+                    active_parameters = {argument.arg for argument in [*arguments.posonlyargs, *arguments.args, *arguments.kwonlyargs]}
+                except SyntaxError:
+                    active_parameters = set()
         row = {
             "id": f"R{index}",
             "text": requirement_text,
@@ -1550,7 +1590,13 @@ def extract_project_edit_artifact_requirements(prompt: str) -> list[dict[str, st
             ),
             "scope": _project_edit_requirement_scope(requirement_text),
         }
+        from .file_scope_requirement_service import canonical_requirement_role
+        explicit_role=canonical_requirement_role(row)
+        if explicit_role in {'quality','structure'}:row['semantic_role']=explicit_role
         ledger.append(row)
+    if os.environ.get('TECH_CONNECTOR_ATOMIC_REJECTION_REQUIREMENTS') == '1':
+        from .atomic_rejection_requirement_service import expand_atomic_rejections
+        ledger=expand_atomic_rejections(ledger)
     return ledger
 
 
@@ -1560,6 +1606,14 @@ def _select_artifact_requirement_owner(
 ) -> dict[str, Any]:
     """Choose the most relevant manifest owner for an unassigned requirement."""
 
+    explicit = re.search(r"\b(?:in|inside|under|within)\s+([A-Za-z_][A-Za-z0-9_./\\-]*\.py)\b",requirement,re.I)
+    if explicit:
+        target=explicit.group(1).replace(chr(92),'/').casefold()
+        matches=[]
+        for item in files.values():
+            path=str(item.get('path') or '').replace(chr(92),'/').casefold()
+            if path==target or path.endswith('/'+target) or ('/' not in target and path.rsplit('/',1)[-1]==target):matches.append(item)
+        if len(matches)==1:return matches[0]
     stop_words = {
         "and", "for", "from", "into", "must", "only", "that", "the", "this",
         "with", "without", "after", "before", "return", "provide",
@@ -1712,16 +1766,14 @@ def _chunk_manifest_declarations(
     declarations: list[dict[str, Any]] = []
     for file_index, item in enumerate(manifest, start=1):
         path = str(item.get("absolute_path") or item.get("path") or "").strip()
+        seen_owners: dict[str, dict[str, Any]] = {}
         declarations.append({
             "declaration_id": f"D{file_index}_MODULE",
             "path": path,
             "owner": "<module>",
             "kind": "module",
         })
-        for symbol_index, raw_symbol in enumerate(
-            item.get("public_symbols") or [],
-            start=1,
-        ):
+        for raw_symbol in item.get("public_symbols") or []:
             if isinstance(raw_symbol, dict):
                 owner = str(
                     raw_symbol.get("qualified_name")
@@ -1738,20 +1790,34 @@ def _chunk_manifest_declarations(
             owner_name = owner.rsplit(".", 1)[-1]
             if hasattr(builtins, owner_name):
                 continue
-            declarations.append({
-                "declaration_id": f"D{file_index}_{symbol_index}",
+            existing = bool(
+                isinstance(raw_symbol, Mapping)
+                and raw_symbol.get("existing_declaration")
+            )
+            inferred = bool(
+                isinstance(raw_symbol, Mapping)
+                and raw_symbol.get("inferred_from_request")
+            )
+            # The manifest can carry the same owner from source discovery and
+            # request inference. Planning it twice creates false ambiguity and
+            # sends one model call per requirement to resolve identical owners.
+            if owner in seen_owners:
+                row = seen_owners[owner]
+                if existing and not row["existing_declaration"]:
+                    row["kind"] = kind
+                row["existing_declaration"] |= existing
+                row["inferred_from_request"] &= inferred
+                continue
+            row = {
+                "declaration_id": f"D{file_index}_{len(seen_owners) + 1}",
                 "path": path,
                 "owner": owner,
                 "kind": kind,
-                "existing_declaration": bool(
-                    isinstance(raw_symbol, Mapping)
-                    and raw_symbol.get("existing_declaration")
-                ),
-                "inferred_from_request": bool(
-                    isinstance(raw_symbol, Mapping)
-                    and raw_symbol.get("inferred_from_request")
-                ),
-            })
+                "existing_declaration": existing,
+                "inferred_from_request": inferred,
+            }
+            seen_owners[owner] = row
+            declarations.append(row)
     return declarations
 
 
@@ -1764,6 +1830,8 @@ def build_user_visible_implementation_plan(
 ) -> dict[str, Any]:
     """Build the approval artifact shown before any implementation call."""
 
+    from tech_connector.services.explicit_edit_scope_service import retire_requested_private_declarations
+    retire_requested_private_declarations(str(getattr(plan,'prompt','') or ''),manifest)
     declarations = _chunk_manifest_declarations(manifest)
     declaration_by_id = {
         item["declaration_id"]: item for item in declarations
@@ -2154,6 +2222,8 @@ def build_project_edit_chunk_plan_stage(
 ) -> ProjectEditPromptStage:
     """Build one bounded semantic mapping from requirements to real owners."""
 
+    from tech_connector.services.explicit_edit_scope_service import retire_requested_private_declarations
+    retire_requested_private_declarations(str(getattr(plan,'prompt','') or ''),manifest)
     declarations = _chunk_manifest_declarations(manifest)
     requirements = [
         {
@@ -2317,12 +2387,37 @@ def parse_project_edit_chunk_plan(
                 + ", ".join(unknown_owners)
             )
             continue
+        explicit_scope = re.search(r"\b(?:in|inside|under|within)\s+([A-Za-z_][A-Za-z0-9_./\\-]*\.py)\b", requirement_text_by_id.get(requirement_id,''), re.I)
+        if explicit_scope:
+            target=explicit_scope.group(1).replace(chr(92),'/').casefold()
+            scoped={key:value for key,value in declaration_by_id.items() if str(value.get('path') or '').replace(chr(92),'/').casefold()==target or str(value.get('path') or '').replace(chr(92),'/').casefold().endswith('/'+target)}
+            scoped_paths={str(value.get('path') or '') for value in scoped.values()}
+            if len(scoped_paths)==1:
+                executable=[key for key,value in scoped.items() if value.get('kind')!='module']
+                role=str(row.get('semantic_role') or 'behavior')
+                if len(executable)==1 and role in {'behavior','integration','interaction'} and not re.search(r'\b(?:imports?|constants?|entry\s+point)\b', requirement_text_by_id.get(requirement_id,''),re.I):
+                    owners=executable
+                elif any(owner not in scoped for owner in owners):
+                    errors.append(f"Requirement {requirement_id} explicitly belongs to {target}; its implementation owner must remain in that file. Other files may be dependencies.")
+                    continue
         module_behavior_requested = bool(re.search(
             r"\b(?:__main__|entry\s*point|module[- ]level|registration|"
             r"register|constant|global|initiali[sz]ation|configure\s+the\s+module)\b",
             requirement_text_by_id.get(requirement_id, ""),
             flags=re.IGNORECASE,
         ))
+        # A cross-file callable constraint can arrive with mixed module/function
+        # owners. Resolve a selected module only when its executable owner is
+        # unique; retain ambiguous modules for the ordinary validation error.
+        if not module_behavior_requested and str(row.get('semantic_role') or 'behavior') in {'behavior', 'integration', 'interaction'}:
+            resolved_owners = []
+            for owner in owners:
+                declaration = declaration_by_id[owner]
+                matches = [key for key, value in declaration_by_id.items()
+                           if value.get('kind') != 'module'
+                           and value.get('path') == declaration.get('path')]
+                resolved_owners.extend(matches if declaration.get('kind') == 'module' and len(matches) == 1 else [owner])
+            owners = list(dict.fromkeys(resolved_owners))
         non_module_owner_paths = {
             str(declaration_by_id[owner].get("path") or "")
             for owner in owners
@@ -2399,6 +2494,8 @@ def build_project_edit_artifact_chunk_stages(
 ) -> list[tuple[str, str, ProjectEditPromptStage]]:
     """Build dependency-ordered symbol generation stages from semantic ownership."""
 
+    from tech_connector.services.explicit_edit_scope_service import retire_requested_private_declarations
+    retire_requested_private_declarations(str(getattr(plan,'prompt','') or ''),manifest)
     declarations = _chunk_manifest_declarations(manifest)
     declaration_by_id = {
         item["declaration_id"]: item for item in declarations
@@ -3090,7 +3187,17 @@ def build_project_edit_artifact_chunk_stages(
                     "contract. Use precise public types, one canonical implementation "
                     "per behavior, deterministic ordering, exact semantic filtering, "
                     "real progress totals, and complete background-worker lifecycle "
-                    "ownership. Return only this owner and its required imports; "
+                    "ownership. When a path field accepts "
+                    "both str and pathlib.Path, validate its type, convert it to "
+                    "Path once for suffix and stem checks, and retain str(original) "
+                    "where the contract requests the original path string. For "
+                    "virtual engine asset paths such as /Game, validate string "
+                    "segments and join with '/', not host filesystem Path or "
+                    "exists(). Detect duplicate requested names in memory, "
+                    "independent of destination files. Return the exact requested "
+                    "container type, including tuple versus list. Never "
+                    "call string-only methods on Path or Path-only properties on str. "
+                    "Return only this owner and its required imports; "
                     "deterministic assembly will construct the final file."
                 ),
                 user_prompt=capsule_prompt,

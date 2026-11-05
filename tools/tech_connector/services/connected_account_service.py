@@ -94,6 +94,17 @@ CONNECTED_ACCOUNT_DEFINITIONS: tuple[ConnectedAccountDefinition, ...] = (
         capabilities=("create Jira issues", "upload Confluence pages", "list projects/spaces", "resolve users"),
     ),
     ConnectedAccountDefinition(
+        id="clickup",
+        name="ClickUp",
+        category="Ops/Documentation",
+        auth_type="ClickUp API token",
+        fields=(
+            AccountField("clickup_api_token", "API Token", secret=True, required=True),
+            AccountField("clickup_default_list_id", "Default List ID", required=True),
+        ),
+        capabilities=("create tasks in the configured list",),
+    ),
+    ConnectedAccountDefinition(
         id="email",
         name="Email",
         category="Messaging",

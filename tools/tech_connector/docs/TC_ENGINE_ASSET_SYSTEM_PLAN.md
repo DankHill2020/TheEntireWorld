@@ -1,4 +1,4 @@
-# Tech Connector Engine Asset System Plan
+# Kingdom Engine Asset System Plan
 
 ## Product outcome
 
@@ -27,6 +27,30 @@ The target workspace is intentionally familiar:
 Garden is the authoritative asset and level authoring surface. Kingdom consumes
 the same saved level and presents runtime state. A renderer limitation may keep
 the runtime in a separate process, but it must not create a second asset model.
+
+## Status recheck (2026-11-01)
+
+The built-in asset registry currently has **65 types**: 10 experimental, 33
+authoring-preview, 22 runtime-ready, and **zero production-ready**. These are
+descriptor maturity labels; runtime-ready does not establish platform,
+performance, recovery, or shipping qualification.
+
+The separate Garden command maturity report currently lists **138 commands at
+its `production` tier and zero at `qualified`**. This is a report of declared
+evidence fields, not a fresh test result. The capability qualification runner
+references 53 test files under `tech_connector/tests/`; none of those 53 files
+are present in this checkout as of this recheck. Therefore the 138-command
+figure must **not** be read as verified production readiness. Restore or
+replace the referenced tests, run the qualification suite, and retain a
+source-matched passing receipt before promoting any command claim.
+
+Recent Garden viewport changes address timeline refresh starvation in shaded
+mode, reuse a named camera for Maya and Blender view drive, and use per-object
+software shading for mixed static materials. Headless tests cover the camera
+scripts and material-path selection. Live host camera drive, animation playback,
+material fidelity, and large-scene performance still require acceptance on
+real connected scenes. Graphical acceptance remains unverified while visible
+viewer tests are paused at Aaron's request.
 
 ## Current audit (2026-10-01)
 

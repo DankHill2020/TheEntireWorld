@@ -27,7 +27,9 @@ REGION_RIDGE_ALPHA = {
     "upper_arms": 30.0,
     "forearms": 100.0,
     "hands": 300.0,
+    "face_core": 10.0,
 }
+REGION_FEATURE_START_BINS = {"face_core": 26}
 MIN_CASES = 10
 MIN_FAMILIES = 8
 MAX_LOCO_MEAN_ERROR = 0.025
@@ -35,6 +37,7 @@ MAX_LOCO_CASE_ERROR = 0.050
 MINIMUM_BASELINE_IMPROVEMENT = 0.10
 PROFILE_SUPPORT_MARGIN = 1.25
 MIN_PROFILE_SUPPORT_COVERAGE = 0.80
+LANDMARK_ID_SUBSAMPLE = 3
 CORE_JOINTS = (
     "pelvis", "spine1", "spine3", "spine5", "spine5_Tip", "neck1", "head1",
     "l_clavicle", "l_upperarm", "l_lowerarm", "l_hand", "l_handTip",
@@ -50,6 +53,14 @@ REGION_JOINTS = {
     "upper_arms": ("l_upperarm", "r_upperarm"),
     "forearms": ("l_lowerarm", "r_lowerarm"),
     "hands": ("l_hand", "l_handTip", "r_hand", "r_handTip"),
+    # Head-and-face anchors learned from the upper head mesh profile. Dense
+    # surface arcs remain on their existing local mesh fitters.
+    "face_core": (
+        "head1", "head1_Tip", "neck1", "neck2", "jaw", "jaw_Tip",
+        "nose_root", "nose_upper", "nose_tip", "nose_base",
+        "upper_teeth", "lower_teeth", "tongue1", "tongue2",
+        "tongue3", "tongue4", "adams_apple1", "l_eye", "r_eye",
+    ),
 }
 
 
@@ -65,19 +76,26 @@ def _quantile(values, q):
 
 
 def mesh_profile_features(mesh):
-    """Return a normalized 32-slice silhouette profile for a Maya mesh."""
+    """Return a normalized 32-slice silhouette for one or more mesh shapes."""
     import maya.cmds as cmds
     import maya.api.OpenMaya as om
 
     shapes = cmds.listRelatives(
         mesh, shapes=True, noIntermediate=True, type="mesh", fullPath=True
     ) or []
-    if len(shapes) != 1:
-        raise RuntimeError("Expected exactly one visible mesh shape: {}".format(mesh))
-    selection = om.MSelectionList()
-    selection.add(shapes[0])
-    points = om.MFnMesh(selection.getDagPath(0)).getPoints(om.MSpace.kWorld)
-    bounds = cmds.exactWorldBoundingBox(shapes[0])
+    if not shapes:
+        raise RuntimeError("No visible mesh shapes found: {}".format(mesh))
+    # Profile features use positions only, so combining a body transform's
+    # visible shapes is safe even when their topology differs. This also keeps
+    # the learned proposal available for segmented meshes and clothing shells.
+    points = []
+    for shape in shapes:
+        selection = om.MSelectionList()
+        selection.add(shape)
+        points.extend(
+            om.MFnMesh(selection.getDagPath(0)).getPoints(om.MSpace.kWorld)
+        )
+    bounds = cmds.exactWorldBoundingBox(mesh)
     height = max(float(bounds[4] - bounds[1]), 1.0e-8)
     center_x = (float(bounds[0]) + float(bounds[3])) * 0.5
     center_z = (float(bounds[2]) + float(bounds[5])) * 0.5
@@ -99,6 +117,52 @@ def mesh_profile_features(mesh):
         features.extend((
             _quantile(xs, 0.05), _quantile(xs, 0.50), _quantile(xs, 0.95),
             _quantile(zs, 0.05), _quantile(zs, 0.95),
+        ))
+    return features
+
+
+def mesh_topology_signature(mesh):
+    """Return exact connectivity identity for vertex-index landmark transfer."""
+    from maya_tools.Rigging.joint_placement_topology import mesh_topology_fingerprint
+
+    try:
+        return mesh_topology_fingerprint(mesh)
+    except (RuntimeError, ValueError, TypeError):
+        # Vertex-index labels are only meaningful for one proven connectivity
+        # graph. A multi-shape or unsupported mesh remains profile-only.
+        return None
+
+
+def mesh_landmark_features(mesh, vertex_ids):
+    """Read normalized positions of corresponding mesh vertex landmarks."""
+    import maya.cmds as cmds
+    import maya.api.OpenMaya as om
+
+    shapes = cmds.listRelatives(
+        mesh, shapes=True, noIntermediate=True, type="mesh", fullPath=True
+    ) or []
+    if len(shapes) != 1:
+        raise RuntimeError("Expected exactly one visible mesh shape: {}".format(mesh))
+    signature = mesh_topology_signature(mesh)
+    if signature is None:
+        return None
+    if not vertex_ids or max(int(value) for value in vertex_ids) >= signature["vertex_count"]:
+        return None
+    selection = om.MSelectionList()
+    selection.add(shapes[0])
+    points = om.MFnMesh(selection.getDagPath(0)).getPoints(om.MSpace.kWorld)
+    bounds = cmds.exactWorldBoundingBox(shapes[0])
+    height = max(float(bounds[4] - bounds[1]), 1.0e-8)
+    origin = ((float(bounds[0]) + float(bounds[3])) * 0.5,
+              float(bounds[1]),
+              (float(bounds[2]) + float(bounds[5])) * 0.5)
+    features = []
+    for raw_index in vertex_ids:
+        point = points[int(raw_index)]
+        features.extend((
+            (float(point.x) - origin[0]) / height,
+            (float(point.y) - origin[1]) / height,
+            (float(point.z) - origin[2]) / height,
         ))
     return features
 
@@ -131,8 +195,9 @@ def _solve_multi_rhs(matrix, values):
     return [row[size:] for row in augmented]
 
 
-def _fit(rows, alpha=RIDGE_ALPHA, output_names=None):
-    feature_count = len(rows[0]["features"])
+def _fit(rows, alpha=RIDGE_ALPHA, output_names=None, feature_start=0):
+    feature_start = max(0, int(feature_start))
+    feature_count = len(rows[0]["features"]) - feature_start
     output_names = list(output_names) if output_names is not None else [
         name for name in CORE_JOINTS
         if all(name in row["points"] for row in rows)
@@ -140,17 +205,17 @@ def _fit(rows, alpha=RIDGE_ALPHA, output_names=None):
     if not output_names:
         raise ValueError("No shared core joint labels in training examples")
     means = [
-        sum(row["features"][index] for row in rows) / float(len(rows))
+        sum(row["features"][feature_start + index] for row in rows) / float(len(rows))
         for index in range(feature_count)
     ]
     scales = []
     for index in range(feature_count):
         variance = sum(
-            (row["features"][index] - means[index]) ** 2 for row in rows
+            (row["features"][feature_start + index] - means[index]) ** 2 for row in rows
         ) / float(len(rows))
         scales.append(max(math.sqrt(variance), 1.0e-5))
     x_rows = [
-        [(row["features"][i] - means[i]) / scales[i] for i in range(feature_count)]
+        [(row["features"][feature_start + i] - means[i]) / scales[i] for i in range(feature_count)]
         for row in rows
     ]
     y_rows = [
@@ -182,10 +247,13 @@ def _fit(rows, alpha=RIDGE_ALPHA, output_names=None):
         "coefficients": coefficients,
         "output_means": y_means,
         "ridge_alpha": float(alpha),
+        "feature_start": feature_start,
     }
 
 
 def _predict(model, features):
+    feature_start = max(0, int(model.get("feature_start", 0)))
+    features = features[feature_start:]
     normalized = [
         (float(value) - model["feature_means"][index])
         / model["feature_scales"][index]
@@ -211,6 +279,7 @@ def _predict(model, features):
 
 def _profile_support_distance(model, features):
     """Nearest approved profile distance in standardized feature space."""
+    features = features[max(0, int(model.get("feature_start", 0))):]
     normalized = [
         (float(value) - model["feature_means"][index])
         / model["feature_scales"][index]
@@ -282,6 +351,8 @@ def train_model(example_directory, registry_path, output_path):
         skeleton = data.get("skeleton") or {}
         features = mesh.get("profile_features") or []
         points = skeleton.get("points") or {}
+        topology = data.get("topology") or {}
+        mesh_landmarks = mesh.get("landmark_vertices") or {}
         if len(features) != PROFILE_BINS * FEATURES_PER_BIN:
             continue
         if not all(name in points for name in ("l_thigh", "r_thigh", "l_upperarm", "r_upperarm")):
@@ -290,6 +361,13 @@ def train_model(example_directory, registry_path, output_path):
             "case_id": str(item["case_id"]),
             "family": str(item.get("family") or item["case_id"]),
             "features": [float(value) for value in features],
+            "landmarks": {str(key): [float(value) for value in point]
+                          for key, point in mesh_landmarks.items()},
+            "topology_signature": {
+                "vertex_count": int(topology.get("vertex_count") or mesh.get("vertex_count") or 0),
+                "face_count": int(topology.get("face_count") or 0),
+                "connectivity_sha256": str(topology.get("connectivity_sha256") or ""),
+            },
             "mesh": mesh,
             "points": points,
         })
@@ -309,6 +387,7 @@ def train_model(example_directory, registry_path, output_path):
     region_holdout_errors = {name: [] for name in REGION_JOINTS}
     region_baseline_errors = {name: [] for name in REGION_JOINTS}
     profile_support_errors = []
+    region_profile_support_errors = {name: [] for name in REGION_JOINTS}
     for family in families:
         train_rows = [row for row in rows if row["family"] != family]
         fold_models = {
@@ -316,6 +395,8 @@ def train_model(example_directory, registry_path, output_path):
                 train_rows,
                 alpha=REGION_RIDGE_ALPHA[region],
                 output_names=names,
+                feature_start=(REGION_FEATURE_START_BINS.get(region, 0)
+                               * FEATURES_PER_BIN),
             )
             for region, names in REGION_JOINTS.items()
             if all(all(name in row["points"] for name in names) for row in train_rows)
@@ -329,6 +410,10 @@ def train_model(example_directory, registry_path, output_path):
             profile_support_errors.append(
                 _profile_support_distance(next(iter(fold_models.values())), row["features"])
             )
+            for region, fold_model in fold_models.items():
+                region_profile_support_errors[region].append(
+                    _profile_support_distance(fold_model, row["features"])
+                )
             holdout_record = {
                 "case_id": row["case_id"],
                 "family": family,
@@ -370,6 +455,7 @@ def train_model(example_directory, registry_path, output_path):
     ) / len(baseline_errors)
     region_metrics = {}
     active_regions = {}
+    region_support_limits = {}
     for region in REGION_JOINTS:
         predictions = region_holdout_errors[region]
         baselines = region_baseline_errors[region]
@@ -377,12 +463,23 @@ def train_model(example_directory, registry_path, output_path):
         region_max = max(item["mean_joint_error_over_height"] for item in predictions)
         baseline_region_mean = sum(item["mean_joint_error_over_height"] for item in baselines) / len(baselines)
         improved = region_mean <= baseline_region_mean * (1.0 - MINIMUM_BASELINE_IMPROVEMENT)
+        region_support = region_profile_support_errors[region]
+        region_support_limit = (
+            _quantile(region_support, 0.80) * PROFILE_SUPPORT_MARGIN
+            if region_support else 0.0
+        )
+        region_support_coverage = (
+            sum(value <= region_support_limit for value in region_support)
+            / float(len(region_support)) if region_support else 0.0
+        )
+        region_support_limits[region] = region_support_limit
         # Keep a good region usable when another region is still learning, but
         # never let an aggregate score mask a regional regression.
         region_active = (
             region_mean <= MAX_LOCO_MEAN_ERROR
             and region_max <= MAX_LOCO_CASE_ERROR
             and improved
+            and region_support_coverage >= MIN_PROFILE_SUPPORT_COVERAGE
         )
         active_regions[region] = region_active
         region_metrics[region] = {
@@ -390,6 +487,8 @@ def train_model(example_directory, registry_path, output_path):
             "grouped_holdout_max_case_error_over_height": region_max,
             "baseline_grouped_holdout_mean_error_over_height": baseline_region_mean,
             "improved_over_baseline": improved,
+            "profile_support_limit": region_support_limit,
+            "profile_support_coverage": region_support_coverage,
             "active": region_active,
             "holdout_errors": predictions,
             "baseline_holdout_errors": baselines,
@@ -403,11 +502,121 @@ def train_model(example_directory, registry_path, output_path):
         / float(len(profile_support_errors))
         if profile_support_errors else 0.0
     )
+    # Train vertex-index models separately for each exact connectivity group.
+    # The profile learner above remains topology-independent.
+    topology_groups = {}
+    for row in rows:
+        key = row["topology_signature"].get("connectivity_sha256") or ""
+        if key:
+            topology_groups.setdefault(
+                key, {"signature": row["topology_signature"], "rows": []}
+            )["rows"].append(row)
+    topology_group = (
+        max(topology_groups.values(), key=lambda group: len(group["rows"]))
+        if topology_groups else None
+    )
+    if topology_group and (
+        len(topology_group["rows"]) < MIN_CASES
+        or len({row["family"] for row in topology_group["rows"]}) < MIN_FAMILIES
+    ):
+        topology_group = None
+    topology_signature = dict(topology_group["signature"]) if topology_group else {}
+    landmark_rows_source = topology_group["rows"] if topology_group else []
+    common_landmark_ids = (
+        set(landmark_rows_source[0]["landmarks"])
+        if landmark_rows_source else set()
+    )
+    for row in landmark_rows_source[1:]:
+        common_landmark_ids.intersection_update(row["landmarks"])
+    landmark_ids = sorted(int(value) for value in common_landmark_ids)[::LANDMARK_ID_SUBSAMPLE]
+    landmark_region_metrics = {}
+    landmark_active_regions = {}
+    landmark_region_support_limits = {}
+    landmark_support_errors = {name: [] for name in REGION_JOINTS}
+    landmark_rows = [dict(row, features=[
+        component
+        for vertex_id in landmark_ids
+        for component in row["landmarks"][str(vertex_id)]
+    ]) for row in landmark_rows_source]
+    if topology_signature and landmark_ids:
+        for region, names in REGION_JOINTS.items():
+            predictions = []
+            baselines = []
+            region_support = []
+            for family in families:
+                train_rows = [row for row in landmark_rows if row["family"] != family]
+                fold_model = _fit(
+                    train_rows,
+                    alpha=REGION_RIDGE_ALPHA[region],
+                    output_names=names,
+                )
+                for row in landmark_rows:
+                    if row["family"] != family:
+                        continue
+                    predicted = _predict(fold_model, row["features"])
+                    predictions.append({
+                        "case_id": row["case_id"],
+                        "family": family,
+                        "mean_joint_error_over_height": _region_error(
+                            predicted, row["points"], names
+                        ),
+                    })
+                    baseline = _shape_neighbor_prediction(train_rows, {"mesh": row["mesh"]}, names)
+                    baselines.append({
+                        "case_id": row["case_id"],
+                        "family": family,
+                        "mean_joint_error_over_height": _region_error(
+                            baseline, row["points"], names
+                        ),
+                    })
+                    region_support.append(
+                        _profile_support_distance(fold_model, row["features"])
+                    )
+            region_mean = sum(item["mean_joint_error_over_height"] for item in predictions) / max(1, len(predictions))
+            region_max = max((item["mean_joint_error_over_height"] for item in predictions), default=float("inf"))
+            baseline_mean = sum(item["mean_joint_error_over_height"] for item in baselines) / max(1, len(baselines))
+            support_limit = _quantile(region_support, 0.80) * PROFILE_SUPPORT_MARGIN if region_support else 0.0
+            support_coverage = (
+                sum(value <= support_limit for value in region_support) / float(len(region_support))
+                if region_support else 0.0
+            )
+            improved = region_mean <= baseline_mean * (1.0 - MINIMUM_BASELINE_IMPROVEMENT)
+            active = (
+                region_mean <= MAX_LOCO_MEAN_ERROR
+                and region_max <= MAX_LOCO_CASE_ERROR
+                and improved
+                and support_coverage >= MIN_PROFILE_SUPPORT_COVERAGE
+            )
+            landmark_active_regions[region] = active
+            landmark_region_support_limits[region] = support_limit
+            landmark_region_metrics[region] = {
+                "grouped_holdout_mean_error_over_height": region_mean,
+                "grouped_holdout_max_case_error_over_height": region_max,
+                "baseline_grouped_holdout_mean_error_over_height": baseline_mean,
+                "improved_over_baseline": improved,
+                "profile_support_limit": support_limit,
+                "profile_support_coverage": support_coverage,
+                "active": active,
+                "holdout_errors": predictions,
+                "baseline_holdout_errors": baselines,
+            }
+    landmark_models = {
+        region: _fit(
+            landmark_rows,
+            alpha=REGION_RIDGE_ALPHA[region],
+            output_names=names,
+        )
+        for region, names in REGION_JOINTS.items()
+        if landmark_ids
+        and all(all(name in row["points"] for name in names) for row in landmark_rows)
+    }
     region_models = {
         region: _fit(
             rows,
             alpha=REGION_RIDGE_ALPHA[region],
             output_names=names,
+            feature_start=(REGION_FEATURE_START_BINS.get(region, 0)
+                           * FEATURES_PER_BIN),
         )
         for region, names in REGION_JOINTS.items()
         if all(all(name in row["points"] for name in names) for row in rows)
@@ -426,7 +635,18 @@ def train_model(example_directory, registry_path, output_path):
         "baseline_holdout_errors": baseline_errors,
         "active_regions": active_regions,
         "region_models": region_models,
+        "landmark_vertex_ids": landmark_ids,
+        "landmark_id_subsample": LANDMARK_ID_SUBSAMPLE,
+        "landmark_topology_signature": topology_signature,
+        "landmark_region_models": landmark_models,
+        "landmark_active_regions": landmark_active_regions,
+        "landmark_region_metrics": landmark_region_metrics,
+        "landmark_region_support_limits": landmark_region_support_limits,
+        "landmark_region_support_validation": landmark_support_errors,
         "region_ridge_alpha": REGION_RIDGE_ALPHA,
+        "region_feature_start_bins": REGION_FEATURE_START_BINS,
+        "region_profile_support_limits": region_support_limits,
+        "region_profile_support_validation": region_profile_support_errors,
         "region_metrics": region_metrics,
         # This is calibrated from leave-one-family-out examples. A profile
         # outside the range of approved rigs falls back to mesh/topology
@@ -464,17 +684,46 @@ def predict_mesh(mesh, model_path=""):
     if not model.get("active"):
         return {}
     features = mesh_profile_features(mesh)
+    active_regions = model.get("active_regions")
+    region_models = model.get("region_models") or {}
+    region_support_limits = model.get("region_profile_support_limits") or {}
+    prediction = {}
+    landmark_models = model.get("landmark_region_models") or {}
+    landmark_signature = model.get("landmark_topology_signature") or {}
+    target_signature = mesh_topology_signature(mesh)
+    if landmark_models and target_signature is not None and landmark_signature == target_signature:
+        landmark_features = mesh_landmark_features(mesh, model.get("landmark_vertex_ids") or [])
+        if landmark_features is not None:
+            for region, landmark_model in landmark_models.items():
+                if not (model.get("landmark_active_regions") or {}).get(region):
+                    continue
+                support_limit = float((model.get("landmark_region_support_limits") or {}).get(region) or 0.0)
+                if (support_limit > 0.0
+                        and _profile_support_distance(landmark_model, landmark_features) > support_limit):
+                    continue
+                prediction.update(_predict(landmark_model, landmark_features))
+    if region_models and active_regions is not None:
+        topology_matches = bool(landmark_signature) and target_signature is not None and landmark_signature == target_signature
+        for region, region_model in region_models.items():
+            if not active_regions.get(region):
+                continue
+            # Face anchors learned from vertex-corresponding landmarks are only
+            # portable across the approved shared topology. Coarse silhouette
+            # face guesses are withheld for different topology meshes; their
+            # local anatomical mesh fitters remain authoritative.
+            if region == "face_core" and landmark_models and not topology_matches:
+                continue
+            support_limit = float(region_support_limits.get(region) or 0.0)
+            if (support_limit > 0.0
+                    and _profile_support_distance(region_model, features) > support_limit):
+                continue
+            profile_prediction = _predict(region_model, features)
+            for name, point in profile_prediction.items():
+                prediction.setdefault(name, point)
+        return prediction
     support_limit = float(model.get("max_profile_support_distance") or 0.0)
     if support_limit > 0.0 and _profile_support_distance(model, features) > support_limit:
         return {}
-    active_regions = model.get("active_regions")
-    region_models = model.get("region_models") or {}
-    if region_models and active_regions is not None:
-        prediction = {}
-        for region, region_model in region_models.items():
-            if active_regions.get(region):
-                prediction.update(_predict(region_model, features))
-        return prediction
     prediction = _predict(model, features)
     if active_regions is None:
         # Backward compatibility for already-approved models; the next training

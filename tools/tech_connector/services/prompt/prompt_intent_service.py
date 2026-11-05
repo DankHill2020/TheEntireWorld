@@ -585,6 +585,22 @@ def _deterministic_understanding(text: str, host: str = "") -> RequestUnderstand
     ) and not explicit_read_only and not location_query
     execution_requested = bool(host and re.search(r"\b(run|execute|call|launch|perform|apply)\b", lower))
     workflow_requested = bool(re.search(r"\b(workflow|pipeline|action graph|node graph|multi[- ]step|sequence|compose)\b", lower))
+    named_hosts = [
+        name for name, pattern in (
+            ("maya", r"\bmaya\b"), ("blender", r"\bblender\b"),
+            ("unreal", r"\b(?:unreal|ue4|ue5)\b"),
+            ("motionbuilder", r"\b(?:motionbuilder|motion builder|mobu)\b"),
+            ("substance_painter", r"\b(?:substance painter|painter)\b"),
+        ) if re.search(pattern, lower)
+    ]
+    cross_dcc_transfer_request = bool(
+        len(named_hosts) >= 2
+        and re.search(r"\bexport\b", lower)
+        and re.search(r"\bimport\b", lower)
+        and not explicit_read_only
+        and not re.search(r"\b(?:source code|python module|implementation file)\b", lower)
+        and not re.match(r"^\s*(?:please\s+)?(?:how|what|which|where|why|explain|describe|find|locate|show)\b", lower)
+    )
 
     # Grammatical high-value pattern: the first verb creates an artifact while a
     # later search verb describes that artifact's behavior.
@@ -707,7 +723,7 @@ def _deterministic_understanding(text: str, host: str = "") -> RequestUnderstand
         operation_key, operation_spec = registered_host_operation
         primary_route = (
             "dcc_query"
-            if operation_key in {"scene.ls", "scene.list_joints", "project.snapshot", "blueprint.scan"}
+            if operation_key in {"scene.ls", "scene.list_joints", "animation.inspect_range", "project.snapshot", "blueprint.scan"}
             else "dcc_execute"
         )
         primary_intent = "dcc_query" if primary_route == "dcc_query" else "dcc_execution"
@@ -760,6 +776,17 @@ def _deterministic_understanding(text: str, host: str = "") -> RequestUnderstand
         reasons = [
             "The request first discovers an implementation target and then asks to change it.",
         ]
+    elif cross_dcc_transfer_request:
+        primary_route = "pipeline_graph"
+        primary_intent = "workflow_pipeline"
+        primary_action = "compose"
+        requested_artifact = "workflow"
+        behavior = "transfer assets across named DCC hosts"
+        mutation_requested = True
+        execution_requested = True
+        workflow_requested = True
+        confidence = 0.92
+        reasons = ["The request explicitly exports and imports assets across multiple named hosts."]
     elif scoped_query is not None:
         primary_route = "project_search"
         primary_intent = "project_search"
@@ -1327,6 +1354,13 @@ def _route_for_clause_tasks(
     terminal = _terminal_task(tasks)
     if not terminal:
         return fallback
+    # An explicit multi-host workflow remains a graph when its clauses are
+    # decomposed into individual host execution tasks. A single-host execute
+    # route would incorrectly demand one callable for the entire transfer.
+    if fallback in {"pipeline_graph", "action_graph"} and any(
+        task.action == "execute" and not task.read_only for task in tasks
+    ):
+        return fallback
     if terminal.action == "report":
         has_mutation = any(not task.read_only for task in tasks)
         if has_mutation:
@@ -1616,6 +1650,11 @@ JSON schema:
     settings = dict(context.get("settings") or {})
     semantic_options = build_semantic_understanding_options(settings=settings)
     semantic_budget = choose_semantic_understanding_budget(settings=settings)
+    from tech_connector.services.llm_router_service import current_llm_provider_route
+    semantic_route = current_llm_provider_route()
+    semantic_cloud = bool(semantic_route and semantic_route.cloud_active)
+    if semantic_cloud:
+        semantic_options["reasoning_effort"] = "low"
     try:
         from tech_connector.services.llm_router_service import generate_llm_response
         raw_text = generate_llm_response(
@@ -1624,7 +1663,7 @@ JSON schema:
             system=system,
             response_format="json",
             options=semantic_options,
-            timeout=max(5, int(semantic_budget.timeout_seconds))
+            timeout=max(60 if semantic_cloud else 5, int(semantic_budget.timeout_seconds))
         ).strip()
         parsed = _parse_json_object(raw_text)
         if not parsed:

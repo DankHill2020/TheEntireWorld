@@ -1,6 +1,19 @@
 # The Garden World Editor
 
-The Garden is Tech Connector's single workspace for DCC integration, level authoring, assets, animation, simulation, Play, and packaging. It inspects and edits content from Maya, Blender, Houdini, 3ds Max, MotionBuilder, Unreal, and Unity while keeping one Outliner, one viewport, one selection, one undo history, and one saved level.
+The Garden is Tech Connector's single workspace for DCC integration, level authoring, assets, animation, simulation, Play, and packaging. It inspects and edits content from Maya, Blender, Houdini, 3ds Max, MotionBuilder, Unreal, and Unity while keeping one Outliner, one viewport, one selection, one undo history, and one saved level. The former Kingdom product is folded into Garden rather than offered as a separate workspace.
+
+## Former Kingdom features now in Garden
+
+Garden retains the engine and runtime work that previously appeared under Kingdom:
+
+- Content Browser, asset creation/import, dependency inspection, validation, and specialized asset editors.
+- Level and world authoring through the same Outliner, viewport, Details panel, selection, and undo history used for connected DCC content.
+- Isolated Play and Simulate flows that keep the authoring document unchanged.
+- Runtime configuration, Console, build profiles, Windows player builds, and project packaging.
+- Materials, effects, UI documents, characters, animation, graphs, input, gameplay, physics, audio, navigation, and other registered engine asset types.
+- Runtime qualification and automation through the game-engine API. The legacy `api.kingdom` name remains a compatibility route; it does not represent a separate public product.
+
+Opening an older Kingdom UI entry point routes to this same Garden workspace. It must not construct a second viewport or a second level document.
 
 ## Start here
 

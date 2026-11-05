@@ -1,6 +1,7 @@
 """Project-edit workflow phase: _run_requirement_phase."""
 
 from __future__ import annotations
+from tech_connector.services.requirement_runtime_text_service import runtime_requirement_text
 from tech_connector.services import project_edit_workflow_runner_dependencies as _deps
 from tech_connector.services.project_edit_workflow_runner_control import _WorkflowReturn
 
@@ -1251,7 +1252,7 @@ class _ProjectEditRequirementPhase:
                             r"\b(?:expire|evict|refresh(?:es|ed|ing)?|resolve|"
                             r"register|reject|raise|return|preserve|normalize|"
                             r"atomically|thread-safe)\b",
-                            self.requirement_text,
+                            runtime_requirement_text(self.requirement_text),
                             flags=_deps.re.IGNORECASE,
                         )
                     )

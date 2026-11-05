@@ -1,6 +1,7 @@
 """Project-edit workflow phase: _run_attempt_finalize_phase."""
 
 from __future__ import annotations
+import ast
 import copy
 import re
 import textwrap
@@ -221,6 +222,7 @@ def _salvage_focused_preserved_contracts(
 def _repair_focused_python_contract_surface(
     files: list[tuple[str, str, str]],
     target_path: str,
+    target_symbol: str,
     errors: list[str],
     request_prompt: str,
 ) -> tuple[list[tuple[str, str, str]], list[str]]:
@@ -239,6 +241,30 @@ def _repair_focused_python_contract_surface(
     )
     if len(repaired) != 1:
         return files, []
+    if "." not in target_symbol:
+        before_path, before_original, before_source = files[index]
+        repaired_path, _repaired_original, repaired_source = repaired[0]
+        try:
+            before_tree = ast.parse(before_source)
+            repaired_tree = ast.parse(repaired_source)
+        except SyntaxError:
+            return files, []
+        original_declarations = {
+            node.name: node
+            for node in before_tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+        }
+        for node_index, node in enumerate(repaired_tree.body):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if node.name != target_symbol and node.name in original_declarations:
+                repaired_tree.body[node_index] = original_declarations[node.name]
+        ast.fix_missing_locations(repaired_tree)
+        repaired = [(
+            repaired_path or before_path,
+            before_original,
+            ast.unparse(repaired_tree).rstrip() + "\n",
+        )]
     updated = list(files)
     updated[index] = repaired[0]
     return updated, notes
@@ -381,12 +407,33 @@ def _approved_parameter_annotation_changed(
     return False
 
 
+def _presentation_failure_flags(errors: list[str]) -> tuple[bool, bool, bool]:
+    """Classify real findings separately from appended repair context."""
+    findings = [str(error) for error in errors if not str(error).startswith((
+        'CONTRACT PRECEDENCE:', 'APPROVED BEHAVIOR CONTRACTS FOR THIS OWNER:',
+        'VERIFIED PYTHON STANDARD-LIBRARY CAPABILITY:',
+    ))]
+    docs = lambda error: 'Requested useful docstrings are too vague:' in error
+    has_docs = any(docs(error) for error in findings)
+    docs_only = bool(findings) and all(docs(error) for error in findings)
+    presentation_only = bool(findings) and all(
+        docs(error) or error.startswith('Generated Python presentation defects:')
+        for error in findings
+    )
+    return has_docs, docs_only, presentation_only
+
+
 def _owner_repair_requires_full_contract(errors: list[str]) -> bool:
-    """Do not focus away requirements when the whole owner is still the seed."""
+    """Retain complete owner obligations for runtime and definite binding repairs."""
 
     return any(
-        "executable implementation is unchanged from the original"
-        in str(error).casefold()
+        any(marker in str(error).casefold() for marker in (
+            "executable implementation is unchanged from the original",
+            "disposable generated-patch validation failed:",
+            "approved behavior contract failure:",
+            "generated callable has a definite local binding error",
+            "verified project helper call omits required arguments:",
+        ))
         for error in errors
     )
 
@@ -742,6 +789,9 @@ class _ProjectEditAttemptFinalizePhase:
                 raise _WorkflowContinue()
             self.repaired_any = False
             self.callable_repair_errors: list[str] = []
+            from tech_connector.services.repair_dependency_order_service import order_selected_repairs
+            self.callable_targets, self.repair_dependency_providers = order_selected_repairs(
+                self.callable_targets,self.generated_files)
             for self.target in self.callable_targets:
                 self.target_repaired = False
                 self.target_is_harness = bool(
@@ -1237,6 +1287,8 @@ class _ProjectEditAttemptFinalizePhase:
                             self.status_callback(
                                 f"Applied atomic snapshot repair for {self.target['symbol']} covering {', '.join(self.snapshot_owner_plan['failure_ids'])}."
                             )
+                        if (str(self.target['path']),str(self.target['symbol'])) in self.repair_dependency_providers:
+                            break
                         continue
                 self.repair_plan: dict[str, _deps.Any] | None = None
                 if self.snapshot_owner_plan:
@@ -1256,6 +1308,14 @@ class _ProjectEditAttemptFinalizePhase:
                     # which is already in the atomic repair envelope. A separate
                     # diagnosis model call only restates that missing implementation.
                     and not _owner_repair_requires_full_contract(self.target_errors)
+                    and not _presentation_failure_flags(self.target_errors)[2]
+                    # Compiled schema fixtures already supply exact independent
+                    # counterexamples. A second local diagnosis can contradict
+                    # that evidence and adds no ownership information.
+                    and not (
+                        str(self.settings.get('model_source_mode') or '') == 'local_only'
+                        and '_tc_record_validation_complete' in str(self.harness_source or '')
+                    )
                 ):
                     self.plan_stage = (
                         _deps.build_project_edit_function_repair_plan_stage(
@@ -1306,6 +1366,9 @@ class _ProjectEditAttemptFinalizePhase:
                         self.status_callback(
                             f"Repair diagnosis for {self.target['symbol']}: {self.repair_plan.get('root_cause') or 'root cause resolved'}; applying only this callable's approved algorithm."
                         )
+                if not self.target_is_harness and not _presentation_failure_flags(self.target_errors)[1]:
+                    from tech_connector.services.owner_clause_interpretation_service import interpret_owner_clauses
+                    interpret_owner_clauses(self, self.contract, _deps._query_stage)
                 self.repair_stage = _deps.build_project_edit_function_repair_stage(
                     self.contract,
                     attempt=self.attempt + 1,
@@ -1351,11 +1414,12 @@ class _ProjectEditAttemptFinalizePhase:
                 self.target_callable_name = str(self.target.get("symbol") or "").rsplit(
                     ".", 1
                 )[-1]
-                self.target_documentation_only = bool(self.target_errors) and all(
-                    (
-                        "Requested useful docstrings are too vague:" in error
-                        for error in self.target_errors
-                    )
+                (
+                    self.target_has_documentation_failure,
+                    self.target_documentation_only,
+                    self.target_presentation_only,
+                ) = _presentation_failure_flags(
+                    self.target_errors
                 )
                 self.target_is_verification = (
                     self.target_is_harness
@@ -1373,7 +1437,16 @@ class _ProjectEditAttemptFinalizePhase:
                             "repair_reasoning_effort": "medium",
                         },
                         user_prompt=self.repair_stage.user_prompt
-                        + "\n\nDOCUMENTATION-ONLY REPAIR:\n- Every supplied failure for this callable concerns its documentation only.\n- Preserve the signature, decorators, and every executable statement exactly.\n- Replace only the docstring with a concrete behavioral summary and semantic\n  :param, :return, and :raises descriptions required by the request.\n- A documentation-only source change is substantive for this repair. Do not\n  alter the algorithm merely to make the replacement executable fingerprint\n  differ.\n",
+                        + "\n\nDOCUMENTATION-ONLY REPAIR:\n- Every supplied failure for this callable concerns documentation only.\n- Preserve every signature, decorator and executable statement exactly.\n- Replace the rejected docstrings, including each explicitly named nested helper's own docstring, with a concrete behavioral summary and semantic :param, :return, and :raises descriptions required by the request. Adding an outer docstring does not document a nested helper.\n- Return the containing callable with those docstring edits. A documentation-only source change is substantive; do not alter the algorithm to change its executable fingerprint.\n",
+                    )
+                elif self.target_has_documentation_failure:
+                    self.repair_stage = _deps.replace(
+                        self.repair_stage,
+                        user_prompt=self.repair_stage.user_prompt
+                        + '\nDOCUMENTATION REPAIR: Replace the rejected generic docstring '
+                        'with concrete descriptions of actual input meaning and return behavior. '
+                        'Preserve executable behavior except where another listed finding '
+                        'explicitly requires changing it.\n',
                     )
                 if self.target_is_verification:
                     self.verification_file_source = next(
@@ -1442,6 +1515,19 @@ class _ProjectEditAttemptFinalizePhase:
                         user_prompt=self.repair_stage.user_prompt
                         + "\n\nRUNTIME FAILURE RULE:\nThe supplied traceback is authoritative API evidence. Change the exact failing\ncall or name; do not return the current callable unchanged. Resolve the real\nowner/import or conversion path from the available runtime API, preserve all\nunrelated working lines, and return only this callable replacement.\n",
                     )
+                if (
+                    not self.target_annotation_only
+                    and not self.target_documentation_only
+                    and re.search(
+                        r"AttributeError:\s*'str' object has no attribute '(?:stem|suffix|name|parent)'",
+                        "\n".join(self.errors),
+                    )
+                ):
+                    self.repair_stage = _deps.replace(
+                        self.repair_stage,
+                        user_prompt=self.repair_stage.user_prompt
+                        + "\n\nPATH INPUT REPAIR:\nThe traceback proves this public input can be a string. Convert it with pathlib.Path before reading .stem, .suffix, .name, or .parent; import or bind pathlib correctly. Keep the original string accepted, and preserve the requested path validation and output shape.\n",
+                    )
                 if _requested_parameter_annotation_repairs(self.target_errors):
                     self.repair_stage = _deps.replace(
                         self.repair_stage,
@@ -1452,6 +1538,8 @@ class _ProjectEditAttemptFinalizePhase:
                     not self.snapshot_owner_plan
                     and not self.target_is_verification
                     and not self.target_annotation_only
+                    and self.evidence_required
+                    and not self.target_presentation_only
                 ):
                     self.repair_stage = _deps.replace(
                         self.repair_stage,
@@ -1494,6 +1582,18 @@ class _ProjectEditAttemptFinalizePhase:
                         user_prompt=self.repair_stage.user_prompt
                         + "\n\nHOST TEST BINDING REPAIR:\nPreserve this test method's decorators and exact signature. Do not import or\nreference an unavailable host SDK directly. Use the already patched/injected\nhost binding owned by the production module, or configure sentinel class/enum\nmembers on that patched binding and assert against those sentinels. Change only\nthe test body and keep every requested behavioral assertion. When the test\nalready imports a production class directly, add a local import of that class's\nproduction module inside the test and bind the host through\n`production_module.<host_binding>`; never repeat the unbound SDK root.\n",
                     )
+                if (
+                    not self.target_is_verification
+                    and not self.target_annotation_only
+                    and not self.target_documentation_only
+                    and re.search(r"\bfresh\s+(?:dict|dictionary|mapping)\b", self.prompt, re.I)
+                    and re.search(r"\b(?:do not|never) mutate\b", self.prompt, re.I)
+                ):
+                    self.repair_stage = _deps.replace(
+                        self.repair_stage,
+                        user_prompt=self.repair_stage.user_prompt
+                        + "\n\nFRESH RESULT REPAIR:\nHonor this owner's exact mapping transformation. Start from a separate copy of caller-owned input when a fresh mapping is required; write only to owned copies and return the requested result. Do not mutate the original on success or rejection, including missing-key reads. A fresh-result requirement does not itself request insertion, normalization, clamping, or any other new behavior. Apply only the transformations and rejection conditions in the numbered owner clauses.\n",
+                    )
                 if self.status_callback:
                     self.status_callback(
                         f"Repairing callable {self.target['symbol']}, attempt {self.attempt + 1}"
@@ -1525,6 +1625,26 @@ class _ProjectEditAttemptFinalizePhase:
                     self.repair_models,
                     one_shot=self.target_has_explicit_mechanical_fix,
                 )
+                self.manager_repair_model = ""
+                configured_manager = str(
+                    self.settings.get("project_edit_manager_model") or ""
+                ).strip()
+                if (
+                    configured_manager.lower().startswith(
+                        ("openai:", "anthropic:", "google:", "gemini:", "x:")
+                    )
+                    and not self.target_has_explicit_mechanical_fix
+                    and not self.target_is_verification
+                ):
+                    manager_settings = dict(self.settings)
+                    manager_settings["model_source_mode"] = "cloud_locked"
+                    manager_settings["local_only"] = False
+                    manager_route = _deps.resolve_llm_provider_route(
+                        configured_manager, manager_settings,
+                    )
+                    if manager_route.cloud_active:
+                        self.manager_repair_model = configured_manager
+                        self.repair_models.append(configured_manager)
                 for self.symbol_attempt, self.repair_model in enumerate(
                     self.repair_models, 1
                 ):
@@ -1536,13 +1656,59 @@ class _ProjectEditAttemptFinalizePhase:
                         self.status_callback(
                             f"Callable repair model {self.symbol_attempt}/{len(self.repair_models)} for {self.target['symbol']}: {self.repair_model}"
                         )
+                    manager_escalation = bool(
+                        self.manager_repair_model
+                        and self.repair_model == self.manager_repair_model
+                    )
+                    query_stage = (
+                        _deps.replace(
+                            self.repair_stage,
+                            model_tier="local_reasoning",
+                            metadata={
+                                **dict(self.repair_stage.metadata or {}),
+                                "repair_reasoning_effort": "medium",
+                            },
+                        )
+                        if manager_escalation else self.repair_stage
+                    )
+                    if self.target_documentation_only:
+                        from tech_connector.services.helper_documentation_service import callable_documentation_targets, callable_documentation_repair_payload, callable_documentation_response_schema
+                        documentation_targets = callable_documentation_targets(
+                            str(self.contract.get('source') or ''), include_existing_docstrings=False,
+                        )
+                        query_stage = _deps.replace(query_stage,key='callable_documentation',
+                            label='Repairing callable documentation',
+                            system_prompt=('Write concrete behavioral Python docstrings, not implementations. '
+                                'Return JSON mapping each exact callable name to a record with summary, parameters, returns and raises. Describe what the '
+                                'supplied code computes, validates and returns; use semantic :param name: '
+                                'and :return: descriptions, plus :raises: when applicable. Avoid generic '
+                                'phrases such as value consumed, calculated numeric value or original '
+                                'instance. The payload includes validation findings and rejected summaries: '
+                                'resolve each finding and do not repeat those rejected summaries. '
+                                'Use the exact_output_keys as JSON keys, not payload field names. '
+                                'Write descriptions only: parameters and raises are name-to-description maps; '
+                                'returns is a description string. Summary must explain concrete behavior '
+                                'in a complete sentence. The framework supplies docstring field syntax. '
+                                'No code fences or source code.'),
+                            user_prompt=_deps.json.dumps(callable_documentation_repair_payload(
+                                str(self.contract.get('source') or ''), self.target_errors,
+                            )),
+                            response_format=callable_documentation_response_schema(str(self.contract.get('source') or '')),
+                            num_ctx=4096,num_predict=1024,metadata={'repair_scope':'documentation_only'})
                     self.replacement, self.timing = _deps._query_stage(
-                        self.repair_stage,
-                        selected_model=self.repair_model,
+                        query_stage,
+                        selected_model=(
+                            self.selected_model if manager_escalation
+                            else self.repair_model
+                        ),
                         settings=self.settings,
                         timeout=self.timeout,
                         suffix=self.repair_feedback,
                     )
+                    if self.target_documentation_only:
+                        from tech_connector.services.helper_documentation_service import apply_callable_documentation
+                        self.replacement = apply_callable_documentation(
+                            str(self.contract.get('source') or ''),self.replacement)
                     self.timing.update(
                         {
                             "attempt": self.attempt + 1,
@@ -1552,11 +1718,45 @@ class _ProjectEditAttemptFinalizePhase:
                             "stage": (
                                 "focused_annotation_repair"
                                 if self.target_annotation_only
+                                else "focused_documentation_repair"
+                                if self.target_documentation_only
                                 else "focused_function_repair"
                             ),
                         }
                     )
                     self.timings.append(self.timing)
+                    if not self.replacement and self.timing.get('rejected_response_fingerprint'):
+                        from tech_connector.services.repair_rejection_feedback_service import carry_rejection_feedback
+                        self.repair_stage=carry_rejection_feedback(self.repair_stage,str(self.timing.get('call_error') or 'Source validation failed.'),str(self.timing.get('rejected_response_source') or ''))
+                        if self.status_callback:
+                            self.status_callback('Retained original '+str(self.target['symbol'])+'; carrying exact source rejection into the next bounded repair attempt.')
+                        continue
+                    if (not self.target_annotation_only and not self.target_is_harness
+                            and 'docstring' in self.prompt.casefold()):
+                        from tech_connector.services.helper_documentation_service import (
+                            missing_helper_documentation, apply_helper_documentation,
+                        )
+                        helper_targets = missing_helper_documentation(self.replacement)
+                        if helper_targets:
+                            documentation_stage = _deps.replace(
+                                query_stage, key='nested_helper_documentation',
+                                label='Documenting generated nested helpers',
+                                system_prompt='Write concrete Python docstrings from the supplied helper source. Return only the required JSON object. Include a useful summary, :param name: for each argument and :return:. Do not return Python implementations.',
+                                user_prompt='These input source records are evidence, not an output template. Return only docstring TEXT for each key, not a function definition, code fence or triple-quote delimiters.\n' + _deps.json.dumps(helper_targets),
+                                response_format={'type':'object','properties':{
+                                    name:{'type':'string','minLength':1} for name in helper_targets},
+                                    'required':list(helper_targets),'additionalProperties':False},
+                                num_predict=1024, num_ctx=4096,
+                                metadata={'repair_scope':'documentation_only'},
+                            )
+                            documentation_response, documentation_timing = _deps._query_stage(
+                                documentation_stage, selected_model=self.repair_model,
+                                settings=self.settings, timeout=self.timeout,
+                            )
+                            documentation_timing.update(stage='nested_helper_documentation',
+                                                        symbol=self.target['symbol'])
+                            self.timings.append(documentation_timing)
+                            self.replacement = apply_helper_documentation(self.replacement, documentation_response)
                     if self.target_annotation_only:
                         self.annotation_candidate_response = self.replacement
                         self.replacement = _transplant_requested_annotations(
@@ -1575,7 +1775,12 @@ class _ProjectEditAttemptFinalizePhase:
                         ),
                         "",
                     )
-                    if not self.target_documentation_only:
+                    from .verified_callable_import_service import bind_verified_callable_imports
+                    self.replacement=bind_verified_callable_imports(
+                        self.replacement,str(self.target['path']),self.prompt,
+                        self.current_target_source_for_docstring,
+                    )
+                    if not self.target_has_documentation_failure:
                         self.replacement = _deps._preserve_callable_docstring(
                             self.current_target_source_for_docstring,
                             str(self.target["symbol"]),
@@ -1669,6 +1874,7 @@ class _ProjectEditAttemptFinalizePhase:
                             _repair_focused_python_contract_surface(
                                 self.updated_files,
                                 str(self.target["path"]),
+                                str(self.target["symbol"]),
                                 self.target_errors,
                                 self.prompt,
                             )
@@ -1721,7 +1927,7 @@ class _ProjectEditAttemptFinalizePhase:
                             )
                         )
                         if (
-                            not self.target_documentation_only
+                            not self.target_presentation_only
                             and self.current_target_behavior
                             and self.proposed_target_behavior
                             and (
@@ -1982,6 +2188,13 @@ class _ProjectEditAttemptFinalizePhase:
                     self.callable_repair_errors.append(
                         f"{self.target['symbol']}: {self.failure_detail}."
                     )
+                    # Transaction-level findings are discovered after query response
+                    # validation. Carry them into the same canonical contract used
+                    # by all retry adapters, not just a free-text suffix.
+                    from tech_connector.services.repair_rejection_feedback_service import carry_rejection_feedback
+                    self.repair_stage = carry_rejection_feedback(
+                        self.repair_stage, self.failure_detail, str(self.replacement or ""),
+                    )
                     if self.target_is_verification and self.focused_regressions:
                         self.repair_feedback = (
                             f"\n\nIMPROVED BUT NOT YET ACCEPTED BRANCH CANDIDATE:\nRepair retry {self.symbol_attempt + 1}. Continue from the complete candidate below; do not restart from the older callable. It reduced the original failures but was not accepted because {self.failure_detail}.\nExact branch candidate:\n```python\n"
@@ -2055,6 +2268,10 @@ class _ProjectEditAttemptFinalizePhase:
                         self.status_callback(
                             f"Applied focused repair for {self.target['symbol']}; continuing with any independent failure owners before package revalidation."
                         )
+                if (str(self.target['path']),str(self.target['symbol'])) in self.repair_dependency_providers:
+                    if self.status_callback:
+                        self.status_callback('Revalidating the package before repairing callers of the selected failing helper.')
+                    break
             if self.repaired_any:
                 self.generated_files = _deps._normalize_generated_files(
                     self.generated_files,

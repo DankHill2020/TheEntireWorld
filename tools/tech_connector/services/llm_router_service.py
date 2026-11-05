@@ -54,9 +54,15 @@ def lock_llm_provider_for_prompt(function):
         if route is None:
             from tech_connector.services.settings_service import load_settings
 
-            settings = load_settings()
+            settings = {**load_settings(), **dict(getattr(owner, "settings", {}) or {})}
+            context = args[1] if len(args) > 1 else kwargs.get("context")
+            extras = dict(getattr(context, "extras", {}) or {})
+            settings.update(dict(extras.get("settings") or {}))
+            if extras.get("model_source_mode"):
+                settings["model_source_mode"] = extras["model_source_mode"]
             selected = str(
-                settings.get("model")
+                getattr(context, "model", "")
+                or settings.get("model")
                 or settings.get("cloud_provider_model")
                 or settings.get("general_model")
                 or "qwen3.5:4b"
@@ -137,9 +143,9 @@ def resolve_llm_provider_route(
 
     requested_provider, requested_name = _provider_from_model(requested_model or "")
     raw_local_model = str(
-        requested_model
-        if requested_model and not requested_provider
-        else settings.get("general_model") or "qwen3.5:4b"
+        requested_name if requested_provider == "ollama" else
+        requested_model if requested_model and not requested_provider else
+        settings.get("general_model") or "qwen3.5:4b"
     ).removeprefix("ollama:").strip()
     fallback_local_model = str(
         settings.get("ollama_model")
@@ -266,6 +272,7 @@ def generate_llm_response(
     *,
     provider_route: Optional[LLMProviderRoute] = None,
     allow_cloud_fallback: bool = False,
+    local_fallback_model: str | None = None,
     no_progress_seconds: int | None = None,
     max_wall_seconds: int | None = None,
     queue_category: str = "interactive",
@@ -287,6 +294,7 @@ def generate_llm_response(
     :param timeout: Provider timeout and default queue-start deadline in seconds.
     :param provider_route: Optional already-resolved provider route.
     :param allow_cloud_fallback: Whether cloud failure may enqueue local fallback.
+    :param local_fallback_model: Optional local model to use for that fallback.
     :param no_progress_seconds: Local streaming no-progress limit.
     :param max_wall_seconds: Optional stricter local provider wall limit.
     :param queue_category: Scheduling category such as interactive or background.
@@ -351,6 +359,7 @@ def generate_llm_response(
                     min(int(timeout), remaining),
                     provider_route=route,
                     allow_cloud_fallback=allow_cloud_fallback,
+                    local_fallback_model=local_fallback_model,
                     no_progress_seconds=no_progress_seconds,
                     max_wall_seconds=effective_wall,
                     queue_category=queue_category,
@@ -494,21 +503,28 @@ def generate_llm_response(
         call_event["status"] = "failed"
         call_event["error_type"] = type(e).__name__
         if allow_cloud_fallback:
-            local_fallback_model = settings.get("fallback_general_model", "qwen3.5:4b")
+            fallback_model = str(
+                local_fallback_model
+                or settings.get("fallback_general_model")
+                or "qwen3.5:4b"
+            ).removeprefix("ollama:").strip()
+            if _provider_from_model(fallback_model)[0]:
+                fallback_model = "qwen3.5:4b"
+            call_event["fallback_model"] = fallback_model
             print(
                 f"[LLMRouter] Explicit cloud fallback enabled after {route.provider} "
                 f"failure: {e}",
                 file=sys.stderr,
                 flush=True,
             )
-            return generate_llm_response(
-                local_fallback_model,
+            fallback_response = generate_llm_response(
+                fallback_model,
                 prompt,
                 system=system,
                 response_format=response_format,
                 options=options,
                 timeout=timeout,
-                provider_route=LLMProviderRoute("ollama", local_fallback_model),
+                provider_route=LLMProviderRoute("ollama", fallback_model),
                 allow_cloud_fallback=False,
                 no_progress_seconds=no_progress_seconds,
                 max_wall_seconds=max_wall_seconds,
@@ -517,6 +533,12 @@ def generate_llm_response(
                 queue_request_id=f"{queue_request_id or uuid.uuid4()}:fallback",
                 queue_cancel_event=queue_cancel_event,
             )
+            import threading
+
+            fallback_metrics = _INFERENCE_METRICS_BY_THREAD.get(threading.get_ident())
+            if fallback_metrics is not None:
+                fallback_metrics["fallback_from"] = f"{route.provider}:{route.model}"
+            return fallback_response
         message = (
             f"{route.provider}:{route.model} failed; provider lock prevented "
             f"a local fallback: {e}"
@@ -608,6 +630,7 @@ def _query_ollama(
     *,
     no_progress_seconds: int | None = None,
     max_wall_seconds: int | None = None,
+    _transport_retry: bool = True,
 ) -> str:
     """Generate locally through Ollama using streamed NDJSON responses.
 
@@ -669,12 +692,15 @@ def _query_ollama(
 
     owner_thread_id = threading.get_ident()
     _INFERENCE_METRICS_BY_THREAD.pop(owner_thread_id, None)
-    total_timeout = max(30, int(max_wall_seconds or timeout or 300))
+    total_timeout = max(1, int(max_wall_seconds or timeout or 300))
     progress_timeout = max(
         15,
         int(no_progress_seconds or min(60, total_timeout)),
     )
-    socket_timeout = min(total_timeout, max(30, progress_timeout))
+    initial_progress_timeout = min(total_timeout, max(90, progress_timeout * 2))
+    # The transport must not expire before the existing first-token grace.
+    # The polling watchdog still enforces silence and the total wall ceiling.
+    socket_timeout = initial_progress_timeout
     started = time.monotonic()
     state: dict[str, Any] = {
         "last_text_progress": started,
@@ -737,7 +763,7 @@ def _query_ollama(
         allowed_silence = (
             progress_timeout
             if state["has_text"]
-            else min(total_timeout, max(90, progress_timeout * 2))
+            else initial_progress_timeout
         )
         if now - float(state["last_text_progress"]) >= allowed_silence:
             timeout_error = (
@@ -765,10 +791,18 @@ def _query_ollama(
         }
         active_response = state.get("response")
         if active_response is not None:
-            try:
-                active_response.close()
-            except Exception:
-                pass
+            def close_timed_out_response() -> None:
+                try:
+                    active_response.close()
+                except Exception:
+                    pass
+            # Buffered response.close() can wait for the reader's socket lock.
+            # Cleanup must not extend the caller's already-expired deadline.
+            threading.Thread(
+                target=close_timed_out_response,
+                name="ollama-timeout-cleanup",
+                daemon=True,
+            ).start()
         raise TimeoutError(timeout_error)
 
     try:
@@ -812,6 +846,27 @@ def _query_ollama(
         }
         return str(value)
     exc = value
+    transport_reset = isinstance(exc, ConnectionResetError) or any(
+        marker in str(exc).casefold()
+        for marker in ('connection was forcibly closed', 'connection reset by peer')
+    )
+    remaining = int(total_timeout - (time.monotonic() - started))
+    if _transport_retry and transport_reset and remaining >= 1:
+        # Failed stream fragments are discarded. Retry the same read-only model
+        # request once within its remaining ceiling, never rerun project actions.
+        failed_elapsed_ms = (time.monotonic() - started) * 1000.0
+        recovered = _query_ollama(
+            model, prompt, system, response_format, options, timeout=remaining,
+            no_progress_seconds=no_progress_seconds, max_wall_seconds=remaining,
+            _transport_retry=False,
+        )
+        metrics = _INFERENCE_METRICS_BY_THREAD.get(owner_thread_id, {})
+        metrics['transport_retry_count'] = 1
+        metrics['transport_recovery_ms'] = round(failed_elapsed_ms, 2)
+        metrics['wall_elapsed_ms'] = round((time.monotonic()-started)*1000.0, 2)
+        if metrics.get('time_to_first_token_ms') is not None:
+            metrics['time_to_first_token_ms'] = round(metrics['time_to_first_token_ms']+failed_elapsed_ms,2)
+        return recovered
     if isinstance(exc, urllib.error.HTTPError):
         detail = ""
         try:

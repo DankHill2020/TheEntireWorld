@@ -98,13 +98,24 @@ def io_import(filepath: str) -> str:
     return str(filepath)
 
 
-def io_export(filepath: str, *, selected_only: bool = False) -> dict[str, Any]:
-    rt = _runtime()
+def export_file_checked(
+    filepath: str, *, selected_only: bool = False, runtime=None, exporter=None,
+) -> Path:
+    """Export with the caller's Max settings and verify the resulting file."""
+    rt = runtime if runtime is not None else _runtime()
     target = Path(filepath).expanduser().resolve()
     target.parent.mkdir(parents=True, exist_ok=True)
-    rt.exportFile(str(target), rt.name("noPrompt"), selectedOnly=bool(selected_only))
-    if not target.is_file():
+    options = {"selectedOnly": bool(selected_only)}
+    if exporter is not None:
+        options["using"] = exporter
+    rt.exportFile(str(target), rt.name("noPrompt"), **options)
+    if not target.is_file() or target.stat().st_size <= 0:
         raise RuntimeError(f"3ds Max reported export success but no file exists: {target}")
+    return target
+
+
+def io_export(filepath: str, *, selected_only: bool = False) -> dict[str, Any]:
+    target = export_file_checked(filepath, selected_only=selected_only)
     return {"ok": True, "filepath": str(target), "selected_only": bool(selected_only)}
 
 

@@ -120,6 +120,24 @@ _TRANSFER_OVERRIDES: dict[tuple[str, str], dict[str, Any]] = {
         "produces": ("fbx_path",),
         "validation": ("export file exists",),
     },
+    ("maya", "io.import_fbx"): {
+        "role": "import",
+        "formats": ("fbx",),
+        "subjects": ("asset", "animation", "static_mesh", "skeletal_mesh"),
+        "consumes": ("fbx_path",),
+        "produces": ("maya_scene", "objects", "joints", "meshes", "animations"),
+        "validation": ("new Maya scene nodes, joints, meshes, and animation curves are reported",),
+        "rollback": ("remove only nodes reported by this import",),
+    },
+    ("maya", "pipeline.translate_imported_meshes"): {
+        "role": "process",
+        "formats": ("fbx",),
+        "subjects": ("asset", "static_mesh"),
+        "consumes": ("objects",),
+        "produces": ("selection", "objects", "mesh_count", "translation"),
+        "validation": ("world-space mesh positions match the requested translation",),
+        "rollback": ("restore the reported before_world_positions",),
+    },
     ("maya", "animation.fbx_to_engine"): {
         "role": "export",
         "formats": ("fbx",),
@@ -137,6 +155,24 @@ _TRANSFER_OVERRIDES: dict[tuple[str, str], dict[str, Any]] = {
         "consumes": ("fbx_path",),
         "produces": ("blender_scene", "objects", "meshes", "armatures", "animations"),
         "validation": ("imported object count is reported",),
+    },
+    ("blender", "io.clean_imported_skeletal_fbx"): {
+        "role": "post_import",
+        "phase_order": 44,
+        "formats": ("fbx",),
+        "subjects": ("skeletal_mesh",),
+        "consumes": ("objects", "fbx_path"),
+        "produces": ("fbx_path", "objects", "meshes", "armatures"),
+        "validation": ("clean FBX reimports as one armature and weighted meshes only",),
+    },
+    ("blender", "rigging.build_control_rig_from_import"): {
+        "role": "post_import",
+        "phase_order": 45,
+        "formats": ("fbx",),
+        "subjects": ("skeletal_mesh", "animation"),
+        "consumes": ("armatures",),
+        "produces": ("control_rig", "controls"),
+        "validation": ("a mapped imported armature has editable controls and constraints",),
     },
     ("blender", "blender.clean_animation"): {
         "role": "process",
@@ -552,6 +588,24 @@ def build_operation_contract_inventory(project_root: str | None = None) -> dict[
     }
 
 
+@lru_cache(maxsize=len(HOSTS))
+def _non_unreal_host_contracts(host: str) -> tuple[OperationContract, ...]:
+    """Read a named DCC registry without scanning Unreal's Python surface."""
+    if not host or host == "unreal":
+        return ()
+    contracts = {
+        contract.key: contract
+        for contract in (
+            _normalize_registered(host, key, operation)
+            for key, operation in dcc_operation_registry(host).items()
+        )
+    }
+    for contract in _INTERNAL_CONTRACTS:
+        if contract.host == host:
+            contracts[contract.key] = contract
+    return tuple(contracts.values())
+
+
 def operation_contracts(
     *,
     host: str = "",
@@ -560,9 +614,11 @@ def operation_contracts(
     subject: str = "",
     project_root: str | None = None,
 ) -> list[OperationContract]:
-    rows: Iterable[OperationContract] = build_operation_contract_inventory(project_root)[
-        "contracts"
-    ].values()
+    rows: Iterable[OperationContract] = (
+        _non_unreal_host_contracts(host)
+        if host and host != "unreal"
+        else build_operation_contract_inventory(project_root)["contracts"].values()
+    )
     result = []
     for contract in rows:
         if host and contract.host != host:
@@ -584,9 +640,13 @@ def resolve_operation_contract(
     project_root: str | None = None,
 ) -> dict[str, Any]:
     normalized = str(query or "").strip()
-    inventory = build_operation_contract_inventory(project_root)
+    contracts = (
+        _non_unreal_host_contracts(host)
+        if host and host != "unreal"
+        else build_operation_contract_inventory(project_root)["contracts"].values()
+    )
     candidates = []
-    for contract in inventory["contracts"].values():
+    for contract in contracts:
         if host and contract.host != host:
             continue
         searchable = {

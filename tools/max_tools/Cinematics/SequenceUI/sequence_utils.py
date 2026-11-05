@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from utilities.sequence_workspace import entry_output_path, new_entry, normalize_document
+from max_tools.operations import export_file_checked
 
 
 ROOT_DOCUMENT_KEY = "tc_sequence_workspace"
@@ -198,9 +199,7 @@ def export_entry(entry: Mapping[str, Any], *, default_directory: str = "", runti
             rt.FBXExporterSetParam("BakeFrameEnd", int(entry.get("end_frame") or 0))
         except Exception:
             pass
-        rt.exportFile(str(path), rt.name("noPrompt"), selectedOnly=True, using=rt.FBXEXP)
-    if not path.is_file():
-        raise RuntimeError(f"3ds Max did not create the expected FBX: {path}")
+        export_file_checked(str(path), selected_only=True, runtime=rt, exporter=rt.FBXEXP)
     return {"ok": True, "filepath": str(path), "nodes": [str(item.name) for item in nodes]}
 
 

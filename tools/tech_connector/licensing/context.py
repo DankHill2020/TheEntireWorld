@@ -66,6 +66,16 @@ class LicensingContext:
         self.entitlement_store.save_token(token)
         return claims
 
+    def import_entitlement_file(self, path: str | Path, *, now: datetime | None = None) -> EntitlementClaims:
+        """Install an issuer-signed, device-bound entitlement from an offline file."""
+        source = Path(path).expanduser()
+        if source.stat().st_size > 64 * 1024:
+            raise ValueError("license file exceeds the 64 KiB limit")
+        token = source.read_text(encoding="utf-8").strip()
+        if not token or "\n" in token or "\r" in token:
+            raise ValueError("license file must contain one signed entitlement token")
+        return self.cache_verified_token(token, now=now)
+
     def evaluate(
         self,
         *,

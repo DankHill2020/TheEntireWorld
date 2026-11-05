@@ -26,7 +26,7 @@ from .character_asset_service import generate_bone_lods, recommended_mesh_lods
 from .physics_asset_service import automatic_physics_asset
 
 
-STARTER_CHARACTER_SCHEMA = "tech_connector.starter_character.v3"
+STARTER_CHARACTER_SCHEMA = "tech_connector.starter_character.v4"
 STARTER_PROVIDER_ID = "tc_starter"
 STARTER_SKELETON_NATIVE_ID = "tc_starter_biped"
 STARTER_MESH_NATIVE_ID = "tc_starter_mannequin"
@@ -219,7 +219,7 @@ class StarterCharacterService:
                     "topology": {"vertex_count": len(geometry.vertices), "triangle_count": len(geometry.triangles), "source": str(mesh_source)},
                     "performance_profile": "mobile" if variant == "pixel_8bit" else "balanced",
                     "weight_profiles": {
-                        "smooth_default": {"maximum_influences": 4, "source": "generated_v3"},
+                        "smooth_default": {"maximum_influences": 4, "source": "generated_v4"},
                         "mobile": {"maximum_influences": 2, "source": "derived_at_cook"},
                     },
                 },
@@ -328,6 +328,7 @@ class StarterCharacterService:
             len(geometry.vertices), face_targets, deformer_id="tc_starter_face_shapes",
         )
         _author_starter_locomotion_clips(document)
+        _refine_starter_grounded_motion(document)
         return blobs
 
 
@@ -361,10 +362,10 @@ def _generate_starter_geometry(rows: list[dict[str, Any]]) -> StarterCharacterGe
         ((-0.70, 1.38, 0.0), (-0.91, 1.36, 0.035), (0.075, 0.065, 0.105), "tc_r_hand"),
         ((0.115, 0.93, 0.0), (0.115, 0.56, 0.0), (0.12, 0.13, 0.125), "tc_l_thigh"),
         ((0.115, 0.57, 0.0), (0.115, 0.19, -0.005), (0.095, 0.105, 0.10), "tc_l_knee"),
-        ((0.115, 0.17, 0.0), (0.115, 0.07, 0.20), (0.11, 0.085, 0.13), "tc_l_ankle"),
+        ((0.115, 0.085, 0.0), (0.115, 0.085, 0.16), (0.105, 0.075, 0.10), "tc_l_ankle"),
         ((-0.115, 0.93, 0.0), (-0.115, 0.56, 0.0), (0.12, 0.13, 0.125), "tc_r_thigh"),
         ((-0.115, 0.57, 0.0), (-0.115, 0.19, -0.005), (0.095, 0.105, 0.10), "tc_r_knee"),
-        ((-0.115, 0.17, 0.0), (-0.115, 0.07, 0.20), (0.11, 0.085, 0.13), "tc_r_ankle"),
+        ((-0.115, 0.085, 0.0), (-0.115, 0.085, 0.16), (0.105, 0.075, 0.10), "tc_r_ankle"),
         # Anatomical landmarks keep the neutral silhouette readable without
         # baking gender or costume assumptions into the starter asset.
         ((0.0, 1.30, 0.09), (0.0, 1.43, 0.10), (0.235, 0.12, 0.105), "tc_spine_03"),
@@ -400,7 +401,13 @@ def _generate_starter_geometry(rows: list[dict[str, Any]]) -> StarterCharacterGe
          max(0.0, min(1.0, vertex[1] / 1.92)))
         for vertex in vertices
     )
-    influences = tuple(_smooth_influences(vertex, primitives, joint_index) for vertex in vertices)
+    # Keep the boot contact patch rigid; shin blending below the ankle
+    # otherwise lifts and shears the visible sole as the knee bends.
+    influences = tuple(
+        ((joint_index["tc_l_ankle" if vertex[0] >= 0.0 else "tc_r_ankle"], 1.0),)
+        if vertex[1] < 0.045 else _smooth_influences(vertex, primitives, joint_index)
+        for vertex in vertices
+    )
     return StarterCharacterGeometry(vertices, triangles, normals, uvs, influences, joint_ids)
 
 
@@ -714,6 +721,8 @@ def _author_starter_locomotion_clips(document: FederatedSceneDocument) -> None:
         ("tc_walk_forward_left", "TC Walk Forward Left", 1, 25, 24.0),
         ("tc_run", "TC Run", 1, 17, 24.0),
         ("tc_jump", "TC Jump", 1, 25, 24.0),
+        ("tc_jump_start", "TC Jump Takeoff", 1, 4, 24.0),
+        ("tc_jump_loop", "TC Airborne Loop", 1, 25, 24.0),
         ("tc_land", "TC Land", 1, 13, 24.0),
         ("tc_start_forward", "TC Start Forward", 1, 15, 24.0),
         ("tc_stop_forward", "TC Stop Forward", 1, 17, 24.0),
@@ -725,7 +734,9 @@ def _author_starter_locomotion_clips(document: FederatedSceneDocument) -> None:
         ("tc_crawl_walk", "TC Crawl Walk", 1, 25, 24.0),
         ("tc_fall", "TC Fall", 1, 25, 24.0),
     )
-    non_looping = {"tc_jump", "tc_land", "tc_start_forward", "tc_stop_forward", "tc_pivot_left", "tc_pivot_right"}
+    clips += tuple((f"tc_run_{suffix}", f"TC Run {suffix.replace('_', ' ').title()}", 1, 13, 24.0)
+                   for suffix in ("forward_right", "right", "backward_right", "backward", "backward_left", "left", "forward_left"))
+    non_looping = {"tc_jump_start", "tc_jump", "tc_land", "tc_start_forward", "tc_stop_forward", "tc_pivot_left", "tc_pivot_right"}
     for clip_id, name, start, end, fps in clips:
         take_id = create_take(graph, name, start_frame=start, end_frame=end, frame_rate=fps)
         graph.animation[take_id]["id"] = clip_id
@@ -777,6 +788,20 @@ def _author_starter_locomotion_clips(document: FederatedSceneDocument) -> None:
     for bone in ("tc_l_knee", "tc_r_knee"):
         for frame, value in ((1, 22.0), (8, 42.0), (16, 12.0), (25, 28.0)):
             set_keyframe(graph, "tc_jump", joint(bone), "rotateX", frame, value)
+    # Match the native takeoff window instead of replaying the full legacy jump.
+    for frame, height, knee in ((1, 1.0, 32.0), (2, 0.98, 38.0), (4, 1.08, 24.0)):
+        set_keyframe(graph, "tc_jump_start", joint("tc_hips"), "translateY", frame, height)
+        for bone in ("tc_l_knee", "tc_r_knee"):
+            set_keyframe(graph, "tc_jump_start", joint(bone), "rotateX", frame, knee)
+        for bone in ("tc_l_upperarm", "tc_r_upperarm"):
+            set_keyframe(graph, "tc_jump_start", joint(bone), "rotateX", frame, -18.0)
+    # In-place airborne pose: vertical travel belongs to character physics.
+    for frame, lift in ((1, 0.0), (13, 0.015), (25, 0.0)):
+        set_keyframe(graph, "tc_jump_loop", joint("tc_hips"), "translateY", frame, 1.08 + lift)
+        for bone in ("tc_l_knee", "tc_r_knee"):
+            set_keyframe(graph, "tc_jump_loop", joint(bone), "rotateX", frame, 24.0 + lift * 100.0)
+        for bone in ("tc_l_upperarm", "tc_r_upperarm"):
+            set_keyframe(graph, "tc_jump_loop", joint(bone), "rotateX", frame, -18.0)
     for frame, value in ((1, 1.08), (6, 0.94), (13, 1.0)):
         set_keyframe(graph, "tc_land", joint("tc_hips"), "translateY", frame, value)
     graph.animation["tc_land"]["events"] = [{"frame": 2, "name": "land_contact"}]
@@ -833,6 +858,123 @@ def _write_obj(path: Path, geometry: StarterCharacterGeometry, variant: str) -> 
     temporary = path.with_name(f".{path.name}.{os.getpid()}.tmp")
     temporary.write_text("\n".join(lines) + "\n", encoding="utf-8")
     os.replace(temporary, path)
+
+
+def _refine_starter_grounded_motion(document: FederatedSceneDocument) -> None:
+    """Author planted-foot cycles with explicit travel speeds and relaxed arms."""
+    graph = document.rig_graph
+    directions = {"tc_walk": 0, "tc_walk_forward_right": 45, "tc_walk_right": 90,
+                  "tc_walk_backward_right": 135, "tc_walk_backward": 180,
+                  "tc_walk_backward_left": -135, "tc_walk_left": -90, "tc_walk_forward_left": -45}
+    recipes = [(name, 57, 1.6, 0.54, 0.94, 0.12, yaw) for name, yaw in directions.items()]
+    recipes += [("tc_run", 48, 3.5, 0.28, 0.91, 0.18, 0),
+                ("tc_crouch_walk", 50, 1.0, 0.65, 0.70, 0.08, 0),
+                ("tc_crawl_walk", 60, 0.825, 0.65, 0.38, 0.06, 0)]
+    recipes += [("tc_run_"+suffix, 48, 3.5, 0.28, 0.91, 0.18, yaw) for suffix, yaw in
+                (("forward_right",45),("right",90),("backward_right",135),("backward",180),("backward_left",-135),("left",-90),("forward_left",-45))]
+    rows = {str(row["id"]): row for row in expanded_tc_rig_template_joints()}
+    def leg_pose(side: str, pelvis_y: float, foot_y: float, foot_z: float) -> tuple[float, float, float]:
+        """Solve the actual offset, unequal-length starter leg to a flat ankle target."""
+        upper = [float(value)*0.01 for value in rows[f"tc_{side}_knee"]["t"]]
+        lower = [float(value)*0.01 for value in rows[f"tc_{side}_ankle"]["t"]]
+        first, second = math.hypot(upper[1],upper[2]), math.hypot(lower[1],lower[2])
+        down = pelvis_y + float(rows[f"tc_{side}_thigh"]["t"][1])*0.01 - foot_y
+        reach = max(abs(first-second)+1.0e-6,min(first+second-1.0e-6,math.hypot(down,foot_z)))
+        clamp = lambda value: max(-1.0,min(1.0,value))
+        angle = math.atan2(-foot_z,down)-math.acos(clamp((first*first+reach*reach-second*second)/(2*first*reach)))
+        bend = math.acos(clamp((reach*reach-first*first-second*second)/(2*first*second)))
+        rest_upper, rest_lower = math.atan2(-upper[2],-upper[1]),math.atan2(-lower[2],-lower[1])
+        thigh, knee = angle-rest_upper,bend+rest_upper-rest_lower
+        return thigh,knee,-thigh-knee
+    joint = lambda name: f"{STARTER_PROVIDER_ID}::{name}"
+    for clip, count, speed, stance, pelvis, lift, yaw in recipes:
+        take = graph.animation[clip]
+        take["end_frame"] = count + 1
+        take["frame_rate"] = 60.0
+        take["reference_speed"] = speed
+        take["direction_degrees"] = yaw
+        take["contact_windows"] = {"left": [0.0, stance], "right": [0.5, (0.5 + stance) % 1.0]}
+        # Replace the old coarse leg oscillation; retain authored torso stance.
+        curves = take["layers"]["BaseAnimation"]["curves"]
+        for key in list(curves):
+            if any(name in key for name in ("tc_l_thigh.", "tc_r_thigh.", "tc_l_knee.", "tc_r_knee.", "tc_l_ankle.", "tc_r_ankle.", "tc_hips.translateY", "tc_l_upperarm.", "tc_r_upperarm.", "tc_spine_03.rotateZ")):
+                del curves[key]
+        distance = speed * count / 60.0 * stance
+        for index in range(count + 1):
+            phase = index / count
+            height = pelvis + (0.03 * math.cos(4.0*math.pi*(phase-stance/2-0.25)) if clip.startswith("tc_run") else
+                               0.025 * math.cos(4.0*math.pi*(phase-stance/2)) if clip in directions else
+                               0.005 * math.cos(phase*4.0*math.pi))
+            set_keyframe(graph, clip, joint("tc_hips"), "translateY", index + 1, height)
+            set_keyframe(graph, clip, joint("tc_spine_03"), "rotateZ", index + 1, 2.0 * math.sin(phase * 2.0 * math.pi))
+            if clip.startswith("tc_run"):
+                set_keyframe(graph, clip, joint("tc_spine_01"), "rotateX", index + 1, 8.0)
+                set_keyframe(graph, clip, joint("tc_neck"), "rotateX", index + 1, -4.0)
+            for side, offset in (("l", 0.0), ("r", 0.5)):
+                t = (phase + offset) % 1.0
+                if t < stance:
+                    z, y = distance * (0.5 - t / stance), 0.07
+                else:
+                    swing = (t - stance) / (1.0 - stance)
+                    z = distance * (-0.5 + swing * swing * (3.0 - 2.0 * swing))
+                    y = 0.07 + lift * math.sin(math.pi * swing) ** 2
+                thigh, knee, ankle = leg_pose(side,height,y,z)
+                for bone, value in ((f"tc_{side}_thigh", thigh), (f"tc_{side}_knee", knee), (f"tc_{side}_ankle", ankle)):
+                    set_keyframe(graph, clip, joint(bone), "rotateX", index + 1, math.degrees(value))
+                arm = (1.0 if side == "l" else -1.0) * math.cos(phase * 2.0 * math.pi + offset * 2.0 * math.pi) * (24.0 if clip.startswith("tc_run") else 14.0)
+                set_keyframe(graph, clip, joint(f"tc_{side}_upperarm"), "rotateY", index + 1, arm)
+        set_keyframe(graph, clip, joint("tc_hips"), "rotateY", 1, yaw)
+        set_keyframe(graph, clip, joint("tc_hips"), "rotateY", count + 1, yaw)
+        take["events"] = [{"frame": 1, "name": "foot_contact_l"}, {"frame": 1 + count / 2, "name": "foot_contact_r"}]
+    # Hold both feet in place during breathing instead of lifting the whole rig.
+    for clip, pelvis in (("tc_idle", 0.96), ("tc_crouch_idle", 0.70), ("tc_crawl_idle", 0.38)):
+        take = graph.animation[clip]
+        count = int(take["end_frame"]) - 1
+        for index in range(count + 1):
+            height = pelvis + 0.003 * math.sin(index / count * 2.0 * math.pi)
+            set_keyframe(graph, clip, joint("tc_hips"), "translateY", index + 1, height)
+            for side in ("l", "r"):
+                thigh,knee,ankle = leg_pose(side,height,0.07,0.0)
+                for bone, angle in ((f"tc_{side}_thigh", thigh), (f"tc_{side}_knee", knee), (f"tc_{side}_ankle", ankle)):
+                    set_keyframe(graph, clip, joint(bone), "rotateX", index + 1, math.degrees(angle))
+    # Landing compression recovers over the full authored clip without sinking feet.
+    landing = graph.animation["tc_land"]
+    for frame in range(1, int(landing["end_frame"]) + 1):
+        phase = (frame - 1) / (landing["end_frame"] - 1)
+        height = 0.96 - 0.12 * math.sin(math.pi * phase) ** 2
+        set_keyframe(graph, "tc_land", joint("tc_hips"), "translateY", frame, height)
+        for side in ("l", "r"):
+            thigh,knee,ankle = leg_pose(side,height,0.07,0.0)
+            for bone, angle in ((f"tc_{side}_thigh", thigh), (f"tc_{side}_knee", knee), (f"tc_{side}_ankle", ankle)):
+                set_keyframe(graph, "tc_land", joint(bone), "rotateX", frame, math.degrees(angle))
+    # Arm X is the T-pose twist axis: Y supplies swing, Z lowers the arm.
+    for clip, take in graph.animation.items():
+        curves = take["layers"]["BaseAnimation"]["curves"]
+        for side in ("l", "r"):
+            curves.pop(joint(f"tc_{side}_upperarm")+".rotateZ",None)
+            curves.pop(joint(f"tc_{side}_upperarm")+".rotateX",None)
+            curves.pop(joint(f"tc_{side}_forearm")+".rotateY",None)
+        airborne = clip in {"tc_jump_start", "tc_jump_loop", "tc_fall", "tc_jump"}
+        crawling = clip.startswith("tc_crawl")
+        if crawling:
+            for side in ("l", "r"):
+                curves.pop(joint(f"tc_{side}_upperarm")+".rotateY",None)
+        abduction = 45.0 if crawling else 52.0 if airborne else 72.0
+        for frame in (int(take["start_frame"]), int(take["end_frame"])):
+            for side, sign in (("l", -1.0), ("r", 1.0)):
+                set_keyframe(graph, clip, joint(f"tc_{side}_upperarm"), "rotateZ", frame, sign*abduction)
+                if crawling or not take.get("reference_speed"):
+                    set_keyframe(graph, clip, joint(f"tc_{side}_upperarm"), "rotateY", frame, sign*(80.0 if crawling else 25.0 if airborne else 0.0))
+                set_keyframe(graph, clip, joint(f"tc_{side}_forearm"), "rotateY", frame, sign*(75.0 if clip.startswith("tc_run") else 28.0 if airborne else 12.0))
+
+    for take in graph.animation.values():
+        for layer in take["layers"].values():
+            for curve in layer.get("curves", {}).values():
+                keys = curve.get("keys", [])
+                if keys and any(key["frame"] > take["end_frame"] for key in keys):
+                    if len({key["value"] for key in keys}) != 1:
+                        raise ValueError("Starter animation curve extends beyond its clip")
+                    curve["keys"] = [dict(keys[0], frame=take["start_frame"]), dict(keys[-1], frame=take["end_frame"])]
 
 
 def _update_properties(database: AssetDatabase, asset_id: str, values: dict[str, Any]) -> None:

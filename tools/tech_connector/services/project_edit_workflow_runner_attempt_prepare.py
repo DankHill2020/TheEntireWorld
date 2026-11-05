@@ -1,13 +1,41 @@
 """Project-edit workflow phase: _run_attempt_prepare_phase."""
 
 from __future__ import annotations
+from tech_connector.services.proof_retry_guidance_service import proof_retry_guidance as _proof_retry_guidance
 import sys
+import os
 from tech_connector.services import project_edit_workflow_runner_dependencies as _deps
 from tech_connector.services.project_edit_workflow_runner_control import (
     _WorkflowReturn,
     _WorkflowBreak,
     _WorkflowContinue,
 )
+
+
+def _needs_independent_proof_audit(*, proof_failed: bool, already_audited: bool,
+                                   generated_files: list[tuple[str, str, str]], explicit_proof_model: bool = False, framework_fixture_verified: bool = False) -> bool:
+    """Audit a failed generated oracle once before blaming small function edits.
+
+    The audit sees request clauses and public interfaces, not implementation
+    bodies. It cannot promote a candidate without rerunning all validations.
+    """
+    if framework_fixture_verified:return False
+    if not proof_failed or already_audited or not 1 <= len(generated_files) <= 3:
+        return False
+    if len(generated_files) > 1 and not explicit_proof_model:
+        return False
+    from tech_connector.services.project_edit_workflow_part_06 import _is_simple_module_function_proof
+    return _is_simple_module_function_proof(generated_files)
+
+
+def _can_salvage_behavior_batch(source: str, response: str, generated_files: list[tuple[str, str, str]]) -> bool:
+    """Retry function proof groups even when a syntax error emptied parsed source."""
+    if source.strip() or response.lstrip().startswith('{'):
+        return True
+    if not response.strip():
+        return False
+    from tech_connector.services.project_edit_workflow_part_06 import _is_simple_module_function_proof
+    return _is_simple_module_function_proof(generated_files)
 
 
 def _defer_union_annotations_for_legacy_python(
@@ -157,12 +185,16 @@ def _is_disposable_harness_contract_error(error: str) -> bool:
             "Disposable behavior harness",
             "__TECH_CONNECTOR_BEHAVIOR_BINDINGS__",
             "Generated callables reference undefined names in Test",
+            "Generated callables reference undefined names in GeneratedProof.test_",
             "Generated callables reference undefined names in <module>",
             "Imported callable members do not exist",
             "Generated test methods are placeholders",
             "Generated test methods need stronger behavioral proof",
             "fixture variables never consumed",
             "executes no observable assertion",
+            "disposable FBX proof",
+            "Independent reference fixture",
+            "Disposable fixture precondition",
         )
     )
 
@@ -190,12 +222,22 @@ def _preflight_behavior_capsule(
     *,
     request_prompt: str,
     project_root: str | None = None,
+    context_behavior_rows: list[dict[str, _deps.Any]] | None = None,
 ) -> list[str]:
     """Reject faulty singleton tests before they contaminate a merged harness."""
 
+    from tech_connector.services.project_edit_agent_part_03 import _unresolved_generated_names
+    try:
+        unresolved_fixtures = _unresolved_generated_names(_deps.ast.parse(source))
+    except SyntaxError:
+        unresolved_fixtures = []
     errors = _deps._ephemeral_harness_call_graph_errors(
         source, generated_files, request_prompt=request_prompt
     )
+    if unresolved_fixtures:
+        errors.append('Disposable behavior harness undefined fixture names: '
+                      + ', '.join(unresolved_fixtures)
+                      + '. Define each input fixture locally with valid concrete values before calling the target; function parameters are not predefined test variables.')
     errors.extend(
         _disposable_harness_invalid_imports(
             source, generated_files, project_root=project_root
@@ -203,10 +245,19 @@ def _preflight_behavior_capsule(
     )
     errors.extend(
         _deps._ephemeral_harness_behavior_contract_errors(
-            source, behavior_rows, generated_files=generated_files,
+            source, context_behavior_rows if context_behavior_rows is not None else behavior_rows, generated_files=generated_files,
             request_prompt=request_prompt,
         )
     )
+    from tech_connector.services.proof_fixture_precondition_service import rejection_fixture_conflicts
+    errors.extend(rejection_fixture_conflicts(source, generated_files, request_prompt))
+    from tech_connector.services.proof_clause_intent_service import missing_none_rejection_proofs
+    errors.extend(missing_none_rejection_proofs(source, behavior_rows, generated_files))
+    from tech_connector.services.proof_clause_intent_service import missing_explicit_rejection_proofs
+    errors.extend(missing_explicit_rejection_proofs(source, behavior_rows, generated_files))
+    if not errors:
+        from tech_connector.services.reference_fixture_preflight_service import reference_fixture_preflight
+        errors.extend(reference_fixture_preflight(source, generated_files))
     return list(dict.fromkeys(errors))
 
 
@@ -228,6 +279,28 @@ def _group_behavior_proof_batches(
     ]
 
 
+def _skip_monolithic_local_proof_retry(
+    settings: dict[str, _deps.Any],
+    required_test_names: list[str],
+    sharded_source: str,
+    sharded_errors: list[str],
+    independent_reference_source: str = '',
+) -> bool:
+    """Keep validated local shards; never replace their oracle with unchecked tests."""
+
+    return (
+        str(settings.get("model_source_mode") or "") == "local_only"
+        and bool(sharded_source.strip())
+        and (
+            bool(independent_reference_source.strip()) and bool(sharded_errors)
+            or len(set(required_test_names)) >= 8 and any(
+                "omitted required isolated tests" in str(error)
+                for error in sharded_errors
+            )
+        )
+    )
+
+
 def _salvage_behavior_proof_batch(
     response: str,
     behavior_rows: list[dict[str, _deps.Any]],
@@ -235,6 +308,7 @@ def _salvage_behavior_proof_batch(
     *,
     request_prompt: str,
     project_root: str,
+    context_behavior_rows: list[dict[str, _deps.Any]] | None = None,
 ) -> tuple[list[str], list[list[dict[str, _deps.Any]]]]:
     """Keep independently valid proofs and retry only failed exact-test groups."""
 
@@ -263,6 +337,7 @@ def _salvage_behavior_proof_batch(
                 generated_files,
                 request_prompt=request_prompt,
                 project_root=project_root,
+                context_behavior_rows=context_behavior_rows,
             )
         if errors or not source.strip():
             retry.append(group)
@@ -274,7 +349,7 @@ def _salvage_behavior_proof_batch(
 def _single_behavior_repair_system_prompt(original: str, attempt: int) -> str:
     """Use a compact rescue prompt only after two detailed local retries fail."""
 
-    if attempt < 3:
+    if attempt < 3 or 'Return JSON only: {"body":' in original or 'stub_expression' in original or 'RAW UNITTEST BODY PROTOCOL' in original or 'BATCH TEST BODY PROTOCOL' in original or 'FIXTURE PROBE PROTOCOL' in original:
         return original
     return (
         "Write one complete Python unittest module for the single approved "
@@ -292,7 +367,9 @@ def _single_behavior_fixture_guidance(errors: list[str]) -> str:
 
     message = " | ".join(errors)
     guidance: list[str] = []
-    if "case-insensitive deduplication proof" in message:
+    if "case-insensitive deduplication proof" in message and "plain-string mixed-case" in message:
+        guidance.append("Pass plain string fixtures containing two case variants of the same text and assert the first spelling survives. Do not replace string inputs with mapping records or invent an enabled field.")
+    elif "case-insensitive deduplication proof" in message:
         guidance.append(
             "For the deduplication clause, pass the owner a literal snapshot "
             "containing both {'name': 'Walk', 'enabled': True} and "
@@ -315,6 +392,31 @@ def _single_behavior_fixture_guidance(errors: list[str]) -> str:
             "body afresh using a valid input, call the real owner normally, "
             "and assert its approved return value or the input's unchanged "
             "state. Do not include any assertRaises or empty with block."
+        )
+    if "Independent reference fixture" in message:
+        guidance.append(
+            "Production has not run and must stay unchanged. The reference-only tool reports "
+            "a fixture or assertion error, not a production failure. For a positive clause, "
+            "change the inputs so every global precondition is valid; isolate the one property "
+            "being tested. For a rejection clause, make exactly its forbidden condition true "
+            "with all other inputs valid. Do not turn an unrelated setup error into an expected "
+            "exception. Assert exception type only unless the user explicitly gives a message."
+        )
+    if "Independent reference fixture" in message and "KeyError" in message and _deps.re.search(
+            r"already exists|already present|duplicate", message, _deps.re.I):
+        guidance.append(
+            "This positive fixture collided with an existing identifier. For normalization or "
+            "preservation, choose an identifier whose normalized form is absent from the input "
+            "mapping. Keep duplicate-rejection scenarios separate. Do not convert this setup "
+            "collision into an expected exception for a positive clause."
+        )
+    if "Independent reference fixture" in message and _deps.re.search(
+            r"has no attribute ['\"](?:strip|lower|casefold)['\"]", message):
+        guidance.append(
+            "The varied data reached a string parameter before the intended observation. "
+            "Use the verified signature and explicit rejection-parameter bindings to put the "
+            "varied value in its correct parameter; keep unrelated string parameters valid. "
+            "Do not stringify the varied value merely to make the fixture run."
         )
     return "\n".join(guidance)
 
@@ -803,6 +905,18 @@ class _ProjectEditAttemptPreparePhase:
                     "Applied explicit cross-file contracts before validation: "
                     + "; ".join(self.prevalidation_contract_repairs)
                 )
+        if os.environ.get('TECH_CONNECTOR_CONTRACT_FIRST_CLASSES') == '1' and not getattr(self, 'initial_class_generation_attempted', False):
+            self.initial_class_generation_attempted = True
+            from tech_connector.services.contract_first_class_service import generate_initial_class
+            self.generated_files, class_timings, class_source_errors = generate_initial_class(
+                self.generated_files, self.implementation_plan, self.prompt, _deps._query_stage,
+                self.selected_model, self.settings, self.timeout)
+            self.timings.extend(class_timings)
+            if class_timings:
+                self.candidate = _deps.build_project_edit_multi_file_candidate(self.generated_files)
+                if self.status_callback:
+                    self.status_callback('Initial complete class implementation: ' +
+                        ('source rejected; preserving existing candidate.' if class_source_errors else 'model-written class accepted for normal validation.'))
         self.generated_files, deferred_annotations = (
             _defer_union_annotations_for_legacy_python(self.generated_files)
         )
@@ -888,12 +1002,33 @@ class _ProjectEditAttemptPreparePhase:
                 {
                     "prompt": self.prompt,
                     "plan": self.implementation_plan,
-                    "harness_contract": "approved-behavior-sidecar-v33",
+                    "harness_contract": "approved-behavior-sidecar-v66",
+                    "proof_profile": {
+                        "sentinel_parameters": os.environ.get("TECH_CONNECTOR_PREPARE_SENTINEL_RULES")=="1",
+                        "native_reference": os.environ.get("TECH_CONNECTOR_NATIVE_REFERENCE_SOURCE")=="1",
+                        "owner_suites": os.environ.get("TECH_CONNECTOR_OWNER_PROOF_SUITES")=="1",
+                        "batch_bodies": os.environ.get("TECH_CONNECTOR_BATCH_BODY_PROOFS")=="1",
+                        "fixture_probes": os.environ.get("TECH_CONNECTOR_FIXTURE_PROBE_PROOFS")=="1",
+                        "single_body": os.environ.get('TECH_CONNECTOR_SINGLE_BODY_PROOFS')=='1',
+                        "independent_reference": os.environ.get('TECH_CONNECTOR_EXECUTABLE_REFERENCES')=='1',
+                    },
                 }
             )
             self.runtime_behavior_rows = _deps._expanded_ephemeral_behavior_rows(
                 self.implementation_plan, generated_files=self.generated_files
             )
+            if os.environ.get('TECH_CONNECTOR_PREPARE_SENTINEL_RULES') == '1':
+                bindings = getattr(self, 'reference_rejection_parameters', {})
+                self.runtime_behavior_rows = [
+                    {**row, 'owner_execution': {
+                        **(row.get('owner_execution') or {}),
+                        'explicit_rejection_parameters': bindings.get(
+                            (row.get('owner_execution') or {}).get('callable_name'), []),
+                    }} for row in self.runtime_behavior_rows
+                ]
+            if os.environ.get('TECH_CONNECTOR_OWNER_PROOF_SUITES') == '1' and os.environ.get('TECH_CONNECTOR_BATCH_BODY_PROOFS') != '1' and os.environ.get('TECH_CONNECTOR_FIXTURE_PROBE_PROOFS') != '1':
+                from tech_connector.services.owner_proof_suite_service import owner_proof_suites
+                self.runtime_behavior_rows = owner_proof_suites(self.runtime_behavior_rows)
             self.runtime_behavior_rows = [
                 row
                 for row in self.runtime_behavior_rows
@@ -979,6 +1114,22 @@ class _ProjectEditAttemptPreparePhase:
                     "executable proofs already cover every runtime behavior row."
                 )
             if self.harness_entry is None and self.runtime_behavior_rows:
+                self.independent_reference_source = getattr(self, 'independent_reference_source', '')
+                if os.environ.get('TECH_CONNECTOR_EXECUTABLE_REFERENCES') == '1' and not self.independent_reference_source:
+                    from tech_connector.services.project_edit_workflow_part_06 import _is_simple_module_function_proof
+                    if _is_simple_module_function_proof(self.generated_files):
+                        from tech_connector.services.executable_reference_service import generate_workflow_reference
+                        if self.status_callback:
+                            self.status_callback('Writing independent test references from original request clauses and public interfaces.')
+                        self.independent_reference_source, reference_errors = generate_workflow_reference(
+                            self, _deps._query_stage, _behavior_harness_generation_model(self.settings,self.selected_model))
+                        if reference_errors:
+                            retained_preview = _deps.preview_project_edit_agent_response(
+                                self.candidate,project_root=self.root,request_prompt=self.prompt,
+                                behavioral_proof_deferred=True)
+                            raise _WorkflowReturn(_deps.ProjectEditWorkflowResult(
+                                ok=False,status='behavioral_proof_deferred',candidate=self.candidate,
+                                preview=retained_preview,errors=reference_errors,timings=self.timings))
                 if self.status_callback:
                     self.approved_rows = self.runtime_behavior_rows
                     self.structural_proof_count = max(
@@ -993,6 +1144,8 @@ class _ProjectEditAttemptPreparePhase:
                         implementation_plan=self.implementation_plan,
                         generated_files=self.generated_files,
                         project_root=self.root,
+                        independent_reference_source=self.independent_reference_source,
+                        behavior_rows_override=self.runtime_behavior_rows,
                     )
                 )
                 if self.harness_stage is not None:
@@ -1002,10 +1155,28 @@ class _ProjectEditAttemptPreparePhase:
                         # Share the large production-source prompt across a few
                         # exact-test groups, then independently retain valid
                         # proofs instead of discarding a whole partial batch.
-                        self.pending_harness_batches = _group_behavior_proof_batches(
-                            self.runtime_behavior_rows
+                        from tech_connector.services.project_edit_workflow_part_06 import (
+                            _is_simple_module_function_proof,
                         )
+                        capsule_width = 1 if (
+                            (len(self.generated_files) > 1
+                             or os.environ.get('TECH_CONNECTOR_SINGLE_BODY_PROOFS') == '1')
+                            and _is_simple_module_function_proof(self.generated_files)
+                        ) else 3
+                        self.pending_harness_batches = _group_behavior_proof_batches(
+                            self.runtime_behavior_rows, max_test_groups=capsule_width,
+                        )
+                        if ((os.environ.get('TECH_CONNECTOR_BATCH_BODY_PROOFS') == '1' or os.environ.get('TECH_CONNECTOR_FIXTURE_PROBE_PROOFS') == '1')
+                                and self.independent_reference_source
+                                and _is_simple_module_function_proof(self.generated_files)):
+                            from tech_connector.services.batch_body_proof_service import body_batches
+                            self.pending_harness_batches = body_batches(self.runtime_behavior_rows, maximum=12 if (os.environ.get('TECH_CONNECTOR_CALLABLE_FIXTURE_PROBES') == '1' or os.environ.get('TECH_CONNECTOR_PROOF_BATCH_COVERAGE') == '1') else 4 if os.environ.get('TECH_CONNECTOR_FIXTURE_PROBE_PROOFS') == '1' else 12)
+
+                        if os.environ.get('TECH_CONNECTOR_DEPENDENCY_ORDERED_PROOFS')=='1':
+                            from tech_connector.services.dependency_proof_order_service import dependency_ordered_proof_batches
+                            self.pending_harness_batches=dependency_ordered_proof_batches(self.pending_harness_batches,self.generated_files)
                         self.accepted_harness_sources: list[str] = []
+                        self.verified_fixture_examples = {}
                         self.shard_sequence = 0
                         while self.pending_harness_batches:
                             self.batch = self.pending_harness_batches.pop(0)
@@ -1017,6 +1188,8 @@ class _ProjectEditAttemptPreparePhase:
                                     generated_files=self.generated_files,
                                     project_root=self.root,
                                     behavior_rows_override=self.batch,
+                                    independent_reference_source=self.independent_reference_source,
+                                    verified_fixture_examples=self.verified_fixture_examples,
                                 )
                             )
                             if self.batch_stage is None:
@@ -1037,6 +1210,10 @@ class _ProjectEditAttemptPreparePhase:
                                     + ", ".join(self.batch_behavior_ids)
                                     + "."
                                 )
+                            from tech_connector.services.fixture_query_budget_service import consume_fixture_query
+                            if not consume_fixture_query(self,self.batch_stage):
+                                self.shard_harness_feedback='Fixture-generation request budget exhausted; remaining original checks stay unverified.'
+                                break
                             self.batch_response, self.batch_timing = _deps._query_stage(
                                 self.batch_stage,
                                 selected_model=_behavior_harness_generation_model(
@@ -1053,6 +1230,8 @@ class _ProjectEditAttemptPreparePhase:
                                 }
                             )
                             self.timings.append(self.batch_timing)
+                            from tech_connector.services.proof_repair_context_service import proof_repair_body
+                            self.batch_authoring_body = proof_repair_body(self.batch_response)
                             self.batch_response = (
                                 _deps._ensure_ephemeral_behavior_bindings(
                                     self.batch_response,
@@ -1098,15 +1277,18 @@ class _ProjectEditAttemptPreparePhase:
                                         self.generated_files,
                                         request_prompt=self.prompt,
                                         project_root=self.root,
+                                        context_behavior_rows=self.runtime_behavior_rows,
                                     )
                                 )
                             self.batch_group_count = len({
                                 str(row.get("test_name") or "") for row in self.batch
                             })
+                            if self.batch_errors and self.status_callback:
+                                self.status_callback('Disposable proof rejected: ' + ' | '.join(str(error)[:650] for error in self.batch_errors[:3]))
                             if (
                                 self.batch_errors
                                 and self.batch_group_count > 1
-                                and self.batch_source.strip()
+                                and _can_salvage_behavior_batch(self.batch_source, str(self.batch_response), self.generated_files)
                             ):
                                 self.salvaged_sources, self.retry_groups = (
                                     _salvage_behavior_proof_batch(
@@ -1115,16 +1297,28 @@ class _ProjectEditAttemptPreparePhase:
                                         self.generated_files,
                                         request_prompt=self.prompt,
                                         project_root=self.root,
+                                        context_behavior_rows=self.runtime_behavior_rows,
                                     )
                                 )
                                 if self.retry_groups:
                                     self.accepted_harness_sources.extend(
                                         self.salvaged_sources
                                     )
-                                    self.pending_harness_batches = (
-                                        self.retry_groups
-                                        + self.pending_harness_batches
-                                    )
+                                    if self.batch_stage.metadata.get('fixture_probe_proofs'):
+                                        from tech_connector.services.fixture_probe_proof_service import accepted_probe_examples
+                                        examples=accepted_probe_examples(self.batch_authoring_body,self.salvaged_sources,
+                                            self.batch_stage.metadata['fixture_probe_proofs'])
+                                        for owner,values in examples.items():
+                                            self.verified_fixture_examples.setdefault(owner,[]).extend(values)
+
+                                    if self.batch_stage.metadata.get('fixture_probe_proofs'):
+                                        # Give every original owner/test group one authoring pass
+                                        # before one failed clause consumes the shared retry budget.
+                                        self.pending_harness_batches.extend(self.retry_groups)
+                                    else:
+                                        self.pending_harness_batches = (
+                                            self.retry_groups + self.pending_harness_batches
+                                        )
                                     if self.status_callback:
                                         self.status_callback(
                                             "Retained "
@@ -1133,7 +1327,7 @@ class _ProjectEditAttemptPreparePhase:
                                             "retrying failed test groups individually."
                                         )
                                     continue
-                            if self.batch_errors and len(self.batch) > 1:
+                            if self.batch_errors and self.batch_group_count > 1:
                                 if self.status_callback:
                                     self.status_callback(
                                         "Disposable class behavior capsule was incomplete; falling back once to the complete-harness generator without singleton fan-out."
@@ -1143,11 +1337,18 @@ class _ProjectEditAttemptPreparePhase:
                                 )
                                 continue
                             self.singleton_attempt = 0
+                            self.singleton_known_constraints = []
                             self.previous_singleton_response = str(
                                 self.batch_response or ""
                             )
                             while self.batch_errors and self.singleton_attempt < 3:
+                                from tech_connector.services.reference_counterexample_workflow_service import try_reference_counterexample_repair
+                                if try_reference_counterexample_repair(self,_deps._query_stage,_behavior_harness_generation_model(self.settings,self.selected_model)):
+                                    break
                                 self.singleton_attempt += 1
+                                self.singleton_known_constraints = list(dict.fromkeys([
+                                    *self.singleton_known_constraints, *self.batch_errors,
+                                ]))
                                 if self.status_callback:
                                     self.status_callback(
                                         f"Disposable behavior {self.batch_behavior_ids[0]} preflight: "
@@ -1161,18 +1362,20 @@ class _ProjectEditAttemptPreparePhase:
                                 self.previous_singleton_response = str(
                                     self.batch_response or ""
                                 )
+                                if self.repeated_candidate:
+                                    if self.status_callback:
+                                        self.status_callback('Disposable proof repair repeated the same rejected source; retaining failures without another identical retry.')
+                                    break
                                 self.fixture_guidance = (
                                     _single_behavior_fixture_guidance(self.batch_errors)
                                 )
                                 self.rejected_candidate_context = (
-                                    "\nDo not reuse the prior rejected test body; write a fresh positive-case test."
-                                    if any(
-                                        "invents assertRaises behavior" in error
-                                        for error in self.batch_errors
-                                    )
-                                    else "\nPrevious rejected candidate (do not repeat it):\n```python\n"
-                                    + str(self.batch_response or "")[:6000]
-                                    + "\n```"
+                                    "\nOriginal model-authored test body (not the framework scaffold):\n```python\n"
+                                    + self.batch_authoring_body[:6000]
+                                    + "\n```\nMake the smallest test-body correction for the listed errors. "
+                                    "Preserve valid fixtures and approved observations; remove unrelated scenarios "
+                                    "only when the validator identifies them as outside this bound requirement. "
+                                    "Return executable statements, never a fixture description or assertion string."
                                 )
                                 self.focused_batch_stage = _deps.replace(
                                     self.batch_stage,
@@ -1181,12 +1384,35 @@ class _ProjectEditAttemptPreparePhase:
                                         self.singleton_attempt,
                                     ),
                                     user_prompt=self.batch_stage.user_prompt
+                                    + '\n\nEARLIER TEST-AUTHORING ERRORS MUST NOT REAPPEAR. These are historical constraints, not necessarily current failures:\n'
+                                    + '\n'.join(self.singleton_known_constraints)
                                     + "\n\nTHE PREVIOUS SINGLE-BEHAVIOR CAPSULE WAS REJECTED:\n"
                                     + " | ".join(self.batch_errors)
                                     + self.rejected_candidate_context
-                                    + "\nReturn only the complete unittest module for this one exact behavior ID. "
-                                    + "Change the failing test body to directly execute the public production callable; "
-                                    + "do not patch the public callable or assert outcomes unrelated to this contract."
+                                    + (
+                                        '\nReturn JSON with exactly probes and every required test_name; correct only the rejected fixture arguments or properties, not production. '
+                                        if self.batch_stage.metadata.get('fixture_probe_proofs')
+                                        else
+                                        '\nReturn JSON with exactly bodies, mapping each required test_name to executable Python statements. '
+                                        if self.batch_stage.metadata.get('batch_body_proofs')
+                                        else
+                                        '\nReturn raw Python statements for this exact method; no JSON wrapper, class or module. '
+                                        if (self.batch_stage.metadata.get('single_body_proof') or {}).get('raw_body')
+                                        else
+                                        '\nReturn JSON with exactly stub_expression and body. '
+                                        'The framework supplies stub_value and collaborator. '
+                                        if (self.batch_stage.metadata.get('single_body_proof') or {}).get('collaborator_binding')
+                                        else
+                                        '\nReturn JSON only with the single key "body", containing only '
+                                        'the Python statements for this test method. Do not return a module '
+                                        'or a "tests" object. '
+                                        if self.batch_stage.metadata.get('single_body_proof')
+                                        else "\nReturn only the complete unittest module for this one exact behavior ID. "
+                                    )
+                                    + ("Change fixture data only, keeping the exact probe schema and every required key. "
+                                       if self.batch_stage.metadata.get('fixture_probe_proofs') else
+                                       "Change the failing test body to directly execute the public production callable; "
+                                       "do not patch the public callable or assert outcomes unrelated to this contract.")
                                     + (
                                         "\nFIXTURE REPAIR GUIDANCE:\n"
                                         + self.fixture_guidance
@@ -1210,6 +1436,9 @@ class _ProjectEditAttemptPreparePhase:
                                     self.status_callback(
                                         f"Repairing disposable behavior {self.batch_behavior_ids[0]}, attempt {self.singleton_attempt}; production files remain frozen."
                                     )
+                                if not consume_fixture_query(self,self.focused_batch_stage):
+                                    self.batch_errors.append('Fixture-generation request budget exhausted; remaining original checks stay unverified.')
+                                    break
                                 self.batch_response, self.batch_timing = (
                                     _deps._query_stage(
                                         self.focused_batch_stage,
@@ -1228,6 +1457,7 @@ class _ProjectEditAttemptPreparePhase:
                                     }
                                 )
                                 self.timings.append(self.batch_timing)
+                                self.batch_authoring_body = proof_repair_body(self.batch_response)
                                 self.batch_response = (
                                     _deps._ensure_ephemeral_behavior_bindings(
                                         self.batch_response,
@@ -1273,10 +1503,16 @@ class _ProjectEditAttemptPreparePhase:
                                             self.generated_files,
                                             request_prompt=self.prompt,
                                             project_root=self.root,
+                                            context_behavior_rows=self.runtime_behavior_rows,
                                         )
                                     )
                             if not self.batch_errors and self.batch_source.strip():
                                 self.accepted_harness_sources.append(self.batch_source)
+                                if self.batch_stage.metadata.get('fixture_probe_proofs'):
+                                    from tech_connector.services.fixture_probe_proof_service import accepted_probe_examples
+                                    examples=accepted_probe_examples(self.batch_authoring_body,[self.batch_source],self.batch_stage.metadata['fixture_probe_proofs'])
+                                    for owner,values in examples.items():
+                                        self.verified_fixture_examples.setdefault(owner,[]).extend(value for value in values if value not in self.verified_fixture_examples.get(owner,[]))
                         if self.accepted_harness_sources:
                             self.prebuilt_harness_response = (
                                 self.accepted_harness_sources[0]
@@ -1285,11 +1521,36 @@ class _ProjectEditAttemptPreparePhase:
                                     self.accepted_harness_sources
                                 )
                             )
+                    self.sharded_coverage_errors: list[str] = []
+                    if self.prebuilt_harness_response:
+                        _, self.sharded_coverage_errors = (
+                            _deps._parse_ephemeral_behavior_harness(
+                                self.prebuilt_harness_response,
+                                self.required_behavior_ids,
+                                self.required_harness_test_names,
+                                request_prompt=self.prompt,
+                            )
+                        )
+                    self.skip_monolithic_retry = _skip_monolithic_local_proof_retry(
+                        self.settings,
+                        self.required_harness_test_names,
+                        self.prebuilt_harness_response,
+                        self.sharded_coverage_errors,
+                        independent_reference_source=getattr(self, 'independent_reference_source', ''),
+                    )
+                    if self.skip_monolithic_retry and self.status_callback:
+                        self.status_callback(
+                            "Local disposable proof shards are incomplete or reference-rejected; "
+                            "preserving accepted shards and deferring proof instead "
+                            "of requesting a large replacement harness."
+                        )
                     self.harness_feedback = self.behavior_harness_feedback.get(
                         self.harness_cache_key, self.shard_harness_feedback
                     )
                     self.previous_harness_response = ""
-                    for self.harness_attempt in range(1, 3):
+                    for self.harness_attempt in range(
+                        1, 2 if self.skip_monolithic_retry else 3
+                    ):
                         self.current_harness_stage = self.harness_stage
                         if self.harness_feedback:
                             self.current_harness_stage = _deps.replace(
@@ -1297,7 +1558,7 @@ class _ProjectEditAttemptPreparePhase:
                                 user_prompt=self.harness_stage.user_prompt
                                 + "\n\nREJECTED HARNESS FEEDBACK:\n"
                                 + self.harness_feedback
-                                + "\nReturn a complete replacement unittest module. Do not repeat the rejected response.",
+                                + _proof_retry_guidance(self.harness_stage),
                             )
                         if self.status_callback:
                             self.status_callback(
@@ -1307,6 +1568,10 @@ class _ProjectEditAttemptPreparePhase:
                             self.harness_response = self.prebuilt_harness_response
                             self.prebuilt_harness_response = ""
                         else:
+                            from tech_connector.services.fixture_query_budget_service import consume_fixture_query
+                            if not consume_fixture_query(self,self.current_harness_stage):
+                                self.harness_feedback='Fixture-generation request budget exhausted; remaining original checks stay unverified.'
+                                break
                             self.harness_response, self.harness_timing = (
                                 _deps._query_stage(
                                     self.current_harness_stage,
@@ -1875,6 +2140,18 @@ class _ProjectEditAttemptPreparePhase:
                                         )
                             elif self.audit_issues:
                                 self.harness_errors.extend(self.audit_issues)
+                            if not self.harness_errors:
+                                from tech_connector.services.reference_boundary_preflight_service import preflight_reference_bound_harness
+                                self.harness_errors.extend(preflight_reference_bound_harness(
+                                    self.harness_source, self.generated_files,
+                                    getattr(self, 'independent_reference_source', ''),
+                                ))
+                                if self.harness_errors:
+                                    self.harness_feedback = " | ".join(self.harness_errors)
+                                    self.previous_harness_response = self.harness_response
+                                    if self.status_callback:
+                                        self.status_callback('Repaired test failed the independent fixture check; keeping production frozen and retrying only proof authoring.')
+                                    continue
                             if self.harness_errors:
                                 self.harness_feedback = " | ".join(self.harness_errors)
                                 self.previous_harness_response = self.harness_response
@@ -1943,7 +2220,7 @@ class _ProjectEditAttemptPreparePhase:
                         status="behavioral_proof_deferred",
                         candidate=self.candidate,
                         preview=retained_preview,
-                        errors=list(self.harness_errors) or [
+                        errors=list(getattr(self,'harness_errors',[]) or getattr(self,'sharded_coverage_errors',[])) or [
                             "Required disposable behavior proof could not be "
                             "validated; production correctness is unverified."
                         ],
@@ -1994,6 +2271,16 @@ class _ProjectEditAttemptPreparePhase:
                             "Applied deterministic disposable callable fixture repairs at the shared execution boundary: "
                             + "; ".join(self.numeric_callable_fixture_repairs)
                         )
+                from tech_connector.services.reference_boundary_preflight_service import preflight_reference_bound_harness
+                self.reference_boundary_errors = preflight_reference_bound_harness(
+                    self.harness_source, self.generated_files,
+                    getattr(self, 'independent_reference_source', ''),
+                )
+                if self.reference_boundary_errors:
+                    raise _WorkflowReturn(_deps.ProjectEditWorkflowResult(
+                        ok=False, status='behavioral_proof_deferred', candidate=self.candidate,
+                        preview=self.preview, errors=self.reference_boundary_errors, timings=self.timings,
+                    ))
                 self.active_validation_files = [
                     *self.generated_files,
                     (self.ephemeral_validation_path, "", self.harness_source),
@@ -2001,11 +2288,19 @@ class _ProjectEditAttemptPreparePhase:
                 self.harness_candidate = _deps.build_project_edit_multi_file_candidate(
                     self.active_validation_files
                 )
+                self.disposable_execution_prompt = (
+                        "Run the supplied disposable unittest module as an authoritative validation harness. It is not an output artifact."
+                        + (
+                            ' Reject malformed inputs only where the bound original behavior contract explicitly requires it.'
+                            if _deps.re.search(r'\b(?:reject|raises?|validate)\b', self.prompt, _deps.re.I)
+                            else ''
+                        )
+                )
                 self.harness_preview = _deps.preview_project_edit_agent_response(
                     self.harness_candidate,
                     project_root=self.root,
                     allowed_external_paths={self.ephemeral_validation_path},
-                    request_prompt="Run the supplied disposable unittest module as an authoritative validation harness. It is not an output artifact.",
+                    request_prompt=self.disposable_execution_prompt,
                 )
                 self.harness_preview_errors = [
                     *_deps._ephemeral_harness_behavior_contract_errors(
@@ -2093,7 +2388,19 @@ class _ProjectEditAttemptPreparePhase:
                             + "; ".join(self.implicit_default_oracle_repairs)
                         )
                     raise _WorkflowContinue()
-                if self.harness_owned_failure:
+                from tech_connector.services.project_edit_workflow_part_06 import (
+                    _is_simple_module_function_proof,
+                )
+                self.needs_independent_oracle_audit = _needs_independent_proof_audit(
+                    proof_failed=bool(self.harness_preview_errors),
+                    framework_fixture_verified=(os.environ.get('TECH_CONNECTOR_PROTECT_FIXTURE_SCAFFOLD')=='1' and bool(self.harness_stage.metadata.get('fixture_probe_proofs')) and not self.reference_boundary_errors and '__TECH_CONNECTOR_REFERENCE_TESTS__' in self.harness_source),
+                    explicit_proof_model=bool(self.settings.get("local_behavior_harness_model")),
+                    already_audited=getattr(self, '_independent_oracle_audit_attempted', False),
+                    generated_files=self.generated_files,
+                )
+                if self.harness_owned_failure or self.needs_independent_oracle_audit:
+                    if self.needs_independent_oracle_audit:
+                        self._independent_oracle_audit_attempted = True
                     self.runtime_audit_candidate_key = (
                         _deps._candidate_checkpoint_fingerprint(self.candidate)
                     )
@@ -2122,7 +2429,7 @@ class _ProjectEditAttemptPreparePhase:
                         )
                     if self.status_callback:
                         self.status_callback(
-                            "Failure is owned by disposable test methods; freezing production and auditing only the exact failing tests against the production call graph."
+                            "Freezing production for one independent test-oracle audit before assigning assertion failures to code or tests."
                         )
                     self.runtime_audit_source = self.harness_source
                     self.runtime_audit_known_issues = list(self.harness_preview_errors)
@@ -2142,12 +2449,32 @@ class _ProjectEditAttemptPreparePhase:
                                 generated_files=self.generated_files,
                                 harness_source=self.runtime_audit_source,
                                 known_issues=self.runtime_audit_known_issues,
+                                request_prompt=self.prompt,
                             )
                         )
+                        if self.needs_independent_oracle_audit:
+                            self.runtime_audit_stage = _deps.replace(
+                                self.runtime_audit_stage,
+                                user_prompt=(
+                                    'AUTHORITATIVE ORIGINAL REQUEST:\n' + self.prompt
+                                    + '\n\nIndependently derive expected results from that request '
+                                    'and each test fixture. Production output and traceback actual '
+                                    'values are not oracles. Repair only provably incorrect expected '
+                                    'values or fixtures, preserving every bound observation. If a '
+                                    'test is correct, report no repair and leave the production '
+                                    'failure visible. For sequential operations, carry forward '
+                                    'the prior updated state; per-item output excludes the seed '
+                                    'unless requested. Substitute literals into user-supplied '
+                                    'formulas rather than guessing arithmetic.\n\n'
+                                    + self.runtime_audit_stage.user_prompt
+                                ),
+                            )
                         self.runtime_audit_response, self.runtime_audit_timing = (
                             _deps._query_stage(
                                 self.runtime_audit_stage,
-                                selected_model=self.selected_model,
+                                selected_model=_behavior_harness_generation_model(
+                                    self.settings, self.selected_model
+                                ),
                                 settings=self.settings,
                                 timeout=self.timeout,
                             )
@@ -2295,10 +2622,7 @@ class _ProjectEditAttemptPreparePhase:
                                     self.audit_validation_candidate,
                                     project_root=self.root,
                                     allowed_external_paths={self.ephemeral_validation_path},
-                                    request_prompt=(
-                                        "Run the supplied disposable unittest module as an authoritative "
-                                        "validation harness. It is not an output artifact."
-                                    ),
+                                    request_prompt=self.disposable_execution_prompt,
                                 )
                             )
                             self.audit_validation_errors = [
@@ -2317,8 +2641,19 @@ class _ProjectEditAttemptPreparePhase:
                                 self.harness_preview_errors,
                                 self.audit_validation_errors,
                             ):
+                                before_head = [
+                                    str(error).splitlines()[0][:3000]
+                                    for error in self.harness_preview_errors[:2]
+                                ]
+                                after_head = [
+                                    str(error).splitlines()[0][:3000]
+                                    for error in self.audit_validation_errors[:2]
+                                ]
                                 self.runtime_audit_apply_errors.append(
-                                    "Disposable test-method replacement made no validated proof progress."
+                                    "Disposable test-method replacement made no validated proof progress "
+                                    f"({len(self.harness_preview_errors)} before, "
+                                    f"{len(self.audit_validation_errors)} after). "
+                                    f"Before: {before_head!r}; after: {after_head!r}"
                                 )
                         if (
                             self.repaired_harness_source
@@ -2412,22 +2747,23 @@ class _ProjectEditAttemptPreparePhase:
                             self.status_callback(
                                 "Disposable test repair budget was exhausted with production unchanged; retaining the best production patch and deferring behavioral proof instead of rebuilding equivalent harnesses."
                             )
-                    retained_preview = _deps.preview_project_edit_agent_response(
-                        self.candidate,
-                        project_root=self.root,
-                        request_prompt=self.prompt,
-                        behavioral_proof_deferred=True,
-                    )
-                    raise _WorkflowReturn(
-                        _deps.ProjectEditWorkflowResult(
-                            ok=False,
-                            status="behavioral_proof_deferred",
-                            candidate=self.candidate,
-                            preview=retained_preview,
-                            errors=list(self.runtime_audit_known_issues),
-                            timings=self.timings,
+                    if self.harness_owned_failure:
+                        retained_preview = _deps.preview_project_edit_agent_response(
+                            self.candidate,
+                            project_root=self.root,
+                            request_prompt=self.prompt,
+                            behavioral_proof_deferred=True,
                         )
-                    )
+                        raise _WorkflowReturn(
+                            _deps.ProjectEditWorkflowResult(
+                                ok=False,
+                                status="behavioral_proof_deferred",
+                                candidate=self.candidate,
+                                preview=retained_preview,
+                                errors=list(self.runtime_audit_known_issues),
+                                timings=self.timings,
+                            )
+                        )
                 self.harness_quality_errors = [
                     error
                     for error in self.harness_preview_errors
@@ -2621,3 +2957,4 @@ class _ProjectEditAttemptPreparePhase:
                                 + "; ".join(self.harness_repairs)
                             )
                         raise _WorkflowContinue()
+

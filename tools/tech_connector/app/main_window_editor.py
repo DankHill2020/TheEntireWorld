@@ -487,6 +487,15 @@ class MainWindowEditorMixin:
         panel = getattr(self, "engine_console_panel", None)
         if panel is not None:
             panel.setVisible(visible)
+        splitter = getattr(self, "editor_vertical_splitter", None)
+        if splitter is not None and hasattr(splitter, "setSizes"):
+            if visible:
+                sizes = splitter.sizes()
+                total = max(600, sum(sizes) or splitter.height())
+                console_height = min(240, max(120, int(total * 0.24)))
+                splitter.setSizes([max(320, total - console_height), console_height])
+            else:
+                splitter.setSizes([max(600, splitter.height()), 0])
         try:
             self.service.settings["engine_console_visible"] = visible
             self.service.save_settings()
@@ -1215,7 +1224,7 @@ class MainWindowEditorMixin:
             )
             folder_word = "folder" if len(roots) == 1 else "folders"
             self.project_scope_label.setText(
-                f"{len(roots)} indexed {folder_word} • {secondary_count} added • Tech Connector included"
+                f"{len(roots)} indexed {folder_word} • {secondary_count} added • tools/ included"
             )
             self.project_scope_label.setToolTip(
                 "Project search and AI context use these folders:\n\n" + "\n".join(roots)
@@ -2528,16 +2537,17 @@ class MainWindowEditorMixin:
 
     def show_atlassian_settings_dialog(self):
         dialog = QDialog(self)
-        dialog.setWindowTitle("Atlassian Settings")
+        dialog.setWindowTitle("Jira / Confluence Login")
         dialog.resize(720, 380)
         layout = QVBoxLayout(dialog)
 
-        title = QLabel("Atlassian Settings")
+        title = QLabel("Jira / Confluence Login")
         title.setStyleSheet("font-weight: bold; color: #b9dcff; font-size: 14px;")
         layout.addWidget(title)
 
         note = QLabel(
-            "Configure Jira and Confluence Cloud output. Use your Atlassian site URL, account email, and API token."
+            "Sign in to Jira and Confluence Cloud with your Atlassian site, account email, and API token. "
+            "These credentials stay in local settings and are never placed in chat."
         )
         note.setWordWrap(True)
         note.setStyleSheet("color: #888888;")
@@ -2631,6 +2641,65 @@ class MainWindowEditorMixin:
 
         save_btn.clicked.connect(save)
         load_live_btn.clicked.connect(load_live_data)
+        close_btn.clicked.connect(dialog.accept)
+        dialog.exec()
+
+    def show_clickup_settings_dialog(self):
+        dialog = QDialog(self)
+        dialog.setWindowTitle("ClickUp Settings")
+        dialog.resize(620, 300)
+        layout = QVBoxLayout(dialog)
+
+        note = QLabel(
+            "Add a ClickUp API token and the List ID where Tech Connector should create tasks. "
+            "Saving these fields does not test the ClickUp connection."
+        )
+        note.setWordWrap(True)
+        layout.addWidget(note)
+
+        token_row = QHBoxLayout()
+        token_row.addWidget(QLabel("API token:"))
+        token_edit = QLineEdit()
+        token_edit.setEchoMode(QLineEdit.Password)
+        token_edit.setText(self.settings.get("clickup_api_token", ""))
+        token_row.addWidget(token_edit, 1)
+        layout.addLayout(token_row)
+
+        list_row = QHBoxLayout()
+        list_row.addWidget(QLabel("Default List ID:"))
+        list_edit = QLineEdit()
+        list_edit.setText(
+            self.settings.get("clickup_default_list_id")
+            or self.settings.get("clickup_list_id", "")
+        )
+        list_row.addWidget(list_edit, 1)
+        layout.addLayout(list_row)
+
+        status = QPlainTextEdit()
+        status.setReadOnly(True)
+        status.setMaximumHeight(75)
+        status.setPlainText("Enter both fields, then save. The next approved task creation will report any API error.")
+        layout.addWidget(status)
+
+        buttons = QHBoxLayout()
+        save_btn = QPushButton("Save")
+        close_btn = QPushButton("Close")
+        buttons.addStretch(1)
+        buttons.addWidget(save_btn)
+        buttons.addWidget(close_btn)
+        layout.addLayout(buttons)
+
+        def save():
+            self.settings["clickup_api_token"] = token_edit.text().strip()
+            self.settings["clickup_default_list_id"] = list_edit.text().strip()
+            self.service.save_settings(self.settings)
+            from tech_connector.services.connected_account_service import connected_account_status
+
+            row = connected_account_status(self.settings, "clickup")
+            message = "Settings saved; live connection not tested." if row["configured"] else "Settings saved; complete both fields to create tasks."
+            status.setPlainText(message)
+
+        save_btn.clicked.connect(save)
         close_btn.clicked.connect(dialog.accept)
         dialog.exec()
 

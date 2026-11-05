@@ -1156,6 +1156,16 @@ class TCEditorAPI:
     def cook_animation_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         return self.animation.cook(asset_id, platform=platform, quality=quality)
 
+    def engine_conversion_coverage(self, provider: str) -> dict[str, Any]:
+        """List every TC asset type and its current exported-JSON adapter status."""
+        from .engine_asset_conversion_service import EngineAssetConversionService
+        return EngineAssetConversionService(self.project_root, self.database, self.registry).coverage(provider)
+
+    def convert_engine_asset_batch(self, exported_data: Mapping[str, Any], *, folder: str | Path = "Assets/Converted") -> dict[str, Any]:
+        """Convert supported sections with official services; archive every source section."""
+        from .engine_asset_conversion_service import EngineAssetConversionService
+        return EngineAssetConversionService(self.project_root, self.database, self.registry).convert(exported_data, folder=folder)
+
     def convert_unreal_animation(
         self, exported_data: Mapping[str, Any], *, folder: str | Path = "Assets/Animation/Converted/Unreal",
     ) -> dict[str, Any]:
@@ -1258,7 +1268,7 @@ class TCEditorAPI:
         return self.ui_documents.update(asset_id, values, replace=replace)
 
     def validate_ui_document(self, asset_id: str) -> dict[str, Any]:
-        """Return authored UI errors before previewing or cooking."""
+        """Return authored UI errors and desktop/mobile accessibility warnings."""
         issues = self.ui_documents.validate(asset_id)
         return {"valid": not any(item.severity == "error" for item in issues),
                 "issues": [vars(item) for item in issues]}
@@ -1411,6 +1421,44 @@ class TCEditorAPI:
         if errors:
             raise ValueError("Skeleton has validation errors: " + "; ".join(errors))
         return self.assets.create_asset("tc.skeleton", name, folder=folder, properties=properties)
+
+    def create_pose_asset(self, name: str, *, skeleton_id: str, bones: Mapping[str, Any], folder: str | Path = "Assets/Animation/Poses") -> Any:
+        """Create a reusable local-pose preset as a typed data asset."""
+        from .reference_pose_service import POSE_SCHEMA, sample_local_pose
+        record = self.database.asset(skeleton_id)
+        if record is None or record.asset_type != "tc.skeleton":
+            raise ValueError("Pose assets require an existing Skeleton")
+        properties = {"pose_schema": POSE_SCHEMA, "space": "local", "skeleton_id": skeleton_id, "bones": dict(bones)}
+        sample_local_pose(properties, animation=False)
+        known = {str(b.get("name") or b.get("id") or "") for b in self.properties(skeleton_id).get("bones") or []}
+        if set(bones) - known:
+            raise ValueError("Pose references bones absent from the assigned Skeleton")
+        receipt = self.assets.create_asset("tc.data", name, folder=folder, properties=properties)
+        self.database.set_dependencies(receipt.asset_id, [(skeleton_id, "skeleton")])
+        return receipt
+
+    def preview_skeleton_pose_update(self, skeleton_id: str, source_asset_id: str, *, frame: float = 0,
+                                     target: str = "reference", channels: Iterable[str] = ("translation", "rotation"),
+                                     bones: Iterable[str] | None = None, allow_partial: bool = True,
+                                     skeleton_properties: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        from .reference_pose_service import sample_local_pose, update_skeleton_pose
+        skeleton = self.database.asset(skeleton_id)
+        source = self.database.asset(source_asset_id)
+        if skeleton is None or skeleton.asset_type != "tc.skeleton" or source is None:
+            raise ValueError("Select an existing target Skeleton and source asset")
+        if source.asset_type not in {"tc.animation_clip", "tc.data"}:
+            raise ValueError("Source must be an Animation Clip or local-pose data asset")
+        source_values = self.properties(source_asset_id)
+        if source_values.get("skeleton_id") != skeleton_id:
+            raise ValueError("Source is not assigned to this Skeleton; retarget it first")
+        pose = sample_local_pose(source_values, animation=source.asset_type == "tc.animation_clip", frame=frame)
+        return update_skeleton_pose(self.properties(skeleton_id) if skeleton_properties is None else skeleton_properties,
+                                    pose, target=target, channels=channels, bones=bones, allow_partial=allow_partial)
+
+    def update_skeleton_pose_from_asset(self, skeleton_id: str, source_asset_id: str, **options: Any) -> dict[str, Any]:
+        result = self.preview_skeleton_pose_update(skeleton_id, source_asset_id, **options)
+        self.set_properties(skeleton_id, result["properties"], replace=True)
+        return result
 
     def create_skin_binding(
         self,
@@ -1993,6 +2041,8 @@ class TCEditorAPI:
             "project_template_operations": ["available_game_templates", "available_game_quality_profiles", "create_game_project_from_template", "validate_playable_project"],
             "level_actor_operations": ["level_actors", "set_level_actor_render_mesh", "transform_level_actors", "set_level_actor_visibility", "isolate_level_actors", "show_all_level_actors", "set_level_actor_lock", "duplicate_level_actors", "delete_level_actors", "move_level_actors_to_folder", "parent_level_actors", "reorder_level_actor_component", "save_level_camera_bookmark"],
             "locomotion_operations": ["create_locomotion_controller", "validate_locomotion_controller", "cook_locomotion_controller"],
+            "pose_operations": ["create_pose_asset", "preview_skeleton_pose_update", "update_skeleton_pose_from_asset"],
+            "engine_conversion_operations": ["engine_conversion_coverage", "convert_engine_asset_batch"],
             "animation_operations": ["create_animation_clip", "create_blend_space", "create_animation_mask", "create_animation_controller", "animation_properties", "set_animation_properties", "validate_animation_asset", "evaluate_blend_space", "evaluate_animation_controller", "cook_animation_asset", "convert_unreal_animation", "convert_unity_animation", "convert_animation_export_file", "convert_live_unity_animation", "convert_live_unreal_animation", "export_animation_interchange", "import_animation_interchange"],
             "sequence_operations": ["create_level_sequence", "get_level_sequence", "update_level_sequence", "validate_level_sequence", "evaluate_level_sequence", "level_sequence_render_jobs", "cook_level_sequence", "sequence_binding", "sequence_folder", "sequence_track", "sequence_section", "sequence_level_blend", "sequence_key", "add_sequence_binding", "add_sequence_folder", "add_sequence_track", "add_sequence_section", "add_sequence_key", "transform_sequence_keys", "remove_sequence_track", "remove_sequence_section", "sequence_from_unreal", "sequence_from_unity", "sequence_to_unreal", "sequence_to_unity"],
             "effect_operations": ["effect_presets", "effect_module_library", "create_effect_system", "apply_effect_preset", "effect_properties", "set_effect_properties", "validate_effect_system", "estimate_effect_cost", "cook_effect_system", "convert_unreal_effects", "convert_unity_effects"],

@@ -82,6 +82,7 @@ class ProceduralAnimationRuntime:
         character_speed: float = 0.0,
         weight: float = 1.0,
         foot_contacts: Optional[Mapping[str, bool]] = None,
+        is_grounded: bool = True,
     ) -> ProceduralAnimationFrame:
         """Solve world-space feet; explicit per-foot contacts override the idle-speed heuristic."""
         dt = max(0.0, float(delta_time))
@@ -100,6 +101,14 @@ class ProceduralAnimationRuntime:
             root = _vec(bone_positions[settings.root_bone])
             joint = _vec(bone_positions[settings.joint_bone])
             animated_end = _vec(bone_positions[settings.end_bone])
+            if not is_grounded or blend_weight <= 0.0:
+                # Disabled/airborne IK must preserve the animation exactly and
+                # discard plant history so landing cannot reuse an old anchor.
+                self._foot_targets.pop(limb_id, None)
+                self._plant_targets.pop(limb_id, None)
+                results[str(limb_id)] = LimbIKResult(root, joint, animated_end, (0.0, 1.0, 0.0),
+                                                    False, False, 1.0, 0.0)
+                continue
             origin = _add(animated_end, (0.0, max(0.0, settings.probe_height), 0.0))
             maximum_distance = max(0.0, settings.probe_height + settings.probe_depth)
             raw_contact = ground_query(origin, (0.0, -1.0, 0.0), maximum_distance, settings.collision_mask)
@@ -132,7 +141,10 @@ class ProceduralAnimationRuntime:
             )
         requested = max(-abs(self.maximum_pelvis_drop), min(pelvis_requests, default=0.0))
         pelvis_alpha = 1.0 - math.exp(-max(0.0, self.pelvis_smoothing) * dt) if dt else 1.0
-        self._pelvis_offset += (requested - self._pelvis_offset) * pelvis_alpha
+        if not is_grounded or blend_weight <= 0.0:
+            self._pelvis_offset = 0.0
+        else:
+            self._pelvis_offset += (requested - self._pelvis_offset) * pelvis_alpha
         return ProceduralAnimationFrame(results, self._pelvis_offset, tuple(diagnostics))
 
 

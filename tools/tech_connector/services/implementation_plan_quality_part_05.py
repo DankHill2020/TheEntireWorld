@@ -13,6 +13,7 @@ import sys
 import tempfile
 from pathlib import Path
 from typing import Any, Iterable, Mapping
+from tech_connector.services.closure_capture_service import closure_capture_map
 
 
 _UI_ATTRIBUTE_SUFFIXES = (
@@ -778,6 +779,7 @@ def apply_deterministic_implementation_plan_repairs(
         for line in source_lines:
             line_offsets.append(offset)
             offset += len(line)
+        captured_locals = closure_capture_map(source)
         for function in [
             node
             for node in ast.walk(tree)
@@ -819,6 +821,9 @@ def apply_deterministic_implementation_plan_repairs(
 
             usage = RepairUsageVisitor(function)
             usage.visit(function)
+            usage.loads.update(captured_locals.get(
+                (function.name, function.lineno), set()
+            ))
             for assignment in usage.assignments:
                 target_name = (
                     assignment.targets[0].id

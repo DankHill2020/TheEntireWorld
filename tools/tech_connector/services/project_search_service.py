@@ -7,6 +7,7 @@ import os
 import re
 import sqlite3
 import ast
+import textwrap
 from pathlib import Path
 
 from tech_connector.services.file_index_service import FileIndexService
@@ -578,6 +579,14 @@ def _function_location_terms(question: str, active_path: str | None = None) -> l
 
     for raw in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", phrase):
         word = raw.lower()
+        word = {
+            "exports": "export", "exported": "export",
+            "imports": "import", "imported": "import",
+            "retargets": "retarget", "retargeted": "retarget",
+            "bakes": "bake", "baked": "bake",
+            "publishes": "publish", "published": "publish",
+            "batches": "batch", "batched": "batch",
+        }.get(word, word)
         if word.endswith("ing") and len(word) > 5:
             word = word[:-3]
             if word.endswith("at"):
@@ -622,6 +631,23 @@ def _function_location_domain_hints(question: str) -> set[str]:
     return hints
 
 
+def _requested_function_name(question: str) -> str:
+    """Find an explicit snake_case callable named by a function lookup request."""
+    patterns = (
+        r"^\s*(?:find|locate|show|where\s+is)\s+(?:the\s+)?(?:Blender|Maya|Unreal|MotionBuilder|Houdini)\s+([A-Za-z_]\w*_\w+)\b",
+        r"^\s*(?:find|locate|show|where\s+is)\s+(?:the\s+)?(?:Blender|Maya|Unreal|MotionBuilder|Houdini)\s+([A-Za-z_]\w*_\w+)\b",
+        r"\b(?:function|method|callable)\s+(?:named\s+|called\s+)?([A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]+)\b",
+        r"\b([A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]+)\s+(?:function|method|callable)\b",
+        r"^\s*(?:find|locate|show|where\s+is)\s+(?:the\s+)?"
+        r"([A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]+)\b",
+    )
+    for pattern in patterns:
+        match = re.search(pattern, question or "", re.IGNORECASE)
+        if match:
+            return match.group(1).lower()
+    return ""
+
+
 def _answer_function_location_question(
     question: str,
     active_path: str | None = None,
@@ -636,8 +662,10 @@ def _answer_function_location_question(
         or re.search(r"\bis\s+there\s+(?:a\s+)?(?:function|method|callable)\b", lower)
     ):
         return None
+    explicit_name = _requested_function_name(question)
     if not (
         re.search(r"\b(function|method|callable)\b", lower)
+        or explicit_name
         or (
             re.search(r"\b(file|path|where|which|what)\b", lower)
             and re.search(r"\b(create|creating|make|making|build|building)\b", lower)
@@ -653,7 +681,7 @@ def _answer_function_location_question(
     )
     if not rows:
         return (
-            "I could not find an indexed project function matching that description.\n\n"
+            "I could not find a current project function matching that description.\n\n"
             "Source: local project knowledge index."
         )
     if _should_clarify_function_location(question, rows):
@@ -720,23 +748,78 @@ def _should_clarify_function_location(question: str, rows: list[dict]) -> bool:
 
 def _dedupe_function_location_rows(rows: list[dict]) -> list[dict]:
     deduped: list[dict] = []
-    seen: set[tuple[str, str, int]] = set()
+    seen: set[tuple[str, str]] = set()
     for row in rows:
-        path = str(row.get("rel_path") or row.get("path") or "").replace("\\", "/").lower()
-        if len(path) > 2 and path[1] == ":":
-            marker = "/maya_tools/"
-            if marker in path:
-                path = "maya_tools/" + path.split(marker, 1)[1]
+        path = os.path.normcase(os.path.abspath(str(row.get("path") or row.get("rel_path") or "")))
         key = (
-            str(row.get("name") or row.get("qualname") or "").lower(),
+            str(row.get("qualname") or row.get("name") or "").lower(),
             path,
-            int(row.get("start_line") or 0),
         )
         if key in seen:
             continue
         seen.add(key)
         deduped.append(row)
     return deduped
+
+
+def _refresh_function_location_rows(
+    rows: list[dict], project_roots: list[str] | tuple[str, ...] | None, *, limit: int
+) -> list[dict]:
+    """Verify indexed locations against current source before showing exact signatures."""
+    cache: dict[str, list[dict]] = {}
+    refreshed: list[dict] = []
+    roots = [Path(root).expanduser().resolve() for root in (project_roots or [])]
+    for row in rows[: max(48, limit * 12)]:
+        path = Path(str(row.get("path") or "")).expanduser()
+        if path.suffix.lower() != ".py" or not path.is_file():
+            continue
+        canonical = str(path.resolve())
+        if canonical not in cache:
+            try:
+                cache[canonical] = extract_symbols_from_file(path)
+            except (OSError, SyntaxError, UnicodeError):
+                cache[canonical] = []
+        qualname = str(row.get("qualname") or row.get("name") or "")
+        matches = [
+            symbol for symbol in cache[canonical]
+            if str(symbol.get("qualified_name") or symbol.get("name") or "") == qualname
+            and str(symbol.get("kind") or "").lower() in {"function", "method"}
+        ]
+        if not matches:
+            continue
+        indexed_line = int(row.get("start_line") or 0)
+        symbol = min(matches, key=lambda item: abs(int(item.get("lineno") or 0) - indexed_line))
+        item = dict(row)
+        item["path"] = canonical
+        item["signature"] = _live_function_signature(symbol)
+        item["start_line"] = symbol.get("lineno")
+        item["end_line"] = symbol.get("end_lineno")
+        item["docstring"] = symbol.get("docstring") or ""
+        for root in roots:
+            try:
+                item["rel_path"] = str(path.resolve().relative_to(root))
+                break
+            except ValueError:
+                continue
+        refreshed.append(item)
+        if len(_dedupe_function_location_rows(refreshed)) >= limit:
+            break
+    return _dedupe_function_location_rows(refreshed)[:limit]
+
+
+def _live_function_signature(symbol: dict) -> str:
+    source = str(symbol.get("source") or "")
+    try:
+        node = ast.parse(textwrap.dedent(source)).body[0]
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
+            result = f"{prefix} {node.name}({ast.unparse(node.args)})"
+            if node.returns is not None:
+                result += f" -> {ast.unparse(node.returns)}"
+            return result
+    except (SyntaxError, ValueError):
+        pass
+    return str(symbol.get("signature") or symbol.get("qualified_name") or symbol.get("name") or "")
 
 
 def _function_location_rows(
@@ -769,6 +852,14 @@ def _function_location_rows(
         except Exception:
             active_resolved = str(active_path)
     query_terms = [term for term in terms if term]
+    requested_name = _requested_function_name(question)
+    if requested_name and requested_name not in query_terms:
+        query_terms.insert(0, requested_name)
+
+    def exact_requested(rows: list[dict]) -> list[dict]:
+        if not requested_name:
+            return rows
+        return [row for row in rows if str(row.get("name") or "").lower() == requested_name]
     active_scope_requested = _function_location_active_scope_requested(question)
     domain_hints = _function_location_domain_hints(question)
     active_rows: list[dict] = []
@@ -791,7 +882,7 @@ def _function_location_rows(
             active_rows.append(item)
         if active_rows:
             active_rows.sort(key=lambda row: (-int(row.get("match_score") or 0), int(row.get("start_line") or 0)))
-            return _dedupe_function_location_rows(active_rows)[: max(1, int(limit or 8))]
+            return _refresh_function_location_rows(exact_requested(active_rows), project_roots, limit=max(1, int(limit or 8)))
     try:
         from tech_connector.models.constants import project_index_db_path
         db_path = project_index_db_path()
@@ -818,7 +909,7 @@ def _function_location_rows(
             if int(item.get("match_score") or 0) > 0:
                 scored.append(item)
         scored.sort(key=lambda row: (-int(row.get("match_score") or 0), int(row.get("start_line") or 0)))
-        return _dedupe_function_location_rows(scored)[: max(1, int(limit or 8))]
+        return _refresh_function_location_rows(exact_requested(scored), project_roots, limit=max(1, int(limit or 8)))
     generic_query_terms = {
         "add", "any", "build", "class", "classes", "create", "existing", "file",
         "files", "function", "functions", "generate", "implementation", "make",
@@ -904,7 +995,7 @@ def _function_location_rows(
             int(row.get("start_line") or 0),
         )
     )
-    return _dedupe_function_location_rows(scored)[: max(1, int(limit or 8))]
+    return _refresh_function_location_rows(exact_requested(scored), project_roots, limit=max(1, int(limit or 8)))
 
 
 def _function_location_score(
@@ -930,8 +1021,24 @@ def _function_location_score(
     word_terms = [term for term in terms if "_" not in term]
     generic_action_terms = {"create", "make", "build", "generate", "add", "setup", "set_up"}
     domain_terms = [term for term in word_terms if term not in generic_action_terms]
-    if domain_terms and not any(term in gate_text for term in domain_terms):
+    exact_identifier = any(name == term or qualname.endswith("." + term) for term in snake_terms)
+    if domain_terms and not exact_identifier and not any(term in gate_text for term in domain_terms):
         return 0
+    if exact_identifier:
+        score += 1000
+    requested_operations = {term for term in word_terms if term in {"export", "import", "retarget", "bake", "publish", "batch"}}
+    for operation in requested_operations:
+        if name == operation or name.startswith(operation + "_"):
+            score += 240
+        elif operation in name:
+            score += 90
+        elif any(name.startswith(other + "_") for other in {"export", "import", "retarget", "bake", "publish", "batch", "create", "remove"} - {operation}):
+            score -= 150
+    name_parts = set(name.split("_"))
+    score += 160 * sum(
+        term in name_parts for term in word_terms
+        if term not in requested_operations and len(term) >= 4
+    )
     hints = domain_hints or set()
     action_terms = [term for term in word_terms if term in generic_action_terms]
     for term in snake_terms:
@@ -1000,6 +1107,10 @@ def _function_location_score(
         score += 90
     if "blender" in hints and "blender" in rel:
         score += 90
+    if "motionbuilder" in hints and "motionbuilder" in rel:
+        score += 130
+    if "substance" in hints and "substance" in rel:
+        score += 130
     if "rigging" in hints and ("rigging" in rel or "rig" in name or "rig" in docstring):
         score += 80
     if "control" in hints and ("ctrl" in name or "control" in name or "ctrl" in docstring or "control" in docstring):
@@ -2454,7 +2565,7 @@ def answer_project_research_question(
             lines.append(
                 f"- `{signature}` in `{location}`"
                 + (f":{line}" if line else "")
-                + (f" — {evidence}" if evidence else "")
+                + (f" â€” {evidence}" if evidence else "")
             )
 
     lines.extend(
@@ -2552,14 +2663,14 @@ def _answer_contract_file_location_question(
         lines.append(
             f"- `{signature}`"
             + (f" on line `{line}`" if line else "")
-            + (f" — evidence score `{score}`" if score is not None else "")
+            + (f" â€” evidence score `{score}`" if score is not None else "")
         )
 
     if len(ranked_files) > 1:
         lines.extend(["", "Other plausible files:"])
         for path, file_rows in ranked_files[1:4]:
             score = max(int(row.get("match_score") or 0) for row in file_rows)
-            lines.append(f"- `{path}` — best evidence score `{score}`")
+            lines.append(f"- `{path}` â€” best evidence score `{score}`")
 
     lines.extend(
         [

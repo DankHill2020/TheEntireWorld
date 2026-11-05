@@ -1,6 +1,42 @@
 # UI Features Guide
 
-This guide describes the main Tech Connector surfaces from a user point of view.
+For current desktop controls, real UI captures, and keyboard shortcuts, start with the [Tech Connector UI library](ui/README.md). This page is an older feature inventory and may use legacy control names.
+
+## Project folders and indexing
+
+Tech Connector includes the installed `tools/` parent folder, which contains
+`tools/tech_connector/`, in every project scope. The
+active project is the primary folder. Use **Directories** in the project panel
+to add other project or tool folders; these become additional search and index
+roots and do not change the primary project. The setup list labels the active
+project and `tools/` root as defaults, and added folders as extras. Only
+extras can be removed there. Loading a project or changing the extra folders
+refreshes the searchable index. Indexing itself does not edit those files.
+Using a separately licensed Official Tools capability still requires its
+signed entitlement.
+
+## UI Document editor
+
+In the UI Document editor, property fields are committed to the widget whose
+fields were loaded before selection changes. Switching widgets preserves text,
+accessible names, activation events, and layout values in the open document;
+use the asset editor's Save action to write them to disk.
+The selected layout preview warns when a button extends beyond the safe area or
+falls below a 44 × 44 pixel mobile touch target. Asset validation reports those
+warnings for the reference canvas and a 390 × 844 mobile viewport. Warnings do
+not block saving or cooking; they are authoring guidance, not a screen-reader
+or device accessibility certification.
+
+## Pipeline graph
+
+Click the node graph to give it keyboard focus. Press **F** to frame the
+selected nodes or links. With nothing selected, **F** frames all nodes. The
+shortcut applies only while the graph has focus.
+
+Attribute edits in the right panel update the current graph node and its
+pipeline step. Selecting another node and returning keeps those values. Use
+**Save Pipeline** to write the updated steps and literals to the workflow
+manifest on disk.
 
 ## Chat
 

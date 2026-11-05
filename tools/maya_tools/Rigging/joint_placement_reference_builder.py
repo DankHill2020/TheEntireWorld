@@ -15,8 +15,11 @@ from typing import Dict, Iterable, Tuple
 import maya.cmds as cmds
 import maya.api.OpenMaya as om
 
+from maya_tools.Rigging.joint_placement_topology import mesh_topology_fingerprint
+
 
 SCHEMA_VERSION = 1
+MESH_LANDMARK_STRIDE = 17
 CORE_NAMES = (
     "origin", "pelvis", "spine1", "spine3", "spine5", "spine5_Tip",
     "neck1", "head1", "head1_Tip",
@@ -225,6 +228,14 @@ def capture_scene(scene: str, case_id: str, output_directory: str) -> Dict[str, 
             "profile_schema": 1,
             "profile_bins": 32,
             "profile_features": _mesh_profile_features(mesh_points, bounds, height),
+            # Deterministic vertex-index samples expose corresponding surface
+            # landmarks across the studio's shared production topology. The
+            # stride is fixed by index and does not depend on joint labels.
+            "landmark_vertex_stride": MESH_LANDMARK_STRIDE,
+            "landmark_vertices": {
+                str(index): _normalized_point(mesh_points[index], origin, height)
+                for index in range(0, len(mesh_points), MESH_LANDMARK_STRIDE)
+            },
         },
         "skeleton": {
             "joint_count": len(points),
@@ -232,8 +243,7 @@ def capture_scene(scene: str, case_id: str, output_directory: str) -> Dict[str, 
             "axes": axes,
         },
         "topology": {
-            "vertex_count": int(cmds.polyEvaluate(mesh, vertex=True) or 0),
-            "face_count": int(cmds.polyEvaluate(mesh, face=True) or 0),
+            **mesh_topology_fingerprint(mesh),
             "neighbor_count": neighbor_count,
             "vertices": topology_vertices,
             "joint_vertices": joint_vertices,

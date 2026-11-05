@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import json
+import os
+from pathlib import Path
+import tempfile
 import time
 from typing import Any, Callable
 import uuid
@@ -127,6 +130,42 @@ def _canonicalize_export_result(operation: str, result: dict[str, Any]) -> dict[
     return result
 
 
+def _raise_for_failed_result(host: str, operation: str, result: dict[str, Any]) -> None:
+    """Treat a host's structured failure as a failed pipeline stage."""
+
+    if result.get("ok") is not False and str(result.get("status", "")).casefold() not in {
+        "failed", "error"
+    }:
+        return
+    details = result.get("failed") or result.get("error") or result.get("message")
+    if isinstance(details, list):
+        details = "; ".join(
+            str(item.get("error") or item.get("message") or item)
+            if isinstance(item, dict) else str(item)
+            for item in details
+        )
+    if not details:
+        details = result.get("status") or "Host returned ok=false"
+    raise RuntimeError(f"{host} {operation} failed: {str(details)[:1000]}")
+
+
+def _resolve_pipeline_workspace_tokens(value: Any) -> Any:
+    """Bind generated intermediate paths before dispatching work to a DCC."""
+
+    token = "${pipeline_workspace}"
+    if isinstance(value, str) and token in value:
+        configured = os.environ.get("TECH_CONNECTOR_PIPELINE_WORKSPACE")
+        workspace = Path(configured) if configured else Path(tempfile.gettempdir()) / "tech_connector_pipeline"
+        return value.replace(token, workspace.resolve().as_posix())
+    if isinstance(value, list):
+        return [_resolve_pipeline_workspace_tokens(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_resolve_pipeline_workspace_tokens(item) for item in value)
+    if isinstance(value, dict):
+        return {key: _resolve_pipeline_workspace_tokens(item) for key, item in value.items()}
+    return value
+
+
 def _read_dcc_export_scope(
     host: str,
     spec: dict[str, Any],
@@ -145,7 +184,10 @@ def _read_dcc_export_scope(
 scope = {scope!r}
 subject = {subject!r}
 requested_name = {requested_name!r}
+require_selection = {bool(spec.get('require_selection'))!r}
 selected = list(bpy.context.selected_objects)
+if require_selection and not selected:
+    raise RuntimeError("Select the rig or a skinned mesh before running this export")
 scene_objects = list(bpy.context.scene.objects)
 result = []
 def add(obj):
@@ -205,8 +247,12 @@ print(json.dumps({{"selection": result, "scope": scope}}))'''
         code = f'''import json
 import maya.cmds as cmds
 scope = {scope!r}
+subject = {subject!r}
 requested_name = {requested_name!r}
+require_selection = {bool(spec.get('require_selection'))!r}
 selected = cmds.ls(selection=True, long=True) or []
+if require_selection and not selected:
+    raise RuntimeError("Select the rig or a skinned mesh before running this export")
 result = []
 def add(values):
     for value in values or []:
@@ -230,24 +276,58 @@ elif scope == "selected_or_scene_meshes":
 elif scope == "rig_contents":
     selected_dag = [value for value in selected if cmds.objectType(value, isAType="dagNode")]
     joints = cmds.ls(selected_dag, dag=True, long=True, type="joint") or []
-    skin_clusters = set()
-    for value in selected_dag + joints:
-        history = cmds.listHistory(value) or []
-        skin_clusters.update(cmds.ls(history, type="skinCluster") or [])
-        skin_clusters.update(cmds.listConnections(value, type="skinCluster") or [])
-    if not skin_clusters:
-        scene_skins = cmds.ls(type="skinCluster") or []
-        if len(scene_skins) == 1:
-            skin_clusters.add(scene_skins[0])
-    for skin in sorted(skin_clusters):
-        influences = cmds.skinCluster(skin, query=True, influence=True) or []
-        add(cmds.ls(influences, long=True) or influences)
-        for geometry in cmds.skinCluster(skin, query=True, geometry=True) or []:
-            parents = cmds.listRelatives(geometry, parent=True, fullPath=True) or []
-            add(parents or cmds.ls(geometry, long=True) or [geometry])
-    add(joints)
-    if not skin_clusters:
+    # Animation-only FBX needs the chosen skeleton hierarchy. Selecting all
+    # connected skin geometry can pull in unrelated referenced characters.
+    if subject == "animation" and selected_dag and all(cmds.nodeType(value) == "joint" for value in selected_dag):
         add(selected_dag)
+    # In an open rig scene the animator often has nothing selected. Prefer a
+    # single character root; small helper joint roots may coexist with it.
+    if not selected_dag:
+        root_joints = [node for node in (cmds.ls(assemblies=True, long=True) or [])
+                       if cmds.nodeType(node) == "joint"]
+        character_root = root_joints[0] if len(root_joints) == 1 else None
+        if not character_root and root_joints:
+            ranked = sorted(((len(cmds.listRelatives(node, allDescendents=True, type="joint") or []), node)
+                             for node in root_joints), reverse=True)
+            if ranked[0][0] >= 20 and (len(ranked) == 1 or ranked[0][0] >= 4 * max(1, ranked[1][0])):
+                character_root = ranked[0][1]
+        if character_root:
+            add([character_root])
+            mesh_groups = {{}}
+            for shape in cmds.ls(type="mesh", long=True) or []:
+                if cmds.getAttr(shape + ".intermediateObject"):
+                    continue
+                parent = (cmds.listRelatives(shape, parent=True, fullPath=True) or [None])[0]
+                # An animator may hide a containing display group while
+                # preparing the transfer; only the mesh's own visibility
+                # marks variants such as a duplicate body shape as excluded.
+                if parent and cmds.getAttr(parent + ".visibility"):
+                    assembly = "|" + parent.strip("|").split("|")[0]
+                    mesh_groups.setdefault(assembly, []).append(parent)
+            ranked_groups = sorted(mesh_groups.values(), key=len, reverse=True)
+            if len(ranked_groups) == 1 or (ranked_groups and len(ranked_groups[0]) >= 4 * len(ranked_groups[1])):
+                add(ranked_groups[0] if ranked_groups else [])
+    if not result:
+        skin_clusters = set()
+        for value in selected_dag + joints:
+            history = cmds.listHistory(value) or []
+            skin_clusters.update(cmds.ls(history, type="skinCluster") or [])
+            skin_clusters.update(cmds.listConnections(value, type="skinCluster") or [])
+        if not skin_clusters and not require_selection:
+            scene_skins = cmds.ls(type="skinCluster") or []
+            if len(scene_skins) == 1:
+                skin_clusters.add(scene_skins[0])
+        if subject == "skeletal_mesh" and not skin_clusters:
+            raise RuntimeError("Selected Maya rig has no skinCluster connecting mesh and skeleton")
+        for skin in sorted(skin_clusters):
+            influences = cmds.skinCluster(skin, query=True, influence=True) or []
+            add(cmds.ls(influences, long=True) or influences)
+            for geometry in cmds.skinCluster(skin, query=True, geometry=True) or []:
+                parents = cmds.listRelatives(geometry, parent=True, fullPath=True) or []
+                add(parents or cmds.ls(geometry, long=True) or [geometry])
+        add(joints)
+        if not skin_clusters:
+            add(selected_dag)
 else:
     add(selected)
 print(json.dumps({{"selection": result, "scope": scope}}))'''
@@ -538,7 +618,7 @@ def execute_pipeline_operation(
 
     try:
         resolved_params = resolve_pipeline_context_params(
-            params,
+            _resolve_pipeline_workspace_tokens(params),
             host=normalized_host,
             session_port=session_port,
             timeout_seconds=bounded_timeout,
@@ -555,6 +635,7 @@ def execute_pipeline_operation(
                 session_port=session_port, timeout_seconds=bounded_timeout,
             )
             result = _canonicalize_export_result(normalized_operation, result)
+            _raise_for_failed_result(normalized_host, normalized_operation, result)
         except Exception as error:
             can_retry = attempt < maximum_attempts and _transient_failure(error)
             if can_retry:

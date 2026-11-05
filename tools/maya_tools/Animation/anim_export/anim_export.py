@@ -7,6 +7,7 @@ import sys
 tools_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__))))
 sys.path.append(tools_dir)
 from maya_tools.Animation.anim_export import anim_export_utils
+from maya_tools.Animation.anim_export.fbx_export_core import export_fbx_with_settings
 from maya_tools.Utilities import joints
 from utilities import p4_utils
 from utilities.safe_serialization import parse_literal_collection
@@ -111,21 +112,30 @@ def export_animation(maya_file, export_path, namespace, start_frame, end_frame, 
                                 cmds.select(node.split('|')[-1], add=1)
 
             bake_all_keyable_attributes(cmds.ls(sl=True), start_frame, end_frame)
-            mel.eval("FBXResetExport;")
-            mel.eval("FBXExportCameras -v 1;")
-            mel.eval('FBXExportAnimationOnly -v 0')
-            mel.eval("FBXExportBakeComplexAnimation -v 0;")
-            mel.eval("FBXExportConstraints -v 0;")
-            mel.eval("FBXExportApplyConstantKeyReducer -v 0;")
-            mel.eval(f'FBXExport -f "{export_path}" -s')
+            export_fbx_with_settings(
+                export_path,
+                settings=(
+                    "FBXExportCameras -v 1;",
+                    "FBXExportAnimationOnly -v 0",
+                    "FBXExportBakeComplexAnimation -v 0;",
+                    "FBXExportConstraints -v 0;",
+                    "FBXExportApplyConstantKeyReducer -v 0;",
+                ),
+                cmds_module=cmds, mel_module=mel,
+            )
             
         # P4 add just in case it's a new file
         p4_utils.p4_add(export_path, changelist=changelist)
         
     except Exception as e:
         print(f"Export failed: {e}", file=sys.stderr)
+        raise
     finally:
-        cmds.quit(force=True)
+        if __name__ == "__main__":
+            try:
+                maya.standalone.uninitialize()
+            except Exception:
+                pass
 
 
 def get_all_joint_children(root_joint):

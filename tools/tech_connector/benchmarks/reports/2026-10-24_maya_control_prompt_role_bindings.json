@@ -1,0 +1,19 @@
+{
+  "schema": "tech_connector.benchmark_report.v1",
+  "area": "Custom Maya FBX-to-control-rig and engine-export file-role binding",
+  "result": "prompt_binding_improvement_verified",
+  "supersedes": "2026-10-24_maya_control_prompt_variants.json",
+  "before": "Natural import/onto/path-as-HIK prompt bound only output_scene; four selected input roles were missing.",
+  "after": "The same prompt binds animation_fbx, rig_scene, target_hik_fbx, source_hik_fbx, and output_scene exactly. The engine-export variant also binds output_fbx.",
+  "safety": "Conflicting paths for one HIK role remain unbound and require clarification; read-only and cross-host requests do not collapse to direct Maya execution.",
+  "checks": {
+    "command": "python -B -m unittest discover -s tech_connector/benchmarks/tests -p test_maya_control_prompt_variants.py -v",
+    "passed": 9,
+    "failed": 0
+  },
+  "limitations": [
+    "Tests cover deterministic prompt interpretation, not a live Maya HumanIK solve, joint-to-control bake, or Unreal import.",
+    "Arbitrary free-form asset phrasing outside the tested role cues may still require explicit file selection.",
+    "No Codex-level parity or end-to-end demo readiness is claimed."
+  ]
+}

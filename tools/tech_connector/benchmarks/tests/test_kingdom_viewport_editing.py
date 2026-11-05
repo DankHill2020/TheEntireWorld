@@ -60,6 +60,7 @@ class _Preview:
 class _Inspector:
     def __init__(self) -> None: self.refresh_count = 0
     def refresh(self): self.refresh_count += 1
+    def request_refresh(self): self.refresh_count += 1
 
 
 class _UnifiedWorkspace:

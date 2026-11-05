@@ -9,7 +9,7 @@ from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen, QPolygon
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-    QHeaderView, QLabel, QLineEdit, QPushButton, QSlider, QSpinBox, QSplitter,
+    QFrame, QHeaderView, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QSplitter,
     QTableWidget, QTableWidgetItem, QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -61,23 +61,34 @@ class SequenceTimelineCanvas(QWidget):
     def _frame_x(self, frame: float) -> float:
         return 34.0 + (float(frame) - self.start_frame) * self.pixels_per_frame
 
-    def paintEvent(self, _event) -> None:
+    def paintEvent(self, event) -> None:
         painter = QPainter(self)
-        painter.fillRect(self.rect(), QColor("#071018"))
+        visible = event.rect()
+        painter.fillRect(visible, QColor("#071018"))
         painter.setRenderHint(QPainter.Antialiasing, False)
         major = max(1, round(80.0 / self.pixels_per_frame))
-        for frame in range(self.start_frame, self.end_frame + 1, major):
+        first_tick = max(0, int((visible.left() - 34) / (major * self.pixels_per_frame)))
+        last_tick = min((self.end_frame - self.start_frame) // major,
+                        int((visible.right() - 34) / (major * self.pixels_per_frame)) + 1)
+        for tick in range(first_tick, last_tick + 1):
+            frame = self.start_frame + tick * major
             x = self._frame_x(frame)
             painter.setPen(QPen(QColor("#284051"), 1))
             painter.drawLine(int(x), 20, int(x), self.height())
             painter.setPen(QColor("#93aabc"))
             painter.drawText(int(x + 3), 15, str(frame))
-        for index, track in enumerate(self.tracks):
+        first_track = max(0, (visible.top() - 28) // 36)
+        last_track = min(len(self.tracks), (visible.bottom() - 28) // 36 + 2)
+        for index in range(first_track, last_track):
+            track = self.tracks[index]
             top = 28 + index * 36
-            painter.fillRect(0, top, self.width(), 35, QColor("#0b1720" if index % 2 else "#0d1b25"))
+            painter.fillRect(visible.left(), top, visible.width(), 35,
+                             QColor("#0b1720" if index % 2 else "#0d1b25"))
             for section in track.get("sections") or ():
                 left = self._frame_x(float(section.get("start_frame") or 0))
                 right = self._frame_x(float(section.get("end_frame") or 0))
+                if right < visible.left() or left > visible.right():
+                    continue
                 rect = QRectF(left, top + 5, max(3.0, right - left), 25)
                 color = QColor(TRACK_COLORS.get(str(track.get("type")), "#7da2b8"))
                 if track.get("muted"):
@@ -89,10 +100,11 @@ class SequenceTimelineCanvas(QWidget):
                 painter.setPen(QColor("#051018"))
                 painter.drawText(rect.adjusted(6, 0, -4, 0), Qt.AlignVCenter, str(section.get("name") or "Section"))
         play_x = self._frame_x(self.current_frame)
-        painter.setPen(QPen(QColor("#ff5a6f"), 2))
-        painter.drawLine(int(play_x), 0, int(play_x), self.height())
-        painter.setBrush(QColor("#ff5a6f"))
-        painter.drawPolygon(QPolygon([QPoint(int(play_x - 5), 0), QPoint(int(play_x + 5), 0), QPoint(int(play_x), 8)]))
+        if visible.left() - 5 <= play_x <= visible.right() + 5:
+            painter.setPen(QPen(QColor("#ff5a6f"), 2))
+            painter.drawLine(int(play_x), visible.top(), int(play_x), visible.bottom())
+            painter.setBrush(QColor("#ff5a6f"))
+            painter.drawPolygon(QPolygon([QPoint(int(play_x - 5), 0), QPoint(int(play_x + 5), 0), QPoint(int(play_x), 8)]))
 
     def mousePressEvent(self, event) -> None:
         if event.button() != Qt.LeftButton:
@@ -155,6 +167,22 @@ class SequenceEditorWidget(QWidget):
         self._build_ui()
         self.load_settings(self._values)
 
+    def _add_controls_row(self, root: QVBoxLayout, row: QHBoxLayout, name: str) -> None:
+        """Keep a wide tool row usable without widening its dock or the app."""
+        content = QWidget(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        content.setLayout(row)
+        content.resize(content.sizeHint())
+        scroll = QScrollArea(self)
+        scroll.setAccessibleName(name)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidgetResizable(False)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        scroll.setFixedHeight(max(40, content.sizeHint().height() + 18))
+        scroll.setWidget(content)
+        root.addWidget(scroll)
+
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
         transport = QHBoxLayout()
@@ -171,7 +199,7 @@ class SequenceEditorWidget(QWidget):
         transport.addStretch(1)
         transport.addWidget(self.fps); transport.addWidget(self.playback_mode); transport.addWidget(self.snap)
         transport.addWidget(QLabel("Zoom")); transport.addWidget(self.zoom)
-        root.addLayout(transport)
+        self._add_controls_row(root, transport, "Sequence transport controls")
 
         authoring = QHBoxLayout()
         self.search = QLineEdit(self); self.search.setPlaceholderText("Filter tracks and bindings…")
@@ -188,7 +216,7 @@ class SequenceEditorWidget(QWidget):
         for widget in (self.search, self.add_folder_button, self.add_binding_button, self.track_type,
                        self.add_track_button, self.add_section_button, self.hierarchy_parent,
                        self.set_parent_button, self.duplicate_button, self.delete_button): authoring.addWidget(widget)
-        root.addLayout(authoring)
+        self._add_controls_row(root, authoring, "Sequence authoring controls")
 
         splitter = QSplitter(Qt.Horizontal, self)
         self.outliner = QTreeWidget(self)
@@ -198,7 +226,12 @@ class SequenceEditorWidget(QWidget):
         self.outliner.header().setSectionResizeMode(0, QHeaderView.Stretch)
         for column in (2, 3, 4): self.outliner.header().resizeSection(column, 28)
         self.canvas = SequenceTimelineCanvas(self)
-        splitter.addWidget(self.outliner); splitter.addWidget(self.canvas)
+        self.canvas_scroll = QScrollArea(self)
+        self.canvas_scroll.setWidgetResizable(True)
+        self.canvas_scroll.setMinimumSize(0, 0)
+        self.canvas_scroll.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.canvas_scroll.setWidget(self.canvas)
+        splitter.addWidget(self.outliner); splitter.addWidget(self.canvas_scroll)
         splitter.setStretchFactor(0, 0); splitter.setStretchFactor(1, 1)
         splitter.setSizes([340, 760])
         root.addWidget(splitter, 1)
@@ -210,7 +243,7 @@ class SequenceEditorWidget(QWidget):
         self.section_scale = QDoubleSpinBox(self); self.section_scale.setRange(0.001, 1000.0); self.section_scale.setDecimals(3); self.section_scale.setPrefix("Speed "); self.section_scale.setValue(1.0)
         self.section_asset = QComboBox(self); self.section_asset.setEditable(True); self.section_asset.lineEdit().setPlaceholderText("Referenced asset / camera binding")
         for widget in (QLabel("Selected Section"), self.section_name, self.section_start, self.section_end, self.section_scale, self.section_asset): section_form.addWidget(widget)
-        root.addLayout(section_form)
+        self._add_controls_row(root, section_form, "Selected sequence section controls")
         blend_form = QHBoxLayout()
         self.section_blend = QComboBox(self); self.section_blend.addItems(["absolute", "additive", "crossfade", "replace", "portal", "match_cut"])
         self.section_ease_in = QSpinBox(self); self.section_ease_in.setRange(0, 100_000); self.section_ease_in.setPrefix("Ease In ")
@@ -219,7 +252,7 @@ class SequenceEditorWidget(QWidget):
         self.blend_lighting = QCheckBox("Lighting", self); self.blend_audio = QCheckBox("Audio", self); self.blend_post = QCheckBox("Post FX", self); self.blend_gameplay = QCheckBox("Gameplay", self); self.preserve_player = QCheckBox("Preserve Player", self)
         blend_form.addWidget(QLabel("Blend"));
         for widget in (self.section_blend, self.section_ease_in, self.section_ease_out, self.section_pre_roll, self.blend_lighting, self.blend_audio, self.blend_post, self.blend_gameplay, self.preserve_player): blend_form.addWidget(widget)
-        blend_form.addStretch(1); root.addLayout(blend_form)
+        blend_form.addStretch(1); self._add_controls_row(root, blend_form, "Sequence blend controls")
 
         range_row = QHBoxLayout()
         self.start = QSpinBox(self); self.start.setRange(-1_000_000, 1_000_000); self.start.setPrefix("Start ")
@@ -519,7 +552,11 @@ class SequenceEditorWidget(QWidget):
             value = self.start.value()
         self.frame.setValue(value)
 
-    def _frame_changed(self, value: int) -> None: self.canvas.current_frame = value; self.canvas.update(); self.status.setText(f"Frame {value}")
+    def _frame_changed(self, value: int) -> None:
+        self.canvas.current_frame = value
+        self.canvas.update()
+        self.canvas_scroll.ensureVisible(int(self.canvas._frame_x(value)), 30, 60, 0)
+        self.status.setText(f"Frame {value}")
 
     def _range_changed(self) -> None:
         if self.end.value() <= self.start.value(): self.end.setValue(self.start.value() + 1)

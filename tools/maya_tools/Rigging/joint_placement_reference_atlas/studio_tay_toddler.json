@@ -6507,6 +6507,7 @@
   },
   "source_scene": "P:/The Other Side/Production/Assets/Chars/Tay_Toddler/tay_toddler_rig.ma",
   "topology": {
+    "connectivity_sha256": "06d4384b9b95bf95d42a0cd07ff4c1e54e4bf21ca1ca98ec48c87f3b0f58bc5a",
     "face_count": 29092,
     "joint_vertices": {
       "adams_apple1": [

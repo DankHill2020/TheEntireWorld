@@ -38,7 +38,7 @@ def import_fbx_verified(
     save: bool = True,
     assemble_lods: bool = False,
 ) -> dict[str, Any]:
-    """Import an FBX with explicit options and verify the resulting asset."""
+    """Import an FBX and verify its assets, including skeletal mesh to Skeleton links."""
     import os
     from pathlib import Path
     import re
@@ -108,11 +108,32 @@ def import_fbx_verified(
     missing = [path for path in imported_paths if not unreal.EditorAssetLibrary.does_asset_exist(path)]
     if missing:
         raise RuntimeError(f"Imported assets failed readback: {missing}")
+    skeletal_proof: dict[str, Any] = {}
     if normalized_subject in {"asset", "static_mesh", "static", "prop", "mesh"}:
         wrong_type = [path for path in imported_paths
                       if not isinstance(unreal.load_asset(path), unreal.StaticMesh)]
         if wrong_type:
             raise RuntimeError(f"Static FBX import did not create StaticMesh assets: {wrong_type}")
+    elif normalized_subject in {"skeletal_mesh", "skeleton", "rigged"}:
+        meshes = [
+            (path, asset)
+            for path in imported_paths
+            if isinstance((asset := unreal.load_asset(path)), unreal.SkeletalMesh)
+        ]
+        if not meshes:
+            raise RuntimeError("Skeletal FBX import created no SkeletalMesh")
+        links = []
+        for path, mesh in meshes:
+            assigned_skeleton = mesh.get_editor_property("skeleton")
+            if not isinstance(assigned_skeleton, unreal.Skeleton):
+                raise RuntimeError(f"Imported SkeletalMesh has no Skeleton: {path}")
+            if skeleton_path and assigned_skeleton != skeleton:
+                raise RuntimeError(f"Imported SkeletalMesh uses a different Skeleton: {path}")
+            assigned_path = str(assigned_skeleton.get_path_name())
+            if not unreal.EditorAssetLibrary.does_asset_exist(assigned_path):
+                raise RuntimeError(f"Imported SkeletalMesh references a missing Skeleton: {assigned_path}")
+            links.append({"mesh_path": path, "skeleton_path": assigned_path})
+        skeletal_proof = {"skeletal_mesh_links": links}
     elif assemble_lods:
         raise ValueError("assemble_lods requires a static mesh import")
     lod_assemblies: list[dict[str, Any]] = []
@@ -181,6 +202,7 @@ def import_fbx_verified(
         "asset_path": imported_paths[0],
         "asset_count": len(imported_paths),
         "lod_assemblies": lod_assemblies,
+        **skeletal_proof,
         **animation_proof,
     }
 

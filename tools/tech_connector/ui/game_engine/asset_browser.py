@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QFileDialog,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -28,6 +29,7 @@ from PySide6.QtWidgets import (
     QMenu,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QSplitter,
     QToolButton,
@@ -575,10 +577,16 @@ class AssetBrowserWidget(QWidget):
         self.asset_stack.setCurrentWidget(self.asset_grid)
         splitter.addWidget(self.asset_stack)
 
-        inspector = QFrame(splitter)
-        inspector.setMinimumWidth(260)
+        inspector_scroll = QScrollArea(splitter)
+        inspector_scroll.setAccessibleName("Asset inspector")
+        inspector_scroll.setWidgetResizable(True)
+        inspector_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inspector_scroll.setMinimumWidth(280)
+        inspector_scroll.setStyleSheet("QScrollArea { background:#071018; border:0; }")
+        inspector = QFrame()
         inspector_layout = QVBoxLayout(inspector)
         inspector_layout.setContentsMargins(10, 9, 10, 9)
+        inspector_layout.setSpacing(8)
         inspector_layout.addWidget(QLabel("ASSET INSPECTOR"))
         self.inspector_title = QLabel("Nothing selected")
         self.inspector_title.setWordWrap(True)
@@ -593,7 +601,12 @@ class AssetBrowserWidget(QWidget):
         self.inspector_details.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.inspector_details.setStyleSheet("color:#9badba;")
         inspector_layout.addWidget(self.inspector_details)
-        self.property_tree = QTreeWidget(inspector)
+        self.inspector_content = QWidget(inspector)
+        content_layout = QVBoxLayout(self.inspector_content)
+        content_layout.setContentsMargins(0, 8, 0, 0)
+        content_layout.setSpacing(8)
+        content_layout.addWidget(QLabel("PROPERTIES"))
+        self.property_tree = QTreeWidget(self.inspector_content)
         self.property_tree.setAccessibleName("Selected asset properties")
         self.property_tree.setHeaderLabels(["Property", "Value"])
         self.property_tree.setRootIsDecorated(False)
@@ -603,93 +616,106 @@ class AssetBrowserWidget(QWidget):
         self.property_tree.setContextMenuPolicy(Qt.CustomContextMenu)
         self.property_tree.customContextMenuRequested.connect(self._show_property_context_menu)
         self._property_mode = ""
-        inspector_layout.addWidget(self.property_tree)
+        content_layout.addWidget(self.property_tree)
+        primary_actions = QGridLayout()
+        primary_actions.setSpacing(6)
         self.save_properties_button = QPushButton("Save Properties")
         self.save_properties_button.setEnabled(False)
         self.save_properties_button.clicked.connect(self.save_selected_properties)
-        inspector_layout.addWidget(self.save_properties_button)
+        primary_actions.addWidget(self.save_properties_button, 0, 0)
         self.open_button = QPushButton("Open")
         self.open_button.setEnabled(False)
         self.open_button.clicked.connect(self.open_selected)
-        inspector_layout.addWidget(self.open_button)
-        action_row = QHBoxLayout()
+        primary_actions.addWidget(self.open_button, 0, 1)
         self.reimport_button = QPushButton("Reimport")
         self.reimport_button.setEnabled(False)
         self.reimport_button.clicked.connect(self.reimport_selected)
-        action_row.addWidget(self.reimport_button)
+        primary_actions.addWidget(self.reimport_button, 1, 0)
         self.rename_button = QPushButton("Rename")
         self.rename_button.setEnabled(False)
         self.rename_button.clicked.connect(self.rename_selected)
-        action_row.addWidget(self.rename_button)
+        primary_actions.addWidget(self.rename_button, 1, 1)
         self.move_button = QPushButton("Move…")
         self.move_button.setEnabled(False)
         self.move_button.clicked.connect(self.move_selected)
-        action_row.addWidget(self.move_button)
-        inspector_layout.addLayout(action_row)
-        safety_row = QHBoxLayout()
+        primary_actions.addWidget(self.move_button, 2, 0)
         self.duplicate_button = QPushButton("Duplicate")
         self.duplicate_button.setEnabled(False)
         self.duplicate_button.clicked.connect(self.duplicate_selected)
-        safety_row.addWidget(self.duplicate_button)
+        primary_actions.addWidget(self.duplicate_button, 2, 1)
         self.validate_button = QPushButton("Validate")
         self.validate_button.setEnabled(False)
         self.validate_button.clicked.connect(self.validate_selected)
-        safety_row.addWidget(self.validate_button)
+        primary_actions.addWidget(self.validate_button, 3, 0)
         self.delete_button = QPushButton("Delete…")
         self.delete_button.setEnabled(False)
         self.delete_button.setStyleSheet("color:#ff9d9d;")
         self.delete_button.clicked.connect(self.delete_selected)
-        safety_row.addWidget(self.delete_button)
-        inspector_layout.addLayout(safety_row)
-        reference_row = QHBoxLayout()
+        primary_actions.addWidget(self.delete_button, 3, 1)
+        content_layout.addLayout(primary_actions)
+        reference_row = QGridLayout()
+        reference_row.setSpacing(6)
         references_button = QPushButton("References")
         references_button.clicked.connect(self.show_selected_references)
-        reference_row.addWidget(references_button)
+        reference_row.addWidget(references_button, 0, 0)
         self.fix_paths_button = QPushButton("Fix Legacy Paths")
         self.fix_paths_button.setEnabled(False)
         self.fix_paths_button.clicked.connect(self.fix_selected_legacy_paths)
-        reference_row.addWidget(self.fix_paths_button)
-        inspector_layout.addLayout(reference_row)
-        self.reference_tree = QTreeWidget(inspector)
+        reference_row.addWidget(self.fix_paths_button, 0, 1)
+        content_layout.addLayout(reference_row)
+        self.reference_tree = QTreeWidget(self.inspector_content)
         self.reference_tree.setAccessibleName("Selected asset dependencies and references")
         self.reference_tree.setHeaderLabels(["Relationship", "Asset", "Type"])
         self.reference_tree.setMinimumHeight(150)
-        inspector_layout.addWidget(self.reference_tree)
-        inspector_layout.addWidget(QLabel("REVISION HISTORY"))
-        self.revision_tree = QTreeWidget(inspector)
+        content_layout.addWidget(self.reference_tree)
+        content_layout.addWidget(QLabel("REVISION HISTORY"))
+        self.revision_tree = QTreeWidget(self.inspector_content)
         self.revision_tree.setAccessibleName("Selected asset revision history")
         self.revision_tree.setHeaderLabels(["Revision", "Event", "Details"])
         self.revision_tree.setMinimumHeight(105)
-        inspector_layout.addWidget(self.revision_tree)
-        inspector_layout.addWidget(QLabel("PERFORCE"))
-        self.vcs_history_tree = QTreeWidget(inspector)
+        content_layout.addWidget(self.revision_tree)
+        content_layout.addWidget(QLabel("PERFORCE"))
+        self.vcs_history_tree = QTreeWidget(self.inspector_content)
         self.vcs_history_tree.setAccessibleName("Selected asset source control history")
         self.vcs_history_tree.setHeaderLabels(["Rev", "Change", "Action", "User", "Description"])
         self.vcs_history_tree.setMinimumHeight(105)
-        inspector_layout.addWidget(self.vcs_history_tree)
-        vcs_actions = QHBoxLayout()
+        content_layout.addWidget(self.vcs_history_tree)
+        inspector_tree_style = (
+            "QTreeWidget { background:#071018; alternate-background-color:#0b1924; "
+            "color:#d7f7ff; border:1px solid #254052; }"
+            "QTreeWidget::item:selected { background:#12324a; color:#69f0ae; }"
+            "QHeaderView::section { background:#10212e; color:#b9d6e8; "
+            "border:0; border-bottom:1px solid #254052; padding:5px; }"
+        )
+        for inspector_tree in (self.property_tree, self.reference_tree, self.revision_tree, self.vcs_history_tree):
+            inspector_tree.setStyleSheet(inspector_tree_style)
+        vcs_actions = QGridLayout()
+        vcs_actions.setSpacing(6)
         history_button = QPushButton("History")
         history_button.clicked.connect(self.load_selected_vcs_history)
-        vcs_actions.addWidget(history_button)
+        vcs_actions.addWidget(history_button, 0, 0)
         changelists_button = QPushButton("Changelists")
         changelists_button.clicked.connect(self.show_perforce_changelists)
-        vcs_actions.addWidget(changelists_button)
+        vcs_actions.addWidget(changelists_button, 0, 1)
         checkout_button = QPushButton("Check Out")
         checkout_button.clicked.connect(lambda: self.run_selected_perforce_action("edit"))
-        vcs_actions.addWidget(checkout_button)
+        vcs_actions.addWidget(checkout_button, 1, 0)
         add_button = QPushButton("Add")
         add_button.clicked.connect(lambda: self.run_selected_perforce_action("add"))
-        vcs_actions.addWidget(add_button)
+        vcs_actions.addWidget(add_button, 1, 1)
         revert_button = QPushButton("Revert")
         revert_button.clicked.connect(lambda: self.run_selected_perforce_action("revert"))
-        vcs_actions.addWidget(revert_button)
-        inspector_layout.addLayout(vcs_actions)
+        vcs_actions.addWidget(revert_button, 2, 0, 1, 2)
+        content_layout.addLayout(vcs_actions)
+        inspector_layout.addWidget(self.inspector_content)
+        self.inspector_content.setVisible(False)
         inspector_layout.addStretch(1)
         tip = QLabel("Double-click to open. Drag mesh, prefab, FX, audio, or gameplay assets into Garden to place an instance.")
         tip.setWordWrap(True)
         tip.setStyleSheet("color:#6f8392; font-size:10px;")
         inspector_layout.addWidget(tip)
-        splitter.addWidget(inspector)
+        inspector_scroll.setWidget(inspector)
+        splitter.addWidget(inspector_scroll)
         splitter.setStretchFactor(0, 0)
         splitter.setStretchFactor(1, 1)
         splitter.setStretchFactor(2, 0)
@@ -894,6 +920,7 @@ class AssetBrowserWidget(QWidget):
         result = dict(payload) if isinstance(payload, dict) else {}
         error = str(result.get("error") or "")
         if error:
+            self._pending_reveal_asset_id = ""
             self.statusMessage.emit(f"Asset scan warning: {error}")
             self.apply_filter()
             return
@@ -995,6 +1022,13 @@ class AssetBrowserWidget(QWidget):
         self.apply_filter()
         self._refresh_import_queue_view()
         self._update_undo_button()
+        from .asset_browser_navigation import finish_reveal
+        finish_reveal(self)
+
+    def reveal_asset(self, asset_id: str) -> bool:
+        """Reveal a registered asset in both views, refreshing asynchronously if needed."""
+        from .asset_browser_navigation import reveal_asset
+        return reveal_asset(self, asset_id)
 
     def set_family_filter(self, family: str) -> None:
         self._family_filter = str(family)
@@ -1150,6 +1184,7 @@ class AssetBrowserWidget(QWidget):
         static_collection_ids = set(selected_collection.asset_ids) if selected_collection and selected_collection.kind == "static" else set()
         dynamic_collection_terms = self.lifecycle.compile_query(selected_collection.query) if selected_collection and selected_collection.kind == "dynamic" else ()
         visible = 0
+        matches_by_identity = {}
         for index in range(self.asset_tree.topLevelItemCount()):
             item = self.asset_tree.topLevelItem(index)
             document = item.data(0, ASSET_DOCUMENT_ROLE) or {}
@@ -1173,9 +1208,13 @@ class AssetBrowserWidget(QWidget):
                 not self._family_filter or family == self._family_filter
             ) and folder_matches and collection_matches
             item.setHidden(not matches)
-            if index < self.asset_grid.count():
-                self.asset_grid.item(index).setHidden(not matches)
+            identity = (str(item.data(0, ASSET_ID_ROLE) or ""), str(item.data(0, ASSET_PATH_ROLE) or ""))
+            matches_by_identity[identity] = matches
             visible += int(matches)
+        for index in range(self.asset_grid.count()):
+            item = self.asset_grid.item(index)
+            identity = (str(item.data(ASSET_ID_ROLE) or ""), str(item.data(ASSET_PATH_ROLE) or ""))
+            item.setHidden(not matches_by_identity.get(identity, False))
         filter_text = f"  •  Collection: {self._collection_filter}" if self._collection_filter else ""
         self.summary_label.setText(
             f"{visible} visible asset{'s' if visible != 1 else ''}  •  "
@@ -1262,6 +1301,7 @@ class AssetBrowserWidget(QWidget):
 
     def _update_inspector(self) -> None:
         item = self.asset_tree.currentItem()
+        self.inspector_content.setVisible(item is not None)
         self.open_button.setEnabled(item is not None)
         asset_id = str(item.data(0, ASSET_ID_ROLE) or "") if item is not None else ""
         selected_record = self.database.asset(asset_id) if asset_id else None

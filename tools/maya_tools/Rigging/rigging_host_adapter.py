@@ -205,23 +205,65 @@ _op_retarget_validate_definition = _op_definition_validate
 
 
 def _op_rig_place_joints(payload: dict[str, Any]) -> dict[str, Any]:
+    # Connector calls can arrive in a long-running Maya process whose module
+    # objects predate the current tools checkout.  Match the native HIK UI's
+    # Fit/Preview behavior and refresh the complete rig stack before placing.
+    reload_dependencies()
     mesh = str(payload.get("mesh") or "")
     if not mesh:
         selected = cmds.ls(selection=True, long=True) or []
         mesh = selected[0] if selected else ""
     if not mesh:
         raise ValueError("Maya joint placement requires a mesh or mesh selection.")
+    landmark_points = payload.get("landmark_points")
+    landmark_report: dict[str, Any] = {}
+    landmark_views = payload.get("landmark_views") or []
+    if not landmark_points and landmark_views:
+        from tech_connector.services.multiview_landmark_service import (
+            detect_and_triangulate_landmarks,
+            triangulate_multiview_landmarks,
+        )
+
+        maximum_ray_error = payload.get("maximum_landmark_ray_error")
+        landmark_options = {
+            "minimum_confidence": float(payload.get("minimum_landmark_confidence", 0.35)),
+            "maximum_ray_error": (
+                float(maximum_ray_error) if maximum_ray_error is not None else None
+            ),
+        }
+        if any((view or {}).get("image_path") for view in landmark_views):
+            landmark_points, landmark_report = detect_and_triangulate_landmarks(
+                landmark_views,
+                model=str(payload.get("landmark_model") or ""),
+                **landmark_options,
+            )
+        else:
+            landmark_points, landmark_report = triangulate_multiview_landmarks(
+                landmark_views,
+                **landmark_options,
+            )
+        if not landmark_points:
+            raise ValueError(
+                "Multi-view image detection did not produce any mutually consistent landmarks."
+            )
     options = {
         "solver": str(payload.get("solver") or "production"),
         "template_path": str(payload.get("template_path") or joint_placer.DEFAULT_PLACEMENT_TEMPLATE),
         "create_guides": bool(payload.get("create_guides", False)),
         "joint_map": payload.get("joint_map"),
+        # A vision service can triangulate calibrated front/three-quarter/side
+        # detections and submit the resulting scene-space landmarks here.
+        "landmark_points": landmark_points,
+        # Topology is an explicit project profile, never the default anatomy
+        # source. This prevents same-count meshes from being treated as equal.
+        "use_topology_reference": bool(payload.get("use_topology_reference", False)),
     }
     if bool(payload.get("preview", False)):
         preview = joint_placer.preview_biped_joint_placement(mesh, **options)
         return _result(
             True, "rig.place_joints", "Previewed Maya joint placement.",
-            created_ids=list(preview.guides), data={"preview": vars(preview)},
+            created_ids=list(preview.guides),
+            data={"preview": vars(preview), "landmark_detection": landmark_report},
         )
     result = joint_placer.build_basic_biped_skeleton(
         mesh,
@@ -229,6 +271,8 @@ def _op_rig_place_joints(payload: dict[str, Any]) -> dict[str, Any]:
         template_path=options["template_path"],
         create_guides=options["create_guides"],
         joint_map=options["joint_map"],
+        landmark_points=options["landmark_points"],
+        use_topology_reference=options["use_topology_reference"],
         replace_existing=bool(payload.get("replace_existing", True)),
         require_interior=bool(payload.get("require_interior", False)),
         import_skin_weights=bool(payload.get("import_skin_weights", False)),
@@ -238,7 +282,8 @@ def _op_rig_place_joints(payload: dict[str, Any]) -> dict[str, Any]:
     )
     return _result(
         True, "rig.place_joints", "Placed Maya character joints.",
-        changed_ids=changed, data={"placement": vars(result)},
+        changed_ids=changed,
+        data={"placement": vars(result), "landmark_detection": landmark_report},
         warnings=list(result.anatomical_issues),
     )
 

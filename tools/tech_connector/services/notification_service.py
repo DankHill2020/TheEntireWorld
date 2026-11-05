@@ -309,7 +309,7 @@ def parse_and_dispatch_inline_messaging(
             "jira": settings.get("jira_project_key") or settings.get("atlassian_project_key") or "",
             "confluence": settings.get("confluence_space_id") or "",
             "docs": settings.get("confluence_space_id") or "",
-            "clickup": settings.get("clickup_list_id") or "",
+            "clickup": settings.get("clickup_default_list_id") or settings.get("clickup_list_id") or "",
         }
         target = (explicit_target or str(default_targets.get(platform) or "")).strip().lstrip("#@")
         raw_content = (match.group("content") or "").strip()

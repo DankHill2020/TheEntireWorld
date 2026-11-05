@@ -1,11 +1,13 @@
 from __future__ import annotations
+import ast
 import json
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from tech_connector.services.pipeline_context_value_service import selection_parameter_spec
+from tech_connector.ui.pipeline_node_types import display_param_default
 
 
 _EMPTY_ARGUMENT_VALUES = (None, "", [], {})
@@ -27,6 +29,7 @@ def _source_label(source: str) -> str:
     return {
         "operation_default": "FUNCTION DEFAULT",
         "registered_function_default": "FUNCTION DEFAULT",
+        "function_default": "FUNCTION DEFAULT",
         "generated_pipeline_workspace": "GENERATED WORKSPACE",
         "current_content_browser_at_execution": "CURRENT CONTENT BROWSER",
         "upstream_result_reference": "UPSTREAM DATA",
@@ -78,6 +81,7 @@ def is_folder_path_arg(name: str, annotation: str = "") -> bool:
 class PipelineAttributeEditor(QWidget):
     literalChanged = Signal(dict)
     openFileRequested = Signal(dict)
+    externalEditorChanged = Signal(str)
     disconnectInputRequested = Signal(dict)
     contextValueRequested = Signal(dict)
 
@@ -87,6 +91,9 @@ class PipelineAttributeEditor(QWidget):
         self.param_widgets = {}
         self.context_buttons = {}
         self.param_status_labels = {}
+        self.external_editor_path = ""
+        self.open_external_preference = False
+        self.open_external_checkbox = None
         root = QVBoxLayout(self)
         root.setContentsMargins(6, 6, 6, 6)
         title = QLabel("Node Attributes")
@@ -110,6 +117,10 @@ class PipelineAttributeEditor(QWidget):
         self.param_widgets.clear()
         self.context_buttons.clear()
         self.param_status_labels.clear()
+        self.open_external_checkbox = None
+        self.choose_external_editor_button = None
+        self.open_external_checkbox = None
+        self.choose_external_editor_button = None
         while self.form.rowCount():
             self.form.removeRow(0)
         if not step_data:
@@ -146,15 +157,26 @@ class PipelineAttributeEditor(QWidget):
             connection_source = str(connected_inputs.get(name) or "").strip()
             has_literal = name in literals
             literal_value = literals.get(name)
+            has_function_default = "default" in param
+            function_default_text = display_param_default(param)
             detail = dict(value_details.get(name) or {})
             required = bool(param.get("required", detail.get("required", False)))
-            missing = bool(detail.get("missing")) or (
-                required and not connection_source and literal_value in _EMPTY_ARGUMENT_VALUES
+            missing = not connection_source and (
+                bool(detail.get("missing"))
+                or (
+                    required
+                    and not has_function_default
+                    and literal_value in _EMPTY_ARGUMENT_VALUES
+                )
             )
-            source = str(detail.get("source") or provenance.get(name) or "planned_value")
+            source = str(
+                detail.get("source")
+                or provenance.get(name)
+                or ("function_default" if has_function_default and not has_literal else "planned_value")
+            )
             connection_detail = dict(connected_details.get(name) or {})
             if connection_source:
-                edit.setText(f"Connected: {connection_source}")
+                edit.setText(f"Driven by {connection_source}")
                 edit.setReadOnly(True)
                 edit.setToolTip(
                     f"This input is driven by {connection_source}. "
@@ -166,7 +188,13 @@ class PipelineAttributeEditor(QWidget):
                     self._show_connected_input_menu(e, n, source, position)
                 )
             else:
-                edit.setText(_display_literal_value(literal_value) if has_literal else "")
+                edit.setText(
+                    _display_literal_value(literal_value)
+                    if has_literal
+                    else function_default_text
+                    if has_function_default
+                    else ""
+                )
                 if missing:
                     edit.setPlaceholderText(f"Required {ann or 'value'} — not supplied")
                 elif has_literal and literal_value in _EMPTY_ARGUMENT_VALUES:
@@ -198,8 +226,7 @@ class PipelineAttributeEditor(QWidget):
                 source_type = str(connection_detail.get("source_type") or "Any")
                 compatible = bool(connection_detail.get("compatible", True))
                 status.setText(
-                    f"{'CONNECTED DATA' if compatible else 'TYPE MISMATCH'} • "
-                    f"{source_type} → {ann or 'Any'}\nSource: {connection_source}"
+                    f"{'CONNECTED' if compatible else 'TYPE MISMATCH'} • {connection_source}"
                 )
                 status.setToolTip(
                     f"This argument is populated at runtime from {connection_source}. "
@@ -221,6 +248,15 @@ class PipelineAttributeEditor(QWidget):
                 status.setToolTip("This function cannot run reliably until this argument is supplied.")
                 status.setStyleSheet("color: #ff9f1c; font-weight: bold; font-size: 10px;")
                 edit.setStyleSheet("QLineEdit { border: 2px solid #ff9f1c; background: #1d1003; }")
+            elif has_function_default and not has_literal:
+                status.setText(
+                    f"FUNCTION DEFAULT • {ann or 'Any'} • {function_default_text}"
+                )
+                status.setToolTip(
+                    "This value comes from the callable signature. It is shown for clarity "
+                    "but remains implicit unless you edit it."
+                )
+                status.setStyleSheet("color: #b8a36a; font-size: 10px;")
             elif has_literal and literal_value in _EMPTY_ARGUMENT_VALUES:
                 status.setText(f"{_source_label(source)} • optional {ann or 'Any'} • empty/automatic")
                 status.setToolTip(
@@ -235,7 +271,7 @@ class PipelineAttributeEditor(QWidget):
             self.param_status_labels[name] = status
 
             selection_spec = selection_parameter_spec(symbol, name, ann)
-            if selection_spec:
+            if selection_spec and not connection_source:
                 auto_context = (
                     literal_value
                     if isinstance(literal_value, dict)
@@ -296,15 +332,20 @@ class PipelineAttributeEditor(QWidget):
         path = self._symbol_file_location(symbol)
         line = self._symbol_file_line(symbol)
         row = QWidget()
-        layout = QHBoxLayout(row)
+        layout = QVBoxLayout(row)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
+
+        file_row = QWidget(row)
+        file_layout = QHBoxLayout(file_row)
+        file_layout.setContentsMargins(0, 0, 0, 0)
+        file_layout.setSpacing(4)
 
         edit = QLineEdit()
         edit.setReadOnly(True)
         edit.setText(path or "Not available for this node")
         edit.setToolTip(path or "This node did not include indexed file metadata.")
-        layout.addWidget(edit, 1)
+        file_layout.addWidget(edit, 1)
 
         open_btn = QPushButton("Open File")
         open_btn.setEnabled(bool(path))
@@ -313,7 +354,30 @@ class PipelineAttributeEditor(QWidget):
         else:
             open_btn.setToolTip("Open the Python file this node was imported from.")
         open_btn.clicked.connect(lambda _=False, p=path, ln=line: self._request_open_file(p, ln))
-        layout.addWidget(open_btn)
+        file_layout.addWidget(open_btn)
+        layout.addWidget(file_row)
+
+        option_row = QWidget(row)
+        option_layout = QHBoxLayout(option_row)
+        option_layout.setContentsMargins(0, 0, 0, 0)
+        option_layout.setSpacing(4)
+        external = QCheckBox("Open in external editor")
+        external.setObjectName("pipeline-open-external-editor")
+        external.setToolTip("Use your chosen IDE for Open File. Leave unchecked for Tech Connector's editor.")
+        external.setChecked(self.open_external_preference)
+        external.toggled.connect(lambda checked: setattr(self, "open_external_preference", checked))
+        option_layout.addWidget(external)
+        choose_btn = QPushButton("Choose IDE…")
+        choose_btn.setObjectName("pipeline-choose-external-editor")
+        choose_btn.setEnabled(self.open_external_preference)
+        choose_btn.setToolTip(self.external_editor_path or "Choose the application that opens pipeline source files.")
+        choose_btn.clicked.connect(self._choose_external_editor)
+        external.toggled.connect(choose_btn.setEnabled)
+        option_layout.addWidget(choose_btn)
+        option_layout.addStretch(1)
+        layout.addWidget(option_row)
+        self.open_external_checkbox = external
+        self.choose_external_editor_button = choose_btn
 
         label = QLabel("File Location")
         label.setToolTip("Indexed source file for this pipeline node.")
@@ -349,11 +413,54 @@ class PipelineAttributeEditor(QWidget):
                     value = 0
                 if value > 0:
                     return value
+        # Older prompt graphs stored an execution-stage id as the symbol name
+        # and frequently lost start_line during Python/graph synchronization.
+        # Recover the definition directly from the indexed source file so Open
+        # File remains precise for both existing and newly created graphs.
+        path = self._symbol_file_location(symbol)
+        function_path = str((symbol or {}).get("function_path") or (symbol or {}).get("qualified_name") or "")
+        symbol_name = function_path.rsplit(".", 1)[-1] if function_path else str((symbol or {}).get("name") or "")
+        if path and symbol_name:
+            try:
+                tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))
+                candidates = [
+                    node for node in ast.walk(tree)
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                    and node.name == symbol_name
+                ]
+                if candidates:
+                    return int(candidates[0].lineno)
+            except (OSError, SyntaxError, ValueError):
+                pass
         return 1
+
+    def set_external_editor_path(self, path: str):
+        self.external_editor_path = str(path or "").strip()
+        button = getattr(self, "choose_external_editor_button", None)
+        if button is not None:
+            button.setToolTip(self.external_editor_path or "Choose the application that opens pipeline source files.")
+
+    def _choose_external_editor(self):
+        selected, _ = QFileDialog.getOpenFileName(
+            self, "Choose External Editor", self.external_editor_path,
+            "Applications (*.exe);;All files (*)",
+        )
+        if selected:
+            self.set_external_editor_path(selected)
+            self.externalEditorChanged.emit(selected)
+        return bool(selected)
 
     def _request_open_file(self, path: str, line: int = 1):
         if path:
-            self.openFileRequested.emit({"path": path, "line": max(1, int(line or 1))})
+            external = bool(self.open_external_checkbox and self.open_external_checkbox.isChecked())
+            if external and not self.external_editor_path and not self._choose_external_editor():
+                return
+            self.openFileRequested.emit({
+                "path": path,
+                "line": max(1, int(line or 1)),
+                "external_editor": external,
+                "editor_path": self.external_editor_path if external else "",
+            })
 
     def _add_context_details(self, step_data):
         details = step_data.get("context_addition_details") or {}
@@ -383,9 +490,27 @@ class PipelineAttributeEditor(QWidget):
         ):
             values = details.get(key) or []
             if values:
+                rendered = []
+                for value in values:
+                    if key == "evidence" and isinstance(value, dict):
+                        source_path = str(value.get("file") or value.get("path") or "")
+                        location = Path(source_path).name or "project source"
+                        line = value.get("line") or value.get("lineno")
+                        owner = str(value.get("owner") or value.get("handler") or "").strip()
+                        kind = str(value.get("kind") or "usage evidence").replace("_", " ")
+                        description = f"{location}{':' + str(line) if line else ''}"
+                        if owner:
+                            description += f" • {owner}"
+                        description += f" • {kind}"
+                    else:
+                        description = str(value)
+                    if description and description not in rendered:
+                        rendered.append(description)
+                if not rendered:
+                    continue
                 lines.append("")
                 lines.append(f"{label}:")
-                lines.extend(f"- {value}" for value in values)
+                lines.extend(f"- {value}" for value in rendered)
         body = QLabel("\n".join(lines).strip() or "Context details unavailable.")
         body.setWordWrap(True)
         body.setTextInteractionFlags(body.textInteractionFlags() | Qt.TextSelectableByMouse)

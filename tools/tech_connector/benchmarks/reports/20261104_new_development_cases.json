@@ -1,0 +1,153 @@
+{
+  "scope": "Six new game-development prompts: helper discovery/reuse, inclusive sequence endpoint debugging, and multi-file tag/publish edits; professional and lightly informal wording. Pure Python disposable workspaces, official Tech Connector flow, 7B local model, selected solution compilers disabled. Not live DCC or cloud tests.",
+  "strict_completions": 0,
+  "full_behavioral_checks": 3,
+  "cases": [
+    {
+      "case": "dev1104_asset_paths_professional",
+      "seconds": 26.120505,
+      "status": "symbol_repair_stalled",
+      "strict_complete": false,
+      "checks_passed": 4,
+      "checks_total": 4,
+      "quality_issues": [
+        "devcase/catalog.py:unique_assets: generic docstring",
+        "devcase/paths.py:canonical_path: generic docstring"
+      ],
+      "scope_issues": [
+        "devcase/paths.py"
+      ],
+      "errors": [
+        "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\dev1104_round11_local7b\\attempts\\dev1104_asset_paths_professional\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\devcase\\paths.py:canonical_path: executable implementation is unchanged from the original despite approved behavior requirements."
+      ],
+      "attempt": "cp1103\\iteration11\\dev1104_round11_local7b\\attempts\\dev1104_asset_paths_professional\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+    },
+    {
+      "case": "dev1104_asset_paths_rough",
+      "seconds": 40.717621,
+      "status": "behavioral_proof_deferred",
+      "strict_complete": false,
+      "checks_passed": 1,
+      "checks_total": 4,
+      "quality_issues": [
+        "devcase/catalog.py:unique_assets: generic docstring",
+        "devcase/paths.py:canonical_path: generic docstring"
+      ],
+      "scope_issues": [
+        "devcase/paths.py"
+      ],
+      "errors": [
+        "Disposable behavior harness omitted required isolated tests: test_unique_assets_001, test_unique_assets_003, test_unique_assets_004"
+      ],
+      "attempt": "cp1103\\iteration11\\dev1104_round11_local7b\\attempts\\dev1104_asset_paths_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+    },
+    {
+      "case": "dev1104_multifile_tags_professional",
+      "seconds": 73.650058,
+      "status": "symbol_repair_stalled",
+      "strict_complete": false,
+      "checks_passed": 2,
+      "checks_total": 4,
+      "quality_issues": [],
+      "scope_issues": [],
+      "errors": [
+        "Disposable generated-patch validation failed: E..FF\n======================================================================\nERROR: test_clean_tags_001 (test_requirement_contract_9b20941d0d5c.GeneratedProof)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_mfp0savn\\__tech_connector_validation__\\test_requirement_contract_9b20941d0d5c.py\", line 91, in test_clean_tags_001\n    _tc_actual = _tc_probe_owner_c15c0975598a(values=_tc_arg_values)\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_mfp0savn\\devcase\\tags.py\", line 11, in clean_tags\n    raise ValueError('All elements in values must be strings')\nValueError: All elements in values must be strings\n\n======================================================================\nFAIL: test_make_record_003 (test_requirement_contract_9b20941d0d5c.GeneratedProof)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_mfp0savn\\__tech_connector_validation__\\test_requirement_contract_9b20941d0d5c.py\", line 74, in test_make_record_003\n    self.assertEqual(_tc_actual, _tc_expected_1)\nAssertionError: {'nam[18 chars]gs': (('t', 'a', 'g', '1'), ('T', 'a', 'g', '2[21 chars]1'))} != {'nam[18 chars]gs': ['tag1', 'Tag2', 'tag1']}\n+ {'name': 'example', 'tags': ['tag1', 'Tag2', 'tag1']}\n- {'name': 'example',\n-  'tags': (('t', 'a', 'g', '1'), ('T', 'a', 'g', '2'), ('t', 'a', 'g', '1'))}\n\n======================================================================\nFAIL: test_make_record_005 (test_requirement_contract_9b20941d0d5c.GeneratedProof)\n----------------------------------------------------------------------\nTraceback (most recent call last):\n  File \"C:\\Users\\Aaron\\AppData\\Local\\Temp\\tech_connector_patch_validation_mfp0savn\\__tech_connector_validation__\\test_requirement_contract_9b20941d0d5c.py\", line 85, in test_make_record_005\n    self.assertEqual(_tc_actual, _tc_expected_1)\nAssertionError: {'nam[18 chars]gs': (('t', 'a', 'g', '1'), ('T', 'a', 'g', '2[21 chars]1'))} != {'nam[18 chars]gs': ['tag1', 'Tag2', 'tag1']}\n+ {'name': 'example', 'tags': ['tag1', 'Tag2', 'tag1']}\n- {'name': 'example',\n-  'tags': (('t', 'a', 'g', '1'), ('T', 'a', 'g', '2'), ('t', 'a', 'g', '1'))}\n\n----------------------------------------------------------------------\nRan 5 tests in 0.001s\n\nFAILED (failures=2, errors=1)",
+        "APPROVED BEHAVIOR CONTRACT FAILURE: [{\"behavior_id\":\"R2_B01\",\"requirement_id\":\"R2\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1103\\\\iteration11\\\\dev1104_round11_local7b\\\\attempts\\\\dev1104_multifile_tags_professional\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\devcase\\\\tags.py\",\"symbol\":\"clean_tags\",\"callable_name\":\"clean_tags\"}],\"polarity\":\"invariant\",\"preconditions\":[],\"operation\":\"clean_tags(values) must strip strings, drop blanks, remove duplicates case-insensitively while retaining first spelling and order\",\"expected_observations\":[\"Setup the minimum valid state for `clean_tags`; invoke only the public operation owned by R2; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: clean_tags(values) must strip strings, drop blanks, remove duplicates case-insensitively while retaining first spelling and order\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D1_1\",\"callable_name\":\"clean_tags\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: clean_tags(values) must strip strings, drop blanks, remove duplicates case-insensitively while retaining first spelling and order\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D1_1\",\"callable_name\":\"clean_tags\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: clean_tags(values) must strip strings, drop blanks, remove duplicates case-insensitively while retaining first spelling and order Apply these approved mechanics: Preserve the explicitly requested order; if it is input or project order, retain first-seen items without sorting them. Implement `clean_tags` as its own atomic public operation with this exact stated behavior: must strip strings, drop blanks, remove duplicates case-insensitively while retaining first spelling and order. Do not move that transition into an unrelated method or test fixture.\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D1_1\",\"callable_name\":\"clean_tags\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: clean_tags(values) must strip strings, drop blanks, remove duplicates case-insensitively while retaining first spelling and order\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Setup the minimum valid state for `clean_tags`; invoke only the public operation owned by R2; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: clean_tags(values) must strip strings, drop blanks, remove duplicates case-insensitively while retaining first spelling and order\"]}]},{\"behavior_id\":\"R4_B01\",\"requirement_id\":\"R4\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1103\\\\iteration11\\\\dev1104_round11_local7b\\\\attempts\\\\dev1104_multifile_tags_professional\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\devcase\\\\publish.py\",\"symbol\":\"make_record\",\"callable_name\":\"make_record\"}],\"polarity\":\"invariant\",\"preconditions\":[],\"operation\":\"make_record(name, tags) must return a dict with exactly name and tags, preserving name verbatim and using clean_tags for tags\",\"expected_observations\":[\"Setup the minimum valid state for `make_record`; invoke only the public operation owned by R4; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: make_record(name, tags) must return a dict with exactly name and tags, preserving name verbatim and using clean_tags for tags\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D2_1\",\"callable_name\":\"make_record\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: make_record(name, tags) must return a dict with exactly name and tags, preserving name verbatim and using clean_tags for tags\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D2_1\",\"callable_name\":\"make_record\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: make_record(name, tags) must return a dict with exactly name and tags, preserving name verbatim and using clean_tags for tags Apply these approved mechanics: Implement `make_record` as its own atomic public operation with this exact stated behavior: must return a dict with exactly name and tags, preserving name verbatim and using clean_tags for tags. Do not move that transition into an unrelated method or test fixture.\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D2_1\",\"callable_name\":\"make_record\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: make_record(name, tags) must return a dict with exactly name and tags, preserving name verbatim and using clean_tags for tags\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Setup the minimum valid state for `make_record`; invoke only the public operation owned by R4; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: make_record(name, tags) must return a dict with exactly name and tags, preserving name verbatim and using clean_tags for tags\"]}]},{\"behavior_id\":\"R5_B01\",\"requirement_id\":\"R5\",\"production_owners\":[{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1103\\\\iteration11\\\\dev1104_round11_local7b\\\\attempts\\\\dev1104_multifile_tags_professional\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\devcase\\\\tags.py\",\"symbol\":\"clean_tags\",\"callable_name\":\"clean_tags\"},{\"path\":\"C:\\\\Users\\\\Aaron\\\\Documents\\\\ChatGPT\\\\TechConnect\\\\cp1103\\\\iteration11\\\\dev1104_round11_local7b\\\\attempts\\\\dev1104_multifile_tags_professional\\\\tech\\\\ollama_qwen2_5_coder_7b\\\\run_01\\\\workspace\\\\devcase\\\\publish.py\",\"symbol\":\"make_record\",\"callable_name\":\"make_record\"}],\"polarity\":\"rejection\",\"preconditions\":[],\"operation\":\"Do not mutate inputs\",\"expected_observations\":[\"Setup the minimum valid state for `clean_tags`; invoke only the public operation owned by R5; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: Do not mutate inputs\",\"Setup the minimum valid state for `make_record`; invoke only the public operation owned by R5; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: Do not mutate inputs\"],\"execution_steps\":[{\"step_id\":\"S1\",\"phase\":\"setup\",\"chunk_id\":\"D1_1\",\"callable_name\":\"clean_tags\",\"instruction\":\"Construct the caller-visible inputs needed to prove this exact approved operation without invoking it: Do not mutate inputs\",\"requires\":[],\"produces\":[],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S2\",\"phase\":\"action\",\"chunk_id\":\"D2_1\",\"callable_name\":\"make_record\",\"instruction\":\"Invoke the approved callable with inputs that exercise this exact operation and retain its result: Do not mutate inputs Apply these approved mechanics: Forbid every named operation in the approved owner and validate that no handler contains or reaches those blocking calls. Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container. Forbid every named operation in the approved owner and validate that no handler contains or reaches those blocking calls. Preserve the caller-owned input unchanged: read the required fields and return a distinct result object instead of returning or modifying the input container.\",\"requires\":[],\"produces\":[\"verified_call_result\"],\"invalidates\":[],\"assertions\":[]},{\"step_id\":\"S3\",\"phase\":\"observation\",\"chunk_id\":\"D2_1\",\"callable_name\":\"make_record\",\"instruction\":\"Observe and assert the exact approved postcondition immediately after the action: Do not mutate inputs\",\"requires\":[\"verified_call_result\"],\"produces\":[],\"invalidates\":[],\"assertions\":[\"Setup the minimum valid state for `clean_tags`; invoke only the public operation owned by R5; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: Do not mutate inputs\",\"Setup the minimum valid state for `make_record`; invoke only the public operation owned by R5; assert this exact requested postcondition and every stated rejection without substituting a weaker proxy check: Do not mutate inputs\"]}]}]"
+      ],
+      "attempt": "cp1103\\iteration11\\dev1104_round11_local7b\\attempts\\dev1104_multifile_tags_professional\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+    },
+    {
+      "case": "dev1104_multifile_tags_rough",
+      "seconds": 48.108009,
+      "status": "symbol_repair_stalled",
+      "strict_complete": false,
+      "checks_passed": 2,
+      "checks_total": 4,
+      "quality_issues": [],
+      "scope_issues": [],
+      "errors": [
+        "C:\\Users\\Aaron\\Documents\\ChatGPT\\TechConnect\\cp1103\\iteration11\\dev1104_round11_local7b\\attempts\\dev1104_multifile_tags_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\workspace\\devcase\\publish.py:make_record: executable implementation is unchanged from the original despite approved behavior requirements."
+      ],
+      "attempt": "cp1103\\iteration11\\dev1104_round11_local7b\\attempts\\dev1104_multifile_tags_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+    },
+    {
+      "case": "dev1104_sequence_end_professional",
+      "seconds": 18.877334,
+      "status": "preview_ok",
+      "strict_complete": false,
+      "checks_passed": 5,
+      "checks_total": 5,
+      "quality_issues": [
+        "devcase/sequence.py:end_frame: generic docstring"
+      ],
+      "scope_issues": [],
+      "errors": [],
+      "attempt": "cp1103\\iteration11\\dev1104_round11_local7b\\attempts\\dev1104_sequence_end_professional\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+    },
+    {
+      "case": "dev1104_sequence_end_rough",
+      "seconds": 24.670838,
+      "status": "preview_ok",
+      "strict_complete": false,
+      "checks_passed": 5,
+      "checks_total": 5,
+      "quality_issues": [
+        "devcase/sequence.py:end_frame: generic docstring"
+      ],
+      "scope_issues": [],
+      "errors": [],
+      "attempt": "cp1103\\iteration11\\dev1104_round11_local7b\\attempts\\dev1104_sequence_end_rough\\tech\\ollama_qwen2_5_coder_7b\\run_01\\attempt.json"
+    }
+  ],
+  "checker_controls": [
+    {
+      "case": "dev1104_asset_paths_professional",
+      "seed_rejected": true,
+      "positive_passed": true,
+      "positive_result": "{\"passed\": 4, \"total\": 4, \"failures\": []}\n",
+      "error": ""
+    },
+    {
+      "case": "dev1104_asset_paths_rough",
+      "seed_rejected": true,
+      "positive_passed": true,
+      "positive_result": "{\"passed\": 4, \"total\": 4, \"failures\": []}\n",
+      "error": ""
+    },
+    {
+      "case": "dev1104_sequence_end_professional",
+      "seed_rejected": true,
+      "positive_passed": true,
+      "positive_result": "{\"passed\": 5, \"total\": 5, \"failures\": []}\n",
+      "error": ""
+    },
+    {
+      "case": "dev1104_sequence_end_rough",
+      "seed_rejected": true,
+      "positive_passed": true,
+      "positive_result": "{\"passed\": 5, \"total\": 5, \"failures\": []}\n",
+      "error": ""
+    },
+    {
+      "case": "dev1104_multifile_tags_professional",
+      "seed_rejected": true,
+      "positive_passed": true,
+      "positive_result": "{\"passed\": 4, \"total\": 4, \"failures\": []}\n",
+      "error": ""
+    },
+    {
+      "case": "dev1104_multifile_tags_rough",
+      "seed_rejected": true,
+      "positive_passed": true,
+      "positive_result": "{\"passed\": 4, \"total\": 4, \"failures\": []}\n",
+      "error": ""
+    }
+  ],
+  "limitations": [
+    "One repetition per wording; no sustained reliability claim.",
+    "Informal wording retains the full specification; these are not ambiguous beginner prompts.",
+    "Pure-Python behavior checks do not validate live Maya, Blender or Unreal.",
+    "The current hidden checks do not exhaust every input-mutation or helper-reuse implementation variant."
+  ],
+  "demo_ready": false
+}

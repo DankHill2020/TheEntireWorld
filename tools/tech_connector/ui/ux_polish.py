@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import re
 from typing import Callable
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QSettings, Qt, Signal
 from PySide6.QtGui import QAction, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractButton, QAbstractItemView, QApplication, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
@@ -421,22 +421,51 @@ def apply_3d_viewer_ux_polish(viewer: QWidget) -> None:
         return
     banner = QFrame(viewer)
     banner.setObjectName("uxContextGuide")
+    banner.setAccessibleName("Import DCC and engine content reminder")
     row = QHBoxLayout(banner)
     row.setContentsMargins(10, 5, 7, 5)
     row.setSpacing(8)
     label = QLabel(
-        "3D workflow:  1 Load or sync a scene  →  2 Select an object in the Outliner  →  "
-        "3 Choose a tool  →  4 Preview, tune, then export"
+        "Bring more content into this view: import live Maya, Blender, Houdini, Unreal, or Unity scenes, "
+        "or open FBX, OBJ, glTF, USD, Alembic, and texture assets."
     )
     label.setWordWrap(True)
     set_ui_role(label, "muted")
     row.addWidget(label, 1)
+    browse = QPushButton("Browse sources")
+    configure_button(
+        browse, "external_link", text="Browse sources",
+        tooltip="Find connected DCC and engine sessions and choose scenes to import.", role="primary",
+    )
+    browse.clicked.connect(
+        lambda: getattr(viewer, "show_import_scene_dialog", lambda: None)()
+    )
+    row.addWidget(browse)
+    import_asset = QPushButton("Import asset")
+    configure_button(
+        import_asset, "folder", text="Import asset",
+        tooltip="Open an engine-ready scene, mesh, or texture file from disk.", role="quiet",
+    )
+    import_asset.clicked.connect(
+        lambda: getattr(viewer, "open_or_import_file_dialog", lambda: None)()
+    )
+    row.addWidget(import_asset)
     close = QPushButton("Got it")
-    configure_button(close, "check", text="Got it", tooltip="Hide this workflow reminder.", role="quiet")
-    close.clicked.connect(banner.hide)
+    configure_button(close, "check", text="Got it", tooltip="Hide this import reminder on future launches.", role="quiet")
+
+    def dismiss_import_reminder() -> None:
+        QSettings().setValue("dcc_viewer/import_sources_prompt_dismissed_v1", True)
+        banner.hide()
+
+    close.clicked.connect(dismiss_import_reminder)
     row.addWidget(close)
     root.insertWidget(max(0, root.indexOf(splitter)), banner)
+    banner.setVisible(not QSettings().value(
+        "dcc_viewer/import_sources_prompt_dismissed_v1", False, type=bool
+    ))
     viewer.viewer_getting_started_hint = banner
+    viewer.viewer_import_sources_btn = browse
+    viewer.viewer_import_asset_btn = import_asset
     outliner = getattr(viewer, "scene_outliner", None)
     if isinstance(outliner, QTreeWidget):
         outliner.setToolTip(

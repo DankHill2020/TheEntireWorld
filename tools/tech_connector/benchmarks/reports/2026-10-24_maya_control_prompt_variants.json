@@ -1,0 +1,25 @@
+{
+  "schema": "tech_connector.benchmark_report.v1",
+  "area": "Maya FBX to HumanIK to control-rig prompt routing",
+  "result": "partial_improvement_verified",
+  "before": {
+    "complete_prompt_with_save_path": "dcc_execute with output_scene missing",
+    "natural_maya_controls_prompt": "action_graph without selected file bindings"
+  },
+  "after": {
+    "complete_prompt_with_save_or_save_as_path": "dcc_execute with output_scene bound and no missing inputs",
+    "natural_maya_controls_prompt": "dcc_execute with output bound; unlabeled input roles remain explicitly missing",
+    "read_only_question": "does not execute",
+    "cross_host_prompt": "does not collapse to the single Maya operation"
+  },
+  "checks": {
+    "command": "python -B -m unittest discover -s tech_connector/benchmarks/tests -p test_maya_control_prompt_variants.py -v",
+    "passed": 6,
+    "failed": 0
+  },
+  "limitations": [
+    "This verifies route and argument extraction only, not Maya HumanIK solve or control-bake quality.",
+    "Unlabeled source and target asset paths remain unbound; the route reports missing roles instead of guessing.",
+    "No Codex-level parity or end-to-end demo readiness is claimed."
+  ]
+}

@@ -116,7 +116,9 @@ def _control(
     if existing is None:
         bpy.context.scene.collection.objects.link(control)
     control.empty_display_type = display
-    control.empty_display_size = max(float(getattr(bone, "length", 1.0)) * 0.35, 0.1)
+    world_bone_length = (armature.matrix_world.to_3x3() @
+                         (bone.tail_local - bone.head_local)).length
+    control.empty_display_size = max(world_bone_length * 0.35, 0.02)
     # Controls must be created on the character's current solved pose.  Using
     # matrix_local here silently snapped a T-posed character back toward its
     # authored rest pose as soon as an FK constraint became active.
@@ -1087,8 +1089,10 @@ def _op_rig_build_full(payload: dict[str, Any]) -> dict[str, Any]:
     else:
         modules = [
             "root", "pelvis", "spine", "neck", "head",
-            "left_arm", "right_arm", "left_leg", "right_leg", "fingers",
+            "left_arm", "right_arm", "left_leg", "right_leg",
         ]
+        if any(definition.slots.get(slot) for slot in FINGER_SLOTS):
+            modules.append("fingers")
         optional_modules = {
             "mouth": ("UpperLipCenter", "LowerLipCenter", "LeftLipCorner", "RightLipCorner"),
             "eyes": ("LeftEye", "RightEye"), "brows": ("LeftBrow", "RightBrow"),
@@ -1131,6 +1135,184 @@ def _op_rig_build_full(payload: dict[str, Any]) -> dict[str, Any]:
                        "behavior_revision": RIG_BEHAVIOR_REVISION,
                        "rig_mapping_identity": marker,
                    })
+
+
+def build_control_rig_from_import(
+    armatures: list[str] | None = None,
+    *,
+    set_t_pose: bool = False,
+    ik_fk_blend: float = 0.0,
+) -> dict[str, Any]:
+    """Build editable controls for one imported armature and report the result.
+
+    The import stage supplies its newly created armature names.  Refusing an
+    ambiguous scene keeps a prompt from rigging an unrelated open character.
+    """
+    requested = list(armatures or [])
+    if not requested:
+        requested = [obj.name for obj in bpy.data.objects if obj.type == "ARMATURE"]
+    if len(requested) != 1:
+        raise ValueError(f"Expected one imported Blender armature, found {requested!r}")
+    armature = bpy.data.objects.get(requested[0])
+    if armature is None or armature.type != "ARMATURE":
+        raise ValueError(f"Imported Blender armature does not exist: {requested[0]}")
+    existing = [obj for obj in bpy.data.objects if obj.get("tc_rig_module") and
+                str(obj.get("tc_target_bone", "")).startswith(armature.name + ":")]
+
+    rows = [row for row in scene_joints()["data"]["joints"]
+            if str(row["id"]).startswith(armature.name + ":")]
+    definition = auto_map_character(rows, name=armature.name, source_provider="blender",
+                                    source_root=armature.name)
+    bone_names = {bone.name for bone in armature.data.bones}
+    # FBX import commonly prefixes bone names with a character namespace.
+    # A name-only mapper may prefer a deeper "hipswing" under Spine; choose
+    # the actual pelvis/hips ancestor of the mapped Spine for the root slot.
+    spine_id = definition.slots.get("Spine", "")
+    spine_bone = armature.data.bones.get(spine_id.removeprefix(armature.name + ":"))
+    if spine_bone is not None:
+        ancestor = spine_bone.parent
+        while ancestor is not None:
+            if ancestor.name.rsplit(":", 1)[-1].casefold() in {"pelvis", "hips"}:
+                definition.slots["Hips"] = f"{armature.name}:{ancestor.name}"
+                break
+            ancestor = ancestor.parent
+    for side, prefix in (("Left", "l"), ("Right", "r")):
+        for index in range(1, 5):
+            bone_name = f"{prefix}_thumb_0{index}"
+            if bone_name in bone_names:
+                definition.slots[f"{side}HandThumb{index}"] = f"{armature.name}:{bone_name}"
+        for slot in list(definition.slots):
+            if slot.startswith(side + "InHand") and "inhand" not in definition.slots[slot].lower():
+                del definition.slots[slot]
+    validation = validate_character_definition(definition, rows)
+    if not validation.ok:
+        raise ValueError("Imported armature mapping is invalid: " + json.dumps(validation.to_dict()))
+    result = ({"ok": True, "warnings": [], "data": {"modules": []}}
+              if armature.get("tc_control_rig") and existing else _op_rig_build_full({
+                  "definition": definition.to_dict(),
+                  "options": {"set_t_pose": bool(set_t_pose), "ik_fk_blend": float(ik_fk_blend)},
+              }))
+    if not result.get("ok"):
+        raise RuntimeError("Blender control rig build failed: " + "; ".join(result.get("warnings") or []))
+
+    # Use the imported joint names on controls whenever the generated control
+    # has a direct bone target. These are the names animators expect after a
+    # Maya-to-Blender transfer; constraints keep object references by identity.
+    for control in list(bpy.data.objects):
+        target = str(control.get("tc_target_bone", ""))
+        if not target.startswith(armature.name + ":") or not control.get("tc_rig_module"):
+            continue
+        bone_name = target.split(":", 1)[1]
+        target_bone = armature.data.bones.get(bone_name)
+        if target_bone is not None:
+            world_length = (armature.matrix_world.to_3x3() @
+                            (target_bone.tail_local - target_bone.head_local)).length
+            control.empty_display_size = max(world_length * 0.35, 0.02)
+        name = control.name
+        if ("driver" in name or name.endswith("_ik_ctrl") or "pole" in name or
+                name.startswith(("l_", "r_", "c_", "nose_", "jaw_", "tongue_", "upper_", "lower_"))):
+            control.show_in_front = True
+            continue
+        suffix = ("_fk_ctrl" if name.endswith("_fk_ctrl") else
+                  "_sub_ctrl" if name.endswith("_sub_ctrl") else
+                  "_ctrl" if name.endswith("_ctrl") else "")
+        desired = bone_name + suffix if suffix else ""
+        if desired and desired != name and bpy.data.objects.get(desired) is None:
+            control.name = desired
+        control.show_in_front = True
+
+    # The shared semantic rig covers the major IK/FK and face modules. Fill in
+    # weighted detail bones so the imported character has editable controls
+    # for its additional brow, lip, twist, and other deform joints as well.
+    weighted = set()
+    for obj in bpy.data.objects:
+        if obj.type == "MESH" and any(
+            modifier.type == "ARMATURE" and modifier.object == armature
+            for modifier in obj.modifiers
+        ):
+            weighted.update(group.name for group in obj.vertex_groups)
+    for bone in armature.pose.bones:
+        if bone.name not in weighted or bone.constraints:
+            continue
+        name = bone.name + "_ctrl"
+        if bpy.data.objects.get(name) is not None:
+            continue
+        control = bpy.data.objects[_copy_control(
+            f"{armature.name}:{bone.name}", name, "deform"
+        )]
+        control.show_in_front = True
+
+    controls_by_bone: dict[str, list[Any]] = {}
+    for control in bpy.data.objects:
+        target = str(control.get("tc_target_bone", ""))
+        if target.startswith(armature.name + ":") and not control.get("tc_internal_driver"):
+            controls_by_bone.setdefault(target.split(":", 1)[1], []).append(control)
+
+    def preferred_control(bone_name: str) -> Any:
+        candidates = controls_by_bone.get(bone_name, [])
+        if not candidates:
+            return None
+        return min(candidates, key=lambda obj: (
+            0 if obj.name == bone_name + "_ctrl" else
+            1 if obj.name == bone_name + "_fk_ctrl" else
+            2 if obj.name.endswith("_ctrl") and "_ik_" not in obj.name else 3,
+            obj.name,
+        ))
+
+    # FK controls must inherit their parent's motion; otherwise their world
+    # copy constraints hold child bones still when an animator moves the hips.
+    for bone_name, candidates in controls_by_bone.items():
+        bone = armature.data.bones.get(bone_name)
+        if bone is None:
+            continue
+        parent = bone.parent
+        while parent is not None and preferred_control(parent.name) is None:
+            parent = parent.parent
+        parent_control = preferred_control(parent.name) if parent is not None else None
+        for control in candidates:
+            if control.parent or control == parent_control or control.name.endswith("_ik_ctrl") or "pole" in control.name:
+                continue
+            if parent_control is not None:
+                world = control.matrix_world.copy()
+                control.parent = parent_control
+                control.matrix_world = world
+
+    # IK controls stay world oriented relative to the character's root, but
+    # their switch now drives the FK and IK constraint influences live.
+    root_control = preferred_control("origin")
+    for module, end_bone in (("left_arm", "l_hand"), ("right_arm", "r_hand"),
+                             ("left_leg", "l_ankle"), ("right_leg", "r_ankle")):
+        ik_control = bpy.data.objects.get(end_bone + "_ik_ctrl")
+        if ik_control is None:
+            continue
+        if root_control is not None and ik_control.parent is None:
+            world = ik_control.matrix_world.copy()
+            ik_control.parent = root_control
+            ik_control.matrix_world = world
+        ik_control["ik_fk_blend"] = max(0.0, min(1.0, float(ik_fk_blend)))
+        ik_control.update_tag()
+        for bone in armature.pose.bones:
+            for constraint in bone.constraints:
+                if _constraint_module(constraint) != module:
+                    continue
+                if constraint.name.endswith("_fk"):
+                    _drive_constraint_blend(constraint, ik_control, invert=True)
+                elif constraint.type == "IK" or constraint.name.endswith("_ik_rotation"):
+                    _drive_constraint_blend(constraint, ik_control, invert=False)
+    armature.update_tag()
+    bpy.context.view_layer.update()
+    controls = [obj for obj in bpy.data.objects if obj.get("tc_rig_module") and
+                str(obj.get("tc_target_bone", "")).startswith(armature.name + ":")]
+    if not controls or not armature.get("tc_control_rig"):
+        raise RuntimeError("Blender reported a rig build without usable controls")
+    armature["tc_rig_build_complete"] = True
+    return {"ok": True, "status": "completed", "armature": armature.name,
+            "control_rig": armature.name,
+            "bones": len(armature.data.bones), "controls": len(controls),
+            "control_names": [obj.name for obj in controls],
+            "constraints": sum(len(bone.constraints) for bone in armature.pose.bones),
+            "modules": result["data"]["modules"], "warnings": result.get("warnings") or [],
+            "mapping": definition.to_dict()}
 
 
 def _op_rig_remove_module(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1210,6 +1392,25 @@ def _drive_pose_bone_ik_stretch(pose_bone: Any, control: Any) -> None:
     target.id = control
     target.data_path = '["stretch"]'
     driver.expression = "stretch"
+
+
+def _drive_constraint_blend(constraint: Any, control: Any, *, invert: bool) -> None:
+    """Make the animator's IK/FK switch actually control solver influences."""
+    try:
+        constraint.driver_remove("influence")
+    except (TypeError, RuntimeError):
+        pass
+    fcurve = constraint.driver_add("influence")
+    driver = fcurve.driver
+    driver.type = "SCRIPTED"
+    variable = driver.variables.new()
+    variable.name = "blend"
+    variable.type = "SINGLE_PROP"
+    target = variable.targets[0]
+    target.id_type = "OBJECT"
+    target.id = control
+    target.data_path = '["ik_fk_blend"]'
+    driver.expression = "1-blend" if invert else "blend"
 
 
 def _op_rig_create_ik_fk_limb(payload: dict[str, Any]) -> dict[str, Any]:
@@ -1341,6 +1542,14 @@ def _op_rig_create_ik_fk_limb(payload: dict[str, Any]) -> dict[str, Any]:
     if hasattr(end_rotation, "mix_mode"):
         end_rotation.mix_mode = "REPLACE"
     end_rotation.influence = blend
+    for pose_bone in (start_pose, mid_pose, end_pose):
+        for constraint in pose_bone.constraints:
+            if _constraint_module(constraint) != module:
+                continue
+            if constraint.name.endswith("_fk"):
+                _drive_constraint_blend(constraint, ik_control, invert=True)
+            elif constraint == ik or constraint == end_rotation:
+                _drive_constraint_blend(constraint, ik_control, invert=False)
     start_armature["tc_control_rig"] = True
     return _result(True, "rig.create_ik_fk_limb", "Created Blender IK/FK limb controls.",
                    created_ids=[control.name for control in fk_controls] + [
@@ -1618,6 +1827,10 @@ def _op_rig_set_ik_fk_blend(payload: dict[str, Any]) -> dict[str, Any]:
         )
     if ik_control is not None:
         ik_control["ik_fk_blend"] = blend
+        ik_control.update_tag()
+    for armature in [obj for obj in bpy.data.objects if getattr(obj, "type", "") == "ARMATURE"]:
+        armature.update_tag()
+    bpy.context.view_layer.update()
     return _result(bool(changed), "rig.set_ik_fk_blend", "Updated Blender IK/FK blend." if changed else "IK limb was not found.",
                    changed_ids=changed)
 

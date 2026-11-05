@@ -9,6 +9,7 @@ param(
     [string]$Version = "",
     [string]$Python = "auto",
     [string]$DistRoot = "dist\windows",
+    [string]$BuildVenvPath = "",
     [string]$SigningCertificateThumbprint = "",
     [string]$TimestampUrl = "http://timestamp.digicert.com",
     [switch]$RequireCodeSigning,
@@ -187,7 +188,11 @@ if (-not $Version) {
     $Version = Read-AppVersion $repoRoot
 }
 
-$distRootAbs = Join-Path $repoRoot $DistRoot
+$distRootAbs = if ([System.IO.Path]::IsPathRooted($DistRoot)) {
+    [System.IO.Path]::GetFullPath($DistRoot)
+} else {
+    [System.IO.Path]::GetFullPath((Join-Path $repoRoot $DistRoot))
+}
 $stageRoot = Join-Path $distRootAbs "staged"
 $stageDir = Join-Path $stageRoot $Tier
 $buildRoot = Join-Path $distRootAbs "build\$Tier"
@@ -240,16 +245,21 @@ if ($BetaCandidate) {
 $nativeGraphDll = Build-NativeGraphRuntime $repoRoot $buildRoot $stageDir -SkipTests:$BetaCandidate
 $nativePlayerExe = Join-Path (Split-Path -Parent $nativeGraphDll) "tc_player.exe"
 
-$venvDir = Join-Path $distRootAbs ".venv-build"
+$venvDir = if ($BuildVenvPath) { [System.IO.Path]::GetFullPath($BuildVenvPath) } else { Join-Path $distRootAbs ".venv-build" }
+if ($BuildVenvPath -and -not $SkipDependencyInstall) {
+    throw "An external build environment requires -SkipDependencyInstall to avoid modifying it."
+}
 $venvPython = Join-Path $venvDir "Scripts\python.exe"
 if (Test-Path -LiteralPath $venvPython) {
     $venvInfo = Get-PythonInfo $venvPython
     if ($venvInfo.major -ne 3 -or $venvInfo.minor -ne 14 -or $venvInfo.bits -ne 64) {
         Write-Host "Replacing stale build environment created with Python $($venvInfo.major).$($venvInfo.minor)."
+        if ($BuildVenvPath) { throw "The external build environment must use 64-bit Python 3.14." }
         Remove-Item -LiteralPath $venvDir -Recurse -Force
     }
 }
 if (-not (Test-Path -LiteralPath $venvPython)) {
+    if ($BuildVenvPath) { throw "External build environment does not exist: $venvDir" }
     Invoke-Python -m venv $venvDir
 }
 
@@ -315,9 +325,6 @@ $pyiArgs = @(
     "--workpath", (Join-Path $buildRoot "pyinstaller-work"),
     "--specpath", (Join-Path $buildRoot "spec"),
     "--paths", $stageDir,
-    "--add-data", "$stageDir\tech_connector\assets;tech_connector\assets",
-    "--add-data", "$stageDir\tech_connector\data;tech_connector\data",
-    "--add-data", "$stageDir\tech_connector\knowledge;tech_connector\knowledge",
     "--collect-submodules", "tech_connector",
     "--collect-submodules", "reasoning_runtime",
     "--collect-all", "PySide6",
@@ -328,6 +335,21 @@ $pyiArgs = @(
     "--add-binary", "$nativePlayerExe;tech_connector\game_engine\native\bin",
     $launcherPath
 )
+foreach ($relativeData in @(
+    "tech_connector\assets",
+    "tech_connector\config",
+    "tech_connector\data",
+    "tech_connector\docs",
+    "tech_connector\knowledge",
+    "tech_connector\mobile_app",
+    "tech_connector\mobile_apk",
+    "workflows"
+)) {
+    $sourceData = Join-Path $stageDir $relativeData
+    if (Test-Path -LiteralPath $sourceData) {
+        $pyiArgs += @("--add-data", "$sourceData;$relativeData")
+    }
+}
 
 if ($canonicalTier -eq "combined") {
     if (Test-Path -LiteralPath "$stageDir\maya_tools") {
@@ -348,13 +370,18 @@ $frozenExe = Join-Path $frozenAppDir "$exeName.exe"
 if (-not (Test-Path -LiteralPath $frozenExe)) {
     throw "Frozen executable was not created: $frozenExe"
 }
-foreach ($requiredQtFile in @(
+foreach ($requiredFile in @(
     "_internal\PySide6\QtCore.pyd",
-    "_internal\PySide6\Qt6Core.dll"
+    "_internal\PySide6\Qt6Core.dll",
+    "_internal\tech_connector\config\licensing.json",
+    "_internal\tech_connector\docs\ui\README.md",
+    "_internal\tech_connector\game_engine\native\bin\tc_graph_runtime.dll",
+    "_internal\tech_connector\game_engine\native\bin\tc_player.exe",
+    "_internal\tech_connector\mobile_app\index.html"
 )) {
-    $requiredQtPath = Join-Path $frozenAppDir $requiredQtFile
-    if (-not (Test-Path -LiteralPath $requiredQtPath -PathType Leaf)) {
-        throw "Frozen app is missing required Qt runtime file: $requiredQtFile"
+    $requiredPath = Join-Path $frozenAppDir $requiredFile
+    if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) {
+        throw "Frozen app is missing required runtime file: $requiredFile"
     }
 }
 

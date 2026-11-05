@@ -245,6 +245,10 @@ def materialize_plan_data_flow_contracts(
                 continue
             record = dict(raw_record)
             qualified_name = str(record.get("qualified_name") or "")
+            if not qualified_name:
+                # A selected API without an identity cannot be called, imported,
+                # or used as binding evidence. Ignore stale index fragments.
+                continue
             signature = str(record.get("signature") or "")
             evidence_id = str(
                 record.get("evidence_id")

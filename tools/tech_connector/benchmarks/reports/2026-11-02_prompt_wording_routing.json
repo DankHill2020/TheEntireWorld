@@ -1,0 +1,30 @@
+[
+  {
+    "case_id": "game_multifile_damage_professional",
+    "route": "target_discovery",
+    "seconds": 0.2693,
+    "serialized_bytes": 776161,
+    "requires_generation": true
+  },
+  {
+    "case_id": "game_multifile_damage_rough",
+    "route": "target_discovery",
+    "seconds": 0.0829,
+    "serialized_bytes": 569449,
+    "requires_generation": true
+  },
+  {
+    "case_id": "debug_pipeline_falsey_step_result_professional",
+    "route": "target_discovery",
+    "seconds": 0.055,
+    "serialized_bytes": 564844,
+    "requires_generation": true
+  },
+  {
+    "case_id": "debug_pipeline_falsey_step_result_rough",
+    "route": "target_discovery",
+    "seconds": 0.0495,
+    "serialized_bytes": 533165,
+    "requires_generation": true
+  }
+]

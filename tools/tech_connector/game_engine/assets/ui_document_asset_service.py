@@ -140,6 +140,37 @@ def layout_ui_document(values: Mapping[str, Any], *, viewport: tuple[int, int] |
     }
 
 
+def audit_ui_document_accessibility(
+    values: Mapping[str, Any], *, viewport: tuple[int, int] | None = None,
+) -> tuple[AssetValidationIssue, ...]:
+    """Flag button geometry that could make a valid layout hard to operate."""
+    try:
+        layout = layout_ui_document(values, viewport=viewport)
+    except ValueError as exc:
+        return (AssetValidationIssue("warning", "ui_viewport_preview", str(exc)),)
+    width, height = layout["viewport"]
+    left, top, right, bottom = layout["safe_area"]
+    bounds = (left, top, width - right, height - bottom)
+    mobile = width <= 600
+    issues: list[AssetValidationIssue] = []
+    for widget in layout["widgets"]:
+        if widget["type"] != "button" or not widget["visible"]:
+            continue
+        x, y, w, h = widget["rect"]
+        name = widget["id"]
+        if x < bounds[0] or y < bounds[1] or x + w > bounds[2] or y + h > bounds[3]:
+            issues.append(AssetValidationIssue(
+                "warning", "ui_button_outside_safe_area",
+                f"{name}: button extends outside the {int(width)} × {int(height)} viewport safe area.",
+            ))
+        if mobile and (w < 44 or h < 44):
+            issues.append(AssetValidationIssue(
+                "warning", "ui_button_touch_target",
+                f"{name}: button is {w:g} × {h:g} pixels at {int(width)} × {int(height)}; use at least 44 × 44 for the mobile touch target.",
+            ))
+    return tuple(issues)
+
+
 class UIDocumentAssetService:
     def __init__(self, project_root: str | Path, database: AssetDatabase) -> None:
         self.project_root = Path(project_root).resolve()
@@ -187,6 +218,9 @@ class UIDocumentAssetService:
             return (AssetValidationIssue("error", "invalid_ui_document", str(exc)),)
         issues = list(validate_ui_document(values))
         if not any(issue.severity == "error" for issue in issues):
+            reference = tuple(values["canvas"]["size"])
+            for viewport in dict.fromkeys((reference, (390, 844))):
+                issues.extend(audit_ui_document_accessibility(values, viewport=viewport))
             try:
                 self._dependency_edges(asset_id, values)
             except ValueError as exc:
@@ -237,4 +271,4 @@ class UIDocumentAssetService:
         self.database.set_dependencies(asset_id, self._dependency_edges(asset_id, values))
 
 
-__all__ = ["UIDocumentAssetService", "layout_ui_document", "validate_ui_document"]
+__all__ = ["UIDocumentAssetService", "audit_ui_document_accessibility", "layout_ui_document", "validate_ui_document"]

@@ -521,18 +521,6 @@ def offset_transform_track_keys(track, offset_frames):
             offset_key_times_in_section(section, offset_frames)
 
 
-def set_section_range(section, start_frame, end_frame):
-    """
-    Sets the start and end time for the given section directly.
-    :param section: actual section object in sequencer
-    :param start_frame: start frame to set the section to
-    :param end_frame: end frame to set the section to
-    :return:
-    """
-    section.set_start_frame(start_frame)
-    section.set_end_frame(end_frame)
-
-
 def list_all_tracks_in_sequence(sequence):
     """
 
@@ -1411,12 +1399,9 @@ def read_dict_from_file(file_path):
 
 def list_all_maps():
     asset_registry = unreal.AssetRegistryHelpers.get_asset_registry()
-    all_assets = asset_registry.get_assets_by_class("World", True)
-    map_paths = []
-    for asset_data in all_assets:
-        map_paths.append(asset_data.package_name)
-
-    return
+    world_class = unreal.TopLevelAssetPath("/Script/Engine", "World")
+    all_assets = asset_registry.get_assets_by_class(world_class, True)
+    return [str(asset_data.package_name) for asset_data in all_assets]
 
 
 def find_uasset_path(file_name):

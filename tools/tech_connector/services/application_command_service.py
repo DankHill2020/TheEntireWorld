@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
@@ -12,6 +14,7 @@ from reasoning_runtime.engine.progress_events import ActivityEvent, EngineResult
 from reasoning_runtime.engine.request_context import RequestContext
 from tech_connector.engine.request_engine import RequestEngine
 from tech_connector.services.remote_state_service import AppEventBus, RemoteJob, RemoteJobStore
+from tech_connector.services.project_library_service import ProjectLibraryService
 from tech_connector.services.studio_profile_service import studio_profile_summary
 
 
@@ -38,12 +41,17 @@ class ApplicationCommandService:
         self.event_bus = event_bus or AppEventBus()
         self.job_store = job_store or RemoteJobStore()
         self.prompt_runner = prompt_runner
-        
-        self.prompt_runner = prompt_runner
         self.desktop_window = None
         self._two_factor_pin: str | None = None
         self._two_factor_expiry: float = 0.0
         self._two_factor_verified_tokens: set[str] = set()
+        self.project_library = ProjectLibraryService(
+            self._project_library_roots,
+            opener=self._open_project_library_file,
+        )
+        self._project_batch_lock = threading.Lock()
+        self._project_batch_control_lock = threading.RLock()
+        self._project_batch_controls: dict[str, dict[str, Any]] = {}
 
 
     def execute(self, command: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -51,6 +59,45 @@ class ApplicationCommandService:
         payload = payload or {}
         if command == "retrieve_status":
             return {"ok": True, "status": self.retrieve_status()}
+        if command == "browse_project_library":
+            return self.project_library.browse(
+                root_id=str(payload.get("root_id") or ""),
+                folder=str(payload.get("folder") or ""),
+                query=str(payload.get("query") or ""),
+                kind=str(payload.get("kind") or "all"),
+                limit=int(payload.get("limit") or 200),
+            )
+        if command == "project_file_details":
+            try:
+                return self.project_library.details(str(payload.get("file_id") or ""))
+            except (KeyError, ValueError, FileNotFoundError) as exc:
+                return {"ok": False, "error": str(exc)}
+        if command == "open_project_file":
+            return self.open_project_file(str(payload.get("file_id") or ""))
+        if command == "refresh_project_library_index":
+            return self.refresh_project_library_index(full=bool(payload.get("full", False)))
+        if command == "preflight_project_batch":
+            return self.preflight_project_batch(payload)
+        if command == "create_project_batch_plan":
+            return self.create_project_batch_plan(payload)
+        if command == "approve_project_batch":
+            return self.approve_project_batch(str(payload.get("job_id") or ""))
+        if command == "pause_job":
+            return self.pause_job(str(payload.get("job_id") or ""))
+        if command == "resume_job":
+            return self.resume_job(str(payload.get("job_id") or ""))
+        if command == "skip_project_batch_file":
+            return self.skip_project_batch_file(
+                str(payload.get("job_id") or ""),
+                str(payload.get("file_id") or ""),
+            )
+        if command == "retry_failed_project_batch":
+            return self.retry_failed_project_batch(str(payload.get("job_id") or ""))
+        if command == "list_project_library_pipelines":
+            return {
+                "ok": True,
+                "pipelines": self.list_project_library_pipelines(list(payload.get("file_ids") or [])),
+            }
         if command == "list_jobs":
             return {"ok": True, "jobs": self.job_store.list_jobs(int(payload.get("limit") or 50), state=str(payload.get("state") or "all"))}
         if command == "push_texture_to_dcc":
@@ -178,6 +225,458 @@ class ApplicationCommandService:
             "pipeline_count": len(self.list_pipelines()),
             "applications": self.list_applications(),
             "desktop": self.desktop_context(),
+            "project_library": self.project_library.status(),
+        }
+
+    def _project_library_roots(self) -> list[str]:
+        if self.app_service is None or not hasattr(self.app_service, "project_roots"):
+            return []
+        try:
+            return [str(root) for root in self.app_service.project_roots()]
+        except Exception:
+            return []
+
+    def _open_project_library_file(self, path: Path) -> bool:
+        # DCC/project files intentionally use the operating system's registered
+        # application. No executable name or command line comes from mobile.
+        import os
+
+        if os.name != "nt" or not hasattr(os, "startfile"):
+            return False
+        os.startfile(str(path))  # type: ignore[attr-defined]
+        return True
+
+    def open_project_file(self, file_id: str) -> dict[str, Any]:
+        try:
+            result = self.project_library.open_file(file_id)
+        except (KeyError, ValueError, FileNotFoundError, OSError) as exc:
+            return {"ok": False, "error": str(exc)}
+        if result.get("ok"):
+            record = result.get("file") or {}
+            self.event_bus.publish(
+                "project_file_opened",
+                f"Opened {record.get('name') or 'project file'} on the desktop.",
+                payload={"file_id": file_id, "application": record.get("application")},
+            )
+        return result
+
+    def refresh_project_library_index(self, *, full: bool = False) -> dict[str, Any]:
+        job = self.job_store.create(
+            "rebuild_project_index" if full else "refresh_project_index",
+            {"full": full, "scope": "approved_project_roots"},
+        )
+        job.update(status="queued", current_step="Index refresh queued", progress=1)
+        self.event_bus.publish(
+            "project_index_queued",
+            "Full project index rebuild queued." if full else "Project index refresh queued.",
+            job_id=job.job_id,
+        )
+
+        def run() -> None:
+            try:
+                job.update(status="executing", current_step="Scanning approved project roots", progress=5)
+
+                def progress(scanned: int, _total: int, label: str) -> None:
+                    if job.status == "cancelled":
+                        return
+                    percent = min(58, 5 + max(1, scanned // 100))
+                    job.update(status="executing", current_step=f"Scanning {label}", progress=percent)
+
+                result = self.project_library.refresh(
+                    full=full,
+                    progress=progress,
+                    should_stop=lambda: job.status == "cancelled",
+                )
+                if job.status == "cancelled" or result.get("cancelled"):
+                    self.event_bus.publish("project_index_cancelled", "Project index refresh cancelled.", job_id=job.job_id, severity="warn")
+                    return
+                job.reports.append({"type": "project_library_index", "summary": "Mobile Project Library index updated.", "result": result})
+                job.update(status="executing", current_step="Updating desktop knowledge index", progress=65)
+                self._run_desktop_index_worker(job)
+                if job.status == "cancelled":
+                    return
+                job.result = result
+                job.update(status="completed", current_step="Project index ready", progress=100)
+                self.event_bus.publish(
+                    "project_index_completed",
+                    f"Project index ready: {result.get('scanned', 0)} files scanned.",
+                    job_id=job.job_id,
+                    payload=result,
+                )
+            except Exception as exc:
+                if job.status != "cancelled":
+                    job.add_error(str(exc))
+                    self.event_bus.publish("project_index_failed", str(exc), job_id=job.job_id, severity="error")
+
+        threading.Thread(target=run, daemon=True, name=f"tc-project-index-{job.job_id[:8]}").start()
+        return {"ok": True, "job": job.to_dict()}
+
+    def _run_desktop_index_worker(self, job: RemoteJob) -> None:
+        if self.app_service is None or not hasattr(self.app_service, "build_index"):
+            job.add_warning("The Project Library was refreshed, but the desktop knowledge index adapter is unavailable.")
+            return
+        try:
+            existing = getattr(self.app_service, "index_worker", None)
+            if existing is not None and hasattr(existing, "isRunning") and existing.isRunning():
+                job.add_warning("The desktop knowledge index was already running; the Project Library refresh still completed.")
+                return
+            worker = self.app_service.build_index()
+            if worker is None or not hasattr(worker, "start"):
+                job.add_warning("The desktop knowledge index did not return a runnable worker.")
+                return
+            outcomes: list[tuple[bool, str]] = []
+            signal = getattr(worker, "finished_ok", None)
+            if signal is not None and hasattr(signal, "connect"):
+                signal.connect(lambda ok, message: outcomes.append((bool(ok), str(message))))
+            worker.start()
+            while hasattr(worker, "isRunning") and worker.isRunning():
+                if job.status == "cancelled" and hasattr(worker, "stop"):
+                    worker.stop()
+                if hasattr(worker, "wait"):
+                    worker.wait(250)
+                else:
+                    time.sleep(0.25)
+            if outcomes and not outcomes[-1][0]:
+                job.add_warning(f"Desktop knowledge index: {outcomes[-1][1]}")
+        except Exception as exc:
+            job.add_warning(f"Desktop knowledge index refresh was unavailable: {exc}")
+
+    @staticmethod
+    def _mobile_pipeline_id(pipeline: dict[str, Any]) -> str:
+        internal_id = str(pipeline.get("id") or "")
+        return "pipeline_" + hashlib.sha256(internal_id.encode("utf-8")).hexdigest()[:24]
+
+    def list_project_library_pipelines(self, file_ids: list[str] | None = None) -> list[dict[str, Any]]:
+        selected_ids = list(file_ids or [])
+        results: list[dict[str, Any]] = []
+        for pipeline in self.list_pipelines():
+            public = {
+                "id": self._mobile_pipeline_id(pipeline),
+                "name": str(pipeline.get("name") or "Saved pipeline"),
+                "host": str(pipeline.get("host") or "general"),
+                "goal": str(pipeline.get("goal") or ""),
+                "slot_count": int(pipeline.get("slot_count") or 0),
+            }
+            if selected_ids:
+                candidate = dict(pipeline)
+                candidate["id"] = public["id"]
+                candidate.pop("manifest_path", None)
+                candidate.pop("function_path", None)
+                try:
+                    check = self.project_library.preflight(selected_ids, candidate)
+                except (KeyError, ValueError, FileNotFoundError) as exc:
+                    check = {"ready": False, "blockers": [str(exc)]}
+                public["compatible"] = bool(check.get("ready"))
+                public["blocker_count"] = len(check.get("blockers") or [])
+            else:
+                public["compatible"] = True
+                public["blocker_count"] = 0
+            results.append(public)
+        return results
+
+    def _pipeline_by_id(self, pipeline_id: str) -> dict[str, Any] | None:
+        target = str(pipeline_id or "")
+        return next(
+            (
+                pipeline for pipeline in self.list_pipelines()
+                if self._mobile_pipeline_id(pipeline) == target
+            ),
+            None,
+        )
+
+    def preflight_project_batch(self, payload: dict[str, Any]) -> dict[str, Any]:
+        pipeline = self._pipeline_by_id(str(payload.get("pipeline_id") or ""))
+        if pipeline is None:
+            return {"ok": False, "ready": False, "blockers": ["Choose an available saved pipeline."]}
+        try:
+            public_pipeline = dict(pipeline)
+            public_pipeline["id"] = self._mobile_pipeline_id(pipeline)
+            public_pipeline.pop("manifest_path", None)
+            public_pipeline.pop("function_path", None)
+            return self.project_library.preflight(list(payload.get("file_ids") or []), public_pipeline)
+        except (KeyError, ValueError, FileNotFoundError) as exc:
+            return {"ok": False, "ready": False, "blockers": [str(exc)]}
+
+    def create_project_batch_plan(self, payload: dict[str, Any]) -> dict[str, Any]:
+        preflight = self.preflight_project_batch(payload)
+        if not preflight.get("ok") or not preflight.get("ready"):
+            return preflight
+        job = self.job_store.create(
+            "project_batch_plan",
+            {
+                "pipeline_id": str(payload.get("pipeline_id") or ""),
+                "file_ids": list(payload.get("file_ids") or []),
+                "preflight": preflight,
+            },
+        )
+        job.update(status="awaiting_confirmation", current_step="Batch preflight ready; desktop execution confirmation required", progress=10)
+        job.reports.append({"type": "batch_preflight", "summary": f"{preflight['file_count']} files ready for sequential execution.", "preflight": preflight})
+        self.event_bus.publish(
+            "project_batch_ready",
+            f"Batch plan ready for {preflight['file_count']} files.",
+            job_id=job.job_id,
+            severity="warn",
+            payload={"file_count": preflight["file_count"], "pipeline": preflight["pipeline"]},
+        )
+        return {"ok": True, "ready": True, "job": job.to_dict(), "preflight": preflight}
+
+    def approve_project_batch(self, job_id: str) -> dict[str, Any]:
+        job = self.job_store.get(job_id)
+        if job is None or job.command != "project_batch_plan":
+            return {"ok": False, "error": "The batch plan no longer exists."}
+        if job.status != "awaiting_confirmation":
+            return {"ok": False, "error": "This batch is not waiting for approval."}
+        preflight = dict(job.payload.get("preflight") or {})
+        if not preflight.get("ready"):
+            return {"ok": False, "error": "The batch preflight is no longer ready."}
+        resume_event = threading.Event()
+        resume_event.set()
+        with self._project_batch_control_lock:
+            self._project_batch_controls[job_id] = {
+                "resume_event": resume_event,
+                "skip_file_ids": set(),
+                "current_file_id": "",
+            }
+        job.update(status="queued", current_step="Approved; waiting for the desktop batch worker", progress=1)
+        self.event_bus.publish("project_batch_approved", "Project batch approved for execution.", job_id=job_id)
+        threading.Thread(
+            target=self._run_project_batch,
+            args=(job_id,),
+            daemon=True,
+            name=f"tc-project-batch-{job_id[:8]}",
+        ).start()
+        return {"ok": True, "job": job.to_dict()}
+
+    def pause_job(self, job_id: str) -> dict[str, Any]:
+        job = self.job_store.get(job_id)
+        if job is None or job.command != "project_batch_plan":
+            return {"ok": False, "error": "Only an active project batch can be paused."}
+        ok = self.job_store.pause(job_id)
+        if ok:
+            with self._project_batch_control_lock:
+                control = self._project_batch_controls.get(job_id)
+                if control:
+                    control["resume_event"].clear()
+            self.event_bus.publish("project_batch_pausing", "Batch will pause at the next safe checkpoint.", job_id=job_id, severity="warn")
+        return {"ok": ok, "job": job.to_dict(), "error": "" if ok else "This batch cannot be paused."}
+
+    def resume_job(self, job_id: str) -> dict[str, Any]:
+        job = self.job_store.get(job_id)
+        if job is None or job.command != "project_batch_plan":
+            return {"ok": False, "error": "Only a paused project batch can be resumed."}
+        ok = self.job_store.resume(job_id)
+        if ok:
+            with self._project_batch_control_lock:
+                control = self._project_batch_controls.get(job_id)
+                if control:
+                    control["resume_event"].set()
+            self.event_bus.publish("project_batch_resumed", "Project batch resumed.", job_id=job_id)
+        return {"ok": ok, "job": job.to_dict(), "error": "" if ok else "This batch is not paused."}
+
+    def skip_project_batch_file(self, job_id: str, file_id: str) -> dict[str, Any]:
+        job = self.job_store.get(job_id)
+        if job is None or job.command != "project_batch_plan" or job.status in {"completed", "failed", "cancelled"}:
+            return {"ok": False, "error": "This project batch is not active."}
+        allowed_ids = set(str(value) for value in job.payload.get("file_ids") or [])
+        if file_id not in allowed_ids:
+            return {"ok": False, "error": "That file is not part of this batch."}
+        with self._project_batch_control_lock:
+            control = self._project_batch_controls.get(job_id)
+            if control is None:
+                return {"ok": False, "error": "The desktop batch worker is not ready."}
+            if control.get("current_file_id") == file_id:
+                return {"ok": False, "error": "That file is already running. Choose a queued file to skip."}
+            control["skip_file_ids"].add(file_id)
+        self.event_bus.publish("project_batch_skip_requested", "File will be skipped at the next safe checkpoint.", job_id=job_id, severity="warn", payload={"file_id": file_id})
+        return {"ok": True, "job_id": job_id, "file_id": file_id}
+
+    def retry_failed_project_batch(self, job_id: str) -> dict[str, Any]:
+        job = self.job_store.get(job_id)
+        if job is None or job.command != "project_batch_plan":
+            return {"ok": False, "error": "The original project batch was not found."}
+        failed_ids = [
+            str(item.get("file_id") or "")
+            for item in (job.result.get("items") or [])
+            if str(item.get("status") or "") == "failed"
+        ]
+        failed_ids = [value for value in failed_ids if value]
+        if not failed_ids:
+            return {"ok": False, "error": "This batch has no failed files to retry."}
+        return self.create_project_batch_plan({
+            "file_ids": failed_ids,
+            "pipeline_id": str(job.payload.get("pipeline_id") or ""),
+        })
+
+    def _project_batch_checkpoint(self, job: RemoteJob, control: dict[str, Any]) -> bool:
+        if job.status == "cancelled":
+            return False
+        if job.status == "pausing":
+            self.job_store.mark_paused(job.job_id)
+            self.event_bus.publish("project_batch_paused", "Project batch paused at a safe checkpoint.", job_id=job.job_id, severity="warn")
+        while job.status == "paused":
+            control["resume_event"].wait(0.25)
+            if job.status == "cancelled":
+                return False
+        if job.status == "resuming":
+            job.update(status="executing", current_step="Resuming batch execution", progress=job.progress)
+        return job.status != "cancelled"
+
+    def _run_project_batch(self, job_id: str) -> None:
+        job = self.job_store.get(job_id)
+        if job is None:
+            return
+        with self._project_batch_control_lock:
+            control = self._project_batch_controls.get(job_id)
+        if control is None:
+            job.add_error("The desktop batch control state was unavailable.")
+            return
+        items: list[dict[str, Any]] = []
+        try:
+            with self._project_batch_lock:
+                if not self._project_batch_checkpoint(job, control):
+                    return
+                pipeline = self._pipeline_by_id(str(job.payload.get("pipeline_id") or ""))
+                if pipeline is None:
+                    raise RuntimeError("The saved pipeline changed after preflight. Review the batch again.")
+                file_ids = list(job.payload.get("file_ids") or [])
+                total = len(file_ids)
+                job.update(status="executing", current_step="Starting sequential project batch", progress=2)
+                for index, file_id in enumerate(file_ids, start=1):
+                    if not self._project_batch_checkpoint(job, control):
+                        return
+                    with self._project_batch_control_lock:
+                        control["current_file_id"] = file_id
+                        skip = file_id in control["skip_file_ids"]
+                    try:
+                        file_record = self.project_library.details(file_id)["file"]
+                    except (KeyError, ValueError, FileNotFoundError) as exc:
+                        item = {"file_id": file_id, "name": "Unavailable file", "status": "failed", "error": str(exc)}
+                        items.append(item)
+                        continue
+                    item = {"file_id": file_id, "name": file_record["name"], "status": "queued", "index": index}
+                    items.append(item)
+                    job.result = {"items": list(items), "pipeline_id": job.payload.get("pipeline_id")}
+                    if skip:
+                        item["status"] = "skipped"
+                        self.event_bus.publish("project_batch_file_skipped", f"Skipped {file_record['name']}.", job_id=job_id, severity="warn", payload={"file_id": file_id})
+                        continue
+                    child = self.job_store.create("project_batch_item", {
+                        "parent_job_id": job_id,
+                        "file_id": file_id,
+                        "pipeline_id": job.payload.get("pipeline_id"),
+                    })
+                    item["child_job_id"] = child.job_id
+                    progress = max(3, min(96, int(((index - 1) / max(1, total)) * 94) + 3))
+                    job.update(status="executing", current_step=f"Opening {file_record['name']} ({index}/{total})", progress=progress)
+                    child.update(status="launching_application", current_step=f"Opening {file_record['name']}", progress=10)
+                    opened = self.project_library.open_file(file_id)
+                    if not opened.get("ok"):
+                        message = str(opened.get("error") or "The project file could not be opened.")
+                        child.add_error(message)
+                        item.update({"status": "failed", "error": message})
+                        self.event_bus.publish("project_batch_file_failed", message, job_id=job_id, severity="error", payload={"file_id": file_id})
+                        continue
+                    child.update(status="connecting", current_step="Waiting for the application bridge", progress=25)
+                    job.update(status="executing", current_step=f"Waiting for {file_record['application']} to load {file_record['name']}", progress=progress)
+                    execution = self._execute_project_batch_pipeline(job, pipeline, file_record)
+                    if execution.get("ok"):
+                        child.result = dict(execution)
+                        child.update(status="completed", current_step="Pipeline completed", progress=100)
+                        item.update({"status": "completed", "result": execution.get("result")})
+                        self.event_bus.publish("project_batch_file_completed", f"Completed {file_record['name']}.", job_id=job_id, payload={"file_id": file_id, "child_job_id": child.job_id})
+                    else:
+                        message = str(execution.get("error") or "Pipeline execution failed.")
+                        child.add_error(message)
+                        child.result = dict(execution)
+                        item.update({"status": "failed", "error": message})
+                        self.event_bus.publish("project_batch_file_failed", f"{file_record['name']}: {message}", job_id=job_id, severity="error", payload={"file_id": file_id, "child_job_id": child.job_id})
+                    job.result = {"items": list(items), "pipeline_id": job.payload.get("pipeline_id")}
+                if job.status == "cancelled":
+                    return
+                failed = [item for item in items if item.get("status") == "failed"]
+                skipped = [item for item in items if item.get("status") == "skipped"]
+                job.result = {
+                    "items": items,
+                    "pipeline_id": job.payload.get("pipeline_id"),
+                    "completed_count": len([item for item in items if item.get("status") == "completed"]),
+                    "failed_count": len(failed),
+                    "skipped_count": len(skipped),
+                }
+                if failed:
+                    job.update(status="failed", current_step=f"Batch finished with {len(failed)} failed file(s)", progress=100)
+                    job.errors.append(f"{len(failed)} file(s) failed. Use Retry failed to create a checkpointed retry batch.")
+                    self.event_bus.publish("project_batch_failed", job.current_step, job_id=job_id, severity="error", payload=job.result)
+                else:
+                    job.update(status="completed", current_step="Project batch completed", progress=100)
+                    self.event_bus.publish("project_batch_completed", f"Batch completed: {job.result['completed_count']} files processed.", job_id=job_id, payload=job.result)
+        except Exception as exc:
+            if job.status != "cancelled":
+                job.add_error(str(exc))
+                job.result = {"items": items, "pipeline_id": job.payload.get("pipeline_id")}
+                self.event_bus.publish("project_batch_failed", str(exc), job_id=job_id, severity="error")
+        finally:
+            with self._project_batch_control_lock:
+                self._project_batch_controls.pop(job_id, None)
+
+    def _execute_project_batch_pipeline(
+        self,
+        parent_job: RemoteJob,
+        pipeline: dict[str, Any],
+        file_record: dict[str, Any],
+    ) -> dict[str, Any]:
+        window = self.desktop_window
+        required_methods = (
+            "_pipeline_runtime_source",
+            "_execute_pipeline_via_bridge",
+            "_parse_pipeline_bridge_output",
+            "_pipeline_bridge_port",
+        )
+        if window is None or any(not hasattr(window, name) for name in required_methods):
+            return {"ok": False, "error": "The desktop pipeline execution adapter is unavailable."}
+        manifest_path = Path(str(pipeline.get("manifest_path") or ""))
+        py_path = manifest_path.with_name(manifest_path.name.removesuffix(".workflow.json") + ".py")
+        if not py_path.is_file():
+            candidate = str(pipeline.get("function_path") or "")
+            py_path = Path(candidate) if candidate else py_path
+        if not py_path.is_file():
+            return {"ok": False, "error": "The saved pipeline has no executable Python source."}
+        code = py_path.read_text(encoding="utf-8", errors="replace")
+        function_name = str(pipeline.get("name") or "")
+        if not function_name:
+            return {"ok": False, "error": "The saved pipeline function name is missing."}
+        host = str(pipeline.get("host") or file_record.get("application") or "").lower()
+        if host in {"", "general", "local", "cross_dcc", "unknown"}:
+            return {"ok": False, "error": f"Batch execution requires a registered DCC host adapter; {host or 'unknown'} is not supported."}
+        timeout = float((getattr(self.app_service, "settings", {}) or {}).get("mobile_batch_app_ready_timeout", 90) or 90)
+        deadline = time.monotonic() + max(1.0, min(timeout, 300.0))
+        while not window._pipeline_bridge_port(host):
+            if parent_job.status == "cancelled":
+                return {"ok": False, "error": "Batch cancelled while waiting for the application bridge."}
+            if time.monotonic() >= deadline:
+                return {"ok": False, "error": f"{host} did not become ready before the batch timeout."}
+            time.sleep(0.25)
+        settle = float((getattr(self.app_service, "settings", {}) or {}).get("mobile_batch_file_settle_seconds", 2.0) or 0)
+        if settle > 0:
+            time.sleep(min(settle, 15.0))
+        root = py_path.parent
+        for value in self._project_library_roots():
+            try:
+                candidate_root = Path(value).expanduser().resolve(strict=True)
+                py_path.resolve(strict=True).relative_to(candidate_root)
+            except (OSError, RuntimeError, ValueError):
+                continue
+            root = candidate_root
+            break
+        slots = dict(pipeline.get("slots") or {})
+        runtime_source = window._pipeline_runtime_source(code, function_name, slots, root)
+        ok, raw = window._execute_pipeline_via_bridge(host, runtime_source, timeout=max(120.0, timeout))
+        envelope = window._parse_pipeline_bridge_output(raw)
+        return {
+            "ok": bool(ok and envelope.get("ok")),
+            "result": envelope.get("result"),
+            "stdout": envelope.get("stdout", ""),
+            "stderr": envelope.get("stderr", ""),
+            "error": envelope.get("error") or ("The DCC bridge rejected pipeline execution." if not ok else ""),
         }
 
     def desktop_context(self) -> dict[str, Any]:

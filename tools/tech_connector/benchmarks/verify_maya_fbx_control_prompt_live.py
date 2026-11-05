@@ -14,6 +14,7 @@ from pathlib import Path
 
 from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
 from maya_tools.Rigging.mocap.control_identity import is_animator_control_identity
+from maya_tools.Rigging.mocap.fbx_to_control_rig import _require_compatible_maya_scene
 
 
 SCHEMA = "tech_connector.maya_fbx_control_proof.v2"
@@ -63,6 +64,12 @@ def verify_maya_fbx_control_prompt_proof(report_path: str | Path) -> dict:
             raise ValueError(f"Selected {role} no longer matches the prompt or report")
         if not path.is_file() or _digest(path) != hashes.get(role):
             raise ValueError(f"Selected {role} is missing or changed")
+    if not report.get("maya_version"):
+        raise ValueError("Maya proof is missing its host version")
+    try:
+        _require_compatible_maya_scene(_path(selected.get("rig_scene")), str(report["maya_version"]))
+    except RuntimeError as exc:
+        raise ValueError(f"Maya proof used an incompatible rig version: {exc}") from exc
     output = _path(selected.get("output_scene"))
     if output != _path((decision.keyword_args or {}).get("output_scene")) or output != _path(report.get("output_scene")):
         raise ValueError("Saved scene path no longer matches the prompt")

@@ -1,0 +1,16 @@
+{
+  "focused": {
+    "passed": 14,
+    "seconds": 3.808
+  },
+  "full": {
+    "passed": 497,
+    "seconds": 43.998,
+    "exit_code": 0
+  },
+  "ui_mode": "offscreen",
+  "limitations": [
+    "No live GPU/DCC validation",
+    "Full suite logged temporary-database timer cleanup errors"
+  ]
+}

@@ -7,7 +7,9 @@ import importlib
 import importlib.util
 import itertools
 import json
+import os
 import re
+import socket
 import tempfile
 import time
 from collections.abc import Mapping
@@ -266,8 +268,51 @@ def _disable_local_thinking_for_code_repair(
             "missing_symbol",
             "artifact_missing_symbol",
             "runtime_snapshot_repair_analysis",
+            "ephemeral_behavior_harness",
+            "ephemeral_behavior_harness_audit",
+            "independent_executable_reference",
         }
     )
+
+
+def _resident_local_context(
+    model: str,
+    requested: int,
+    system_prompt: str,
+    user_prompt: str,
+    output_budget: int,
+) -> int:
+    """Keep short 7B edit stages on one GPU-resident Ollama context size."""
+
+    normalized_model = model.removeprefix("ollama:").casefold()
+    experimental_resident = os.environ.get('TECH_CONNECTOR_RESIDENT_LOCAL_CONTEXT') == '1'
+    if normalized_model != "qwen2.5-coder:7b" and not experimental_resident:
+        return requested
+    # The 8K runner fits the current 8 GB GPU. A larger capsule still keeps
+    # its requested size; the rough character bound errs toward extra context.
+    divisor = 2 if experimental_resident else 3
+    needed = (len(system_prompt) + len(user_prompt) + divisor - 1) // divisor
+    needed += max(0, output_budget) + 384
+    if needed > 8192:
+        return requested
+    return 8192
+
+
+def _manager_local_fallback_model(
+    selected_model: str, settings: dict[str, Any],
+) -> str:
+    """Use the selected local worker, or the configured local planner."""
+
+    local_model = str(selected_model or "").removeprefix("ollama:").strip()
+    if not local_model or local_model.lower().startswith(
+        ("anthropic:", "claude:", "openai:", "google:", "gemini:", "x:", "grok:")
+    ):
+        local_model = str(
+            settings.get("router_local_plan")
+            or settings.get("fallback_general_model")
+            or "qwen3.5:4b"
+        ).removeprefix("ollama:").strip()
+    return local_model
 
 
 def _query_stage(
@@ -278,13 +323,10 @@ def _query_stage(
     timeout: int,
     suffix: str = "",
 ) -> tuple[str, dict[str, Any]]:
-    model = (
-        selected_model
-        or model_for_project_edit_stage(
-            stage,
-            settings,
-            selected_model=None,
-        )
+    model = model_for_project_edit_stage(
+        stage,
+        settings,
+        selected_model=selected_model,
     )
     if stage.key in {
         "class_repair", "class_set_repair", "function_repair",
@@ -293,8 +335,11 @@ def _query_stage(
         from tech_connector.services.ollama_service import installed_local_quality_model
 
         model = installed_local_quality_model(model, settings)
-    explicit_cloud = str(selected_model or "").lower().startswith(
+    explicit_cloud = str(model or "").lower().startswith(
         ("anthropic:", "claude:", "openai:", "google:", "gemini:", "x:", "grok:")
+    )
+    manager_route_active = bool(settings.get("project_edit_manager_model")) and (
+        stage.model_tier in {"local_plan", "local_reasoning", "local_semantic_verify"}
     )
     provider_route = (
         LLMProviderRoute(
@@ -303,7 +348,7 @@ def _query_stage(
             cloud_active=False,
             transport="local",
         )
-        if selected_model and not explicit_cloud
+        if (selected_model or manager_route_active) and not explicit_cloud
         else None
     )
     output_budget = stage.num_predict
@@ -316,16 +361,42 @@ def _query_stage(
     # ceiling even while the request is making progress. Keep the caller's
     # explicit budget authoritative, but give this transport enough time to
     # finish one bounded call. API-key and local routes keep their stage caps.
+    cloud_route_settings = settings
+    if manager_route_active and explicit_cloud:
+        # The worker may be pinned local_only. Resolve an explicitly selected
+        # cloud manager independently without changing the worker's settings.
+        cloud_route_settings = dict(settings)
+        cloud_route_settings["model_source_mode"] = "cloud_locked"
+        cloud_route_settings["local_only"] = False
     account_cli_route = (
-        resolve_llm_provider_route(model, settings)
+        resolve_llm_provider_route(model, cloud_route_settings)
         if explicit_cloud else None
     )
+    manager_fallback_reason = ""
+    if (
+        manager_route_active and explicit_cloud
+        and account_cli_route is not None
+        and not account_cli_route.cloud_active
+    ):
+        # A cloud manager is optional. When its account/key is unavailable,
+        # keep the project's selected local worker for this stage as well.
+        local_model = _manager_local_fallback_model(selected_model, settings)
+        model = local_model
+        explicit_cloud = False
+        provider_route = LLMProviderRoute(
+            provider="ollama", model=local_model,
+            cloud_active=False, transport="local",
+        )
+        account_cli_route = None
+        manager_fallback_reason = "manager_not_connected"
+        print(f"      Cloud manager unavailable; using local model {local_model}.")
     stage_timeout = int(stage.timeout)
     if account_cli_route is not None and account_cli_route.transport == "account":
         stage_timeout = max(stage_timeout, 120)
     call_timeout = min(int(timeout), stage_timeout)
     started = time.perf_counter()
     call_error = ""
+    latest_attempt_feedback = str(suffix or "")
     try:
         if suffix:
             stage = replace(
@@ -341,6 +412,24 @@ def _query_stage(
         )
 
         stage, repair_prompt_report = prepare_repair_stage(stage)
+        from tech_connector.services.owner_clause_interpretation_service import contract_first_repair_stage
+        stage = contract_first_repair_stage(stage)
+        from tech_connector.services.concise_owner_prompt_service import concise_contract_stage
+        stage = concise_contract_stage(stage)
+        from tech_connector.services.literal_function_repair_service import prepare_literal_function_repair
+        stage = prepare_literal_function_repair(stage)
+        from tech_connector.services.line_owner_edit_service import prepare_line_owner_edit
+        stage = prepare_line_owner_edit(stage)
+        from tech_connector.services.owner_checklist_service import prepare_owner_checklist
+        stage = prepare_owner_checklist(stage, local=not explicit_cloud)
+        from tech_connector.services.code_source_envelope_service import prepare_code_source_envelope
+        stage = prepare_code_source_envelope(stage, local=not explicit_cloud)
+        from tech_connector.services.binding_rename_service import prepare_binding_rename
+        stage = prepare_binding_rename(stage)
+        if stage.metadata.get('owner_checklist_ids') or stage.metadata.get('final_source_envelope') or stage.metadata.get('complete_source_budget'):
+            output_budget = max(output_budget, stage.num_predict)
+        if stage.metadata.get("literal_function_edit"):
+            output_budget = min(output_budget, stage.num_predict)
         stage_metadata = dict(getattr(stage, "metadata", {}) or {})
         from tech_connector.services.project_edit_prompt_policy_service import (
             build_project_edit_task_envelope,
@@ -348,7 +437,7 @@ def _query_stage(
         )
 
         compact_system_prompt, system_prompt_metrics = (
-            compact_project_edit_system_prompt(stage.system_prompt)
+            compact_project_edit_system_prompt(stage.system_prompt,stage_key=stage.key)
         )
         compact_user_prompt, user_prompt_metrics = build_project_edit_task_envelope(
             stage_key=stage.key,
@@ -356,6 +445,16 @@ def _query_stage(
             user_prompt=stage.user_prompt,
             metadata=stage_metadata,
         )
+        # Contract-first and compact adapters may rebuild user_prompt from metadata.
+        # Preserve the latest transaction rejection after every adapter, not only
+        # on the original stage that those adapters replace.
+        if latest_attempt_feedback and latest_attempt_feedback not in compact_user_prompt:
+            compact_user_prompt += "\n\nLATEST TRANSACTION FEEDBACK (must be resolved):\n" + latest_attempt_feedback
+        if provider_route is not None and not explicit_cloud:
+            stage = replace(stage, num_ctx=_resident_local_context(
+                model, stage.num_ctx, compact_system_prompt,
+                compact_user_prompt, output_budget,
+            ))
         repair_owner_before_call = str(
             repair_prompt_report.get("owner")
             or stage_metadata.get("symbol")
@@ -420,6 +519,8 @@ def _query_stage(
                     "temperature": repair_temperature,
                     "num_ctx": stage.num_ctx,
                     "num_predict": output_budget,
+                    **({'num_batch': 128} if stage_metadata.get('compact_function_proof')
+                       and str(model).removeprefix('ollama:') == 'qwen3.5:9b' else {}),
                     **(
                         {"reasoning_effort": repair_effort}
                         if explicit_cloud
@@ -431,21 +532,82 @@ def _query_stage(
                         False
                         if stage_metadata.get("disable_thinking")
                         or _disable_local_thinking_for_code_repair(model, stage.key)
+                        else True if stage_metadata.get("enable_thinking")
+                        and str(model).startswith(("qwen3.5:", "qwen3:"))
                         else None
                     ),
                 },
                 # Both limits are per-call ceilings. An explicit caller budget
                 # must not be extended by a stage's default timeout.
                 timeout=call_timeout,
-                provider_route=provider_route,
+                provider_route=account_cli_route if explicit_cloud else provider_route,
+                allow_cloud_fallback=manager_route_active and explicit_cloud,
+                local_fallback_model=(
+                    _manager_local_fallback_model(selected_model, settings)
+                    if manager_route_active and explicit_cloud else None
+                ),
                 no_progress_seconds=stage.no_progress_seconds,
                 max_wall_seconds=call_timeout,
                 queue_category="repair",
             )
+        if stage_metadata.get('owner_checklist_ids'):
+            from tech_connector.services.owner_checklist_service import unpack_owner_checklist
+            response, clause_plan = unpack_owner_checklist(response, stage_metadata['owner_checklist_ids'])
+            stage = replace(stage, metadata={**stage.metadata, 'model_clause_plan': clause_plan})
+        if stage_metadata.get('final_source_envelope'):
+            from tech_connector.services.code_source_envelope_service import unpack_code_source_envelope
+            response = unpack_code_source_envelope(response)
+        literal_edit_rejection = ''
+        literal_edit_source = ''
+        if stage_metadata.get('literal_function_edit'):
+            from tech_connector.services.literal_function_repair_service import apply_literal_function_repair
+            repaired, edit_errors=apply_literal_function_repair(response,stage_metadata['literal_function_edit'])
+            if edit_errors:
+                literal_edit_rejection = 'Literal source edit failed: ' + ' | '.join(edit_errors)
+                literal_edit_source = stage_metadata['literal_function_edit']['source']
+            else:
+                response = repaired
+        if stage_metadata.get('line_function_edit'):
+            from tech_connector.services.line_owner_edit_service import apply_line_owner_edit
+            repaired,edit_errors=apply_line_owner_edit(response,stage_metadata['line_function_edit'])
+            if edit_errors:
+                literal_edit_rejection='Owner line edit failed: '+' | '.join(edit_errors)
+                literal_edit_source=stage_metadata['line_function_edit']['source']
+            else:
+                response=repaired
+        if stage_metadata.get('binding_rename'):
+            from tech_connector.services.binding_rename_service import apply_binding_rename
+            repaired,edit_errors=apply_binding_rename(response,stage_metadata['binding_rename'])
+            if edit_errors:
+                literal_edit_rejection='Binding rename failed: '+' | '.join(edit_errors)
+                literal_edit_source=stage_metadata['binding_rename']['source']
+            else:
+                response=repaired
+        if stage_metadata.get('fixture_probe_proofs'):
+            from tech_connector.services.fixture_probe_proof_service import scaffold_fixture_probes
+            raw_proof_response = response
+            response = scaffold_fixture_probes(response, stage_metadata['fixture_probe_proofs'])
+        if stage_metadata.get('batch_body_proofs'):
+            from tech_connector.services.batch_body_proof_service import scaffold_body_batch
+            raw_proof_response = response
+            response = scaffold_body_batch(response, stage_metadata['batch_body_proofs'])
+        if stage_metadata.get('single_body_proof'):
+            from tech_connector.services.single_body_proof_service import scaffold_test_body
+            raw_proof_response = response
+            response = scaffold_test_body(response, **stage_metadata['single_body_proof'])
+            if response != raw_proof_response:
+                print('      Bound model-authored proof body to exact test: '
+                      + stage_metadata['single_body_proof']['test_name'])
         response, normalized_fence = normalize_repair_response(stage, response)
         if normalized_fence:
             print(f"      Normalized {stage.label}: removed one bare Python code fence")
-        rejection = validate_repair_response(stage, response)
+        if os.environ.get('TECH_CONNECTOR_SOURCE_LAYOUT_NORMALIZATION', '1') == '1' and stage.key in {'function_repair','class_repair','class_set_repair','missing_symbol','artifact_missing_symbol'}:
+            from tech_connector.services.model_source_transport_service import normalize_model_source_layout
+            before_layout = response
+            response = normalize_model_source_layout(response)
+            if response != before_layout:
+                stage = replace(stage, metadata={**stage.metadata, 'source_layout_normalized': True})
+        rejection = literal_edit_rejection or validate_repair_response(stage, response)
         if rejection:
             response_fingerprint = _checkpoint_hash(response or "")[:12]
             history = _REPAIR_FAILURE_HISTORY.setdefault(
@@ -462,7 +624,12 @@ def _query_stage(
                 history["repeat_count"] = 1
             print(f"      Rejected {stage.label}: {rejection}")
             call_error = rejection
-    except (TimeoutError, ValueError) as exc:
+            # Rejected text is diagnostic evidence, never an applicable repair.
+            rejected_response_fingerprint = response_fingerprint
+            rejected_response_chars = len(response or "")
+            rejected_response_source = literal_edit_source or response
+            response = ""
+    except (TimeoutError, socket.timeout, ValueError) as exc:
         response = ""
         call_error = str(exc)
         print(
@@ -480,6 +647,12 @@ def _query_stage(
             inference_metrics = pop_last_inference_metrics()
         except Exception:
             inference_metrics = {}
+    if manager_route_active and inference_metrics.get("fallback_from"):
+        manager_fallback_reason = "manager_transport_failure"
+        model = str(
+            inference_metrics.get("model")
+            or _manager_local_fallback_model(selected_model, settings)
+        )
     stage_metadata = dict(getattr(stage, "metadata", {}) or {})
     if "system_prompt_metrics" in locals():
         stage_metadata["prompt_compaction"] = {
@@ -514,6 +687,7 @@ def _query_stage(
         "stage": stage.key,
         "label": stage.label,
         "model": model,
+        "manager_fallback_reason": manager_fallback_reason,
         "elapsed_ms": elapsed_ms,
         "prompt_chars": int(
             inference_metrics.get("input_chars")
@@ -544,8 +718,15 @@ def _query_stage(
         ),
     }
     if call_error:
-        timing["timed_out"] = True
+        timing["timed_out"] = any(marker in call_error.lower() for marker in ("timed out", "wall-clock ceiling", "no generated text"))
         timing["error"] = call_error
+    if locals().get("rejected_response_fingerprint"):
+        timing["rejected_response_fingerprint"] = rejected_response_fingerprint
+        timing["rejected_response_chars"] = rejected_response_chars
+        timing["rejected_response_source"] = rejected_response_source
+    if response and 'raw_proof_response' in locals():
+        from tech_connector.services.proof_repair_context_service import ProofStageResponse
+        response = ProofStageResponse(response, raw_proof_response)
     return response or "", timing
 
 
@@ -829,9 +1010,11 @@ def _callable_failure_evidence(
 
     owner = str(symbol or "")
     callable_name = owner.rsplit(".", 1)[-1]
+    eligible = [str(value) for value in errors if str(value).strip()
+                and not _contract_error_is_owned_by_other_callable(str(value), owner)]
     exact_owned = [
         str(value)
-        for value in errors
+        for value in eligible
         if str(value).strip()
         and (
             f"[owner:{owner}]" in str(value)
@@ -843,7 +1026,7 @@ def _callable_failure_evidence(
             )
         )
     ]
-    return exact_owned or [str(value) for value in errors if str(value).strip()]
+    return exact_owned or eligible
 
 
 def _contract_error_is_owned_by_other_callable(
@@ -2881,3 +3064,4 @@ def _runtime_assertion_causal_owner_targets(
         (target["path"], target["symbol"]): target
         for target in resolved
     }.values())
+

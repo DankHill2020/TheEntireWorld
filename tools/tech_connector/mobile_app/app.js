@@ -58,8 +58,8 @@ const rtlLanguages = new Set(["ar", "he", "fa", "ur", "ps", "sd", "yi", "ug", "c
 
 const i18n = {
   en: {
-    workstation_pair: "Workstation Pair", tab_2fa: "🛡️ 2FA Security", two_factor_title: "Two-Factor Authentication", two_factor_help: "Enter the 6-digit security code displayed on your workstation.", verify_2fa_btn: "Verify 2FA Code", resend_2fa_btn: "Request New Code on PC",
-    pair_description: "Pair your mobile device with your desktop workstation to control pipelines, build graphs, and stream live app viewports.",
+    workstation_pair: "Connect your workstation", tab_2fa: "🛡️ 2FA Security", two_factor_title: "Two-Factor Authentication", two_factor_help: "Enter the 6-digit security code displayed on your workstation.", verify_2fa_btn: "Verify 2FA Code", resend_2fa_btn: "Request New Code on PC",
+    pair_description: "Scan once to control pipelines, monitor jobs, and use your desktop tools from this device.",
     tab_qr: "📸 QR Scanner",
     tab_autodetect: "🔍 Auto-Detect LAN",
     tab_manual: "🔑 Token / Link",
@@ -389,9 +389,23 @@ function applyTranslations(lang) {
 }
 
 const params = new URLSearchParams(location.search);
+const fragmentParams = new URLSearchParams(location.hash.replace(/^#/, ""));
+const compactRelayPair = fragmentParams.get("p") || "";
+const defaultRelayBase = "https://theentireworld.net/v1/mobile-relay/index.php";
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(() => {}));
+}
 const state = {
   token: params.get("token") || localStorage.aiStudioRemoteToken || "",
   serverBase: params.get("server") || localStorage.aiStudioRemoteServerBase || "",
+  pairingCode: params.get("pair") || "",
+  relayBase: fragmentParams.get("relay_base") || params.get("relay_base") || localStorage.aiStudioRelayBase || (compactRelayPair ? defaultRelayBase : ""),
+  relaySession: fragmentParams.get("relay_session") || params.get("relay_session") || localStorage.aiStudioRelaySession || "",
+  relayPairingCode: fragmentParams.get("relay_pair") || params.get("relay_pair") || compactRelayPair,
+  relayToken: localStorage.aiStudioRelayToken || "",
+  relayKey: fragmentParams.get("relay_key") || fragmentParams.get("k") || localStorage.aiStudioRelayKey || "",
+  relayCryptoKey: null,
+  pairingStream: null,
   status: {},
   applications: [],
   applicationProgress: {},
@@ -403,7 +417,25 @@ const state = {
   installPrompt: null,
   pressTimer: null,
   scale: 1,
+  connected: false,
+  lastConnectedAt: Number(localStorage.aiStudioLastConnectedAt || 0),
+  workstationName: localStorage.aiStudioWorkstationName || "",
+  companionJobFilter: "all",
+  projectLibrary: {
+    roots: [],
+    rootId: "",
+    folder: "",
+    query: "",
+    kind: "all",
+    folders: [],
+    files: [],
+    selectedFileIds: new Set(),
+    pipelines: [],
+    preflight: null,
+    loaded: false,
+  },
 };
+if (!state.token && state.relayToken) state.token = state.relayToken;
 
 const graphState = {
   pipeline_id: "",
@@ -530,9 +562,16 @@ function initSplashVideo() {
     setTimeout(() => { if (splashEl.parentNode) splashEl.remove(); }, 700);
   };
 
-  if (splashVid) {
+  if (params.has("preview")) {
+    splashEl.remove();
+    return;
+  }
+
+  if (splashVid && typeof splashVid.play === "function") {
     splashVid.play().catch(() => {});
     splashVid.addEventListener("ended", dismissSplash);
+  } else {
+    setTimeout(dismissSplash, 900);
   }
   setTimeout(dismissSplash, 2600);
 }
@@ -578,6 +617,48 @@ applyZoom();
 function setPaired(isPaired) {
   document.body.classList.toggle("paired", isPaired);
   els.pairScreen.hidden = isPaired;
+  setPairProgress(isPaired ? "connected" : "ready");
+}
+
+function rememberWorkstation(name, connectionType) {
+  const workstationName = String(name || state.workstationName || "Tech Connector workstation");
+  state.workstationName = workstationName;
+  state.lastConnectedAt = Date.now();
+  localStorage.aiStudioWorkstationName = workstationName;
+  localStorage.aiStudioLastConnectedAt = String(state.lastConnectedAt);
+  const existing = readTrustedWorkstations();
+  const next = [{ name: workstationName, connectionType, pairedAt: new Date().toISOString() }]
+    .concat(existing.filter((item) => item?.name !== workstationName))
+    .slice(0, 5);
+  localStorage.aiStudioTrustedWorkstations = JSON.stringify(next);
+}
+
+function setPairProgress(step, message = "") {
+  const progress = document.getElementById("pairProgress");
+  if (progress) progress.dataset.state = step;
+  const order = { ready: 0, discovering: 0, verifying: 1, connected: 2, error: -1 };
+  const activeIndex = order[step] ?? 0;
+  document.querySelectorAll("[data-pair-step]").forEach((el, index) => {
+    el.classList.toggle("active", index <= activeIndex);
+    el.classList.toggle("current", index === activeIndex);
+  });
+  if (message) {
+    const help = document.getElementById("pairHelp");
+    if (help) help.textContent = message;
+  }
+}
+
+function showPairError(message) {
+  const box = document.getElementById("pairError");
+  if (!box) return;
+  box.textContent = String(message || "Unable to connect. Try a new pairing code.");
+  box.hidden = false;
+  setPairProgress("error");
+}
+
+function clearPairError() {
+  const box = document.getElementById("pairError");
+  if (box) box.hidden = true;
 }
 
 
@@ -829,57 +910,233 @@ async function request2FAPIN() {
 function switchPairTab(tabName) {
   document.querySelectorAll(".pair-tab").forEach((btn) => {
     btn.classList.toggle("active", btn.dataset.tab === tabName);
+    btn.setAttribute("aria-selected", btn.dataset.tab === tabName ? "true" : "false");
   });
   document.getElementById("tabQR").hidden = tabName !== "qr";
   document.getElementById("tabAutoDetect").hidden = tabName !== "autodetect";
   document.getElementById("tabManual").hidden = tabName !== "manual";
   const p2fa = document.getElementById("twoFactorPanel"); if (p2fa) p2fa.hidden = tabName !== "2fa";
   const preg = document.getElementById("tabRemoteReg"); if (preg) preg.hidden = tabName !== "remote-reg";
+  clearPairError();
+}
+
+function stopPairingCamera() {
+  if (state.pairingStream) {
+    state.pairingStream.getTracks().forEach((track) => track.stop());
+    state.pairingStream = null;
+  }
+  if (els.qrVideo) els.qrVideo.srcObject = null;
+}
+
+async function startPairing() {
+  clearPairError();
+  const help = document.getElementById("pairHelp");
+  els.pairScanner.hidden = false;
+  setPairProgress("discovering", "Opening camera…");
+
+  if (!navigator.mediaDevices?.getUserMedia) {
+    if (help) help.textContent = "Camera access is unavailable. Open Android Settings → Apps → Tech Connector → Permissions and allow Camera.";
+    showPairError("This device did not provide camera access to Tech Connector.");
+    return;
+  }
+
+  try {
+    let detector = null;
+    if ("BarcodeDetector" in window) {
+      try {
+        const supported = await BarcodeDetector.getSupportedFormats();
+        if (supported.includes("qr_code")) detector = new BarcodeDetector({ formats: ["qr_code"] });
+      } catch (_error) {}
+    }
+    if (!detector && typeof window.jsQR !== "function") {
+      throw new Error("The QR decoder could not be loaded. Check the phone’s internet connection and try again.");
+    }
+    state.pairingStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+    els.qrVideo.srcObject = state.pairingStream;
+    els.qrVideo.hidden = false;
+    await els.qrVideo.play();
+    if (help) help.textContent = detector
+      ? "Hold the workstation code inside the frame."
+      : "Camera ready · hold the workstation QR code inside the frame.";
+    const scanCanvas = document.createElement("canvas");
+    const scanContext = scanCanvas.getContext("2d", { willReadFrequently: true });
+    let lastSoftwareScan = 0;
+
+    const scanFrame = async () => {
+      if (!state.pairingStream) return;
+      try {
+        let value = "";
+        if (detector) {
+          const codes = await detector.detect(els.qrVideo);
+          value = codes.find((code) => code.rawValue)?.rawValue || "";
+        } else if (scanContext && els.qrVideo.readyState >= 2 && performance.now() - lastSoftwareScan >= 140) {
+          lastSoftwareScan = performance.now();
+          const sourceWidth = els.qrVideo.videoWidth;
+          const sourceHeight = els.qrVideo.videoHeight;
+          const scale = Math.min(1, 720 / Math.max(sourceWidth, sourceHeight));
+          scanCanvas.width = Math.max(1, Math.round(sourceWidth * scale));
+          scanCanvas.height = Math.max(1, Math.round(sourceHeight * scale));
+          scanContext.drawImage(els.qrVideo, 0, 0, scanCanvas.width, scanCanvas.height);
+          const frame = scanContext.getImageData(0, 0, scanCanvas.width, scanCanvas.height);
+          value = window.jsQR(frame.data, frame.width, frame.height, { inversionAttempts: "attemptBoth" })?.data || "";
+        }
+        if (value) {
+          if (help) help.textContent = "Code recognized · connecting securely…";
+          stopPairingCamera();
+          await savePairing(value);
+          return;
+        }
+      } catch (_error) {}
+      requestAnimationFrame(scanFrame);
+    };
+    requestAnimationFrame(scanFrame);
+  } catch (error) {
+    stopPairingCamera();
+    if (help) help.textContent = "Camera access was blocked. Scan with your phone’s Camera app or paste the pairing link instead.";
+    showPairError(error?.message || "Camera access is unavailable.");
+  }
+}
+
+async function exchangePairingCode(pairingCode, base) {
+  const serverBase = String(base || currentOrigin() || location.origin).replace(/\/+$/, "");
+  if (!serverBase || !pairingCode) throw new Error("The pairing link is incomplete.");
+  setPairProgress("verifying", "Authenticating this device…");
+  const response = await fetch(`${serverBase}/api/pairing/exchange`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pairing_code: pairingCode }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.ok || !result.token) {
+    throw new Error(result.error || "This pairing link is invalid or has expired.");
+  }
+  state.token = result.token;
+  state.serverBase = serverBase;
+  state.pairingCode = "";
+  localStorage.aiStudioRemoteToken = state.token;
+  localStorage.aiStudioRemoteServerBase = state.serverBase;
+  rememberWorkstation(result.workstation, "Local network");
+  history.replaceState({}, document.title, location.pathname);
+  setPairProgress("connected", `Connected to ${result.workstation || "workstation"}.`);
+  setPaired(true);
+  await refreshAll();
+}
+
+async function exchangeRelayPairingCode(pairingCode) {
+  const relayBase = String(state.relayBase || "").replace(/\/+$/, "");
+  if (!relayBase || !pairingCode) {
+    throw new Error("The remote pairing link is incomplete.");
+  }
+  setPairProgress("verifying", "Authenticating through the secure relay…");
+  const response = await fetch(`${relayBase}/pair`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ pairing_code: pairingCode }),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok || !result.ok || !result.mobile_credential) {
+    throw new Error(result?.error?.message || result.error || "Remote pairing failed or expired.");
+  }
+  state.relaySession = result.session_id || state.relaySession;
+  state.relayToken = result.mobile_credential;
+  state.token = state.relayToken;
+  state.serverBase = "";
+  state.relayPairingCode = "";
+  localStorage.aiStudioRelayBase = relayBase;
+  localStorage.aiStudioRelaySession = state.relaySession;
+  localStorage.aiStudioRelayToken = state.relayToken;
+  localStorage.aiStudioRelayKey = state.relayKey;
+  localStorage.removeItem("aiStudioRemoteToken");
+  localStorage.removeItem("aiStudioRemoteServerBase");
+  rememberWorkstation(result.workstation_name, "Secure internet relay");
+  history.replaceState({}, document.title, location.pathname);
+  setPairProgress("connected", `Connected to ${result.workstation_name || "workstation"} through the secure relay.`);
+  setPaired(true);
+  await refreshAll();
 }
 
 async function autoDetectLAN() {
   const statusEl = document.getElementById("lanDetectStatus");
-  if (statusEl) statusEl.textContent = "Scanning local network for Tech Connector workstation...";
-  const candidates = [
-    "http://127.0.0.1:8765",
-    "http://localhost:8765",
+  const devicesEl = document.getElementById("nearbyDevices");
+  if (statusEl) statusEl.textContent = "Looking for Tech Connector on this network…";
+  if (devicesEl) devicesEl.innerHTML = "";
+  clearPairError();
+  setPairProgress("discovering");
+  const protocol = location.protocol === "https:" ? "https:" : "http:";
+  const candidates = [...new Set([
     currentOrigin(),
-  ];
-  let found = false;
-  for (const base of candidates) {
-    if (!base) continue;
+    location.hostname ? `${protocol}//${location.hostname}:8765` : "",
+    `${protocol}//techconnector.local:8765`,
+  ].filter(Boolean))];
+  const found = [];
+  await Promise.all(candidates.map(async (base) => {
+    if (!base) return;
     try {
-      const res = await fetch(`${base}/api/status`, { headers: { "X-AI-Studio-Token": state.token, "X-AI-Studio-Language": currentLang } });
-      if (res.ok) {
-        state.serverBase = base;
-        localStorage.aiStudioRemoteServerBase = base;
-        setPaired(true);
-        if (statusEl) statusEl.textContent = `Connected to workstation at ${base}`;
-        loadMessagingSettings(); refreshAll();
-        found = true;
-        break;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 1600);
+      const res = await fetch(`${base}/api/discovery`, { signal: controller.signal });
+      clearTimeout(timer);
+      const data = res.ok ? await res.json() : null;
+      if (data?.service === "tech-connector") {
+        found.push({ base, name: data.name || "Tech Connector workstation" });
       }
     } catch (_err) {}
-  }
-  if (!found && statusEl) {
-    statusEl.textContent = "No server found automatically. Open Tech Connector on PC and scan the QR code.";
+  }));
+  if (found.length) {
+    if (statusEl) statusEl.textContent = `${found.length} workstation${found.length === 1 ? "" : "s"} found. Scan its desktop code to verify.`;
+    if (devicesEl) devicesEl.innerHTML = found.map((device) => `
+      <button class="nearby-device" data-action="select-nearby" data-server-base="${escapeHtml(device.base)}">
+        <span class="device-icon">▰</span><span><b>${escapeHtml(device.name)}</b><small>${escapeHtml(device.base)}</small></span><span class="device-state">Verify →</span>
+      </button>`).join("");
+  } else {
+    if (statusEl) statusEl.textContent = "No workstation responded. Make sure Mobile Second Screen is open on your desktop.";
+    setPairProgress("ready");
   }
 }
 
 function unpairDevice() {
+  stopPairingCamera();
   state.token = "";
   state.serverBase = "";
   localStorage.removeItem("aiStudioRemoteToken");
   localStorage.removeItem("aiStudioRemoteServerBase");
+  state.relayBase = "";
+  state.relaySession = "";
+  state.relayToken = "";
+  state.relayKey = "";
+  state.relayCryptoKey = null;
+  localStorage.removeItem("aiStudioRelayBase");
+  localStorage.removeItem("aiStudioRelaySession");
+  localStorage.removeItem("aiStudioRelayToken");
+  localStorage.removeItem("aiStudioRelayKey");
+  document.body.classList.remove("advanced-mobile-tools");
   setPaired(false);
 }
 
-function savePairing(pairUrlOrToken) {
+async function savePairing(pairUrlOrToken) {
   const input = (pairUrlOrToken || "").trim();
   if (!input) return;
+  clearPairError();
   try {
     if (input.startsWith("http://") || input.startsWith("https://")) {
       const url = new URL(input);
+      const relayFragment = new URLSearchParams(url.hash.replace(/^#/, ""));
+      const relayPair = relayFragment.get("relay_pair") || relayFragment.get("p") || url.searchParams.get("relay_pair");
+      const relaySession = relayFragment.get("relay_session") || url.searchParams.get("relay_session");
+      const relayBase = relayFragment.get("relay_base") || url.searchParams.get("relay_base") || (relayPair ? defaultRelayBase : "");
+      const relayKey = relayFragment.get("relay_key") || relayFragment.get("k");
+      if (relayPair && relayBase && relayKey) {
+        state.relayBase = relayBase;
+        state.relaySession = relaySession;
+        state.relayKey = relayKey;
+        await exchangeRelayPairingCode(relayPair);
+        return;
+      }
+      const pairingCode = url.searchParams.get("pair");
+      if (pairingCode) {
+        await exchangePairingCode(pairingCode, url.origin);
+        return;
+      }
       const token = url.searchParams.get("token");
       if (token) state.token = token;
       state.serverBase = url.origin;
@@ -891,14 +1148,27 @@ function savePairing(pairUrlOrToken) {
   }
   if (localStorage.aiStudioUserEmail && document.getElementById("remoteEmailInput")) document.getElementById("remoteEmailInput").value = localStorage.aiStudioUserEmail;
 if (localStorage.aiStudioUserPhone && document.getElementById("remotePhoneInput")) document.getElementById("remotePhoneInput").value = localStorage.aiStudioUserPhone;
-if (state.token) localStorage.aiStudioRemoteToken = state.token;
+if (state.token && state.serverBase) localStorage.aiStudioRemoteToken = state.token;
   if (state.serverBase) localStorage.aiStudioRemoteServerBase = state.serverBase;
-  els.tokenInput.value = state.token;
-  setPaired(Boolean(state.token));
-  loadMessagingSettings(); refreshAll();
+  if (els.tokenInput) els.tokenInput.value = state.token;
+  if (!state.token) return;
+  setPairProgress("verifying", "Checking workstation credentials…");
+  try {
+    const response = await fetch(`${currentOrigin()}/api/status`, { headers: { "X-AI-Studio-Token": state.token } });
+    if (!response.ok) throw new Error("The workstation rejected this credential.");
+    setPaired(true);
+    loadMessagingSettings(); await refreshAll();
+  } catch (error) {
+    state.token = "";
+    localStorage.removeItem("aiStudioRemoteToken");
+    showPairError(error?.message || "Unable to reach that workstation.");
+  }
 }
 
 async function api(path, options = {}) {
+  if (state.relayBase && state.relaySession && state.relayToken) {
+    return relayApi(path, options);
+  }
   const headers = Object.assign({
     "X-AI-Studio-Token": state.token,
     "X-AI-Studio-Language": currentLang,
@@ -923,6 +1193,95 @@ async function api(path, options = {}) {
     return response.json();
   }
   return response.text();
+}
+
+async function relayApi(path, options = {}) {
+  const relayBase = state.relayBase.replace(/\/+$/, "");
+  const headers = { Authorization: `Bearer ${state.relayToken}`, "Content-Type": "application/json" };
+  let body = options.body ?? null;
+  if (typeof body === "string") {
+    try { body = JSON.parse(body); } catch (_error) {}
+  }
+  const encryptedRequest = await encryptRelayPayload({
+    method: String(options.method || "GET").toUpperCase(),
+    path,
+    headers: { "X-AI-Studio-Language": currentLang },
+    body,
+  });
+  const queued = await fetch(`${relayBase}/sessions/${encodeURIComponent(state.relaySession)}/requests`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(encryptedRequest),
+  });
+  const queuedData = await queued.json().catch(() => ({}));
+  if (!queued.ok || !queuedData.request_id) {
+    throw new Error(queuedData?.error?.message || queuedData.error || "The remote workstation is unavailable.");
+  }
+  const responseUrl = `${relayBase}/sessions/${encodeURIComponent(state.relaySession)}/responses/${encodeURIComponent(queuedData.request_id)}?wait=20`;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const polled = await fetch(responseUrl, { headers: { Authorization: `Bearer ${state.relayToken}` } });
+    const envelope = await polled.json().catch(() => ({}));
+    if (!polled.ok) throw new Error(envelope?.error?.message || envelope.error || "Remote relay request failed.");
+    if (envelope.pending) continue;
+    const response = await decryptRelayPayload(envelope.response || {});
+    if (Number(response.status || 500) >= 400) {
+      throw new Error(response.body?.error || `Remote API error (${response.status || 500})`);
+    }
+    if (String(response.content_type || "").startsWith("image/")) {
+      return `data:${response.content_type};base64,${response.body || ""}`;
+    }
+    return response.body;
+  }
+  throw new Error("The workstation did not respond before the relay timeout.");
+}
+
+function decodeBase64Url(value) {
+  const normalized = String(value || "").replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - (normalized.length % 4)) % 4));
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function encodeBase64Url(value) {
+  let binary = "";
+  const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
+  for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+async function relayEncryptionKey() {
+  if (!state.relayKey) throw new Error("The secure pairing key is missing. Scan a new QR code.");
+  if (!state.relayCryptoKey) {
+    state.relayCryptoKey = await crypto.subtle.importKey(
+      "raw", decodeBase64Url(state.relayKey), { name: "AES-GCM" }, false, ["encrypt", "decrypt"],
+    );
+  }
+  return state.relayCryptoKey;
+}
+
+async function encryptRelayPayload(payload) {
+  const nonce = crypto.getRandomValues(new Uint8Array(12));
+  const plaintext = new TextEncoder().encode(JSON.stringify(payload));
+  const ciphertext = await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: nonce }, await relayEncryptionKey(), plaintext,
+  );
+  return { nonce: encodeBase64Url(nonce), ciphertext: encodeBase64Url(ciphertext) };
+}
+
+async function decryptRelayPayload(envelope) {
+  try {
+    const plaintext = await crypto.subtle.decrypt(
+      { name: "AES-GCM", iv: decodeBase64Url(envelope.nonce) },
+      await relayEncryptionKey(),
+      decodeBase64Url(envelope.ciphertext),
+    );
+    const payload = JSON.parse(new TextDecoder().decode(plaintext));
+    if (!payload || typeof payload !== "object") throw new Error("invalid payload");
+    return payload;
+  } catch (_error) {
+    throw new Error("The remote response could not be authenticated. Pair this device again.");
+  }
 }
 
 async function command(name, payload = {}) {
@@ -1271,6 +1630,412 @@ function addCatalogItemToGraph(item) {
   renderNodeGraph();
 }
 
+function companionText(value, fallback = "") {
+  const text = String(value ?? "").trim();
+  return text || fallback;
+}
+
+function friendlyCommand(value) {
+  return companionText(value, "Tech Connector job")
+    .replace(/[_-]+/g, " ")
+    .replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function relativeTime(value) {
+  const timestamp = typeof value === "number" ? value : Date.parse(value || "");
+  if (!Number.isFinite(timestamp)) return "Now";
+  const seconds = Math.max(0, Math.round((Date.now() - timestamp) / 1000));
+  if (seconds < 45) return "Now";
+  if (seconds < 3600) return `${Math.round(seconds / 60)}m`;
+  if (seconds < 86400) return `${Math.round(seconds / 3600)}h`;
+  return `${Math.round(seconds / 86400)}d`;
+}
+
+function eventTone(event) {
+  const severity = String(event?.severity || "").toLowerCase();
+  const type = String(event?.event_type || "").toLowerCase();
+  if (severity === "error" || type.includes("fail")) return "error";
+  if (severity === "warning" || type.includes("warning") || type.includes("confirmation")) return "warn";
+  if (type.includes("complete") || type.includes("connected")) return "success";
+  return "";
+}
+
+function renderCompanionEvent(event) {
+  const tone = eventTone(event);
+  const icon = tone === "error" ? "!" : tone === "warn" ? "◇" : tone === "success" ? "✓" : "↗";
+  return `<div class="companion-list-item">
+    <span class="list-item-icon ${tone}">${icon}</span>
+    <span class="list-item-copy"><b>${escapeHtml(friendlyCommand(event.event_type || "Update"))}</b><span>${escapeHtml(event.message || "Workstation activity")}</span></span>
+    <span class="list-item-time">${relativeTime(event.created_at || event.timestamp)}</span>
+  </div>`;
+}
+
+function allCompanionJobs() {
+  return [...state.activeJobs, ...state.finishedJobs]
+    .filter((job, index, list) => list.findIndex((other) => other.job_id === job.job_id) === index)
+    .sort((a, b) => Date.parse(b.updated_at || b.created_at || 0) - Date.parse(a.updated_at || a.created_at || 0));
+}
+
+function renderCompanionJob(job) {
+  const status = companionText(job.status, "queued").toLowerCase();
+  const progress = Math.max(0, Math.min(100, Number(job.progress || (status === "completed" ? 100 : 0))));
+  const canCancel = !["completed", "failed", "cancelled", "rollback_available"].includes(status);
+  const isBatch = job.command === "project_batch_plan";
+  const canPause = isBatch && ["queued", "launching_application", "connecting", "executing"].includes(status);
+  const canResume = isBatch && status === "paused";
+  const canApprove = isBatch && status === "awaiting_confirmation";
+  const canRetry = isBatch && status === "failed" && Number(job.result?.failed_count || 0) > 0;
+  const batchIsActive = isBatch && ["queued", "launching_application", "connecting", "executing", "pausing", "paused", "resuming"].includes(status);
+  const completedItems = new Map((job.result?.items || []).map((item) => [item.file_id, item.status]));
+  const pendingFiles = batchIsActive
+    ? (job.payload?.preflight?.files || []).filter((file) => !["queued", "completed", "failed", "skipped"].includes(completedItems.get(file.file_id))).slice(0, 5)
+    : [];
+  const batchFiles = pendingFiles.length ? `<div class="batch-job-files">${pendingFiles.map((file) => `<div><span>${escapeHtml(file.name)}</span><button data-action="skip-project-batch-file" data-job-id="${escapeHtml(job.job_id)}" data-file-id="${escapeHtml(file.file_id)}">Skip</button></div>`).join("")}</div>` : "";
+  const actions = [
+    canApprove ? `<button class="primary" data-action="approve-project-batch" data-job-id="${escapeHtml(job.job_id)}">Approve &amp; run</button>` : "",
+    canPause ? `<button data-action="pause-project-batch" data-job-id="${escapeHtml(job.job_id)}">Pause safely</button>` : "",
+    canResume ? `<button class="primary" data-action="resume-project-batch" data-job-id="${escapeHtml(job.job_id)}">Resume</button>` : "",
+    canRetry ? `<button class="primary" data-action="retry-project-batch" data-job-id="${escapeHtml(job.job_id)}">Retry failed</button>` : "",
+    canCancel ? `<button class="danger" data-action="cancel-companion-job" data-job-id="${escapeHtml(job.job_id)}">Cancel job</button>` : "",
+  ].filter(Boolean).join("");
+  return `<article class="companion-job">
+    <div class="job-topline"><div><b>${escapeHtml(friendlyCommand(job.title || job.command))}</b><small>${escapeHtml(job.current_step || "Waiting for workstation")}</small></div><span class="job-status ${escapeHtml(status)}">${escapeHtml(status.replace(/_/g, " "))}</span></div>
+    <div class="job-progress"><i style="width:${progress}%"></i></div>
+    <div class="job-meta"><span>${progress}%</span><span>${relativeTime(job.updated_at || job.created_at)}</span></div>
+    ${batchFiles}
+    ${actions ? `<div class="job-actions">${actions}</div>` : ""}
+  </article>`;
+}
+
+async function runProjectBatchAction(commandName, jobId, payload = {}) {
+  try {
+    const result = await command(commandName, { job_id: jobId, ...payload });
+    if (!result?.ok) window.alert(result?.error || "The workstation could not update this batch.");
+    await refreshAll();
+  } catch (error) {
+    window.alert(error?.message || "The workstation could not update this batch.");
+  }
+}
+
+function readTrustedWorkstations() {
+  try {
+    const parsed = JSON.parse(localStorage.aiStudioTrustedWorkstations || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (_error) {
+    return [];
+  }
+}
+
+function formatFileSize(bytes) {
+  const value = Math.max(0, Number(bytes || 0));
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(value < 10240 ? 1 : 0)} KB`;
+  if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(value / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function libraryFileGlyph(file) {
+  const app = String(file?.application || "");
+  if (app === "image") return "▧";
+  if (app === "unreal" || app === "unity") return "◆";
+  if (["maya", "blender", "motionbuilder", "houdini"].includes(app)) return "◫";
+  return "◧";
+}
+
+async function loadProjectLibrary(options = {}) {
+  const library = state.projectLibrary;
+  const statusEl = document.getElementById("libraryIndexStatus");
+  if (statusEl) statusEl.textContent = "Loading approved project files…";
+  if (Object.prototype.hasOwnProperty.call(options, "folder")) library.folder = options.folder || "";
+  if (Object.prototype.hasOwnProperty.call(options, "query")) library.query = options.query || "";
+  try {
+    const result = await command("browse_project_library", {
+      root_id: library.rootId,
+      folder: library.folder,
+      query: library.query,
+      kind: library.kind,
+      limit: 250,
+    });
+    if (!result?.ok) throw new Error(result?.error || "Project Library is unavailable.");
+    library.roots = result.roots || [];
+    library.rootId = result.root_id || library.rootId;
+    library.folder = result.folder || "";
+    library.folders = result.folders || [];
+    library.files = result.files || [];
+    library.status = result.status || {};
+    library.loaded = true;
+    renderProjectLibrary();
+    await loadProjectLibraryPipelines();
+  } catch (error) {
+    if (statusEl) statusEl.textContent = error?.message || "Unable to load project files.";
+    const list = document.getElementById("projectLibraryList");
+    if (list) list.innerHTML = '<div class="companion-empty companion-card"><span class="empty-orbit">!</span><strong>Library unavailable</strong><small>Reconnect to your workstation and try again.</small></div>';
+  }
+}
+
+async function loadProjectLibraryPipelines() {
+  const library = state.projectLibrary;
+  if (params.get("preview") === "companion") {
+    renderProjectLibraryPipelines();
+    return;
+  }
+  try {
+    const result = await command("list_project_library_pipelines", {
+      file_ids: Array.from(library.selectedFileIds),
+    });
+    library.pipelines = result?.pipelines || [];
+    renderProjectLibraryPipelines();
+  } catch (_error) {
+    library.pipelines = [];
+    renderProjectLibraryPipelines();
+  }
+}
+
+function renderProjectLibraryPipelines() {
+  const select = document.getElementById("libraryPipelineSelect");
+  if (!select) return;
+  const previous = select.value;
+  const pipelines = state.projectLibrary.pipelines || [];
+  select.innerHTML = '<option value="">Choose a saved pipeline</option>' + pipelines.map((pipeline) => {
+    const compatible = pipeline.compatible !== false;
+    const suffix = compatible ? "" : ` — incompatible (${pipeline.blocker_count || 1})`;
+    return `<option value="${escapeHtml(pipeline.id)}" ${compatible ? "" : "disabled"}>${escapeHtml(pipeline.name)} · ${escapeHtml(pipeline.host || "general")}${escapeHtml(suffix)}</option>`;
+  }).join("");
+  if (pipelines.some((pipeline) => pipeline.id === previous && pipeline.compatible !== false)) select.value = previous;
+}
+
+function renderProjectLibrary() {
+  const library = state.projectLibrary;
+  const rootSelect = document.getElementById("libraryRootSelect");
+  if (rootSelect) {
+    rootSelect.innerHTML = library.roots.length
+      ? library.roots.map((root) => `<option value="${escapeHtml(root.root_id)}">${escapeHtml(root.name)}</option>`).join("")
+      : '<option value="">No approved project roots</option>';
+    rootSelect.value = library.rootId;
+  }
+  const search = document.getElementById("librarySearchInput");
+  if (search && document.activeElement !== search) search.value = library.query;
+  const indexStatus = document.getElementById("libraryIndexStatus");
+  if (indexStatus) {
+    const count = Number(library.status?.file_count || 0);
+    indexStatus.textContent = library.status?.scan_running
+      ? "Index update is running on the workstation…"
+      : `${count.toLocaleString()} approved files · index version ${library.status?.version || 0}`;
+  }
+  const breadcrumb = document.getElementById("libraryBreadcrumb");
+  if (breadcrumb) {
+    const parts = library.folder ? library.folder.split("/") : [];
+    let accumulated = "";
+    const crumbs = [`<button data-action="open-library-folder" data-folder="">Project</button>`];
+    parts.forEach((part) => {
+      accumulated = [accumulated, part].filter(Boolean).join("/");
+      crumbs.push(`<span>›</span><button data-action="open-library-folder" data-folder="${escapeHtml(accumulated)}">${escapeHtml(part)}</button>`);
+    });
+    breadcrumb.innerHTML = crumbs.join("");
+  }
+  const list = document.getElementById("projectLibraryList");
+  if (list) {
+    const folders = library.folders.map((folder) => `<button class="library-folder" data-action="open-library-folder" data-folder="${escapeHtml(folder.folder)}"><span>□</span><span class="library-file-copy"><b>${escapeHtml(folder.name)}</b><small>Folder</small></span><span>→</span></button>`).join("");
+    const files = library.files.map((file) => {
+      const selected = library.selectedFileIds.has(file.file_id);
+      return `<div class="library-file ${selected ? "selected" : ""}">
+        <span>${libraryFileGlyph(file)}</span>
+        <span class="library-file-copy"><b>${escapeHtml(file.name)}</b><small>${escapeHtml(file.file_type)} · ${formatFileSize(file.size)} · ${relativeTime(file.modified_at)}</small></span>
+        <span class="library-file-actions">
+          ${file.openable ? `<button data-action="open-library-file" data-file-id="${escapeHtml(file.file_id)}" data-file-name="${escapeHtml(file.name)}">Open</button>` : ""}
+          <button class="library-select-indicator" data-action="toggle-library-file" data-file-id="${escapeHtml(file.file_id)}" aria-label="${selected ? "Remove from" : "Add to"} batch">${selected ? "✓" : "+"}</button>
+        </span>
+      </div>`;
+    }).join("");
+    list.innerHTML = folders + files || '<div class="companion-empty companion-card"><span class="empty-orbit">◇</span><strong>No matching project files</strong><small>Try another folder, filter, or refresh the index.</small></div>';
+  }
+  const selectedCount = library.selectedFileIds.size;
+  const builder = document.getElementById("batchBuilder");
+  if (builder) builder.hidden = selectedCount === 0;
+  const count = document.getElementById("batchSelectionCount");
+  if (count) count.textContent = String(selectedCount);
+}
+
+async function toggleLibraryFile(fileId) {
+  const selected = state.projectLibrary.selectedFileIds;
+  if (selected.has(fileId)) selected.delete(fileId); else selected.add(fileId);
+  state.projectLibrary.preflight = null;
+  const preflight = document.getElementById("batchPreflight");
+  if (preflight) preflight.hidden = true;
+  renderProjectLibrary();
+  await loadProjectLibraryPipelines();
+}
+
+async function requestProjectIndex(full) {
+  if (full && !window.confirm("Rebuild the complete index for every desktop-approved project root? The existing index stays available until the rebuild completes.")) return;
+  const status = document.getElementById("libraryIndexStatus");
+  if (status) status.textContent = full ? "Queueing full index rebuild…" : "Queueing incremental index refresh…";
+  try {
+    const result = await command("refresh_project_library_index", { full });
+    if (!result?.ok) throw new Error(result?.error || "Unable to start indexing.");
+    if (status) status.textContent = `${full ? "Full rebuild" : "Index refresh"} queued. Follow progress in Jobs.`;
+    await refreshAll();
+  } catch (error) {
+    if (status) status.textContent = error?.message || "Unable to update the index.";
+  }
+}
+
+async function openProjectLibraryFile(fileId, fileName) {
+  if (!window.confirm(`Open ${fileName || "this project file"} on your workstation?`)) return;
+  const status = document.getElementById("libraryIndexStatus");
+  if (status) status.textContent = `Opening ${fileName || "project file"}…`;
+  try {
+    const result = await command("open_project_file", { file_id: fileId });
+    if (!result?.ok) throw new Error(result?.error || "The workstation could not open this file.");
+    if (status) status.textContent = `${fileName || "Project file"} opened on the workstation.`;
+  } catch (error) {
+    if (status) status.textContent = error?.message || "Unable to open the project file.";
+  }
+}
+
+function renderBatchPreflight(result) {
+  const panel = document.getElementById("batchPreflight");
+  const content = document.getElementById("batchPreflightContent");
+  const save = document.getElementById("saveBatchPlanButton");
+  if (!panel || !content || !save) return;
+  const blockers = result?.blockers || [];
+  const warnings = result?.warnings || [];
+  panel.hidden = false;
+  save.hidden = !result?.ready;
+  content.innerHTML = `
+    <p class="${result?.ready ? "preflight-ready" : "preflight-message blocker"}">${result?.ready ? "Ready for desktop approval" : "This batch needs attention"}</p>
+    <div class="preflight-summary"><div><strong>${Number(result?.file_count || 0)}</strong><span>FILES</span></div><div><strong>${escapeHtml(result?.pipeline?.host || "—")}</strong><span>HOST</span></div><div><strong>${Number(result?.estimated_steps || 0)}</strong><span>STEPS</span></div></div>
+    ${blockers.map((message) => `<p class="preflight-message blocker">${escapeHtml(message)}</p>`).join("")}
+    ${warnings.map((message) => `<p class="preflight-message">${escapeHtml(message)}</p>`).join("")}
+  `;
+  panel.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+async function preflightProjectBatch() {
+  const pipelineId = document.getElementById("libraryPipelineSelect")?.value || "";
+  const fileIds = Array.from(state.projectLibrary.selectedFileIds);
+  if (!pipelineId) {
+    renderBatchPreflight({ ready: false, blockers: ["Choose a compatible saved pipeline."], file_count: fileIds.length });
+    return;
+  }
+  try {
+    const result = await command("preflight_project_batch", { file_ids: fileIds, pipeline_id: pipelineId });
+    state.projectLibrary.preflight = result;
+    renderBatchPreflight(result);
+  } catch (error) {
+    renderBatchPreflight({ ready: false, blockers: [error?.message || "Unable to preflight this batch."], file_count: fileIds.length });
+  }
+}
+
+async function saveProjectBatchPlan() {
+  const pipelineId = document.getElementById("libraryPipelineSelect")?.value || "";
+  const fileIds = Array.from(state.projectLibrary.selectedFileIds);
+  try {
+    const result = await command("create_project_batch_plan", { file_ids: fileIds, pipeline_id: pipelineId });
+    if (!result?.ok || !result?.ready) {
+      renderBatchPreflight(result || { ready: false, blockers: ["The batch is not ready."] });
+      return;
+    }
+    state.projectLibrary.selectedFileIds.clear();
+    renderProjectLibrary();
+    await refreshAll();
+    showCompanionView("jobs");
+  } catch (error) {
+    renderBatchPreflight({ ready: false, blockers: [error?.message || "Unable to save the batch plan."], file_count: fileIds.length });
+  }
+}
+
+function renderCompanion() {
+  const status = state.status || {};
+  const desktop = status.desktop || {};
+  const activeTool = companionText(desktop.live_process || desktop.active_tab || desktop.active_editor_tab, "Tech Connector");
+  const projectPath = companionText(status.active_project || status.project, "No project open");
+  const projectName = projectPath.split(/[\\/]/).filter(Boolean).pop() || projectPath;
+  const workstationName = companionText(state.workstationName, "Tech Connector workstation");
+  const attentionJobs = allCompanionJobs().filter((job) => ["awaiting_confirmation", "failed", "rollback_available"].includes(String(job.status)));
+  const attentionEvents = state.events.filter((event) => ["warn", "error", "warning"].includes(String(event.severity).toLowerCase()));
+  const attentionCount = attentionJobs.length + attentionEvents.length;
+  const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+
+  const connection = document.getElementById("companionConnection");
+  if (connection) {
+    connection.classList.toggle("online", state.connected);
+    connection.classList.toggle("offline", !state.connected);
+    const label = connection.querySelector("span");
+    if (label) label.textContent = state.connected ? "Connected" : "Reconnecting";
+  }
+  setText("companionWorkstation", workstationName);
+  setText("companionConnectionDetail", state.connected
+    ? (state.relayBase ? "Available over any internet connection" : "Connected on the local network")
+    : `Last seen ${relativeTime(state.lastConnectedAt)}`);
+  setText("companionProject", projectName);
+  setText("companionTool", activeTool);
+  setText("companionActiveCount", String(state.activeJobs.length));
+  setText("companionAttentionCount", String(attentionCount));
+  setText("companionPipelineCount", String(state.pipelines.length));
+  setText("deviceWorkstationName", workstationName);
+  setText("deviceLastSeen", state.connected ? "Connected now" : `Last seen ${relativeTime(state.lastConnectedAt)}`);
+  setText("deviceConnectionType", state.relayBase ? "Any-network secure relay" : "Local private network");
+  const currentTrusted = readTrustedWorkstations().find((item) => item.name === workstationName);
+  setText("devicePairedDate", currentTrusted?.pairedAt ? new Date(currentTrusted.pairedAt).toLocaleDateString() : "This device");
+
+  const current = state.activeJobs[0];
+  const currentEl = document.getElementById("companionCurrentJob");
+  if (currentEl) currentEl.outerHTML = `<div id="companionCurrentJob" class="${current ? "companion-list" : "companion-empty"}">${current ? renderCompanionJob(current) : '<span class="empty-orbit">✓</span><strong>All caught up</strong><small>No jobs are running right now.</small>'}</div>`;
+
+  const recent = document.getElementById("companionRecentEvents");
+  if (recent) recent.innerHTML = state.events.slice(-3).reverse().map(renderCompanionEvent).join("") || '<div class="companion-empty"><span class="empty-orbit">✓</span><strong>No recent activity</strong><small>Updates from your workstation will appear here.</small></div>';
+
+  const jobs = document.getElementById("companionJobs");
+  if (jobs) {
+    const filtered = state.companionJobFilter === "active" ? state.activeJobs
+      : state.companionJobFilter === "finished" ? state.finishedJobs : allCompanionJobs();
+    jobs.innerHTML = filtered.map(renderCompanionJob).join("") || '<div class="companion-empty companion-card"><span class="empty-orbit">✓</span><strong>No jobs here</strong><small>Start a prompt or pipeline from Control.</small></div>';
+  }
+
+  const pipelines = document.getElementById("companionPipelines");
+  if (pipelines) pipelines.innerHTML = state.pipelines.slice(0, 20).map((pipeline, index) => `<div class="pipeline-item"><span>▶</span><div><b>${escapeHtml(pipeline.name || "Saved pipeline")}</b><small>${escapeHtml(pipeline.goal || pipeline.host || "Tech Connector workflow")}</small></div><button data-action="run-companion-pipeline" data-pipeline-index="${index}">Run</button></div>`).join("") || '<div class="companion-empty companion-card"><span class="empty-orbit">◇</span><strong>No saved pipelines</strong><small>Create a pipeline on the desktop and it will appear here.</small></div>';
+
+  const inbox = document.getElementById("companionInbox");
+  if (inbox) inbox.innerHTML = state.events.slice().reverse().map(renderCompanionEvent).join("") || '<div class="companion-empty companion-card"><span class="empty-orbit">✓</span><strong>Inbox is clear</strong><small>Approvals and workstation alerts will appear here.</small></div>';
+
+  const trusted = document.getElementById("trustedWorkstations");
+  if (trusted) trusted.innerHTML = readTrustedWorkstations().map((item) => `<div class="companion-list-item"><span class="list-item-icon">▰</span><span class="list-item-copy"><b>${escapeHtml(item.name)}</b><span>${escapeHtml(item.connectionType || "Trusted workstation")}</span></span><span class="list-item-time">${item.pairedAt ? new Date(item.pairedAt).toLocaleDateString() : "Paired"}</span></div>`).join("") || '<div class="companion-empty companion-card"><small>No saved workstation history.</small></div>';
+
+  const jobsBadge = document.getElementById("jobsNavBadge");
+  if (jobsBadge) { jobsBadge.hidden = !state.activeJobs.length; jobsBadge.textContent = String(state.activeJobs.length); }
+  const inboxBadge = document.getElementById("inboxNavBadge");
+  if (inboxBadge) { inboxBadge.hidden = !attentionCount; inboxBadge.textContent = String(attentionCount); }
+}
+
+function showCompanionView(view) {
+  document.body.classList.remove("advanced-mobile-tools");
+  document.querySelectorAll("[data-companion-view]").forEach((panel) => {
+    const active = panel.dataset.companionView === view;
+    panel.hidden = !active;
+    panel.classList.toggle("active", active);
+  });
+  document.querySelectorAll(".companion-bottom-nav [data-view]").forEach((button) => button.classList.toggle("active", button.dataset.view === view));
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+async function sendCompanionPrompt() {
+  const input = document.getElementById("companionPrompt");
+  const status = document.getElementById("companionPromptStatus");
+  const prompt = String(input?.value || "").trim();
+  if (!prompt) { if (status) status.textContent = "Type a request first."; return; }
+  if (status) status.textContent = "Sending securely…";
+  try {
+    const result = await command("continue_conversation", { prompt });
+    if (!result?.ok) throw new Error(result?.error || "The workstation did not accept the request.");
+    if (input) input.value = "";
+    if (status) status.textContent = "Sent. You can follow progress in Jobs.";
+    await refreshAll();
+  } catch (error) {
+    if (status) status.textContent = error?.message || "Unable to reach the workstation.";
+  }
+}
+
 async function refreshAll() {
   if (!state.token) {
     setPaired(false);
@@ -1279,21 +2044,26 @@ async function refreshAll() {
   try {
     const status = await api("/api/status");
     state.status = status.status || {};
+    state.connected = true;
+    state.lastConnectedAt = Date.now();
+    localStorage.aiStudioLastConnectedAt = String(state.lastConnectedAt);
     setPaired(true);
     els.online.textContent = translateStatus("Online");
     els.online.classList.add("online");
-    els.project.textContent = status.status.project || "No project";
+    els.project.textContent = status.status.active_project || status.status.project || "No project";
     els.model.textContent = status.status.model || "No model";
     els.status.textContent = JSON.stringify(status.status, null, 2);
     await refreshApplications();
-    await refreshScreen(graphState.activeAppTarget);
     await refreshJobs();
     await refreshPipelines();
     await refreshEvents();
+    renderCompanion();
   } catch (error) {
+    state.connected = false;
     els.online.textContent = translateStatus("Offline");
     els.online.classList.remove("online");
     els.status.textContent = String(error);
+    renderCompanion();
   }
 }
 
@@ -1327,16 +2097,27 @@ const screenStreamState = {
   frameCount: 0,
   fpsMeasured: 15,
   lastFpsCalc: Date.now(),
+  inFlight: false,
 };
 
 async function refreshScreen(applicationId = graphState.activeAppTarget || "desktop") {
-  if (!els.screenImage || !state.token) return;
+  if (!els.screenImage || !state.token || screenStreamState.inFlight) return;
+  screenStreamState.inFlight = true;
   graphState.activeAppTarget = applicationId;
   if (els.screenTargetBadgeText) els.screenTargetBadgeText.textContent = applicationId.toUpperCase();
   
   const start = performance.now();
   const stamp = Date.now();
-  const imgUrl = apiUrl(`/api/screen.png?target=${encodeURIComponent(applicationId)}&token=${encodeURIComponent(state.token)}&t=${stamp}`);
+  const screenPath = `/api/screen.png?target=${encodeURIComponent(applicationId)}&token=${encodeURIComponent(state.token)}&t=${stamp}`;
+  let imgUrl = "";
+  try {
+    imgUrl = state.relayBase && state.relaySession && state.relayToken
+      ? await api(screenPath)
+      : apiUrl(screenPath);
+  } catch (_error) {
+    screenStreamState.inFlight = false;
+    return;
+  }
 
   return new Promise((resolve) => {
     const tempImg = new Image();
@@ -1356,15 +2137,16 @@ async function refreshScreen(applicationId = graphState.activeAppTarget || "desk
       if (els.hudTelemetry) {
         els.hudTelemetry.textContent = `${screenStreamState.fpsMeasured} FPS • ${screenStreamState.latencyMs}ms`;
       }
+      screenStreamState.inFlight = false;
       resolve();
     };
-    tempImg.onerror = () => resolve();
+    tempImg.onerror = () => { screenStreamState.inFlight = false; resolve(); };
     tempImg.src = imgUrl;
   });
 }
 
 function setStreamFps(fps) {
-  screenStreamState.fps = Number(fps);
+  screenStreamState.fps = state.relayBase ? Math.min(2, Number(fps)) : Number(fps);
   if (screenStreamState.streamTimer) {
     clearInterval(screenStreamState.streamTimer);
     screenStreamState.streamTimer = null;
@@ -1520,8 +2302,10 @@ function toggleFullscreenScreen() {
 
 async function refreshJobs() {
   const data = await api("/api/jobs");
-  state.activeJobs = data.active_jobs || [];
-  state.finishedJobs = data.finished_jobs || [];
+  const finishedStates = new Set(["completed", "cancelled", "failed", "rollback_available"]);
+  const jobs = Array.isArray(data.jobs) ? data.jobs : [...(data.active_jobs || []), ...(data.finished_jobs || [])];
+  state.activeJobs = data.active_jobs || jobs.filter((job) => !finishedStates.has(String(job.status || "")));
+  state.finishedJobs = data.finished_jobs || jobs.filter((job) => finishedStates.has(String(job.status || "")));
   
   els.activeJobsList.innerHTML = state.activeJobs.map((j, index) => renderJobCard("active", j, index)).join("") || `<div class="muted">${translateStatus("no_jobs")}</div>`;
   els.finishedJobsList.innerHTML = state.finishedJobs.map((j, index) => renderJobCard("finished", j, index)).join("") || `<div class="muted">${translateStatus("no_finished")}</div>`;
@@ -1529,7 +2313,7 @@ async function refreshJobs() {
 
 function renderJobCard(source, job, index) {
   return `<div class="row">
-    <b>${escapeHtml(job.title)}</b> <span class="pill">${escapeHtml(translateStatus(job.status))}</span>
+    <b>${escapeHtml(job.title || friendlyCommand(job.command))}</b> <span class="pill">${escapeHtml(translateStatus(job.status))}</span>
     <div class="muted small">${escapeHtml(job.job_id)}</div>
     <div>${escapeHtml(job.current_step || "")}</div>
     <div class="toolbar top-space">
@@ -1567,7 +2351,7 @@ async function refreshEvents() {
     <div class="row">
       <b>${escapeHtml(e.event_type)}</b> <span class="pill">${escapeHtml(e.severity || "info")}</span>
       <div>${escapeHtml(e.message)} <button class="share-btn-badge" data-share-content="${escapeHtml(e.message)}" data-share-title="Event: ${escapeHtml(e.event_type)}">💬 Share to Channel</button></div>
-      <div class="muted small">${new Date(e.timestamp * 1000).toLocaleTimeString()}</div>
+      <div class="muted small">${e.created_at ? new Date(e.created_at).toLocaleTimeString() : (e.timestamp ? new Date(e.timestamp * 1000).toLocaleTimeString() : "")}</div>
     </div>
   `).join("") || `<div class="muted">${translateStatus("no_events")}</div>`;
 }
@@ -1601,8 +2385,88 @@ function onClick(event) {
   }
 
   if (action === "change-lang") applyTranslations(target.value);
+  if (action === "companion-nav") {
+    const view = target.dataset.view || "home";
+    showCompanionView(view);
+    if (view === "library" && !state.projectLibrary.loaded) loadProjectLibrary();
+  }
+  if (action === "load-project-library") loadProjectLibrary();
+  if (action === "search-project-library") {
+    const query = document.getElementById("librarySearchInput")?.value || "";
+    loadProjectLibrary({ query, folder: query ? "" : state.projectLibrary.folder });
+  }
+  if (action === "filter-project-library") {
+    state.projectLibrary.kind = target.dataset.kind || "all";
+    document.querySelectorAll("#libraryFilters button").forEach((button) => button.classList.toggle("active", button === target));
+    loadProjectLibrary();
+  }
+  if (action === "open-library-folder") loadProjectLibrary({ folder: target.dataset.folder || "", query: "" });
+  if (action === "toggle-library-file") toggleLibraryFile(target.dataset.fileId || "");
+  if (action === "open-library-file") openProjectLibraryFile(target.dataset.fileId || "", target.dataset.fileName || "");
+  if (action === "refresh-library-index") requestProjectIndex(false);
+  if (action === "rebuild-library-index") requestProjectIndex(true);
+  if (action === "clear-library-selection") {
+    state.projectLibrary.selectedFileIds.clear();
+    state.projectLibrary.preflight = null;
+    const preflight = document.getElementById("batchPreflight");
+    if (preflight) preflight.hidden = true;
+    renderProjectLibrary();
+    loadProjectLibraryPipelines();
+  }
+  if (action === "preflight-project-batch") preflightProjectBatch();
+  if (action === "save-project-batch-plan") saveProjectBatchPlan();
+  if (action === "close-batch-preflight") {
+    const preflight = document.getElementById("batchPreflight");
+    if (preflight) preflight.hidden = true;
+  }
+  if (action === "filter-companion-jobs") {
+    state.companionJobFilter = target.dataset.filter || "all";
+    document.querySelectorAll("#companionJobFilter button").forEach((button) => button.classList.toggle("active", button === target));
+    renderCompanion();
+  }
+  if (action === "send-companion-prompt") sendCompanionPrompt();
+  if (action === "run-companion-pipeline") {
+    const pipeline = state.pipelines[Number(target.dataset.pipelineIndex)];
+    if (pipeline) requestRemoteExecutionWith2FA({ pipeline_id: pipeline.id, name: pipeline.name, language: currentLang });
+  }
+  if (action === "cancel-companion-job") {
+    const jobId = target.dataset.jobId;
+    if (jobId && window.confirm("Cancel this job on your workstation?")) command("cancel_job", { job_id: jobId }).then(refreshAll);
+  }
+  if (action === "approve-project-batch") runProjectBatchAction("approve_project_batch", target.dataset.jobId || "");
+  if (action === "pause-project-batch") runProjectBatchAction("pause_job", target.dataset.jobId || "");
+  if (action === "resume-project-batch") runProjectBatchAction("resume_job", target.dataset.jobId || "");
+  if (action === "retry-project-batch") runProjectBatchAction("retry_failed_project_batch", target.dataset.jobId || "");
+  if (action === "skip-project-batch-file") runProjectBatchAction(
+    "skip_project_batch_file",
+    target.dataset.jobId || "",
+    { file_id: target.dataset.fileId || "" },
+  );
+  if (action === "mark-inbox-read") {
+    localStorage.aiStudioInboxReadAt = String(Date.now());
+    const badge = document.getElementById("inboxNavBadge");
+    if (badge) badge.hidden = true;
+  }
+  if (action === "toggle-advanced-tools" || action === "return-companion") {
+    document.body.classList.toggle("advanced-mobile-tools", action === "toggle-advanced-tools");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  }
+  if (action === "companion-open-remote") {
+    document.body.classList.add("advanced-mobile-tools");
+    setStreamFps(state.relayBase ? 1 : 5);
+    setTimeout(() => {
+      els.screenShareDrawer?.scrollIntoView({ behavior: "smooth", block: "start" });
+      refreshScreen(graphState.activeAppTarget);
+    }, 80);
+  }
   if (action === "switch-pair-tab") switchPairTab(target.dataset.tab);
   if (action === "auto-detect-lan") autoDetectLAN();
+  if (action === "select-nearby") {
+    state.serverBase = target.dataset.serverBase || "";
+    if (state.serverBase) localStorage.aiStudioRemoteServerBase = state.serverBase;
+    switchPairTab("qr");
+    setPairProgress("verifying", "Workstation found. Scan its desktop code to verify this device.");
+  }
   if (action === "confirm-share-smart-channel") confirmShareSmartChannel();
   if (action === "connect-messaging-prompt") { const m = document.getElementById("smartChannelPickerModal"); if (m) m.hidden = true; const msgPanel = document.querySelector('[data-menu="messaging"]'); if (msgPanel) msgPanel.scrollIntoView({ behavior: "smooth" }); }
   if (action === "close-smart-channel-modal") { const m = document.getElementById("smartChannelPickerModal"); if (m) m.hidden = true; }
@@ -1620,7 +2484,7 @@ function onClick(event) {
   if (action === "zoom-in") zoomBy(1.15);
   if (action === "zoom-out") zoomBy(0.85);
   if (action === "zoom-reset") zoomReset();
-  if (action === "refresh") loadMessagingSettings(); refreshAll();
+  if (action === "refresh") { loadMessagingSettings(); refreshAll(); }
   if (action === "send-prompt") submitPrompt();
   if (action === "start-pairing") startPairing();
   if (action === "save-pair-url") savePairing(els.pairUrlInput.value);
@@ -1681,6 +2545,20 @@ document.addEventListener("change", (event) => {
   if (event.target.id === "appTargetSelect") {
     graphState.activeAppTarget = event.target.value;
     refreshScreen(event.target.value);
+  }
+  if (event.target.id === "libraryRootSelect") {
+    state.projectLibrary.rootId = event.target.value || "";
+    state.projectLibrary.folder = "";
+    state.projectLibrary.query = "";
+    state.projectLibrary.selectedFileIds.clear();
+    loadProjectLibrary();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && event.target.id === "librarySearchInput") {
+    event.preventDefault();
+    loadProjectLibrary({ query: event.target.value || "", folder: "" });
   }
 });
 
@@ -1784,17 +2662,52 @@ document.addEventListener("pointerup", (event) => {
 // Initialization
 if (localStorage.aiStudioUserEmail && document.getElementById("remoteEmailInput")) document.getElementById("remoteEmailInput").value = localStorage.aiStudioUserEmail;
 if (localStorage.aiStudioUserPhone && document.getElementById("remotePhoneInput")) document.getElementById("remotePhoneInput").value = localStorage.aiStudioUserPhone;
-if (state.token) localStorage.aiStudioRemoteToken = state.token;
+if (state.token && state.serverBase) localStorage.aiStudioRemoteToken = state.token;
 if (state.serverBase) localStorage.aiStudioRemoteServerBase = state.serverBase;
 initSplashVideo();
 applyZoom();
-setPaired(Boolean(state.token && state.serverBase));
+const companionPreview = params.get("preview") === "companion";
+if (companionPreview) {
+  state.connected = true;
+  state.workstationName = "DESKTOP-STUDIO";
+  state.status = { active_project: "The Kingdom", pipeline_count: 12, desktop: { active_tab: "Maya" } };
+  state.activeJobs = [{ job_id: "preview-job", command: "character_animation_export", status: "executing", current_step: "Validating animation curves", progress: 64, updated_at: new Date().toISOString() }];
+  state.finishedJobs = [{ job_id: "preview-done", command: "texture_publish", status: "completed", current_step: "Published", progress: 100, updated_at: new Date(Date.now() - 420000).toISOString() }];
+  state.pipelines = [{ id: "preview-pipeline", name: "Maya → Unreal Character", host: "Maya", goal: "Validate and publish the active character" }];
+  state.events = [{ event_id: "preview-event", event_type: "job_completed", message: "Texture publish completed successfully.", severity: "info", created_at: new Date(Date.now() - 420000).toISOString() }];
+  state.projectLibrary = {
+    roots: [{ root_id: "preview-root", name: "The Kingdom" }], rootId: "preview-root", folder: "Characters/Hero", query: "", kind: "all",
+    folders: [{ name: "Animations", folder: "Characters/Hero/Animations" }],
+    files: [
+      { file_id: "preview-ma", name: "hero_rig_v042.ma", relative_path: "Characters/Hero/hero_rig_v042.ma", file_type: "Maya scene", application: "maya", openable: true, size: 18432000, modified_at: new Date().toISOString() },
+      { file_id: "preview-png", name: "hero_basecolor.png", relative_path: "Characters/Hero/hero_basecolor.png", file_type: "PNG image", application: "image", openable: true, size: 6291456, modified_at: new Date(Date.now() - 86400000).toISOString() },
+    ],
+    selectedFileIds: new Set(),
+    pipelines: [{ id: "preview-library-pipeline", name: "Character Publish", host: "maya", goal: "Validate and publish", compatible: true, blocker_count: 0 }],
+    preflight: null, loaded: true, status: { file_count: 218, version: 4, scan_running: false },
+  };
+}
+setPaired(Boolean(companionPreview || (state.token && state.serverBase) || (state.relayToken && state.relaySession && state.relayBase)));
+if (companionPreview) { renderCompanion(); renderProjectLibrary(); renderProjectLibraryPipelines(); }
 applyTranslations();
+const connectionModeLabel = document.getElementById("connectionModeLabel");
+if (connectionModeLabel) connectionModeLabel.textContent = state.relayBase ? "Secure remote relay" : "Secure local connection";
+if (["qr", "autodetect", "manual"].includes(params.get("tab"))) switchPairTab(params.get("tab"));
 renderNodeGraph();
-loadMessagingSettings(); refreshAll();
 setupInteractiveScreenControls();
-setStreamFps(15);
-setInterval(refreshAll, 2500);
+// Keep the costly desktop image stream off until Remote view is explicitly opened.
+setStreamFps(0);
+if (state.relayPairingCode) {
+  exchangeRelayPairingCode(state.relayPairingCode).catch((error) => showPairError(error?.message));
+} else if (state.pairingCode) {
+  state.serverBase = location.origin;
+  exchangePairingCode(state.pairingCode, state.serverBase).catch((error) => showPairError(error?.message));
+} else if ((state.token && state.serverBase) || (state.relayToken && state.relaySession && state.relayBase)) {
+  loadMessagingSettings(); refreshAll();
+}
+setInterval(() => {
+  if ((state.token && state.serverBase) || (state.relayToken && state.relaySession && state.relayBase)) refreshAll();
+}, 6000);
 
 
 document.addEventListener("change", (event) => {

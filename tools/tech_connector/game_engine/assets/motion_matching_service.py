@@ -9,6 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 import hashlib
 import json
+import math
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -61,7 +62,7 @@ def load_motion_library(path: str | Path) -> dict[str, Any]:
 def select_motion_frame(
     library: Mapping[str, Any], *, stance: str, desired_velocity: tuple[float, float],
     current_pose: Mapping[str, Any] | None = None, current_clip: str = "",
-    current_frame: int = -1, jump_phase: str = "",
+    current_frame: int = -1, jump_phase: str = "", elapsed_seconds: float | None = None,
 ) -> MotionDecision:
     """Choose a frame by desired 0.2/0.4s trajectory and four-joint pose.
 
@@ -69,7 +70,13 @@ def select_motion_frame(
     Jump phases are hard constraints, preventing a ground/crawl pose in midair.
     Clip/frame continuity lowers oscillation; locomotion still changes when the
     trajectory benefit exceeds that hysteresis.
+    elapsed_seconds advances continuity by clip FPS between searches; omitting
+    it preserves the legacy one-frame prediction. It does not advance playback.
     """
+    if elapsed_seconds is not None and (not math.isfinite(elapsed_seconds) or elapsed_seconds < 0):
+        raise ValueError("Motion search elapsed_seconds must be finite and nonnegative")
+    if not all(math.isfinite(float(value)) for value in desired_velocity):
+        raise ValueError("Motion search velocity must be finite")
     if jump_phase:
         if jump_phase not in {"start", "air", "land"}:
             raise ValueError(f"Unknown jump phase: {jump_phase}")
@@ -110,12 +117,13 @@ def select_motion_frame(
                 cost -= 0.06
                 if current_frame >= 0:
                     frame_count = int(clip["frames"])
+                    advance = 1 if elapsed_seconds is None else max(0, int(round(elapsed_seconds * float(clip["fps"]))))
                     if clip.get("loop"):
-                        predicted = (current_frame + 1) % frame_count
+                        predicted = (current_frame + advance) % frame_count
                         distance = abs(frame - predicted)
                         distance = min(distance, frame_count - distance)
                     else:
-                        predicted = min(current_frame + 1, frame_count - 1)
+                        predicted = min(current_frame + advance, frame_count - 1)
                         distance = abs(frame - predicted)
                     cost += distance * 0.005
             decision = MotionDecision(clip_id, frame, frame / float(clip["fps"]),
