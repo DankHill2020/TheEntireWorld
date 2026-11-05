@@ -251,6 +251,7 @@ def load_settings(*, credential_store=None) -> dict:
         "local_model_policy": "hardware_aware",
         "local_speed_target_tokens_per_second": 40.0,
         "local_quality_escalation_enabled": True,
+        "project_edit_deep_local_enabled": True,
         "router_local_code": "qwen3.5:4b",
         "router_local_plan": "qwen3.5:4b",
         "project_edit_manager_model": "",

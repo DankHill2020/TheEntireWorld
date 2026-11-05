@@ -328,6 +328,9 @@ def _query_stage(
         settings,
         selected_model=selected_model,
     )
+    model, deep_local_route = _complex_local_repair_model(
+        stage, model, settings
+    )
     if stage.key in {
         "class_repair", "class_set_repair", "function_repair",
         "final_requirement_review",
@@ -687,6 +690,7 @@ def _query_stage(
         "stage": stage.key,
         "label": stage.label,
         "model": model,
+        "deep_local_route": deep_local_route,
         "manager_fallback_reason": manager_fallback_reason,
         "elapsed_ms": elapsed_ms,
         "prompt_chars": int(
@@ -734,6 +738,51 @@ def _focused_repair_model(selected_model: str, attempt: int) -> str:
     """Keep the selected model resident for focused work and repairs."""
 
     return str(selected_model or "")
+
+
+def _complex_local_repair_model(
+    stage: ProjectEditPromptStage,
+    selected_model: str,
+    settings: dict[str, Any],
+) -> tuple[str, str]:
+    """Route high-interaction callable repairs to an installed deep local model."""
+
+    chosen = str(selected_model or "").removeprefix("ollama:").strip()
+    if (
+        stage.key != "function_repair"
+        or not bool(settings.get("local_quality_escalation_enabled", True))
+        or not bool(settings.get("project_edit_deep_local_enabled", False))
+        or chosen.casefold().startswith((
+            "anthropic:", "claude:", "openai:", "google:",
+            "gemini:", "x:", "grok:",
+        ))
+    ):
+        return chosen, ""
+    contract = dict((stage.metadata or {}).get("canonical_repair_contract") or {})
+    if str(contract.get("rejected_source_under_repair") or "").strip():
+        # Spend the deep call on the first complete implementation. A rejected
+        # proposal already supplies a narrow, source-grounded correction target;
+        # keeping subsequent correction on the fast selected coder bounds latency.
+        return chosen, ""
+    capsule = dict(contract.get("atomic_owner_capsule_payload") or {})
+    requirements = [
+        item for item in capsule.get("requirements") or []
+        if isinstance(item, dict) and str(item.get("text") or "").strip()
+    ]
+    threshold = max(1, int(settings.get("deep_code_complexity_threshold") or 7))
+    if len(requirements) < threshold:
+        return chosen, ""
+    deep = str(settings.get("router_local_deep") or "qwen3.5:9b").removeprefix(
+        "ollama:"
+    ).strip()
+    if not deep or deep.casefold() == chosen.casefold():
+        return chosen, ""
+    from tech_connector.services.ollama_service import installed_ollama_models
+
+    installed = {name.casefold() for name in installed_ollama_models()}
+    if deep.casefold() not in installed:
+        return chosen, ""
+    return deep, f"owner_requirements={len(requirements)}>=threshold={threshold}"
 
 
 def _compact_callable_repair_model(selected_model: str) -> str:

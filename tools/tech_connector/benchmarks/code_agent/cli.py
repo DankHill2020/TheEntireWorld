@@ -173,6 +173,7 @@ def run_benchmark(args: argparse.Namespace) -> BenchmarkReport:
                             repetition=repetition,
                             timeout_seconds=args.tech_timeout,
                             llm_timeout_seconds=args.llm_timeout,
+                            raw_reasoning=bool(getattr(args, "raw_reasoning", False)),
                         )
                     else:
                         run = run_codex(
@@ -233,6 +234,7 @@ def run_benchmark(args: argparse.Namespace) -> BenchmarkReport:
                 else "uncontrolled"
             ),
             "comparison_grade": bool(getattr(args, "comparison_grade", False)),
+            "raw_reasoning": bool(getattr(args, "raw_reasoning", False)),
         },
         runs=records,
         summary=aggregate_runs(records),
@@ -288,6 +290,14 @@ def build_parser() -> argparse.ArgumentParser:
         "--comparison-grade",
         action="store_true",
         help="Require both agents, at least three repeats, and retained workspaces.",
+    )
+    parser.add_argument(
+        "--raw-reasoning",
+        action="store_true",
+        help=(
+            "Disable registered whole-solution compilers and limit Tech Connector "
+            "to one implementation attempt."
+        ),
     )
     return parser
 

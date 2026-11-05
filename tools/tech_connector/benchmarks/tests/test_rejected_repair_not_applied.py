@@ -45,7 +45,8 @@ class RejectedRepairTests(unittest.TestCase):
         self.assertEqual(rejected,updated.metadata['literal_function_edit']['source'])
         with patch.dict(os.environ,{'TECH_CONNECTOR_LITERAL_FUNCTION_EDITS':'0'}):
             normal=prepare_literal_function_repair(stage)
-        self.assertEqual(rejected,normal.metadata['literal_function_edit']['source'])
+        self.assertTrue(normal.metadata['complete_validation_repair'])
+        self.assertEqual(rejected,json.loads(normal.user_prompt)['source_under_repair'])
         self.assertEqual('probe',updated.metadata['literal_function_edit']['owner'])
         self.assertEqual(rejected,json.loads(updated.user_prompt)['source_under_repair'])
         self.assertEqual(1,len(json.loads(updated.user_prompt)['runtime_failures']))

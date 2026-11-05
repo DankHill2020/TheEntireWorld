@@ -12,6 +12,7 @@ class CompilerAblationTests(unittest.TestCase):
         with disabled_solution_compilers() as disabled:
             self.assertIn('_repair_priority_job_queue_contract',disabled)
             self.assertIn('compile_record_contract',disabled)
+            self.assertIn('_repair_handoff_manifest_contract',disabled)
             self.assertIsNot(original,compilers._repair_priority_job_queue_contract)
             self.assertEqual((files,[]),compilers._repair_priority_job_queue_contract(files,request_prompt='anything'))
             self.assertEqual(('original',[]),records.compile_record_contract('original','request','path','root'))

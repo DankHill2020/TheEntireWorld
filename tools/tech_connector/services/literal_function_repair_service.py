@@ -36,7 +36,15 @@ def prepare_literal_function_repair(stage: Any) -> Any:
     focused_errors=focused_errors or [str(error)[:5000] for error in errors[-3:]]
     # Small validation corrections do not benefit from fragile literal matching.
     # The model still authors all executable logic and normal validation applies.
-    if os.environ.get('TECH_CONNECTOR_COMPLETE_VALIDATION_REPAIR')=='1' and rejected_source and len(source.splitlines())<=80 and focused_errors:
+    complete_setting = os.environ.get('TECH_CONNECTOR_COMPLETE_VALIDATION_REPAIR')
+    complete_validation_repair = (
+        complete_setting == '1'
+        or (
+            complete_setting is None
+            and os.environ.get('TECH_CONNECTOR_LITERAL_FUNCTION_EDITS') != '1'
+        )
+    )
+    if complete_validation_repair and rejected_source and len(source.splitlines())<=80 and focused_errors:
         return replace(stage,system_prompt=(
             'Correct the exact supplied Python function using every original owner clause and source finding. '
             'Return the complete corrected raw Python function, without JSON, Markdown, module-level imports or siblings. '

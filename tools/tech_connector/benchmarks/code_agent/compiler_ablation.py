@@ -11,7 +11,7 @@ _NAMES={
     '_repair_host_result_contracts','_repair_recursive_mapping_contracts',
     '_repair_dependency_execution_batches','_repair_json_merge_patch_contract',
     '_repair_backoff_tracker_contract','_repair_event_journal_contract',
-    '_repair_envelope_codec_contract',
+    '_repair_envelope_codec_contract','_repair_handoff_manifest_contract',
 }
 
 

@@ -2485,6 +2485,84 @@ def parse_project_edit_chunk_plan(
     return normalized, errors
 
 
+def _build_owner_reasoning_checklist(
+    requirements: Iterable[Mapping[str, Any]],
+) -> list[str]:
+    """Derive a compact implementation checklist from explicit requirement text."""
+
+    texts = [
+        str(item.get("text") or item.get("requirement") or "").strip()
+        for item in requirements
+        if isinstance(item, Mapping)
+        and str(item.get("text") or item.get("requirement") or "").strip()
+    ]
+    combined = " ".join(texts).casefold()
+    checklist = [
+        "Before emitting code, map every owned requirement ID to the exact branch, "
+        "state transition, validation, or return expression that implements it; "
+        "reconcile interacting clauses instead of implementing each sentence in isolation.",
+    ]
+    if "none" in combined and "empty" in combined:
+        checklist.append(
+            "Treat an omitted/None value and an explicitly empty value as distinct "
+            "states whenever the requirements give them different outcomes."
+        )
+    if "bool" in combined and any(
+        token in combined for token in ("int", "integer", "number")
+    ):
+        checklist.append(
+            "Python bool is an int subclass: when bool is excluded, use an exact "
+            "integer-type check or an explicit bool rejection at every stated boundary."
+        )
+    if any(
+        token in combined
+        for token in ("case-insensitive", "case insensitive", "casefold")
+    ):
+        checklist.append(
+            "Normalize both requested and available identifiers with one consistent "
+            "case-insensitive key while preserving the required original spelling."
+        )
+    if any(token in combined for token in ("project order", "input order", "in order")):
+        checklist.append(
+            "Preserve the explicitly requested source order; filter in that order and "
+            "do not replace it with requested-set, mapping, or sorted order."
+        )
+    if any(token in combined for token in ("selected", "selection", "requested names")):
+        checklist.append(
+            "For explicit selection, normalize the requested set, prove every requested "
+            "item is eligible, reject missing/ineligible items as specified, then filter "
+            "eligible source records without losing source order."
+        )
+    if any(token in combined for token in ("deduplicate", "duplicate", "first ")):
+        checklist.append(
+            "Apply first-wins/deduplication only at the requirement's eligible acceptance "
+            "point; an earlier rejected or disabled record must not consume the key."
+        )
+    if any(token in combined for token in ("raise ", "reject", "invalid")):
+        checklist.append(
+            "Enumerate every stated invalid boundary and validate it before dependent "
+            "output or mutation, using the exact requested exception behavior."
+        )
+    if any(token in combined for token in ("exactly", "exact keys", "exact fields")):
+        checklist.append(
+            "Construct the exact requested public result shape; do not leak source-only "
+            "fields or substitute a nearby container type."
+        )
+    if any(
+        token in combined
+        for token in ("never mutate", "do not mutate", "without mutating", "immutable")
+    ):
+        checklist.append(
+            "Keep caller-owned inputs unchanged on success and rejection; build distinct "
+            "result containers and copy nested mutable payloads when required."
+        )
+    checklist.append(
+        "Perform a final silent coverage audit against the owned requirement IDs and "
+        "correct omissions or contradictions before returning raw code."
+    )
+    return checklist
+
+
 def build_project_edit_artifact_chunk_stages(
     plan: ProjectEditPlan,
     manifest: list[dict[str, Any]],
@@ -2716,6 +2794,9 @@ def build_project_edit_artifact_chunk_stages(
                 "base": str(owner_declaration.get("base") or ""),
             },
             "owned_requirements": file_owned_requirements,
+            "reasoning_checklist": _build_owner_reasoning_checklist(
+                file_owned_requirements
+            ),
             "declaration_contract": declaration_contract,
             "implementation_mechanics": list(
                 owner_contract.get("implementation_mechanics") or []
@@ -3184,7 +3265,9 @@ def build_project_edit_artifact_chunk_stages(
                     "Every owned requirement is mandatory executable behavior, not "
                     "background context. Never invent dependencies, APIs, declarations, "
                     "or requirements. Do not restate, revise, or re-plan the approved "
-                    "contract. Use precise public types, one canonical implementation "
+                    "contract. Silently derive and execute the supplied reasoning_checklist "
+                    "before writing code, then audit the completed code against every owned "
+                    "requirement ID before returning it. Use precise public types, one canonical implementation "
                     "per behavior, deterministic ordering, exact semantic filtering, "
                     "real progress totals, and complete background-worker lifecycle "
                     "ownership. When a path field accepts "

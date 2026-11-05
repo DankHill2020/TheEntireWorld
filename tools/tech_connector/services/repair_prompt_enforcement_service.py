@@ -935,6 +935,7 @@ def _algorithmic_repair_guidance(failures: list[str], *, include_documentation: 
     guidance: list[str] = ["- " + item for item in sentinel_clarifications]
     if 'bool' in text and re.search(r"exclud|reject|doesn.?t count|don.?t count|not (?:an? )?(?:integer|int)|no bool", text):
         guidance.append('- Apply every requested integer exclusion to EACH named scalar and EACH collection value. In Python bool is an int subclass; a plain isinstance(value, int) admits it. Check type before arithmetic or numeric comparisons, then enforce the stated bounds and named exception.')
+        guidance.append('- Express a strict bounded integer rejection as `type(value) is not int or value < minimum` (using the stated bound). Do not guard the bound check with `type(value) is int`, because that silently accepts strings, floats, bools, and other non-integers.')
     if re.search(r'non[- ]?negative|not negative|zero or (?:greater|positive)', text):
         guidance.append('- A nonnegative input contract applies before computing or clamping the result. Zero is valid; a negative input is not made valid by a nonnegative output. Validate every argument to which the original clause applies.')
     if re.search(r'empty|no (?:items|entries|hits)', text) and re.search(r'validat|reject|raise|check', text):
@@ -945,6 +946,28 @@ def _algorithmic_repair_guidance(failures: list[str], *, include_documentation: 
     if re.search(r'\breturn\b[^.!?\n]*\bafter\s+(?:each|every)\b', text):
         guidance.append(
             '- A per-item result has exactly one output for each processed input. Initialize its result collection empty, append only after processing an item, and return an empty collection for empty input. The initial seed is not an output item.'
+        )
+    pair_records = bool(re.search(r'\b(?:pairs?|2[- ]tuples?)\b', text))
+    if pair_records:
+        guidance.extend([
+            '- Consume each pair record inside the single processing loop. Validate that the row is a non-string iterable of exactly two values and translate malformed-row unpacking/type failures to the requested public exception; never let a raw TypeError or unpacking ValueError escape under a different contract.',
+            '- Bind both pair fields before validating or using either field. Do not pre-read pair-local names in all/any/comprehensions, and do not pre-traverse a single-pass outer iterable.',
+        ])
+    if pair_records and re.search(r'\b(?:sequential|in order|after each|after every)\b', text):
+        guidance.append(
+            '- Maintain one accumulator across pair records: call the approved operation with the current accumulator and both fields, assign its result back to the accumulator, and only then append any requested per-item output. Do not apply every record independently to the original seed.'
+        )
+    if re.search(r'\bmapping\b', text) and re.search(r'\b(?:stock|input|source)\b', text):
+        guidance.append(
+            '- When the contract accepts a mapping, import `Mapping` locally with '
+            '`from collections.abc import Mapping`, validate against `Mapping` rather '
+            'than only dict, and copy it into a fresh mutable dict before transactional '
+            'updates. Do not reference an unimported `collections` root. Read-only '
+            'mapping implementations remain valid inputs.'
+        )
+    if re.search(r'\bmissing\b[^.!?\n]*\b(?:begin|start|default)\w*\s+(?:at\s+)?zero\b', text):
+        guidance.append(
+            '- For a missing numeric key that begins at zero, compute from `result.get(key, 0)` on the fresh result mapping; direct indexing incorrectly rejects the first valid update for a new key.'
         )
     if include_documentation and 'docstring' in text:
         guidance.append(

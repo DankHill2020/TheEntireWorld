@@ -7,6 +7,18 @@ from tech_connector.services.literal_function_repair_service import prepare_lite
 from tech_connector.services.repair_prompt_enforcement_service import validate_repair_response
 
 class CompleteValidationRepairTests(unittest.TestCase):
+    def test_small_rejected_function_uses_complete_correction_by_default(self):
+        source="def probe(value: int) -> int:\n    return value\n"
+        contract={'source':'def probe(value): return 0','symbol':'probe','callable_name':'probe',
+            'rejected_source_under_repair':source,
+            'all_validation_errors':['Previous proposed source was rejected before application: explicit bool exclusion'],
+            'atomic_owner_capsule_payload':{'requirements':[{'text':'Input must be an integer excluding bool.'}]}}
+        stage=ProjectEditPromptStage(key='function_repair',label='Repair',system_prompt='Repair.',user_prompt='EXACT REPAIR OWNER\nprobe',metadata={'symbol':'probe','canonical_repair_contract':contract})
+        with patch.dict(os.environ,{},clear=True):
+            correction=prepare_literal_function_repair(stage)
+        self.assertTrue(correction.metadata['complete_validation_repair'])
+        self.assertNotIn('literal_function_edit',correction.metadata)
+
     def test_complete_response_is_still_subject_to_bool_contract_and_owner_scope(self):
         source="def probe(value: int) -> int:\n    if not isinstance(value,int): raise ValueError()\n    return value\n"
         contract={'source':'def probe(value): return 0','symbol':'probe','callable_name':'probe',

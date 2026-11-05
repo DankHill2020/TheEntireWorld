@@ -713,6 +713,19 @@ def build_project_edit_function_repair_stage(
             start=1,
         )
     ) or "1. Preserve every behavior stated in the supplied owner capsule."
+    from tech_connector.services.project_edit_agent_part_01 import (
+        _build_owner_reasoning_checklist,
+    )
+    owner_reasoning_checklist = "\n".join(
+        "- " + item
+        for item in _build_owner_reasoning_checklist(
+            [
+                {"text": line}
+                for line in owner_requirement_lines
+                if line
+            ]
+        )
+    )
     callable_name = symbol.rsplit(".", 1)[-1]
     verification_callable = (
         callable_name in {"run_self_test", "self_test"}
@@ -808,6 +821,9 @@ ORIGINAL REQUEST (CONTEXT; REPAIR ONLY THIS OWNER)
 
 EVERY APPROVED OWNER REQUIREMENT (ALL ARE MANDATORY)
 {owner_requirements}
+
+REQUIREMENT-DERIVED REASONING CHECKLIST (COMPLETE SILENTLY BEFORE CODE)
+{owner_reasoning_checklist}
 
 FAILURES THAT MUST ALL BE ABSENT AFTER THIS REPLACEMENT
 {atomic_failures}

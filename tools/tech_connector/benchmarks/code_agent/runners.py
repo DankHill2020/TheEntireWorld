@@ -176,6 +176,7 @@ def run_tech_connector(
     timeout_seconds: int,
     llm_timeout_seconds: int,
     proof_model: str = "",
+    raw_reasoning: bool = False,
 ) -> AgentRun:
     """Run Tech Connector's production project-edit workflow in a subprocess.
 
@@ -202,7 +203,8 @@ def run_tech_connector(
                 "manager_model": manager_model,
                 "proof_model": proof_model,
                 "llm_timeout": llm_timeout_seconds,
-                "max_attempts": 5,
+                "max_attempts": 1 if raw_reasoning else 5,
+                "raw_reasoning": bool(raw_reasoning),
             },
             indent=2,
         ),
@@ -219,6 +221,8 @@ def run_tech_connector(
     environment["TECH_CONNECTOR_INTELLIGENCE_DIR"] = str(
         (attempt_dir / "runtime_intelligence").resolve()
     )
+    if raw_reasoning:
+        environment["TECH_CONNECTOR_BENCH_DISABLE_SOLUTION_COMPILERS"] = "1"
     command = [
         sys.executable,
         "-u",

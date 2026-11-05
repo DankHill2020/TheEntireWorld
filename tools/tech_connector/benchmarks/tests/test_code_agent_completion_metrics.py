@@ -61,9 +61,11 @@ class CompletionMetricsTests(unittest.TestCase):
             "--repeat", "3",
             "--comparison-grade",
             "--cold-model",
+            "--raw-reasoning",
         ])
         self.assertTrue(args.comparison_grade)
         self.assertTrue(args.cold_model)
+        self.assertTrue(args.raw_reasoning)
         self.assertEqual(args.repeat, 3)
 
     def test_fast_preview_rejects_missing_inclusive_frame_and_bool_rules(self):
