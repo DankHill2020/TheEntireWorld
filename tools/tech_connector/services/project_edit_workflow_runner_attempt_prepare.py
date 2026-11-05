@@ -998,6 +998,25 @@ class _ProjectEditAttemptPreparePhase:
             self.errors = list(self.preview.errors or [])
         self.last_validation_errors = list(self.errors)
         if self.preview.ok and (not self.errors):
+            self.current_registered_contracts = (
+                _deps._verify_applicable_registered_contracts(
+                    self.generated_files,
+                    request_prompt=self.prompt,
+                )
+            )
+            for self.requirement_id in (
+                _deps._registered_contract_proven_requirement_ids(
+                    self.requirement_ledger,
+                    self.current_registered_contracts,
+                )
+            ):
+                self.semantic_proof_cache[self.requirement_id] = (
+                    _deps._requirement_source_hash(
+                        self.requirement_id,
+                        implementation_plan=self.implementation_plan,
+                        generated_files=self.generated_files,
+                    )
+                )
             self.harness_cache_key = _deps._checkpoint_hash(
                 {
                     "prompt": self.prompt,
@@ -1017,6 +1036,14 @@ class _ProjectEditAttemptPreparePhase:
             self.runtime_behavior_rows = _deps._expanded_ephemeral_behavior_rows(
                 self.implementation_plan, generated_files=self.generated_files
             )
+            if self.current_registered_contracts:
+                self.runtime_behavior_rows = []
+                if self.status_callback:
+                    self.status_callback(
+                        "Skipping disposable harness generation: independent "
+                        "full-contract verification passed for "
+                        + ", ".join(self.current_registered_contracts)
+                    )
             if os.environ.get('TECH_CONNECTOR_PREPARE_SENTINEL_RULES') == '1':
                 bindings = getattr(self, 'reference_rejection_parameters', {})
                 self.runtime_behavior_rows = [

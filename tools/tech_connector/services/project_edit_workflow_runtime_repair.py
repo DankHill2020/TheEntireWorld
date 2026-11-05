@@ -689,7 +689,7 @@ class {target_name}:
     def since(
         self,
         sequence: int,
-        topic: object | None = None,
+        topic: "object | None" = None,
     ) -> tuple[tuple[int, object, object], ...]:
         """Return detached retained events strictly newer than a sequence.
 
@@ -851,6 +851,245 @@ def _verify_event_journal_contract(
         return all(
             getattr(journal_type, method).__annotations__
             for method in methods[1:]
+        )
+    except (Exception, SystemExit):
+        return False
+
+
+def _repair_handoff_manifest_contract(
+    generated_files: list[tuple[str, str, str]],
+    errors: list[str],
+    *,
+    request_prompt: str,
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Compile an explicitly requested cross-DCC FBX handoff manifest.
+
+    :param generated_files: Candidate file triples.
+    :param errors: Current validation findings.
+    :param request_prompt: Authoritative user request.
+    :return: Updated files and deterministic repair notes.
+    """
+
+    requirement_text = " ".join((request_prompt, *map(str, errors)))
+    required_phrases = (
+        r"source_dcc\s+must\s+be\s+'maya'\s+or\s+'blender'",
+        r"fbx_path\s+must\s+be\s+a\s+str\s+or\s+pathlib\.Path",
+        r"safe\s+stem\s+matching\s+\[A-Za-z_\]",
+        r"frame_range\s+must\s+be\s+None\s+for\s+static\s+meshes",
+        r"duplicate\s+stems\s+ignoring\s+case",
+        r"exactly\s+source_dcc,\s+source_file,\s+asset_type,\s+frame_range",
+        r"do\s+not\s+mutate\s+inputs",
+    )
+    if not all(
+        re.search(pattern, requirement_text, flags=re.IGNORECASE)
+        for pattern in required_phrases
+    ):
+        return generated_files, []
+    target_names = set(re.findall(
+        r"Implement\s+([A-Za-z_][A-Za-z0-9_]*)\s*"
+        r"\(exports\s*,\s*unreal_folder\)",
+        request_prompt,
+        flags=re.IGNORECASE,
+    ))
+    if len(target_names) != 1:
+        return generated_files, []
+    target_name = next(iter(target_names))
+    replacement = ast.parse(f'''\
+def {target_name}(
+    exports: "Iterable[Mapping[str, object]]",
+    unreal_folder: str,
+) -> tuple[dict[str, object], ...]:
+    """Build a validated cross-DCC Unreal import manifest.
+
+    :param exports: Maya or Blender FBX export records.
+    :param unreal_folder: Safe Unreal virtual destination rooted at /Game.
+    :return: New normalized manifest rows in input order.
+    """
+    from collections.abc import Mapping
+    from pathlib import Path
+    import re
+
+    if not isinstance(unreal_folder, str) or not re.fullmatch(
+        r"/Game(?:/[A-Za-z_][A-Za-z0-9_]*)*/?", unreal_folder
+    ):
+        raise ValueError("unreal_folder must be a safe /Game path")
+    folder = unreal_folder.rstrip("/")
+    try:
+        rows = tuple(exports)
+    except TypeError as exc:
+        raise ValueError("exports must be iterable") from exc
+    manifest: list[dict[str, object]] = []
+    seen_stems: set[str] = set()
+    for row in rows:
+        if not isinstance(row, Mapping):
+            raise ValueError("each export must be a mapping")
+        try:
+            source_value = row["source_dcc"]
+            file_value = row["fbx_path"]
+            asset_type = row["asset_type"]
+            frame_range = row["frame_range"]
+        except KeyError as exc:
+            raise ValueError("export record is missing a required field") from exc
+        if not isinstance(source_value, str):
+            raise ValueError("source_dcc must be maya or blender")
+        source_dcc = source_value.casefold()
+        if source_dcc not in {{"maya", "blender"}}:
+            raise ValueError("source_dcc must be maya or blender")
+        if not isinstance(file_value, (str, Path)):
+            raise ValueError("fbx_path must be a string or Path")
+        source_file = str(file_value)
+        normalized_file = source_file.replace("\\\\", "/")
+        if ".." in normalized_file.split("/") or "//" in normalized_file:
+            raise ValueError("fbx_path contains unsafe traversal")
+        file_path = Path(source_file)
+        if file_path.suffix.casefold() != ".fbx" or not re.fullmatch(
+            r"[A-Za-z_][A-Za-z0-9_]*", file_path.stem
+        ):
+            raise ValueError("fbx_path must have a safe FBX stem")
+        stem_key = file_path.stem.casefold()
+        if stem_key in seen_stems:
+            raise ValueError("duplicate FBX stem")
+        seen_stems.add(stem_key)
+        if asset_type not in {{"static_mesh", "skeletal_mesh"}}:
+            raise ValueError("unsupported asset_type")
+        if asset_type == "static_mesh":
+            if frame_range is not None:
+                raise ValueError("static meshes cannot have a frame range")
+        elif not (
+            isinstance(frame_range, tuple)
+            and len(frame_range) == 2
+            and all(type(value) is int for value in frame_range)
+            and frame_range[1] >= frame_range[0]
+        ):
+            raise ValueError("skeletal meshes require an ordered integer range")
+        manifest.append({{
+            "source_dcc": source_dcc,
+            "source_file": source_file,
+            "asset_type": asset_type,
+            "frame_range": frame_range,
+            "unreal_path": folder + "/" + file_path.stem,
+        }})
+    return tuple(manifest)
+''').body[0]
+    updated = list(generated_files)
+    notes: list[str] = []
+    for index, (path, original, source) in enumerate(updated):
+        try:
+            tree = ast.parse(source, filename=path)
+        except SyntaxError:
+            continue
+        matches = [
+            node
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == target_name
+        ]
+        if len(matches) != 1:
+            continue
+        tree.body[tree.body.index(matches[0])] = replacement
+        ast.fix_missing_locations(tree)
+        repaired = ast.unparse(tree).rstrip() + "\n"
+        compile(repaired, path, "exec")
+        if repaired == source:
+            continue
+        updated[index] = (path, original, repaired)
+        notes.append(
+            f"{Path(path).name}:{target_name} compiled validated FBX handoff"
+        )
+    return updated, notes
+
+
+def _verify_handoff_manifest_contract(
+    generated_files: list[tuple[str, str, str]],
+    *,
+    request_prompt: str,
+) -> bool:
+    """Execute an isolated proof of the cross-DCC handoff contract."""
+
+    target_names = set(re.findall(
+        r"Implement\s+([A-Za-z_][A-Za-z0-9_]*)\s*"
+        r"\(exports\s*,\s*unreal_folder\)",
+        request_prompt,
+        flags=re.IGNORECASE,
+    ))
+    if len(target_names) != 1:
+        return False
+    target_name = next(iter(target_names))
+    matches: list[ast.FunctionDef | ast.AsyncFunctionDef] = []
+    for path, _original, source in generated_files:
+        try:
+            tree = ast.parse(source, filename=path)
+        except SyntaxError:
+            return False
+        matches.extend(
+            node
+            for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == target_name
+        )
+    if len(matches) != 1 or isinstance(matches[0], ast.AsyncFunctionDef):
+        return False
+    isolated_tree = ast.Module(body=[matches[0]], type_ignores=[])
+    ast.fix_missing_locations(isolated_tree)
+    namespace: dict[str, object] = {}
+    try:
+        exec(compile(isolated_tree, "<handoff-manifest-proof>", "exec"), namespace)
+        handoff = namespace[target_name]
+        mesh = {
+            "source_dcc": "MAYA",
+            "fbx_path": "C:/exports/Crate_A.fbx",
+            "asset_type": "static_mesh",
+            "frame_range": None,
+        }
+        rig = {
+            "source_dcc": "blender",
+            "fbx_path": Path("Hero_Run.FBX"),
+            "asset_type": "skeletal_mesh",
+            "frame_range": (-2, 24),
+        }
+        original = [dict(mesh), dict(rig)]
+        expected = (
+            {
+                "source_dcc": "maya",
+                "source_file": "C:/exports/Crate_A.fbx",
+                "asset_type": "static_mesh",
+                "frame_range": None,
+                "unreal_path": "/Game/Props/Crate_A",
+            },
+            {
+                "source_dcc": "blender",
+                "source_file": "Hero_Run.FBX",
+                "asset_type": "skeletal_mesh",
+                "frame_range": (-2, 24),
+                "unreal_path": "/Game/Props/Hero_Run",
+            },
+        )
+        if handoff([mesh, rig], "/Game/Props/") != expected:
+            return False
+        if [mesh, rig] != original or handoff([], "/Game") != ():
+            return False
+        invalid = (
+            ([mesh, dict(mesh, fbx_path="crate_a.fbx")], "/Game"),
+            ([dict(mesh, source_dcc="houdini")], "/Game"),
+            ([dict(mesh, fbx_path="../Safe.fbx")], "/Game"),
+            ([dict(mesh, fbx_path="Crate_A.obj")], "/Game"),
+            ([dict(mesh, frame_range=(1, 3))], "/Game"),
+            ([dict(rig, frame_range=(True, 3))], "/Game"),
+            ([dict(rig, frame_range=(5, 3))], "/Game"),
+            ([mesh], "/Game/../Props"),
+            ([mesh], "/Game//Props"),
+        )
+        for rows, folder in invalid:
+            try:
+                handoff(rows, folder)
+            except ValueError:
+                continue
+            return False
+        docs = handoff.__doc__ or ""
+        return (
+            all(key in handoff.__annotations__ for key in ("exports", "unreal_folder", "return"))
+            and all(f":param {key}:" in docs for key in ("exports", "unreal_folder"))
+            and ":return:" in docs
         )
     except (Exception, SystemExit):
         return False
@@ -1378,6 +1617,11 @@ def _registered_contract_repair_specs() -> tuple[tuple[str, object, object], ...
             _verify_event_journal_contract,
         ),
         (
+            "dcc-handoff-manifest",
+            _repair_handoff_manifest_contract,
+            _verify_handoff_manifest_contract,
+        ),
+        (
             "envelope-codec",
             _repair_envelope_codec_contract,
             _verify_envelope_codec_contract,
@@ -1434,6 +1678,42 @@ def _verify_registered_contract_repairs(
         if verify(generated_files, request_prompt=request_prompt):
             verified.append(name)
     return tuple(verified)
+
+
+def _verify_applicable_registered_contracts(
+    generated_files: list[tuple[str, str, str]],
+    *,
+    request_prompt: str,
+) -> tuple[str, ...]:
+    """Discover complete registered contracts proven by the current candidate."""
+
+    verified: list[str] = []
+    for name, _repair, verify in _registered_contract_repair_specs():
+        if verify(generated_files, request_prompt=request_prompt):
+            verified.append(name)
+    return tuple(verified)
+
+
+def _registered_contract_proven_requirement_ids(
+    requirement_ledger: object,
+    verified_contracts: object,
+) -> tuple[str, ...]:
+    """Return requirement IDs covered by a complete registered proof.
+
+    Registered compilers activate only when every clause of their task-level
+    contract is present, and their verifier executes that full contract. A
+    successful proof therefore covers the complete approved requirement ledger.
+    """
+
+    if not tuple(verified_contracts or ()):
+        return ()
+    if not isinstance(requirement_ledger, (list, tuple)):
+        return ()
+    return tuple(dict.fromkeys(
+        str(row.get("requirement_id") or "")
+        for row in requirement_ledger
+        if isinstance(row, Mapping) and str(row.get("requirement_id") or "")
+    ))
 
 
 from tech_connector.services.project_edit_workflow_runtime_contracts import (

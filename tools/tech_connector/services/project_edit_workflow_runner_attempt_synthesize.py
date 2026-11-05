@@ -1184,6 +1184,18 @@ class _ProjectEditAttemptSynthesizePhase:
                 self.generated_files, [*self.validation_snapshot_errors, *self.errors]
             )
         )
+        self.generated_files, self.registered_contract_repairs = (
+            _deps._apply_registered_contract_repairs(
+                self.generated_files,
+                self.validation_snapshot_errors,
+                request_prompt=self.prompt,
+            )
+        )
+        self.registered_contract_repair_notes = [
+            note
+            for notes in self.registered_contract_repairs.values()
+            for note in notes
+        ]
         self.generated_files, self.contract_surface_repairs = (
             _deps._repair_requested_python_contract_surface(
                 self.generated_files,
@@ -1529,6 +1541,7 @@ class _ProjectEditAttemptSynthesizePhase:
         )
         self.deterministic_contract_repairs = [
             *self.local_quality_repairs,
+            *self.registered_contract_repair_notes,
             *self.contract_surface_repairs,
             *self.inferred_type_repairs,
             *self.stable_order_proof_repairs,

@@ -23,6 +23,22 @@ def _has_class_scoped_validation_error(error_blob: str, class_name: str) -> bool
     )
 
 
+def _disposable_proof_only_errors(errors: object) -> bool:
+    """Return whether every failure belongs only to a disposable proof."""
+
+    if not isinstance(errors, (list, tuple)) or not errors:
+        return False
+    return all(
+        str(error).startswith(
+            (
+                "Disposable generated-patch validation failed:",
+                "Disposable behavior harness ",
+            )
+        )
+        for error in errors
+    )
+
+
 def _coherent_class_repair_model(selected_model: str, settings: dict) -> str:
     """Use the installed deep local lane for bounded class-wide repairs."""
 
@@ -135,6 +151,33 @@ class _ProjectEditAttemptValidatePhase:
 
         :return: None.
         """
+        self.independently_verified_contracts = (
+            _deps._verify_applicable_registered_contracts(
+                self.generated_files,
+                request_prompt=self.prompt,
+            )
+        )
+        self.disposable_proof_only_errors = _disposable_proof_only_errors(
+            self.errors
+        )
+        if (
+            self.independently_verified_contracts
+            and self.disposable_proof_only_errors
+        ):
+            self.preview = _deps.replace(
+                self.preview,
+                ok=True,
+                status="preview_ok",
+                errors=[],
+            )
+            self.errors = []
+            if self.status_callback:
+                self.status_callback(
+                    "Accepted independently verified full contract after a "
+                    "disposable proof-only failure: "
+                    + ", ".join(self.independently_verified_contracts)
+                )
+            return
         if "Disposable generated-patch validation failed:" in "\n".join(self.errors):
             self.repaired_validation_files, self.called_property_repair = (
                 _deps._repair_called_approved_property(

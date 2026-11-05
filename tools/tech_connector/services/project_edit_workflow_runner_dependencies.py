@@ -185,6 +185,7 @@ from tech_connector.services.project_edit_workflow_part_05 import (
 )
 from tech_connector.services.project_edit_workflow_runtime_repair import (
     _apply_registered_contract_repairs,
+    _registered_contract_proven_requirement_ids,
     _repair_backoff_tracker_contract,
     _repair_dependency_execution_batches,
     _repair_ephemeral_builtin_patch_targets,
@@ -192,6 +193,7 @@ from tech_connector.services.project_edit_workflow_runtime_repair import (
     _repair_recursive_mapping_contracts,
     _runtime_test_production_repair_targets,
     _verify_registered_contract_repairs,
+    _verify_applicable_registered_contracts,
     _verify_backoff_tracker_contract,
 )
 from tech_connector.services.project_edit_workflow_part_11 import (
