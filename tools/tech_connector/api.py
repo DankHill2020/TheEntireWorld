@@ -765,6 +765,10 @@ class ReasoningRuntimeNamespace:
         *,
         approved: bool = False,
         dry_run: bool = False,
+        permission_mode: str = "manual",
+        permission_rules: list[dict[str, Any]] | None = None,
+        allowed_roots: list[str] | None = None,
+        granted_permissions: list[str] | None = None,
     ) -> APIResult:
         try:
             entitlement = self._api._require_unlocked()
@@ -774,6 +778,34 @@ class ReasoningRuntimeNamespace:
                 spec = specs.get(str(tool_name or ""))
                 if spec is None:
                     continue
+                from tech_connector.services.agent_permission_policy_service import evaluate_tool_permission
+
+                roots = list(allowed_roots or [])
+                project_root = str(getattr(self._api, "project_root", "") or "")
+                if not roots and project_root:
+                    roots.append(project_root)
+                permission = evaluate_tool_permission(
+                    spec,
+                    arguments,
+                    approved=approved,
+                    dry_run=dry_run,
+                    mode=permission_mode,
+                    rules=permission_rules or (),
+                    allowed_roots=roots,
+                    granted_permissions=granted_permissions,
+                )
+                if not permission.allowed:
+                    return APIResult(
+                        ok=False,
+                        result={
+                            "schema": f"{API_SCHEMA}.runtime_tool_permission",
+                            "tool": _serialize_public_value(spec),
+                            "permission": permission.to_dict(),
+                            "executed": False,
+                        },
+                        error=permission.reason,
+                        entitlement=entitlement.to_dict(),
+                    )
                 if dry_run:
                     return APIResult(
                         ok=True,
@@ -781,17 +813,9 @@ class ReasoningRuntimeNamespace:
                             "schema": f"{API_SCHEMA}.runtime_tool_dry_run",
                             "tool": _serialize_public_value(spec),
                             "arguments": _serialize_public_value(arguments),
+                            "permission": permission.to_dict(),
                             "executed": False,
                         },
-                        entitlement=entitlement.to_dict(),
-                    )
-                if spec.mutability != "read_only" and not approved:
-                    return APIResult(
-                        ok=False,
-                        error=(
-                            f"Runtime tool '{tool_name}' is {spec.mutability} and requires "
-                            "approved=True before execution."
-                        ),
                         entitlement=entitlement.to_dict(),
                     )
                 result = bridge.execute_tool(tool_name, arguments)
@@ -804,6 +828,7 @@ class ReasoningRuntimeNamespace:
                     result={
                         "schema": f"{API_SCHEMA}.runtime_tool_result",
                         "tool": _serialize_public_value(spec),
+                        "permission": permission.to_dict(),
                         "execution": _serialize_public_value(result),
                     },
                     error=str(result.error or ""),

@@ -34,8 +34,9 @@ class DccCapabilityBridge(CapabilityBridge):
                 output_schema={"type": "object"},
                 mutability="dcc_mutation",
                 risk="medium",
-                permissions=("dcc_bridge_access",),
+                permissions=("dcc_bridge_access", "explicit_approval_for_mutation"),
                 execution_target="tech_connector.router.command_router",
+                metadata={"idempotency": "unknown", "verification": "bridge_result_and_domain_readback"},
             ),
             ToolSpec(
                 name="tech_connector.project.search",
@@ -49,6 +50,7 @@ class DccCapabilityBridge(CapabilityBridge):
                 mutability="read_only",
                 risk="low",
                 execution_target="tech_connector.services.project_search_service",
+                metadata={"idempotency": "safe", "verification": "result_presence"},
             ),
         ]
 

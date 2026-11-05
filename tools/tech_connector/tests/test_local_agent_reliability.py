@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import threading
 
+from reasoning_runtime import ToolSpec
 from tech_connector.services.action_execution_engine import (
     ActionExecutionEngine,
     ActionHandler,
     ActionHandlerRegistry,
     ExecutionContext,
 )
+from tech_connector.services.agent_permission_policy_service import evaluate_tool_permission
 from tech_connector.services.adaptive.checkpoint_store import AdaptiveExecutionCheckpointStore
 from tech_connector.services.adaptive.execution_state import AdaptiveExecutionState
 
@@ -138,3 +140,63 @@ def test_pipeline_lifecycle_events_share_action_execution_identity():
     assert len(pipeline_events) == 1
     assert pipeline_events[0]["execution_id"] == report["execution_id"]
     assert pipeline_events[0]["plan_id"] == "telemetry_plan"
+
+
+def test_provider_neutral_permission_policy_uses_allow_ask_deny_and_roots(tmp_path):
+    read_tool = ToolSpec(name="project.search", mutability="read_only", risk="low")
+    mutation_tool = ToolSpec(
+        name="dcc.execute",
+        mutability="dcc_mutation",
+        risk="medium",
+        permissions=("dcc_bridge_access",),
+    )
+
+    read_decision = evaluate_tool_permission(
+        read_tool,
+        {"file_path": str(tmp_path / "asset.py")},
+        allowed_roots=[str(tmp_path)],
+    )
+    assert read_decision.allowed is True
+
+    ask_decision = evaluate_tool_permission(mutation_tool, {"host": "maya"})
+    assert ask_decision.allowed is False
+    assert ask_decision.requires_approval is True
+    assert evaluate_tool_permission(mutation_tool, {"host": "maya"}, approved=True).allowed is True
+
+    plan_decision = evaluate_tool_permission(
+        mutation_tool,
+        {"host": "maya"},
+        approved=True,
+        mode="plan",
+    )
+    assert plan_decision.effect == "deny"
+
+    outside = evaluate_tool_permission(
+        read_tool,
+        {"file_path": str(tmp_path.parent / "outside.py")},
+        allowed_roots=[str(tmp_path)],
+    )
+    assert outside.effect == "deny"
+    assert outside.denied_paths
+    outside_list = evaluate_tool_permission(
+        read_tool,
+        {"files": [str(tmp_path / "inside.py"), str(tmp_path.parent / "outside.py")]},
+        allowed_roots=[str(tmp_path)],
+    )
+    assert outside_list.effect == "deny"
+
+    rule_denied = evaluate_tool_permission(
+        mutation_tool,
+        {"host": "maya"},
+        approved=True,
+        rules=[{"effect": "deny", "tool": "dcc.*", "host": "maya"}],
+    )
+    assert rule_denied.effect == "deny"
+
+    missing_capability = evaluate_tool_permission(
+        mutation_tool,
+        {"host": "maya"},
+        approved=True,
+        granted_permissions=[],
+    )
+    assert missing_capability.missing_permissions == ("dcc_bridge_access",)
