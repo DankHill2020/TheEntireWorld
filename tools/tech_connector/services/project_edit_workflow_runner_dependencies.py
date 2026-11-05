@@ -235,6 +235,7 @@ from tech_connector.services.project_edit_workflow_part_07 import (
     _build_ephemeral_harness_audit_stage,
     _clean_final_review_requirement_ids,
     _describe_top_level_symbols,
+    _deterministically_proven_quality_requirement_ids,
     _ensure_ephemeral_behavior_bindings,
     _ephemeral_harness_call_graph_errors,
     _focused_repair_quality_errors,

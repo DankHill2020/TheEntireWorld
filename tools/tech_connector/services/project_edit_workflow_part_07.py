@@ -2513,6 +2513,33 @@ def _semantic_requirement_ledger(
     return unresolved_rows
 
 
+def _deterministically_proven_quality_requirement_ids(
+    implementation_plan: Mapping[str, Any],
+    requirement_ledger: Sequence[Mapping[str, Any]],
+) -> set[str]:
+    """Return approved quality-only clauses covered by deterministic gates.
+
+    This intentionally trusts only the planner's explicit ``quality`` role.
+    Behavioral, structural, and unclassified clauses remain eligible for
+    independent semantic review.
+    """
+
+    quality_ids = {
+        str(requirement.get("id") or requirement.get("requirement_id") or "")
+        for chunk in implementation_plan.get("chunks") or []
+        if isinstance(chunk, Mapping)
+        for requirement in chunk.get("requirements") or []
+        if isinstance(requirement, Mapping)
+        and str(requirement.get("semantic_role") or "").casefold() == "quality"
+    }
+    ledger_ids = {
+        str(row.get("id") or row.get("requirement_id") or "")
+        for row in requirement_ledger
+        if isinstance(row, Mapping)
+    }
+    return (quality_ids & ledger_ids) - {""}
+
+
 def _production_evidence_candidate_is_admissible(
     candidate: Mapping[str, Any],
     requirement_rows: Sequence[Mapping[str, Any]],

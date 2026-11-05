@@ -736,6 +736,34 @@ class _ProjectEditAttemptSynthesizePhase:
                         self.status_callback(
                             "Skipping redundant final LLM review: deterministic quality gates and the disposable single-file runtime proof cover all local semantic clauses."
                         )
+                self.deterministic_quality_requirement_ids = (
+                    _deps._deterministically_proven_quality_requirement_ids(
+                        self.implementation_plan, self.semantic_ledger
+                    )
+                )
+                for self.row in self.semantic_ledger:
+                    self.requirement_id = str(
+                        self.row.get("id") or self.row.get("requirement_id") or ""
+                    )
+                    if self.requirement_id in self.deterministic_quality_requirement_ids:
+                        self.semantic_proof_cache[self.requirement_id] = (
+                            _deps._requirement_source_hash(
+                                self.requirement_id,
+                                implementation_plan=self.implementation_plan,
+                                generated_files=self.generated_files,
+                            )
+                        )
+                if (
+                    self.deterministic_quality_requirement_ids
+                    and self.status_callback
+                ):
+                    self.status_callback(
+                        "Accepted deterministic quality-gate evidence for "
+                        + ", ".join(
+                            sorted(self.deterministic_quality_requirement_ids)
+                        )
+                        + "; behavioral clauses remain independently reviewed."
+                    )
                 self.pending_semantic_ledger = [
                     row
                     for row in self.semantic_ledger

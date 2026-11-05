@@ -4546,9 +4546,39 @@ def validate_generated_files_against_implementation_plan(
                         for token in ("sequence", "serial", "counter", "next")
                     )
                 }
+                def literal_tuple_width(node: ast.AST) -> int:
+                    """Return the statically proven width of a tuple-like value."""
+
+                    if isinstance(node, (ast.Tuple, ast.List)):
+                        return len(node.elts)
+                    if (
+                        isinstance(node, ast.Call)
+                        and isinstance(node.func, ast.Name)
+                        and node.func.id in {"deepcopy", "copy"}
+                        and len(node.args) == 1
+                    ):
+                        return literal_tuple_width(node.args[0])
+                    return 0
+
+                tuple_width_aliases = {
+                    target.id: literal_tuple_width(node.value)
+                    for node in ast.walk(append_method)
+                    if isinstance(node, ast.Assign)
+                    for target in node.targets
+                    if isinstance(target, ast.Name)
+                    and literal_tuple_width(node.value) > 0
+                }
+
                 def event_tuple_expression(node: ast.AST) -> bool:
                     if isinstance(node, (ast.Tuple, ast.List)):
-                        return len(node.elts) >= 3
+                        proven_width = sum(
+                            tuple_width_aliases.get(element.value.id, 0)
+                            if isinstance(element, ast.Starred)
+                            and isinstance(element.value, ast.Name)
+                            else 1
+                            for element in node.elts
+                        )
+                        return proven_width >= 3
                     return (
                         isinstance(node, ast.Call)
                         and isinstance(node.func, ast.Name)
