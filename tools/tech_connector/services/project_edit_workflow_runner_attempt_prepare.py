@@ -28,40 +28,6 @@ def _runtime_behavior_rows_for_lane(
     return rows
 
 
-def _structurally_proven_requirement_ids(
-    all_rows: list[dict], runtime_provable_rows: list[dict]
-) -> set[str]:
-    """Return requirements with no runtime-provable behavior obligations."""
-
-    runtime_source_ids = {
-        str(
-            row.get("source_behavior_id")
-            or _deps.re.sub(
-                r"__owner_\d+$", "", str(row.get("behavior_id") or "")
-            )
-        )
-        for row in runtime_provable_rows
-    }
-    behavior_ids_by_requirement: dict[str, set[str]] = {}
-    for row in all_rows:
-        requirement_id = str(row.get("requirement_id") or "")
-        source_behavior_id = str(
-            row.get("source_behavior_id")
-            or _deps.re.sub(
-                r"__owner_\d+$", "", str(row.get("behavior_id") or "")
-            )
-        )
-        if requirement_id and source_behavior_id:
-            behavior_ids_by_requirement.setdefault(requirement_id, set()).add(
-                source_behavior_id
-            )
-    return {
-        requirement_id
-        for requirement_id, behavior_ids in behavior_ids_by_requirement.items()
-        if behavior_ids and behavior_ids.isdisjoint(runtime_source_ids)
-    }
-
-
 def _needs_independent_proof_audit(*, proof_failed: bool, already_audited: bool,
                                    generated_files: list[tuple[str, str, str]], explicit_proof_model: bool = False, framework_fixture_verified: bool = False) -> bool:
     """Audit a failed generated oracle once before blaming small function edits.
@@ -777,48 +743,6 @@ class _ProjectEditAttemptPreparePhase:
                 harness_path=getattr(self, "ephemeral_validation_path", ""),
             )
             if not repeated_candidate_errors:
-                from tech_connector.services.project_edit_candidate_ledger_service import (
-                    executable_proof_is_required_for_completion,
-                    executable_requirement_proof_state,
-                )
-                _, repeated_proven_ids, repeated_missing_ids = (
-                    executable_requirement_proof_state(
-                        implementation_plan=self.implementation_plan,
-                        generated_files=self.generated_files,
-                        executable_proof_cache=self.executable_proof_cache,
-                    )
-                )
-                self.verified_candidate_ledger.record(
-                    candidate=self.candidate,
-                    generated_files=self.generated_files,
-                    proof_ids=repeated_proven_ids,
-                    validation_errors=[],
-                    preview=getattr(self, "preview", None),
-                )
-                if repeated_missing_ids and executable_proof_is_required_for_completion(
-                    self.settings
-                ):
-                    missing = sorted(repeated_missing_ids)
-                    retained_preview = _deps.preview_project_edit_agent_response(
-                        self.candidate,
-                        project_root=self.root,
-                        request_prompt=self.prompt,
-                        behavioral_proof_deferred=True,
-                    )
-                    raise _WorkflowReturn(
-                        _deps.ProjectEditWorkflowResult(
-                            ok=False,
-                            status="executable_proof_required",
-                            candidate=self.candidate,
-                            preview=retained_preview,
-                            errors=[
-                                "A repeated static-clean candidate cannot be "
-                                "promoted without executable evidence for: "
-                                + ", ".join(missing)
-                            ],
-                            timings=self.timings,
-                        )
-                    )
                 if self.status_callback:
                     self.status_callback(
                         "A repeated candidate now passes the deepest validation "
@@ -916,12 +840,6 @@ class _ProjectEditAttemptPreparePhase:
                     [requirement_id, source_hash]
                     for requirement_id, source_hash in sorted(
                         self.semantic_proof_cache.items()
-                    )
-                ],
-                "executable_proofs": [
-                    [requirement_id, source_hash]
-                    for requirement_id, source_hash in sorted(
-                        self.executable_proof_cache.items()
                     )
                 ],
                 "behavior_harness": self.restored_workflow_state.get(
@@ -1119,9 +1037,6 @@ class _ProjectEditAttemptPreparePhase:
                         generated_files=self.generated_files,
                     )
                 )
-                self.executable_proof_cache[self.requirement_id] = (
-                    self.semantic_proof_cache[self.requirement_id]
-                )
             self.harness_cache_key = _deps._checkpoint_hash(
                 {
                     "prompt": self.prompt,
@@ -1141,7 +1056,6 @@ class _ProjectEditAttemptPreparePhase:
             self.runtime_behavior_rows = _deps._expanded_ephemeral_behavior_rows(
                 self.implementation_plan, generated_files=self.generated_files
             )
-            self.runtime_provable_behavior_rows = list(self.runtime_behavior_rows)
             self.runtime_behavior_rows = _runtime_behavior_rows_for_lane(
                 self.runtime_behavior_rows, self.settings
             )
@@ -1177,7 +1091,7 @@ class _ProjectEditAttemptPreparePhase:
             self.runtime_behavior_rows = [
                 row
                 for row in self.runtime_behavior_rows
-                if self.executable_proof_cache.get(
+                if self.semantic_proof_cache.get(
                     str(row.get("requirement_id") or "")
                 )
                 != _deps._requirement_source_hash(
@@ -1189,12 +1103,43 @@ class _ProjectEditAttemptPreparePhase:
             self.all_behavior_rows = _deps._expanded_ephemeral_behavior_rows(
                 self.implementation_plan
             )
-            self.structurally_proven_requirement_ids = (
-                _structurally_proven_requirement_ids(
-                    self.all_behavior_rows,
-                    self.runtime_provable_behavior_rows,
+            self.runtime_source_behavior_ids = {
+                str(
+                    row.get("source_behavior_id")
+                    or _deps.re.sub(
+                        r"__owner_\d+$",
+                        "",
+                        str(row.get("behavior_id") or ""),
+                    )
                 )
-            )
+                for row in self.runtime_behavior_rows
+            }
+            self.behavior_ids_by_requirement: dict[str, set[str]] = {}
+            for self.behavior_row in self.all_behavior_rows:
+                self.behavior_requirement_id = str(
+                    self.behavior_row.get("requirement_id") or ""
+                )
+                self.source_behavior_id = str(
+                    self.behavior_row.get("source_behavior_id")
+                    or _deps.re.sub(
+                        r"__owner_\d+$",
+                        "",
+                        str(self.behavior_row.get("behavior_id") or ""),
+                    )
+                )
+                if self.behavior_requirement_id and self.source_behavior_id:
+                    self.behavior_ids_by_requirement.setdefault(
+                        self.behavior_requirement_id,
+                        set(),
+                    ).add(self.source_behavior_id)
+            self.structurally_proven_requirement_ids = {
+                requirement_id
+                for requirement_id, behavior_ids in (
+                    self.behavior_ids_by_requirement.items()
+                )
+                if behavior_ids
+                and behavior_ids.isdisjoint(self.runtime_source_behavior_ids)
+            }
             for self.requirement_id in self.structurally_proven_requirement_ids:
                 self.semantic_proof_cache[self.requirement_id] = (
                     _deps._requirement_source_hash(

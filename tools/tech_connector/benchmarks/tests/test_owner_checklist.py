@@ -8,34 +8,6 @@ from tech_connector.services.project_edit_agent_service import ProjectEditPrompt
 
 
 class OwnerChecklistTests(unittest.TestCase):
-    def test_large_atomic_owner_automatically_requires_clause_accounting(self):
-        clauses = [
-            {"id": f"R{index}", "text": f"Invariant {index}"}
-            for index in range(1, 8)
-        ]
-        stage = ProjectEditPromptStage(
-            key="function_repair",
-            label="Repair",
-            system_prompt="Return one function.",
-            user_prompt="Complete repair prompt.",
-            metadata={
-                "canonical_repair_contract": {
-                    "atomic_owner_capsule_payload": {"requirements": clauses}
-                }
-            },
-        )
-
-        with patch.dict(os.environ, {}, clear=True):
-            result = prepare_owner_checklist(stage, local=True)
-
-        self.assertEqual(
-            [row["id"] for row in clauses], result.metadata["owner_checklist_ids"]
-        )
-        self.assertEqual(180, result.timeout)
-        self.assertEqual(45, result.no_progress_seconds)
-        self.assertEqual(180, result.timeout)
-        self.assertEqual(45, result.no_progress_seconds)
-
     def test_complex_local_route_automatically_requires_clause_accounting(self):
         clauses = [
             {'id': f'R{index}', 'text': f'Invariant {index}'}
@@ -61,7 +33,7 @@ class OwnerChecklistTests(unittest.TestCase):
         self.assertEqual(clauses, payload['clause_checklist'])
         self.assertEqual([row['id'] for row in clauses], result.metadata['owner_checklist_ids'])
         self.assertEqual('object', result.response_format['type'])
-        self.assertGreaterEqual(result.num_predict, 1680)
+        self.assertGreaterEqual(result.num_predict, 2240)
 
     def test_automatic_checklist_can_be_explicitly_disabled(self):
         stage = ProjectEditPromptStage(
@@ -110,18 +82,3 @@ class OwnerChecklistTests(unittest.TestCase):
             json.dumps({'clause_plan':['R4: preserve ordering'],
                 'source':'def run(value):\n    return value\n'}), ['R3','R4'])
         self.assertEqual(['R4'], narrated_plan)
-
-    def test_structured_mechanisms_account_for_every_clause(self):
-        response = json.dumps(
-            {
-                "clause_plan": [
-                    {"id": "R1", "implementation": "Read remaining dependencies."},
-                    {"id": "R2", "implementation": "Remove one ready layer."},
-                ],
-                "source": "def run(graph):\n    return ()\n",
-            }
-        )
-
-        _source, rows = unpack_owner_checklist(response, ["R1", "R2"])
-
-        self.assertEqual(["R1", "R2"], [row["id"] for row in rows])

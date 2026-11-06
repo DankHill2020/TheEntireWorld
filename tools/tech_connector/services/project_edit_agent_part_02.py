@@ -869,12 +869,6 @@ aliasing constraints when named. Compare executable AST behavior against CURRENT
 CALLABLE TO REPLACE. Trace each called helper's declared return shape into this
 owner's loop and field accesses: iterate scalar names or IDs as scalars, not as
 mapping records, and do not substitute original input records for helper output.
-For dependency, relationship, scheduling, or constraint problems, derive the
-complete entity universe, the exact readiness predicate, state removed per
-iteration, a strict progress measure, and the unresolved terminal state. Track
-completed entities explicitly; never infer completion from batch counts, batch
-widths, container dimensions, or another aggregate that can collide across
-different execution histories.
 {selective_lookup_hint}
 {delegation_hint}
 When a requirement says invalid input must raise, do not catch and suppress that

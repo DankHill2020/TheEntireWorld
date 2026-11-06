@@ -1202,16 +1202,9 @@ def _algorithmic_repair_guidance(failures: list[str], *, include_documentation: 
         ])
     dependency_graph = (
         "depend" in text
-        and "cycle" in text
-        and bool(re.search(r"\b(?:runnable|ready)\b", text))
-        and bool(re.search(r"\b(?:batch|batches|layer|layers)\b", text))
         and bool(re.search(
             r'\b(?:topological|runnable|ready)\s+(?:batches|layers)\b'
             r'|\b(?:batches|layers)\s+of\s+(?:runnable|ready|independent)\b',
-            text,
-        ) or re.search(
-            r"\b(?:batch|batches|layer|layers)\b[^.!?]{0,120}"
-            r"\b(?:runnable|ready)\b",
             text,
         ))
         and not re.search(r'\bdepth[- ]first\b|\bpreserv\w*\s+root\s+and\s+dependency\s+order\b', text)
@@ -1219,7 +1212,7 @@ def _algorithmic_repair_guidance(failures: list[str], *, include_documentation: 
     if dependency_graph:
         guidance.extend([
             "- Build the complete node set from mapping keys and every dependency value.",
-            "- Consume that complete node set when normalizing state. In Python the relationship is `remaining = {node: set(graph.get(node, ())) for node in nodes}`: every node gets a copied dependency set and dependency-only nodes get an empty set. Do not compute the complete universe and then initialize state only from source mapping items.",
+            "- Normalize into a new `remaining` mapping of node -> copied dependency set and initialize `completed` plus a result list.",
             "- Loop while remaining: `ready = sorted(node for node, deps in remaining.items() if deps <= completed)`.",
             "- If ready is nonempty, append `tuple(ready)`, add the whole layer to completed, then delete only those ready nodes from remaining.",
             "- Selecting the entire ready layer before deletion is mandatory: independent tasks share one batch and dependents appear later.",

@@ -15,9 +15,6 @@ def prepare_owner_checklist(stage: Any, *, local: bool) -> Any:
     Literal edit and fixture authoring protocols retain their existing schemas.
     """
     checklist_setting = os.environ.get('TECH_CONNECTOR_OWNER_CHECKLIST')
-    canonical = (stage.metadata or {}).get('canonical_repair_contract') or {}
-    capsule = canonical.get('atomic_owner_capsule_payload') or {}
-    capsule_rows = capsule.get('requirements') or []
     initial_class = bool(
         stage.key == 'class_set_repair'
         and (stage.metadata or {}).get('initial_class_contract')
@@ -27,10 +24,7 @@ def prepare_owner_checklist(stage: Any, *, local: bool) -> Any:
         and (
             (
                 stage.key == 'function_repair'
-                and (
-                    (stage.metadata or {}).get('deep_local_route')
-                    or len(capsule_rows) >= 7
-                )
+                and (stage.metadata or {}).get('deep_local_route')
             )
             or initial_class
         )
@@ -48,6 +42,8 @@ def prepare_owner_checklist(stage: Any, *, local: bool) -> Any:
         payload = json.loads(stage.user_prompt)
     except (ValueError, TypeError):
         payload = {'task': str(stage.user_prompt or '')}
+    canonical = (stage.metadata or {}).get('canonical_repair_contract') or {}
+    capsule = canonical.get('atomic_owner_capsule_payload') or {}
     rows = (
         payload.get('approved_requirements')
         if initial_class
@@ -64,11 +60,7 @@ def prepare_owner_checklist(stage: Any, *, local: bool) -> Any:
     instruction = (
         '\nOUTPUT PROTOCOL OVERRIDE: Return JSON with clause_plan then source. '
         'Privately trace the implementation against EACH clause_checklist entry, then '
-        'return clause_plan as one object per clause, in order, with its exact id and '
-        'a concise concrete implementation mechanism. The mechanism must name the '
-        'state read or written, the governing predicate or transition, and the '
-        'observable result or rejection in at most 30 words; repeating the clause '
-        'text, narration, or pseudocode is invalid. '
+        'return clause_plan as the ordered list of every clause id exactly once. '
         'Distinguish allowed inputs '
         'from rejected inputs: may/can/allowed never means reject. Do not invent '
         'extra restrictions. Account for ordering, ownership, iterator consumption, '
@@ -85,30 +77,14 @@ def prepare_owner_checklist(stage: Any, *, local: bool) -> Any:
     if initial_class:
         instruction=instruction.replace('complete Python function', 'complete approved Python class plus any required standard-library imports')
         instruction=instruction.replace('Then write source as the', 'For every method preserve the approved interface and shared state invariants. Then write source as the')
-    checklist_budget = min(2200, 1200 + 60 * len(clauses))
+    checklist_budget = min(3000, 1600 + 80 * len(clauses))
     return replace(stage, system_prompt=stage.system_prompt + instruction,
                    user_prompt=json.dumps(payload),
                    num_predict=max(stage.num_predict, checklist_budget),
-                   timeout=max(int(stage.timeout or 0), 180),
-                   no_progress_seconds=max(
-                       int(stage.no_progress_seconds or 0), 45
-                   ),
                    response_format={'type': 'object', 'properties': {
                        'clause_plan': {
                            'type': 'array',
-                           'items': {
-                               'type': 'object',
-                               'properties': {
-                                   'id': {'type': 'string'},
-                                   'implementation': {
-                                       'type': 'string',
-                                       'minLength': 8,
-                                       'maxLength': 220,
-                                   },
-                               },
-                               'required': ['id', 'implementation'],
-                               'additionalProperties': False,
-                           },
+                           'items': {'type': 'string'},
                        },
                        'source': {'type': 'string'}},
                        'required': ['clause_plan', 'source'], 'additionalProperties': False},
@@ -132,13 +108,13 @@ def unpack_owner_checklist(response: str, ids: list[str]) -> tuple[str, list[Any
             or not row['implementation'].strip()
             for row in plan
         ):
-            raise ValueError('Owner checklist rows are malformed.')
+            raise ValueError('Legacy owner checklist rows are malformed.')
         if (
             len(plan) != len(ids)
             or len({row['id'] for row in plan}) != len(plan)
             or {row['id'] for row in plan} != set(ids)
         ):
-            raise ValueError('Owner checklist must account for every clause.')
+            raise ValueError('Legacy owner checklist must account for every clause.')
         by_id = {row['id']: row for row in plan}
         return payload['source'], [by_id[identifier] for identifier in ids]
     recognized: list[str] = []

@@ -2334,15 +2334,6 @@ class _ProjectEditVerificationPhase:
             for row in self.restored_workflow_state.get("semantic_proofs", [])
             if isinstance(row, list) and len(row) == 2
         }
-        self.executable_proof_cache: dict[str, str] = {
-            str(row[0]): str(row[1])
-            for row in self.restored_workflow_state.get("executable_proofs", [])
-            if isinstance(row, list) and len(row) == 2
-        }
-        from tech_connector.services.project_edit_candidate_ledger_service import (
-            VerifiedCandidateLedger,
-        )
-        self.verified_candidate_ledger = VerifiedCandidateLedger()
         self.behavior_harness_cache: dict[str, tuple[str, str]] = {}
         self.behavior_harness_feedback: dict[str, str] = {}
         self.persisted_harness = (

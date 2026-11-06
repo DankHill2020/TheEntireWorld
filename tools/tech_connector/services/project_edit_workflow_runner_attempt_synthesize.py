@@ -14,8 +14,6 @@ def _semantic_review_batch_limit(
 ) -> int:
     """Keep local JSON reviews atomic; cloud reviewers may use larger batches."""
 
-    if bool(settings.get("project_edit_first_pass", False)):
-        return 8
     if str(settings.get("model_source_mode") or "") == "local_only":
         return 1
     selected = str(selected_model or "").strip().casefold()
@@ -40,12 +38,6 @@ def _review_finding_requires_disposable_test_repair(error: str) -> bool:
             flags=_deps.re.IGNORECASE,
         )
     )
-
-
-def _semantic_review_protocol_is_advisory(failures: object) -> bool:
-    """Keep reviewer formatting failures separate from source-code verdicts."""
-
-    return bool(isinstance(failures, (list, tuple)) and failures)
 
 
 def _codec_validation_claim_disproved(
@@ -256,33 +248,6 @@ def _semantic_review_finding_is_contradicted_by_source(
     evidence_lower = evidence.casefold()
     requirement = text.split("unmet R", 1)[-1].split("Evidence:", 1)[0].casefold()
     repair = text.split("Smallest repair:", 1)[-1].casefold()
-    if (
-        any(owner.endswith(".__len__") for owner in requested_owners)
-        and "expire entries lazily" in requirement
-        and "remove" in repair
-        and "__len__" in repair
-    ):
-        length_nodes = [
-            owner
-            for name, owner in zip(requested_owners, owners)
-            if name.endswith(".__len__")
-        ]
-        if length_nodes and all(
-            any(isinstance(node, _deps.ast.Delete) for node in _deps.ast.walk(owner))
-            and any(
-                isinstance(node, _deps.ast.Call)
-                and isinstance(node.func, _deps.ast.Attribute)
-                and isinstance(node.func.value, _deps.ast.Name)
-                and node.func.value.id == "self"
-                and node.func.attr in {"clock", "_clock"}
-                for node in _deps.ast.walk(owner)
-            )
-            for owner in length_nodes
-        ):
-            # Lazy expiry means cleanup on observation rather than a timer.
-            # __len__ observes live cardinality, so removing expired entries
-            # there is evidence for the contract, not a violation of it.
-            return True
     dictionary_count_claim = _deps.re.search(
         r"number of items in the ([a-z_]\w*) dictionary,? not the number of tracked keys",
         evidence_lower,
@@ -628,8 +593,9 @@ class _ProjectEditAttemptSynthesizePhase:
         """
         if self.preview.ok and (not self.errors):
             self.current_registered_contracts = (
-                _deps._verify_applicable_registered_contracts(
+                _deps._verify_registered_contract_repairs(
                     self.generated_files,
+                    getattr(self, "registered_contract_repairs", {}),
                     request_prompt=self.prompt,
                 )
             )
@@ -646,9 +612,6 @@ class _ProjectEditAttemptSynthesizePhase:
                             implementation_plan=self.implementation_plan,
                             generated_files=self.generated_files,
                         )
-                    )
-                    self.executable_proof_cache[self.requirement_id] = (
-                        self.semantic_proof_cache[self.requirement_id]
                     )
             self.review_errors = self.final_review_cache.get(self.candidate)
             if self.review_errors is None:
@@ -685,9 +648,6 @@ class _ProjectEditAttemptSynthesizePhase:
                                         generated_files=self.generated_files,
                                     )
                                 )
-                                self.executable_proof_cache[self.requirement_id] = (
-                                    self.semantic_proof_cache[self.requirement_id]
-                                )
                         if self.proven_requirement_ids and self.status_callback:
                             self.status_callback(
                                 "Recorded executable runtime observations for "
@@ -695,9 +655,7 @@ class _ProjectEditAttemptSynthesizePhase:
                                 + "; exact-owner passing assertions take precedence over weaker prose-only review."
                             )
                 self.semantic_ledger = _deps._semantic_requirement_ledger(
-                    self.requirement_ledger,
-                    generated_files=self.generated_files,
-                    implementation_plan=self.implementation_plan,
+                    self.requirement_ledger, generated_files=self.generated_files
                 )
                 from tech_connector.services.behavior_counterexample_service import (
                     requirement_counterexamples,
@@ -1096,24 +1054,27 @@ class _ProjectEditAttemptSynthesizePhase:
                 else:
                     self.review_errors = []
                     self.review_protocol_failures = []
-                if _semantic_review_protocol_is_advisory(
-                    self.review_protocol_failures
-                ):
+                if self.review_protocol_failures:
                     if self.status_callback:
                         self.status_callback(
                             "Semantic review protocol remains unresolved for "
                             + ", ".join(self.review_protocol_failures)
-                            + "; treating reviewer formatting as advisory while "
-                            "executable proof remains authoritative."
+                            + "; code repair was not invoked."
                         )
-                    self.timings.append(
-                        {
-                            "stage": "semantic_review_advisory",
-                            "label": "Reviewer protocol failure demoted to advisory",
-                            "model": "deterministic_policy",
-                            "attempt": self.attempt,
-                            "failures": list(self.review_protocol_failures),
-                        }
+                    raise _WorkflowReturn(
+                        _deps.ProjectEditWorkflowResult(
+                            ok=False,
+                            status="semantic_review_protocol_failed",
+                            candidate=self.candidate,
+                            preview=self.preview,
+                            errors=[
+                                "Semantic reviewer protocol failure is not a source-code failure. No full-file or symbol repair was attempted.",
+                                *self.review_protocol_failures,
+                            ],
+                            timings=self.timings,
+                            implementation_plan=self.implementation_plan,
+                            approval_id=self.approval_id,
+                        )
                     )
                 self.stale_review_errors = [
                     error
@@ -1138,7 +1099,7 @@ class _ProjectEditAttemptSynthesizePhase:
                 self.final_review_cache[self.candidate] = self.review_errors
                 if self.status_callback:
                     self.status_callback(
-                        f"Request-to-code review finished with {len(self.review_errors)} advisory semantic observation(s)."
+                        f"Request-to-code review finished with {len(self.review_errors)} remaining semantic requirement issue(s)."
                     )
             self.semantic_harness_proof_errors: list[str] = []
             if self.review_errors and self.harness_source:
@@ -1213,25 +1174,8 @@ class _ProjectEditAttemptSynthesizePhase:
                                 + ". Strengthen only this disposable test so its actions and assertions execute every approved expected observation. Semantic finding: "
                                 + self.review_error
                             )
-            if self.review_errors or self.semantic_harness_proof_errors:
-                self.timings.append(
-                    {
-                        "stage": "semantic_review_advisory",
-                        "label": "Semantic review retained as advisory evidence",
-                        "model": "deterministic_policy",
-                        "attempt": self.attempt,
-                        "findings": list(self.review_errors),
-                        "suggested_probe_repairs": list(
-                            self.semantic_harness_proof_errors
-                        ),
-                    }
-                )
-                if self.status_callback:
-                    self.status_callback(
-                        "Semantic-review observations were retained as advisory "
-                        "evidence; deterministic validation and executable "
-                        "requirement probes remain authoritative."
-                    )
+            self.errors.extend(self.review_errors)
+            self.errors.extend(self.semantic_harness_proof_errors)
         if self.errors and self.status_callback:
             self.status_callback(
                 "Quality failure evidence: "
@@ -1255,65 +1199,7 @@ class _ProjectEditAttemptSynthesizePhase:
             self.status_callback(
                 f"Candidate validation finished in {self.timings[-1]['elapsed_ms']:.0f}ms with {len(self.errors)} remaining issue(s)."
             )
-        from tech_connector.services.project_edit_candidate_ledger_service import (
-            executable_proof_is_required_for_completion,
-            executable_requirement_proof_state,
-        )
-        (
-            self.required_executable_requirement_ids,
-            self.proven_executable_requirement_ids,
-            self.missing_executable_requirement_ids,
-        ) = executable_requirement_proof_state(
-            implementation_plan=self.implementation_plan,
-            generated_files=self.generated_files,
-            executable_proof_cache=self.executable_proof_cache,
-        )
-        self.verified_candidate_ledger.record(
-            candidate=self.candidate,
-            generated_files=self.generated_files,
-            proof_ids=self.proven_executable_requirement_ids,
-            validation_errors=self.errors,
-            preview=self.preview,
-        )
         if self.preview.ok and (not self.errors):
-            if (
-                self.missing_executable_requirement_ids
-                and executable_proof_is_required_for_completion(self.settings)
-            ):
-                missing = sorted(self.missing_executable_requirement_ids)
-                if self.status_callback:
-                    self.status_callback(
-                        "Static and advisory review passed, but executable "
-                        "contract evidence is still required for "
-                        + ", ".join(missing)
-                    )
-                raise _WorkflowReturn(
-                    _deps.ProjectEditWorkflowResult(
-                        ok=False,
-                        status="executable_proof_required",
-                        candidate=self.candidate,
-                        preview=self.preview,
-                        errors=[
-                            "Clean completion requires executable evidence for "
-                            "behavioral requirements: " + ", ".join(missing)
-                        ],
-                        timings=self.timings,
-                        implementation_plan=self.implementation_plan,
-                        approval_id=self.approval_id,
-                    )
-                )
-            if self.missing_executable_requirement_ids:
-                self.timings.append(
-                    {
-                        "stage": "executable_proof_deferred",
-                        "label": "Executable proof deferred to frozen-candidate evaluator",
-                        "model": "deterministic_policy",
-                        "attempt": self.attempt,
-                        "requirement_ids": sorted(
-                            self.missing_executable_requirement_ids
-                        ),
-                    }
-                )
             if self.dry_run:
                 _deps._save_workflow_checkpoint(
                     self.root,
@@ -1330,12 +1216,6 @@ class _ProjectEditAttemptSynthesizePhase:
                             [requirement_id, source_hash]
                             for requirement_id, source_hash in sorted(
                                 self.semantic_proof_cache.items()
-                            )
-                        ],
-                        "executable_proofs": [
-                            [requirement_id, source_hash]
-                            for requirement_id, source_hash in sorted(
-                                self.executable_proof_cache.items()
                             )
                         ],
                         "chunk_coverage": self.chunk_coverage,

@@ -378,15 +378,6 @@ def _validator_supplies_repair_instruction(errors: list[str]) -> bool:
         and "Public annotations must use concrete types" in message
     ):
         return True
-    if re.search(
-        r"unused local assignment\(s\) introduce dead code:\s*"
-        r"[A-Za-z_][A-Za-z0-9_]*(?:,\s*[A-Za-z_][A-Za-z0-9_]*)*\.?$",
-        message,
-    ):
-        # The static finding and complete owner capsule give the direct repair
-        # call enough evidence to reconnect or remove the dead state. A second
-        # diagnosis call adds latency and has no additional runtime evidence.
-        return True
     return bool(re.search(
         r"[.!?]\s+(?:Compare|Replace|Remove|Add|Use|Guard|Call|Iterate|Return|Validate)\b",
         message,
