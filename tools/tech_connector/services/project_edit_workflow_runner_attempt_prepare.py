@@ -777,6 +777,45 @@ class _ProjectEditAttemptPreparePhase:
                 harness_path=getattr(self, "ephemeral_validation_path", ""),
             )
             if not repeated_candidate_errors:
+                from tech_connector.services.project_edit_candidate_ledger_service import (
+                    executable_requirement_proof_state,
+                )
+                _, repeated_proven_ids, repeated_missing_ids = (
+                    executable_requirement_proof_state(
+                        implementation_plan=self.implementation_plan,
+                        generated_files=self.generated_files,
+                        executable_proof_cache=self.executable_proof_cache,
+                    )
+                )
+                self.verified_candidate_ledger.record(
+                    candidate=self.candidate,
+                    generated_files=self.generated_files,
+                    proof_ids=repeated_proven_ids,
+                    validation_errors=[],
+                    preview=getattr(self, "preview", None),
+                )
+                if repeated_missing_ids:
+                    missing = sorted(repeated_missing_ids)
+                    retained_preview = _deps.preview_project_edit_agent_response(
+                        self.candidate,
+                        project_root=self.root,
+                        request_prompt=self.prompt,
+                        behavioral_proof_deferred=True,
+                    )
+                    raise _WorkflowReturn(
+                        _deps.ProjectEditWorkflowResult(
+                            ok=False,
+                            status="executable_proof_required",
+                            candidate=self.candidate,
+                            preview=retained_preview,
+                            errors=[
+                                "A repeated static-clean candidate cannot be "
+                                "promoted without executable evidence for: "
+                                + ", ".join(missing)
+                            ],
+                            timings=self.timings,
+                        )
+                    )
                 if self.status_callback:
                     self.status_callback(
                         "A repeated candidate now passes the deepest validation "
@@ -874,6 +913,12 @@ class _ProjectEditAttemptPreparePhase:
                     [requirement_id, source_hash]
                     for requirement_id, source_hash in sorted(
                         self.semantic_proof_cache.items()
+                    )
+                ],
+                "executable_proofs": [
+                    [requirement_id, source_hash]
+                    for requirement_id, source_hash in sorted(
+                        self.executable_proof_cache.items()
                     )
                 ],
                 "behavior_harness": self.restored_workflow_state.get(
@@ -1071,6 +1116,9 @@ class _ProjectEditAttemptPreparePhase:
                         generated_files=self.generated_files,
                     )
                 )
+                self.executable_proof_cache[self.requirement_id] = (
+                    self.semantic_proof_cache[self.requirement_id]
+                )
             self.harness_cache_key = _deps._checkpoint_hash(
                 {
                     "prompt": self.prompt,
@@ -1126,7 +1174,7 @@ class _ProjectEditAttemptPreparePhase:
             self.runtime_behavior_rows = [
                 row
                 for row in self.runtime_behavior_rows
-                if self.semantic_proof_cache.get(
+                if self.executable_proof_cache.get(
                     str(row.get("requirement_id") or "")
                 )
                 != _deps._requirement_source_hash(

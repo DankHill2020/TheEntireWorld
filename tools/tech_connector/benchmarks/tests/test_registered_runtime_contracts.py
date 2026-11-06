@@ -96,7 +96,7 @@ class RegisteredRuntimeContractTests(unittest.TestCase):
         """A complete task verifier should source-hash every approved requirement."""
 
         ledger = [
-            {"requirement_id": "R1"},
+            {"id": "R1"},
             {"requirement_id": "R2"},
             {"requirement_id": "R2"},
         ]

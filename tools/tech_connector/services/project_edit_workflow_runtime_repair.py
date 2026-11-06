@@ -1718,9 +1718,10 @@ def _registered_contract_proven_requirement_ids(
     if not isinstance(requirement_ledger, (list, tuple)):
         return ()
     return tuple(dict.fromkeys(
-        str(row.get("requirement_id") or "")
+        str(row.get("id") or row.get("requirement_id") or "")
         for row in requirement_ledger
-        if isinstance(row, Mapping) and str(row.get("requirement_id") or "")
+        if isinstance(row, Mapping)
+        and str(row.get("id") or row.get("requirement_id") or "")
     ))
 
 

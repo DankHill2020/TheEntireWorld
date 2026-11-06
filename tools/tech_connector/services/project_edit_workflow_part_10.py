@@ -151,7 +151,16 @@ class _ProjectEditWorkflowRunner(
                     break
             run_timed_phase("completion", self._run_completion_phase)
         except _WorkflowReturn as signal:
-            return cast(ProjectEditWorkflowResult, signal.value)
+            result = cast(ProjectEditWorkflowResult, signal.value)
+            from tech_connector.services.project_edit_candidate_ledger_service import (
+                rollback_result_to_best_verified,
+            )
+            return cast(
+                ProjectEditWorkflowResult,
+                rollback_result_to_best_verified(
+                    result, getattr(self, "verified_candidate_ledger", None)
+                ),
+            )
         raise RuntimeError("Project-edit workflow completed without a result.")
 
     def _try_approved_codex_fast_path(self) -> ProjectEditWorkflowResult | None:
