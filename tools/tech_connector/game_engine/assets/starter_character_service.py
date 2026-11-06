@@ -394,7 +394,8 @@ def _generate_starter_geometry(rows: list[dict[str, Any]]) -> StarterCharacterGe
         ((-0.90, 1.342, 0.055), (-1.020, 1.342, 0.055), (0.024, 0.023, 0.024), "tc_r_pinky_01"),
         ((-0.84, 1.325, 0.055), (-0.955, 1.285, 0.090), (0.032, 0.030, 0.033), "tc_r_thumb_01"),
     )
-    vertices, triangles = _march_implicit_humanoid(primitives)
+    prepared_primitives = _prepare_capsules(primitives)
+    vertices, triangles = _march_implicit_humanoid(primitives, prepared_primitives=prepared_primitives)
     normals = _vertex_normals(vertices, triangles)
     uvs = tuple(
         ((math.atan2(vertex[2], vertex[0]) / (2.0 * math.pi) + 0.5) % 1.0,
@@ -405,7 +406,9 @@ def _generate_starter_geometry(rows: list[dict[str, Any]]) -> StarterCharacterGe
     # otherwise lifts and shears the visible sole as the knee bends.
     influences = tuple(
         ((joint_index["tc_l_ankle" if vertex[0] >= 0.0 else "tc_r_ankle"], 1.0),)
-        if vertex[1] < 0.045 else _smooth_influences(vertex, primitives, joint_index)
+        if vertex[1] < 0.045 else _smooth_influences(
+            vertex, primitives, joint_index, prepared_primitives=prepared_primitives,
+        )
         for vertex in vertices
     )
     return StarterCharacterGeometry(vertices, triangles, normals, uvs, influences, joint_ids)
@@ -429,17 +432,70 @@ def _capsule_distance(
     second: tuple[float, float, float],
     radii: tuple[float, float, float],
 ) -> float:
-    scaled_point = tuple(point[index] / radii[index] for index in range(3))
-    scaled_first = tuple(first[index] / radii[index] for index in range(3))
-    scaled_second = tuple(second[index] / radii[index] for index in range(3))
-    segment = tuple(scaled_second[index] - scaled_first[index] for index in range(3))
-    relative = tuple(scaled_point[index] - scaled_first[index] for index in range(3))
-    length_squared = sum(value * value for value in segment)
+    inverse_x, inverse_y, inverse_z = 1.0 / radii[0], 1.0 / radii[1], 1.0 / radii[2]
+    first_x, first_y, first_z = first[0] * inverse_x, first[1] * inverse_y, first[2] * inverse_z
+    segment_x = second[0] * inverse_x - first_x
+    segment_y = second[1] * inverse_y - first_y
+    segment_z = second[2] * inverse_z - first_z
+    relative_x = point[0] * inverse_x - first_x
+    relative_y = point[1] * inverse_y - first_y
+    relative_z = point[2] * inverse_z - first_z
+    length_squared = segment_x * segment_x + segment_y * segment_y + segment_z * segment_z
     amount = 0.0 if length_squared <= 1.0e-12 else max(
-        0.0, min(1.0, sum(relative[index] * segment[index] for index in range(3)) / length_squared),
+        0.0,
+        min(
+            1.0,
+            (relative_x * segment_x + relative_y * segment_y + relative_z * segment_z) / length_squared,
+        ),
     )
-    closest = tuple(scaled_first[index] + segment[index] * amount for index in range(3))
-    return math.sqrt(sum((scaled_point[index] - closest[index]) ** 2 for index in range(3)))
+    delta_x = relative_x - segment_x * amount
+    delta_y = relative_y - segment_y * amount
+    delta_z = relative_z - segment_z * amount
+    return math.sqrt(delta_x * delta_x + delta_y * delta_y + delta_z * delta_z)
+
+
+def _prepare_capsules(primitives: tuple[Any, ...]) -> tuple[tuple[Any, ...], ...]:
+    """Precompute invariant capsule values used by dense mesh sampling."""
+    prepared = []
+    for first, second, radii, bone in primitives:
+        inverse_x, inverse_y, inverse_z = 1.0 / radii[0], 1.0 / radii[1], 1.0 / radii[2]
+        first_x, first_y, first_z = first[0] * inverse_x, first[1] * inverse_y, first[2] * inverse_z
+        segment_x = second[0] * inverse_x - first_x
+        segment_y = second[1] * inverse_y - first_y
+        segment_z = second[2] * inverse_z - first_z
+        length_squared = segment_x * segment_x + segment_y * segment_y + segment_z * segment_z
+        prepared.append((
+            first_x, first_y, first_z,
+            segment_x, segment_y, segment_z,
+            length_squared,
+            inverse_x, inverse_y, inverse_z,
+            bone,
+        ))
+    return tuple(prepared)
+
+
+def _prepared_capsule_distance(point: tuple[float, float, float], capsule: tuple[Any, ...]) -> float:
+    (
+        first_x, first_y, first_z,
+        segment_x, segment_y, segment_z,
+        length_squared,
+        inverse_x, inverse_y, inverse_z,
+        _bone,
+    ) = capsule
+    relative_x = point[0] * inverse_x - first_x
+    relative_y = point[1] * inverse_y - first_y
+    relative_z = point[2] * inverse_z - first_z
+    amount = 0.0 if length_squared <= 1.0e-12 else max(
+        0.0,
+        min(
+            1.0,
+            (relative_x * segment_x + relative_y * segment_y + relative_z * segment_z) / length_squared,
+        ),
+    )
+    delta_x = relative_x - segment_x * amount
+    delta_y = relative_y - segment_y * amount
+    delta_z = relative_z - segment_z * amount
+    return math.sqrt(delta_x * delta_x + delta_y * delta_y + delta_z * delta_z)
 
 
 def _implicit_field(point: tuple[float, float, float], primitives: tuple[Any, ...]) -> float:
@@ -449,6 +505,43 @@ def _implicit_field(point: tuple[float, float, float], primitives: tuple[Any, ..
 def _implicit_gradient(point: tuple[float, float, float], primitives: tuple[Any, ...]) -> tuple[float, float, float]:
     first, second, radii, _bone = min(
         primitives, key=lambda primitive: _capsule_distance(point, primitive[0], primitive[1], primitive[2]),
+    )
+
+
+def _prepared_implicit_gradient(
+    point: tuple[float, float, float], prepared_primitives: tuple[tuple[Any, ...], ...],
+) -> tuple[float, float, float]:
+    capsule = min(prepared_primitives, key=lambda value: _prepared_capsule_distance(point, value))
+    (
+        first_x, first_y, first_z,
+        segment_x, segment_y, segment_z,
+        length_squared,
+        inverse_x, inverse_y, inverse_z,
+        _bone,
+    ) = capsule
+    relative_x = point[0] * inverse_x - first_x
+    relative_y = point[1] * inverse_y - first_y
+    relative_z = point[2] * inverse_z - first_z
+    amount = 0.0 if length_squared <= 1.0e-12 else max(
+        0.0,
+        min(
+            1.0,
+            (relative_x * segment_x + relative_y * segment_y + relative_z * segment_z) / length_squared,
+        ),
+    )
+    delta_x = relative_x - segment_x * amount
+    delta_y = relative_y - segment_y * amount
+    delta_z = relative_z - segment_z * amount
+    length = math.sqrt(delta_x * delta_x + delta_y * delta_y + delta_z * delta_z)
+    if length <= 1.0e-12:
+        # The distance field is undefined exactly on a capsule axis. This is
+        # only used to orient a surface triangle, so a stable non-zero axis is
+        # preferable to six more field evaluations or a zero normal.
+        return (inverse_x, 0.0, 0.0)
+    return (
+        delta_x * inverse_x / length,
+        delta_y * inverse_y / length,
+        delta_z * inverse_z / length,
     )
     epsilon = 0.002
     return tuple(
@@ -460,9 +553,12 @@ def _implicit_gradient(point: tuple[float, float, float], primitives: tuple[Any,
     )
 
 
-def _march_implicit_humanoid(primitives: tuple[Any, ...]) -> tuple[
+def _march_implicit_humanoid(
+    primitives: tuple[Any, ...], *, prepared_primitives: tuple[tuple[Any, ...], ...] | None = None,
+) -> tuple[
     tuple[tuple[float, float, float], ...], tuple[tuple[int, int, int], ...],
 ]:
+    prepared_primitives = prepared_primitives or _prepare_capsules(primitives)
     minimum = (-1.12, -0.06, -0.34)
     maximum = (1.12, 1.96, 0.40)
     counts = (47, 45, 23)
@@ -478,7 +574,7 @@ def _march_implicit_humanoid(primitives: tuple[Any, ...]) -> tuple[
                     minimum[2] + steps[2] * z_index,
                 )
                 points.append(point)
-                values.append(_implicit_field(point, primitives))
+                values.append(min(_prepared_capsule_distance(point, value) - 1.0 for value in prepared_primitives))
 
     def grid_index(x_index: int, y_index: int, z_index: int) -> int:
         return (y_index * counts[2] + z_index) * counts[0] + x_index
@@ -517,7 +613,7 @@ def _march_implicit_humanoid(primitives: tuple[Any, ...]) -> tuple[
             edge_a[0] * edge_b[1] - edge_a[1] * edge_b[0],
         )
         center = tuple((first[index] + second[index] + third[index]) / 3.0 for index in range(3))
-        gradient = _implicit_gradient(center, primitives)
+        gradient = _prepared_implicit_gradient(center, prepared_primitives)
         if sum(normal[index] * gradient[index] for index in range(3)) < 0.0:
             second, third = third, second
         triangle = (vertex_id(first), vertex_id(second), vertex_id(third))
@@ -578,11 +674,13 @@ def _vertex_normals(
 
 
 def _smooth_influences(
-    vertex: tuple[float, float, float], primitives: tuple[Any, ...], joint_index: dict[str, int],
+    vertex: tuple[float, float, float], primitives: tuple[Any, ...], joint_index: dict[str, int], *,
+    prepared_primitives: tuple[tuple[Any, ...], ...] | None = None,
 ) -> tuple[tuple[int, float], ...]:
     scored: dict[str, float] = {}
-    for first, second, radii, bone in primitives:
-        distance = _capsule_distance(vertex, first, second, radii)
+    for capsule in prepared_primitives or _prepare_capsules(primitives):
+        bone = str(capsule[-1])
+        distance = _prepared_capsule_distance(vertex, capsule)
         score = math.exp(-3.25 * distance)
         scored[bone] = max(score, scored.get(bone, 0.0))
     selected = sorted(scored.items(), key=lambda item: item[1], reverse=True)[:4]

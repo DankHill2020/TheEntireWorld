@@ -1,10 +1,22 @@
 import unittest
 from tech_connector.game_engine.assets.locomotion_service import locomotion_preset, validate_locomotion_controller, compile_locomotion_payload
-from tech_connector.game_engine.assets.starter_character_service import _author_starter_locomotion_clips
+from tech_connector.game_engine.assets.starter_character_service import (
+    _author_starter_locomotion_clips,
+    _capsule_distance,
+    _prepare_capsules,
+    _prepared_capsule_distance,
+)
 from tech_connector.game_engine.scene.federated_scene_service import FederatedSceneDocument
 from tech_connector.game_engine.runtime.tc_player_build_service import _graph_arguments
 
 class StarterAnimationPhaseTests(unittest.TestCase):
+    def test_prepared_capsule_distance_preserves_geometry_field(self):
+        primitive = ((0.1, 0.2, -0.3), (0.7, 1.1, 0.4), (0.2, 0.3, 0.4), "joint")
+        prepared = _prepare_capsules((primitive,))[0]
+        for point in ((0.0, 0.0, 0.0), (0.4, 0.6, 0.1), (1.2, -0.2, 0.7)):
+            expected = _capsule_distance(point, primitive[0], primitive[1], primitive[2])
+            self.assertAlmostEqual(expected, _prepared_capsule_distance(point, prepared), places=12)
+
     def test_airborne_clip_is_authored_loop_with_matching_endpoints(self):
         doc=FederatedSceneDocument()
         from tech_connector.game_engine.authoring.tc_rig_template_service import expanded_tc_rig_template_joints

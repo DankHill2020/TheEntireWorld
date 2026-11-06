@@ -79,6 +79,18 @@ class TechConnectorSymbolLookupProvider(SymbolLookupProvider):
         terms = _query_terms(query.query)
         if not terms:
             return []
+        exact_name = str(query.query or "").strip()
+        if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", exact_name):
+            # Exact navigation is the common interactive path. Avoid building
+            # the whole in-memory prefix cache merely to retrieve one symbol.
+            # Broader natural-language and prefix searches still use that cache.
+            try:
+                with self._connect() as conn:
+                    rows = self._lookup_exact_name_rows(conn, query, exact_name)
+            except Exception:
+                pass
+            else:
+                return _rank_rows(rows, query)[: max(1, int(query.limit or 50))]
         cached = _cached_symbol_rows(self.db_path, query, terms)
         if cached is not None:
             return _rank_rows(cached, query)[: max(1, int(query.limit or 50))]
@@ -90,6 +102,45 @@ class TechConnectorSymbolLookupProvider(SymbolLookupProvider):
         except Exception:
             return []
         return _rank_rows(rows, query)[: max(1, int(query.limit or 50))]
+
+    def _lookup_exact_name_rows(
+        self,
+        conn: sqlite3.Connection,
+        query: SymbolQuery,
+        name: str,
+    ) -> list[dict[str, Any]]:
+        where = ["lower(s.name) = ?"]
+        params: list[Any] = [name.casefold()]
+        if query.kind:
+            where.append("lower(s.kind) = ?")
+            params.append(query.kind.lower())
+        if query.scope and query.scope not in {"all", "*"}:
+            where.append("COALESCE(f.source_scope, 'project') = ?")
+            params.append(query.scope)
+        params.append(max(10, min(int(query.limit or 50) * 4, 200)))
+        rows = conn.execute(
+            f"""
+            SELECT
+                s.id AS symbol_id,
+                s.name,
+                s.qualname,
+                s.kind,
+                s.start_line,
+                s.end_line,
+                f.path,
+                f.rel_path,
+                COALESCE(f.source_scope, 'project') AS source_scope,
+                100.0 AS lookup_weight,
+                'exact_name' AS match_kinds
+            FROM symbols s
+            JOIN files f ON f.id = s.file_id
+            WHERE {" AND ".join(where)}
+            ORDER BY length(s.qualname), s.name
+            LIMIT ?
+            """,
+            tuple(params),
+        ).fetchall()
+        return [dict(row) for row in rows]
 
     def _lookup_rows(self, conn: sqlite3.Connection, query: SymbolQuery, terms: list[str]) -> list[dict[str, Any]]:
         clauses: list[str] = []
