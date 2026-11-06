@@ -106,6 +106,20 @@ def executable_requirement_proof_state(
     return required, proven, required - proven
 
 
+def executable_proof_is_required_for_completion(
+    settings: dict[str, Any] | None,
+) -> bool:
+    """Require proof in production lanes, while preserving raw first-pass measurement.
+
+    The first-pass lane deliberately permits one implementation call and only
+    deterministic validation. Its hidden evaluator supplies the independent
+    executable verdict after the candidate is frozen; requiring an in-workflow
+    model-authored harness would change the quantity that lane measures.
+    """
+
+    return not bool((settings or {}).get("project_edit_first_pass", False))
+
+
 def rollback_result_to_best_verified(result: Any, ledger: Any) -> Any:
     """Return a failed result with its strongest verified source restored."""
 
@@ -132,6 +146,7 @@ def rollback_result_to_best_verified(result: Any, ledger: Any) -> Any:
 __all__ = [
     "VerifiedCandidateLedger",
     "VerifiedCandidateSnapshot",
+    "executable_proof_is_required_for_completion",
     "executable_requirement_proof_state",
     "rollback_result_to_best_verified",
 ]

@@ -778,6 +778,7 @@ class _ProjectEditAttemptPreparePhase:
             )
             if not repeated_candidate_errors:
                 from tech_connector.services.project_edit_candidate_ledger_service import (
+                    executable_proof_is_required_for_completion,
                     executable_requirement_proof_state,
                 )
                 _, repeated_proven_ids, repeated_missing_ids = (
@@ -794,7 +795,9 @@ class _ProjectEditAttemptPreparePhase:
                     validation_errors=[],
                     preview=getattr(self, "preview", None),
                 )
-                if repeated_missing_ids:
+                if repeated_missing_ids and executable_proof_is_required_for_completion(
+                    self.settings
+                ):
                     missing = sorted(repeated_missing_ids)
                     retained_preview = _deps.preview_project_edit_agent_response(
                         self.candidate,

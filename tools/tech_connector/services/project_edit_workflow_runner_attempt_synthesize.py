@@ -1256,6 +1256,7 @@ class _ProjectEditAttemptSynthesizePhase:
                 f"Candidate validation finished in {self.timings[-1]['elapsed_ms']:.0f}ms with {len(self.errors)} remaining issue(s)."
             )
         from tech_connector.services.project_edit_candidate_ledger_service import (
+            executable_proof_is_required_for_completion,
             executable_requirement_proof_state,
         )
         (
@@ -1275,7 +1276,10 @@ class _ProjectEditAttemptSynthesizePhase:
             preview=self.preview,
         )
         if self.preview.ok and (not self.errors):
-            if self.missing_executable_requirement_ids:
+            if (
+                self.missing_executable_requirement_ids
+                and executable_proof_is_required_for_completion(self.settings)
+            ):
                 missing = sorted(self.missing_executable_requirement_ids)
                 if self.status_callback:
                     self.status_callback(
@@ -1297,6 +1301,18 @@ class _ProjectEditAttemptSynthesizePhase:
                         implementation_plan=self.implementation_plan,
                         approval_id=self.approval_id,
                     )
+                )
+            if self.missing_executable_requirement_ids:
+                self.timings.append(
+                    {
+                        "stage": "executable_proof_deferred",
+                        "label": "Executable proof deferred to frozen-candidate evaluator",
+                        "model": "deterministic_policy",
+                        "attempt": self.attempt,
+                        "requirement_ids": sorted(
+                            self.missing_executable_requirement_ids
+                        ),
+                    }
                 )
             if self.dry_run:
                 _deps._save_workflow_checkpoint(

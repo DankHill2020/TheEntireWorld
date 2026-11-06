@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from tech_connector.services.project_edit_candidate_ledger_service import (
     VerifiedCandidateLedger,
+    executable_proof_is_required_for_completion,
     executable_requirement_proof_state,
     rollback_result_to_best_verified,
 )
@@ -102,3 +103,10 @@ def test_failed_later_stage_rolls_back_to_verified_candidate() -> None:
 def test_semantic_reviewer_protocol_failure_is_advisory() -> None:
     assert _semantic_review_protocol_is_advisory(["invalid JSON"])
     assert not _semantic_review_protocol_is_advisory([])
+
+
+def test_first_pass_defers_proof_to_frozen_candidate_evaluator() -> None:
+    assert executable_proof_is_required_for_completion({})
+    assert not executable_proof_is_required_for_completion(
+        {"project_edit_first_pass": True}
+    )
