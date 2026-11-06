@@ -440,6 +440,12 @@ def _query_stage(
         stage = prepare_line_owner_edit(stage)
         from tech_connector.services.owner_checklist_service import prepare_owner_checklist
         stage = prepare_owner_checklist(stage, local=not explicit_cloud)
+        if stage.metadata.get('structural_reasoning_lane'):
+            # Give only this opt-in lane enough time to close its bounded
+            # function or class response; ordinary repair ceilings are unchanged.
+            call_timeout = min(
+                int(timeout), max(int(call_timeout), int(stage.timeout))
+            )
         from tech_connector.services.code_source_envelope_service import prepare_code_source_envelope
         stage = prepare_code_source_envelope(stage, local=not explicit_cloud)
         from tech_connector.services.binding_rename_service import prepare_binding_rename
