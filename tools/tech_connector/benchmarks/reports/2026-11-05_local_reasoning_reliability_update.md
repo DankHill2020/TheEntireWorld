@@ -9,17 +9,24 @@ model where the production workflow selected it.
 | --- | ---: | ---: | ---: | --- |
 | Dependency execution batches | 0/11 | 11/11 | 234.92s | `2026-11-05_reasoning_v9_dependency` |
 | Thread-safe backoff tracker | 0/11 | 11/11 | 117.84s | `2026-11-05_reasoning_v3_backoff` |
-| TTL + LRU image cache | 0/15 | 15/15 | 440.79s | `2026-11-05_reasoning_v12_lru` |
+| TTL + LRU image cache | 0/15 | 15/15 | 342.09s | fresh eligible run `tc_v16_lru_20261105` |
 
-The 15/15 LRU run retained behaviorally correct source, but the adapter status
-was `symbol_repair_stalled` because the semantic reviewer incorrectly asked
-`__len__` to stop removing expired entries. That finding contradicts both live
-length semantics and the deterministic TTL validator. Subsequent changes admit
-source-grounded implementation/API/validation findings as focused-repair
+The earlier 15/15 LRU run retained behaviorally correct source, but the adapter
+status was `symbol_repair_stalled` because the semantic reviewer incorrectly
+asked `__len__` to stop removing expired entries. That finding contradicts both
+live length semantics and the deterministic TTL validator. Subsequent changes
+admit source-grounded implementation/API/validation findings as focused-repair
 evidence, detect reversed TTL age arithmetic, recognize injected callable
 attributes such as `self._clock`, and discard the contradictory lazy-expiry
-review finding. Fresh class synthesis remains variable, so repeatable eligible
-15/15—not merely a best behavioral run—is the next gate before the full panel.
+review finding.
+
+Two fresh independent runs after those changes both completed with
+`preview_ok`, 100/100, and 15/15 hidden assertions: 392.71 seconds in
+`tc_v15_lru_20261105` and 342.09 seconds in `tc_v16_lru_20261105`. This closes
+the eligible-result gate for the narrow LRU case. The next reliability gate is
+the full 21-scenario, 250-assertion breadth panel; latency remains a separate
+optimization target because the successful runs still needed bounded class and
+focused-method correction loops.
 
 Implemented in this update:
 
@@ -40,5 +47,5 @@ Implemented in this update:
 - injected callable attributes distinguished from unresolved private methods;
 - deterministic arbitration of semantic-review claims contradicted by owner AST.
 
-Focused regression suites: **37 passed** before the follow-up and **7 passed**
-for the new semantic/TTL evidence checks.
+Focused regression suites: **44 passed** across the reasoning, ownership,
+registered-contract, semantic-evidence, and TTL-direction checks.
