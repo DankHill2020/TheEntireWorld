@@ -9,14 +9,17 @@ model where the production workflow selected it.
 | --- | ---: | ---: | ---: | --- |
 | Dependency execution batches | 0/11 | 11/11 | 234.92s | `2026-11-05_reasoning_v9_dependency` |
 | Thread-safe backoff tracker | 0/11 | 11/11 | 117.84s | `2026-11-05_reasoning_v3_backoff` |
-| TTL + LRU image cache | 0/15 | 14/15 | 178.96s | `2026-11-05_reasoning_v8_lru` |
+| TTL + LRU image cache | 0/15 | 15/15 | 440.79s | `2026-11-05_reasoning_v12_lru` |
 
-The remaining LRU miss is constructor capacity rejection. The independent
-semantic reviewer identified the exact missing `capacity < 1` guard, but the
-focused repair transaction rejected that semantic finding because it was not
-present in the preceding static-error baseline. This is the next minimal-delta
-reliability target: admit independently grounded semantic findings as
-first-class repair evidence without weakening monotonic repair checks.
+The 15/15 LRU run retained behaviorally correct source, but the adapter status
+was `symbol_repair_stalled` because the semantic reviewer incorrectly asked
+`__len__` to stop removing expired entries. That finding contradicts both live
+length semantics and the deterministic TTL validator. Subsequent changes admit
+source-grounded implementation/API/validation findings as focused-repair
+evidence, detect reversed TTL age arithmetic, recognize injected callable
+attributes such as `self._clock`, and discard the contradictory lazy-expiry
+review finding. Fresh class synthesis remains variable, so repeatable eligible
+15/15—not merely a best behavioral run—is the next gate before the full panel.
 
 Implemented in this update:
 
@@ -32,5 +35,10 @@ Implemented in this update:
 - ordinary support imports in isolated class contract verification;
 - dead-expression and unused-state validation improvements;
 - redundant diagnosis avoidance when an exact static finding already exists.
+- prefix-safe semantic repair evidence, including validation findings;
+- current-minus-stored TTL direction validation;
+- injected callable attributes distinguished from unresolved private methods;
+- deterministic arbitration of semantic-review claims contradicted by owner AST.
 
-Focused regression suite: **37 passed**.
+Focused regression suites: **37 passed** before the follow-up and **7 passed**
+for the new semantic/TTL evidence checks.

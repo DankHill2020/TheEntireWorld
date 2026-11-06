@@ -250,6 +250,33 @@ def _semantic_review_finding_is_contradicted_by_source(
     evidence_lower = evidence.casefold()
     requirement = text.split("unmet R", 1)[-1].split("Evidence:", 1)[0].casefold()
     repair = text.split("Smallest repair:", 1)[-1].casefold()
+    if (
+        any(owner.endswith(".__len__") for owner in requested_owners)
+        and "expire entries lazily" in requirement
+        and "remove" in repair
+        and "__len__" in repair
+    ):
+        length_nodes = [
+            owner
+            for name, owner in zip(requested_owners, owners)
+            if name.endswith(".__len__")
+        ]
+        if length_nodes and all(
+            any(isinstance(node, _deps.ast.Delete) for node in _deps.ast.walk(owner))
+            and any(
+                isinstance(node, _deps.ast.Call)
+                and isinstance(node.func, _deps.ast.Attribute)
+                and isinstance(node.func.value, _deps.ast.Name)
+                and node.func.value.id == "self"
+                and node.func.attr in {"clock", "_clock"}
+                for node in _deps.ast.walk(owner)
+            )
+            for owner in length_nodes
+        ):
+            # Lazy expiry means cleanup on observation rather than a timer.
+            # __len__ observes live cardinality, so removing expired entries
+            # there is evidence for the contract, not a violation of it.
+            return True
     dictionary_count_claim = _deps.re.search(
         r"number of items in the ([a-z_]\w*) dictionary,? not the number of tracked keys",
         evidence_lower,

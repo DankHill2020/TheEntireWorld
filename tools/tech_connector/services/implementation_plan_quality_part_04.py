@@ -17,6 +17,56 @@ from typing import Any, Iterable, Mapping
 from tech_connector.services.closure_capture_service import closure_capture_map
 
 
+def _reversed_injected_clock_age(
+    method: ast.FunctionDef | ast.AsyncFunctionDef,
+    *,
+    clock_attributes: set[str] | None = None,
+) -> bool:
+    """Detect stored-timestamp minus current-clock expiry calculations."""
+
+    clock_attributes = set(clock_attributes or {"clock"})
+    timestamp_names: set[str] = set()
+    current_time_names: set[str] = set()
+    for node in ast.walk(method):
+        if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+            continue
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        value = node.value
+        for target in targets:
+            if isinstance(target, (ast.Tuple, ast.List)) and len(target.elts) >= 2:
+                timestamp = target.elts[1]
+                if isinstance(timestamp, ast.Name):
+                    timestamp_names.add(timestamp.id)
+            if (
+                isinstance(target, ast.Name)
+                and isinstance(value, ast.Call)
+                and isinstance(value.func, ast.Attribute)
+                and isinstance(value.func.value, ast.Name)
+                and value.func.value.id == "self"
+                and value.func.attr in clock_attributes
+            ):
+                current_time_names.add(target.id)
+    for node in ast.walk(method):
+        if not isinstance(node, ast.BinOp) or not isinstance(node.op, ast.Sub):
+            continue
+        if not isinstance(node.left, ast.Name) or node.left.id not in timestamp_names:
+            continue
+        right_is_clock_call = bool(
+            isinstance(node.right, ast.Call)
+            and isinstance(node.right.func, ast.Attribute)
+            and isinstance(node.right.func.value, ast.Name)
+            and node.right.func.value.id == "self"
+            and node.right.func.attr in clock_attributes
+        )
+        right_is_current_name = bool(
+            isinstance(node.right, ast.Name)
+            and node.right.id in current_time_names
+        )
+        if right_is_clock_call or right_is_current_name:
+            return True
+    return False
+
+
 _UI_ATTRIBUTE_SUFFIXES = (
     "_bar",
     "_btn",
@@ -4103,6 +4153,31 @@ def validate_generated_files_against_implementation_plan(
                     "handler is unreachable; connect it from construction or "
                     "call it through a constructor-reachable method."
                 )
+            initializer = methods.get("__init__")
+            injected_callable_attributes: set[str] = set()
+            if initializer is not None:
+                for assignment in ast.walk(initializer):
+                    if not isinstance(assignment, (ast.Assign, ast.AnnAssign)):
+                        continue
+                    targets = (
+                        assignment.targets
+                        if isinstance(assignment, ast.Assign)
+                        else [assignment.target]
+                    )
+                    for target in targets:
+                        if not (
+                            isinstance(target, ast.Attribute)
+                            and isinstance(target.value, ast.Name)
+                            and target.value.id == "self"
+                        ):
+                            continue
+                        parameter_name = target.attr.lstrip("_")
+                        if any(
+                            isinstance(value, ast.Name)
+                            and value.id == parameter_name
+                            for value in ast.walk(assignment.value)
+                        ):
+                            injected_callable_attributes.add(target.attr)
             unresolved_private_calls = {
                 call.func.attr
                 for method in methods.values()
@@ -4113,6 +4188,7 @@ def validate_generated_files_against_implementation_plan(
                 and call.func.value.id == "self"
                 and call.func.attr.startswith("_")
                 and call.func.attr not in methods
+                and call.func.attr not in injected_callable_attributes
             }
             for method_name in sorted(unresolved_private_calls):
                 errors.append(
@@ -5004,6 +5080,29 @@ def validate_generated_files_against_implementation_plan(
                 "expire entries lazily" in owned_requirement_text.casefold()
                 and "ttl_seconds" in owned_requirement_text
             ):
+                initializer = ordered_methods.get("__init__")
+                clock_attributes = {"clock"}
+                if initializer is not None:
+                    for assignment in ast.walk(initializer):
+                        if not isinstance(assignment, (ast.Assign, ast.AnnAssign)):
+                            continue
+                        targets = (
+                            assignment.targets
+                            if isinstance(assignment, ast.Assign)
+                            else [assignment.target]
+                        )
+                        for target in targets:
+                            if (
+                                isinstance(target, ast.Attribute)
+                                and isinstance(target.value, ast.Name)
+                                and target.value.id == "self"
+                                and any(
+                                    isinstance(value, ast.Name)
+                                    and value.id == "clock"
+                                    for value in ast.walk(assignment.value)
+                                )
+                            ):
+                                clock_attributes.add(target.attr)
                 get_method = ordered_methods.get("get")
                 put_method = ordered_methods.get("put")
                 len_method = ordered_methods.get("__len__")
@@ -5105,10 +5204,25 @@ def validate_generated_files_against_implementation_plan(
                     )
                 if (
                     get_method is not None
-                    and "self.clock" not in ast.unparse(get_method)
+                    and not any(
+                        f"self.{attribute}" in ast.unparse(get_method)
+                        for attribute in clock_attributes
+                    )
                 ):
                     errors.append(
                         f"{path}:{owner}.get: approved injected clock is not used."
+                    )
+                if (
+                    get_method is not None
+                    and _reversed_injected_clock_age(
+                        get_method,
+                        clock_attributes=clock_attributes,
+                    )
+                ):
+                    errors.append(
+                        f"{path}:{owner}.get: expiry age subtracts the current "
+                        "injected clock from the stored timestamp; compute "
+                        "current time minus stored timestamp."
                     )
                 if len_method is not None:
                     len_source = ast.unparse(len_method)

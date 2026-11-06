@@ -7171,9 +7171,7 @@ def _monotonic_repair_rejections(
 
     semantic_owner_transition = bool(
         any(
-            str(error).startswith(
-                ("Final requirement review [implementation]", "Final requirement review [api]")
-            )
+            _is_independently_grounded_semantic_finding(error)
             and any(
                 f"{Path(path).name}:{symbol}:" in str(error)
                 and target_owner_changed(path, symbol)
@@ -7323,6 +7321,17 @@ def _monotonic_repair_rejections(
             + " | ".join(introduced[:3])
         )
     return regressions
+
+
+def _is_independently_grounded_semantic_finding(error: object) -> bool:
+    """Recognize source-grounded semantic review evidence after owner prefixes."""
+
+    return bool(re.match(
+        r"^(?:\[[^\]\r\n]+\]\s*)*Final requirement review "
+        r"\[(?:implementation|api|validation)\](?:\s|$)",
+        str(error or "").strip(),
+        flags=re.IGNORECASE,
+    ))
 
 
 def _repair_unapproved_ephemeral_rejections(
