@@ -2436,6 +2436,27 @@ def validate_generated_files_against_implementation_plan(
             for node in ast.walk(tree)
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         ]:
+            executable_body = list(function.body)
+            if (
+                executable_body
+                and isinstance(executable_body[0], ast.Expr)
+                and isinstance(executable_body[0].value, ast.Constant)
+                and isinstance(executable_body[0].value.value, str)
+            ):
+                executable_body = executable_body[1:]
+            for statement in executable_body:
+                if (
+                    isinstance(statement, ast.Expr)
+                    and not isinstance(
+                        statement.value,
+                        (ast.Call, ast.Await, ast.Yield, ast.YieldFrom),
+                    )
+                ):
+                    errors.append(
+                        f"{path}:{function.name}: standalone expression has no "
+                        "effect and discards its computed value: "
+                        f"{ast.unparse(statement.value)}."
+                    )
             class LocalUsageVisitor(ast.NodeVisitor):
                 def __init__(self, root: ast.AST) -> None:
                     self.root = root

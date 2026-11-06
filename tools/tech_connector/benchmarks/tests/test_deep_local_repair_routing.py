@@ -102,6 +102,31 @@ class DeepLocalRepairRoutingTests(unittest.TestCase):
         self.assertEqual("qwen2.5-coder:7b", model)
         self.assertEqual("", reason)
 
+    @patch(
+        "tech_connector.services.ollama_service.installed_ollama_models",
+        return_value=["qwen2.5-coder:7b", "qwen3.5:9b"],
+    )
+    def test_coherent_class_set_uses_installed_deep_model(self, _installed):
+        stage = ProjectEditPromptStage(
+            key="class_set_repair",
+            label="Repairing coherent class chunks",
+            system_prompt="",
+            user_prompt="",
+        )
+
+        model, reason = _complex_local_repair_model(
+            stage,
+            "ollama:qwen2.5-coder:7b",
+            {
+                "local_quality_escalation_enabled": True,
+                "project_edit_deep_local_enabled": True,
+                "router_local_deep": "qwen3.5:9b",
+            },
+        )
+
+        self.assertEqual("qwen3.5:9b", model)
+        self.assertEqual("coherent_class_set", reason)
+
     def test_cloud_model_is_never_replaced_by_local_route(self):
         model, reason = _complex_local_repair_model(
             _stage(20),

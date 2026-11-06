@@ -331,6 +331,16 @@ def _query_stage(
     model, deep_local_route = _complex_local_repair_model(
         stage, model, settings
     )
+    if (
+        stage.key == "final_requirement_review"
+        and bool(settings.get("project_edit_first_pass", False))
+        and not str(model).lower().startswith(
+            ("anthropic:", "claude:", "openai:", "google:", "gemini:", "x:", "grok:")
+        )
+    ):
+        model = str(settings.get("router_local_deep") or "qwen3.5:9b").removeprefix(
+            "ollama:"
+        )
     if deep_local_route:
         stage = replace(
             stage,
@@ -439,13 +449,36 @@ def _query_stage(
         from tech_connector.services.line_owner_edit_service import prepare_line_owner_edit
         stage = prepare_line_owner_edit(stage)
         from tech_connector.services.owner_checklist_service import prepare_owner_checklist
-        stage = prepare_owner_checklist(stage, local=not explicit_cloud)
+        structured_checklist_local = bool(
+            not explicit_cloud
+            and not str(model).removeprefix("ollama:").casefold().startswith(
+                "qwen3.5:"
+            )
+        )
+        stage = prepare_owner_checklist(stage, local=structured_checklist_local)
         from tech_connector.services.code_source_envelope_service import prepare_code_source_envelope
         stage = prepare_code_source_envelope(stage, local=not explicit_cloud)
         from tech_connector.services.binding_rename_service import prepare_binding_rename
         stage = prepare_binding_rename(stage)
+        # Prompt adapters may intentionally widen a complex owner's bounded
+        # source budget and timeout. Compute the effective call limits from the
+        # final stage, not the pre-adapter defaults.
+        stage_timeout = _repair_stage_timeout(
+            stage, model, settings, timeout, explicit_cloud=explicit_cloud
+        )
+        if account_cli_route is not None and account_cli_route.transport == "account":
+            stage_timeout = max(stage_timeout, 120)
+        call_timeout = min(int(timeout), stage_timeout)
         if stage.metadata.get('owner_checklist_ids') or stage.metadata.get('final_source_envelope') or stage.metadata.get('complete_source_budget'):
             output_budget = max(output_budget, stage.num_predict)
+        if (
+            stage.metadata.get('owner_checklist_ids')
+            and str(model).removeprefix('ollama:').startswith('qwen3.5:')
+        ):
+            # Qwen 3.5 emits structured clause mechanisms quickly but tends to
+            # serialize the source field last. Reserve enough tokens to close
+            # the JSON envelope; slower coder models retain the tighter cap.
+            output_budget = max(output_budget, 3200)
         if stage.metadata.get("literal_function_edit"):
             output_budget = min(output_budget, stage.num_predict)
         stage_metadata = dict(getattr(stage, "metadata", {}) or {})
@@ -577,10 +610,14 @@ def _query_stage(
         if stage_metadata.get('owner_checklist_ids'):
             from tech_connector.services.owner_checklist_service import unpack_owner_checklist
             response, clause_plan = unpack_owner_checklist(response, stage_metadata['owner_checklist_ids'])
+            planned_ids = {
+                str(row.get('id') or '') if isinstance(row, dict) else str(row)
+                for row in clause_plan
+            }
             missing_clause_ids = [
                 identifier
                 for identifier in stage_metadata['owner_checklist_ids']
-                if identifier not in clause_plan
+                if identifier not in planned_ids
             ]
             stage = replace(stage, metadata={
                 **stage.metadata,
@@ -832,7 +869,7 @@ def _complex_local_repair_model(
 
     chosen = str(selected_model or "").removeprefix("ollama:").strip()
     if (
-        stage.key != "function_repair"
+        stage.key not in {"function_repair", "class_set_repair"}
         or bool((stage.metadata or {}).get("pin_selected_model", False))
         or not bool(settings.get("local_quality_escalation_enabled", True))
         or not bool(settings.get("project_edit_deep_local_enabled", False))
@@ -842,8 +879,11 @@ def _complex_local_repair_model(
         ))
     ):
         return chosen, ""
+    coherent_class_set = stage.key == "class_set_repair"
     contract = dict((stage.metadata or {}).get("canonical_repair_contract") or {})
-    if str(contract.get("rejected_source_under_repair") or "").strip():
+    if (not coherent_class_set) and str(
+        contract.get("rejected_source_under_repair") or ""
+    ).strip():
         # Spend at most one additional deep call on a genuinely semantic
         # interaction failure. Syntax, import, undefined-name, and later
         # corrections remain on the fast selected coder to bound latency.
@@ -865,7 +905,7 @@ def _complex_local_repair_model(
         if isinstance(item, dict) and str(item.get("text") or "").strip()
     ]
     threshold = max(1, int(settings.get("deep_code_complexity_threshold") or 7))
-    if len(requirements) < threshold:
+    if (not coherent_class_set) and len(requirements) < threshold:
         return chosen, ""
     deep = str(settings.get("router_local_deep") or "qwen3.5:9b").removeprefix(
         "ollama:"
@@ -877,7 +917,11 @@ def _complex_local_repair_model(
     installed = {name.casefold() for name in installed_ollama_models()}
     if deep.casefold() not in installed:
         return chosen, ""
-    route_reason = f"owner_requirements={len(requirements)}>=threshold={threshold}"
+    route_reason = (
+        "coherent_class_set"
+        if coherent_class_set
+        else f"owner_requirements={len(requirements)}>=threshold={threshold}"
+    )
     if str(contract.get("rejected_source_under_repair") or "").strip():
         route_reason += ";semantic_correction=2"
     return deep, route_reason

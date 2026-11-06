@@ -28,6 +28,40 @@ def _runtime_behavior_rows_for_lane(
     return rows
 
 
+def _structurally_proven_requirement_ids(
+    all_rows: list[dict], runtime_provable_rows: list[dict]
+) -> set[str]:
+    """Return requirements with no runtime-provable behavior obligations."""
+
+    runtime_source_ids = {
+        str(
+            row.get("source_behavior_id")
+            or _deps.re.sub(
+                r"__owner_\d+$", "", str(row.get("behavior_id") or "")
+            )
+        )
+        for row in runtime_provable_rows
+    }
+    behavior_ids_by_requirement: dict[str, set[str]] = {}
+    for row in all_rows:
+        requirement_id = str(row.get("requirement_id") or "")
+        source_behavior_id = str(
+            row.get("source_behavior_id")
+            or _deps.re.sub(
+                r"__owner_\d+$", "", str(row.get("behavior_id") or "")
+            )
+        )
+        if requirement_id and source_behavior_id:
+            behavior_ids_by_requirement.setdefault(requirement_id, set()).add(
+                source_behavior_id
+            )
+    return {
+        requirement_id
+        for requirement_id, behavior_ids in behavior_ids_by_requirement.items()
+        if behavior_ids and behavior_ids.isdisjoint(runtime_source_ids)
+    }
+
+
 def _needs_independent_proof_audit(*, proof_failed: bool, already_audited: bool,
                                    generated_files: list[tuple[str, str, str]], explicit_proof_model: bool = False, framework_fixture_verified: bool = False) -> bool:
     """Audit a failed generated oracle once before blaming small function edits.
@@ -1056,6 +1090,7 @@ class _ProjectEditAttemptPreparePhase:
             self.runtime_behavior_rows = _deps._expanded_ephemeral_behavior_rows(
                 self.implementation_plan, generated_files=self.generated_files
             )
+            self.runtime_provable_behavior_rows = list(self.runtime_behavior_rows)
             self.runtime_behavior_rows = _runtime_behavior_rows_for_lane(
                 self.runtime_behavior_rows, self.settings
             )
@@ -1103,43 +1138,12 @@ class _ProjectEditAttemptPreparePhase:
             self.all_behavior_rows = _deps._expanded_ephemeral_behavior_rows(
                 self.implementation_plan
             )
-            self.runtime_source_behavior_ids = {
-                str(
-                    row.get("source_behavior_id")
-                    or _deps.re.sub(
-                        r"__owner_\d+$",
-                        "",
-                        str(row.get("behavior_id") or ""),
-                    )
+            self.structurally_proven_requirement_ids = (
+                _structurally_proven_requirement_ids(
+                    self.all_behavior_rows,
+                    self.runtime_provable_behavior_rows,
                 )
-                for row in self.runtime_behavior_rows
-            }
-            self.behavior_ids_by_requirement: dict[str, set[str]] = {}
-            for self.behavior_row in self.all_behavior_rows:
-                self.behavior_requirement_id = str(
-                    self.behavior_row.get("requirement_id") or ""
-                )
-                self.source_behavior_id = str(
-                    self.behavior_row.get("source_behavior_id")
-                    or _deps.re.sub(
-                        r"__owner_\d+$",
-                        "",
-                        str(self.behavior_row.get("behavior_id") or ""),
-                    )
-                )
-                if self.behavior_requirement_id and self.source_behavior_id:
-                    self.behavior_ids_by_requirement.setdefault(
-                        self.behavior_requirement_id,
-                        set(),
-                    ).add(self.source_behavior_id)
-            self.structurally_proven_requirement_ids = {
-                requirement_id
-                for requirement_id, behavior_ids in (
-                    self.behavior_ids_by_requirement.items()
-                )
-                if behavior_ids
-                and behavior_ids.isdisjoint(self.runtime_source_behavior_ids)
-            }
+            )
             for self.requirement_id in self.structurally_proven_requirement_ids:
                 self.semantic_proof_cache[self.requirement_id] = (
                     _deps._requirement_source_hash(

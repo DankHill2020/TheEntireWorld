@@ -524,19 +524,27 @@ def _verify_backoff_tracker_contract(
         return False
     target_name = next(iter(target_names))
     matches: list[ast.ClassDef] = []
+    support_imports: list[ast.Import | ast.ImportFrom] = []
     for path, _original, source in generated_files:
         try:
             tree = ast.parse(source, filename=path)
         except SyntaxError:
             return False
-        matches.extend(
-            node
-            for node in tree.body
+        file_matches = [
+            node for node in tree.body
             if isinstance(node, ast.ClassDef) and node.name == target_name
-        )
+        ]
+        matches.extend(file_matches)
+        if file_matches:
+            support_imports.extend(
+                node for node in tree.body
+                if isinstance(node, (ast.Import, ast.ImportFrom))
+            )
     if len(matches) != 1:
         return False
-    isolated_tree = ast.Module(body=[matches[0]], type_ignores=[])
+    isolated_tree = ast.Module(
+        body=[*support_imports, matches[0]], type_ignores=[]
+    )
     ast.fix_missing_locations(isolated_tree)
     namespace: dict[str, object] = {}
     try:

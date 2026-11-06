@@ -11,6 +11,7 @@ from tech_connector.services.project_edit_agent_part_02 import (
 )
 from tech_connector.services.project_edit_workflow_runner_attempt_prepare import (
     _runtime_behavior_rows_for_lane,
+    _structurally_proven_requirement_ids,
 )
 from tech_connector.services.project_edit_workflow_runner_attempt_finalize import (
     _repair_models_for_lane,
@@ -93,6 +94,14 @@ class FirstPassLaneTests(unittest.TestCase):
             _runtime_behavior_rows_for_lane(
                 rows, {"project_edit_first_pass": False}
             ),
+        )
+
+    def test_skipped_runtime_rows_are_not_mislabeled_structural(self):
+        rows = [{"behavior_id": "R1_B01", "requirement_id": "R1"}]
+
+        self.assertEqual(set(), _structurally_proven_requirement_ids(rows, rows))
+        self.assertEqual(
+            {"R1"}, _structurally_proven_requirement_ids(rows, [])
         )
 
     def test_contract_surface_replaces_generic_mapping_return_docs(self):

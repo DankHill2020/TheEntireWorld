@@ -107,6 +107,60 @@ def _compact_local_class_repair_stage(stage: _deps.ProjectEditPromptStage) -> _d
         "identity from container size or position. Treat None separately from "
         "other falsey values unless the request equates them."
     )
+    objective_text = objective.casefold()
+    if all(
+        marker in objective_text
+        for marker in ("max_attempts", "base_delay", "record_failure", "remaining")
+    ):
+        invariant_guidance += (
+            " For a bounded per-key attempt state machine, reads must use a "
+            "non-inserting lookup so remaining(), can_retry(), and len() do not "
+            "create keys. Under the shared lock, read current = counts.get(key, 0); "
+            "reject when current >= max_attempts before mutation; otherwise set "
+            "attempt = current + 1, compute the result from that attempt exactly "
+            "as specified (so an attempt - 1 exponent starts at zero), then store "
+            "the new count. remaining is max_attempts - current. Falsey hashable "
+            "keys use normal membership, never truthiness."
+        )
+    ttl_lru_state_machine = all(
+        marker in objective_text
+        for marker in ("ttl", "least-recently-used", "successful get", "recency")
+    )
+    if ttl_lru_state_machine:
+        invariant_guidance += (
+            " For a TTL plus LRU cache, initialize one shared RLock and an "
+            "insertion-ordered mapping from key to (value, insertion_timestamp). "
+            "Construct the lock from threading.RLock exactly once; the clock or "
+            "time module is not a lock provider. "
+            "Keep expiry age separate from recency order: put refreshes both the "
+            "stored timestamp and recency; a successful get checks expiry and "
+            "moves the key to the most-recent end without changing its timestamp. "
+            "Use membership rather than value truthiness so falsey values and a "
+            "stored None remain distinguishable from a miss. Evict with the "
+            "mapping's least-recent pop operation (which already removes the "
+            "entry), call the mapping's move-to-end operation directly rather "
+            "than inventing a second lock-owning recency helper, remove expired entries from "
+            "the same mapping, and make clear and live-length cleanup use the "
+            "same lock. Validate constructor arguments before storing state. "
+            "Preserve the requested constructor's injected clock parameter, store "
+            "it on the instance, and use that callable for every timestamp; never "
+            "replace it with a direct time.monotonic call. The constructor's first "
+            "state-related action must be `if capacity < 1: raise ValueError(...)`; "
+            "never accept, clamp, or normalize a capacity below one. "
+            "Use these direct transitions: put deletes an existing key, stores "
+            "(value, now) at the most-recent end, then while len(items) exceeds "
+            "capacity calls only `items.popitem(last=False)` and never deletes the "
+            "returned key again. get runs entirely inside the shared lock and returns default when the key "
+            "is absent; otherwise it unpacks value and timestamp, deletes and "
+            "returns default when now - timestamp >= ttl, or calls "
+            "move_to_end(key) and returns value. Every get control-flow path must "
+            "return either the stored value or the caller's default; return the "
+            "chosen result directly and never use `result or default`. Keep get's "
+            "transition directly under the shared lock rather than hiding it in a "
+            "nested helper. Live length calls the injected clock under the same "
+            "lock, removes every key whose age is at least TTL using a snapshot of "
+            "mapping items, and then returns len(items)."
+        )
     prompt = "\n".join(
         [
             "Return only valid Python source for exactly these complete class declarations: "

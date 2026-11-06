@@ -28,3 +28,38 @@ class LosslessOwnerRequirementsTests(unittest.TestCase):
         self.assertIn('Interpret informal wording',prepared.system_prompt)
         self.assertIn('never assign into',prepared.system_prompt)
         self.assertGreaterEqual(prepared.num_ctx,8192)
+
+    def test_dependency_layer_guidance_survives_compaction(self):
+        objective = (
+            "Implement layers where every batch contains all currently runnable "
+            "tasks. The graph maps tasks to dependencies and cycles must raise."
+        )
+        contract = {
+            "objective": objective,
+            "full_objective": objective,
+            "symbol": "layers",
+            "signature": "def layers(graph):",
+            "source": "def layers(graph):\n    return ()\n",
+            "atomic_owner_capsule": True,
+            "atomic_owner_capsule_payload": {
+                "requirements": [{"id": "R1", "text": objective}]
+            },
+            "all_validation_errors": [
+                "layers: implementation is unchanged",
+                "Repeated diagnostic: " + ("trace detail " * 1000),
+            ],
+        }
+
+        prepared, _report = prepare_repair_stage(
+            build_project_edit_function_repair_stage(contract)
+        )
+
+        self.assertIn("Build the complete node set", prepared.user_prompt)
+        self.assertIn(
+            "remaining = {node: set(graph.get(node, ())) for node in nodes}",
+            prepared.user_prompt,
+        )
+        self.assertIn("dependency-only nodes get an empty set", prepared.user_prompt)
+        self.assertIn("initialize state only from source mapping items", prepared.user_prompt)
+        self.assertIn("ready = sorted", prepared.user_prompt)
+        self.assertIn("If no remaining node is runnable", prepared.user_prompt)

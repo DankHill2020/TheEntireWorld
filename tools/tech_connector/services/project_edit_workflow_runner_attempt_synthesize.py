@@ -14,6 +14,8 @@ def _semantic_review_batch_limit(
 ) -> int:
     """Keep local JSON reviews atomic; cloud reviewers may use larger batches."""
 
+    if bool(settings.get("project_edit_first_pass", False)):
+        return 8
     if str(settings.get("model_source_mode") or "") == "local_only":
         return 1
     selected = str(selected_model or "").strip().casefold()
@@ -593,9 +595,8 @@ class _ProjectEditAttemptSynthesizePhase:
         """
         if self.preview.ok and (not self.errors):
             self.current_registered_contracts = (
-                _deps._verify_registered_contract_repairs(
+                _deps._verify_applicable_registered_contracts(
                     self.generated_files,
-                    getattr(self, "registered_contract_repairs", {}),
                     request_prompt=self.prompt,
                 )
             )
@@ -655,7 +656,9 @@ class _ProjectEditAttemptSynthesizePhase:
                                 + "; exact-owner passing assertions take precedence over weaker prose-only review."
                             )
                 self.semantic_ledger = _deps._semantic_requirement_ledger(
-                    self.requirement_ledger, generated_files=self.generated_files
+                    self.requirement_ledger,
+                    generated_files=self.generated_files,
+                    implementation_plan=self.implementation_plan,
                 )
                 from tech_connector.services.behavior_counterexample_service import (
                     requirement_counterexamples,

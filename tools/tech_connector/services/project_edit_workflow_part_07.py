@@ -2416,6 +2416,7 @@ def _semantic_requirement_ledger(
     requirement_ledger: list[dict[str, str]],
     *,
     generated_files: list[tuple[str, str, str]] | None = None,
+    implementation_plan: Mapping[str, Any] | None = None,
 ) -> list[dict[str, str]]:
     """Return clauses whose behavior cannot be proven structurally."""
 
@@ -2428,15 +2429,27 @@ def _semantic_requirement_ledger(
         r"stream(?:s|ed|ing)?|validat(?:e|es|ed|ing))\b",
         flags=re.IGNORECASE,
     )
+    approved_behavior_ids = {
+        str(requirement.get("id") or requirement.get("requirement_id") or "")
+        for chunk in (implementation_plan or {}).get("chunks") or []
+        if isinstance(chunk, Mapping)
+        for requirement in chunk.get("requirements") or []
+        if isinstance(requirement, Mapping)
+        and str(requirement.get("semantic_role") or "").casefold() == "behavior"
+    }
     semantic_rows = [
         row
         for row in requirement_ledger
-        if semantic_markers.search(
-            str(
-                row.get("text")
-                or row.get("requirement")
-                or row.get("description")
-                or ""
+        if (
+            str(row.get("id") or row.get("requirement_id") or "")
+            in approved_behavior_ids
+            or semantic_markers.search(
+                str(
+                    row.get("text")
+                    or row.get("requirement")
+                    or row.get("description")
+                    or ""
+                )
             )
         )
     ]
