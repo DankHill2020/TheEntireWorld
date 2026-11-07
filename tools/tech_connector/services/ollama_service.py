@@ -163,9 +163,14 @@ def _build_local_model_candidates(model_name: str) -> list[str]:
 def resolve_ollama_model_name(model):
     """Resolve short/approximate Ollama model names to an installed local candidate."""
     requested = normalize_ollama_model_name(model)
-    installed = installed_ollama_models()
     if not requested:
         return requested
+    # A tagged Ollama name is already an exact transport identifier. Do not put
+    # a local-server inventory request on every prompt's routing path merely to
+    # return the same string. Untagged family aliases still use discovery.
+    if re.fullmatch(r"[^\s:]+(?::[^\s:]+)+", requested):
+        return requested
+    installed = installed_ollama_models()
     if not installed:
         return requested
 
@@ -445,6 +450,14 @@ def installed_ollama_models(*, refresh: bool = False, timeout_seconds: float = 1
         ) as response:
             payload = json.loads(response.read().decode("utf-8"))
     except Exception:
+        # Negative-cache an unavailable endpoint for the same short TTL. Without
+        # this, every UI route waits for the full network timeout while Ollama is
+        # stopped, multiplying one outage into a persistent interaction stall.
+        with _installed_models_lock:
+            current_at, current_models = _installed_models_cache
+            if current_at > cached_at:
+                return list(current_models)
+            _installed_models_cache = (time.monotonic(), cached_models)
         return list(cached_models)
 
     models = tuple(

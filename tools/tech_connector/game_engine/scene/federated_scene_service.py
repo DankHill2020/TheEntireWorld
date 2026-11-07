@@ -9,6 +9,7 @@ import math
 import os
 import copy
 from pathlib import Path
+import time
 from typing import Any
 import uuid
 import zipfile
@@ -162,6 +163,43 @@ def _source_ownership(source_ref: dict[str, Any] | None) -> tuple[str, str]:
     return "native", "full"
 
 
+def _parent_forest_errors(
+    records: dict[str, dict[str, Any]],
+    *,
+    parent_key: str,
+    missing_label: str,
+    cycle_label: str,
+) -> list[str]:
+    """Validate a parent forest in linear time, including very deep hierarchies."""
+    errors = []
+    for record_id, record in records.items():
+        parent_id = str(record.get(parent_key) or "")
+        if parent_id and parent_id not in records:
+            errors.append(f"{record_id}: {missing_label} {parent_id}")
+
+    complete: set[str] = set()
+    reported_cycles: set[str] = set()
+    for start_id in records:
+        if start_id in complete:
+            continue
+        path: list[str] = []
+        positions: dict[str, int] = {}
+        cursor = start_id
+        while cursor and cursor in records and cursor not in complete:
+            cycle_start = positions.get(cursor)
+            if cycle_start is not None:
+                for cycle_id in path[cycle_start:]:
+                    if cycle_id not in reported_cycles:
+                        errors.append(f"{cycle_id}: {cycle_label}")
+                        reported_cycles.add(cycle_id)
+                break
+            positions[cursor] = len(path)
+            path.append(cursor)
+            cursor = str(records[cursor].get(parent_key) or "")
+        complete.update(path)
+    return errors
+
+
 @dataclass
 class EditableRigGraph:
     """Authoritative editable DAG, dependency graph, deformation, and animation data."""
@@ -174,6 +212,66 @@ class EditableRigGraph:
     deformers: dict[str, dict[str, Any]] = field(default_factory=dict)
     animation: dict[str, dict[str, Any]] = field(default_factory=dict)
     metadata: dict[str, Any] = field(default_factory=dict)
+    _evaluation_schedule: Any = field(default=None, init=False, repr=False, compare=False)
+    _dirty_node_ids: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
+    _evaluation_stats: dict[str, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
+    _node_evaluation_profile: dict[str, dict[str, Any]] = field(
+        default_factory=dict, init=False, repr=False, compare=False,
+    )
+    _next_sibling_order_by_parent: dict[str, int] = field(
+        default_factory=dict, init=False, repr=False, compare=False,
+    )
+
+    def invalidate_evaluation_schedule(self) -> None:
+        """Drop compiled topology after a structural edit."""
+        self._evaluation_schedule = None
+
+    def mark_node_dirty(self, node_id: str) -> None:
+        """Mark one edited node; dependents are resolved by the compiled schedule."""
+        if str(node_id) in self.nodes:
+            self._dirty_node_ids.add(str(node_id))
+
+    def _allocate_sibling_order(self, parent_id: str) -> int:
+        parent_key = str(parent_id or "")
+        sibling_order = self._next_sibling_order_by_parent.get(parent_key)
+        if sibling_order is None:
+            sibling_order = 1 + max(
+                (
+                    int(item.get("source_order", 0) or 0)
+                    for item in self.nodes.values()
+                    if str(item.get("dag_parent_id") or "") == parent_key
+                ),
+                default=-1,
+            )
+        self._next_sibling_order_by_parent[parent_key] = sibling_order + 1
+        return sibling_order
+
+    def _rebuild_sibling_order_cache(self) -> None:
+        next_by_parent: dict[str, int] = {}
+        for node in self.nodes.values():
+            parent_id = str(node.get("dag_parent_id") or "")
+            next_by_parent[parent_id] = max(
+                next_by_parent.get(parent_id, 0),
+                int(node.get("source_order", 0) or 0) + 1,
+            )
+        for node_id in self.nodes:
+            next_by_parent.setdefault(str(node_id), 0)
+        self._next_sibling_order_by_parent = next_by_parent
+
+    def evaluation_runtime_stats(self) -> dict[str, Any]:
+        """Return schedule, dirty-wave, and evaluation telemetry for diagnostics."""
+        from tech_connector.game_engine.authoring.dependency_graph_runtime_service import (
+            cached_evaluation_schedule,
+        )
+
+        schedule = cached_evaluation_schedule(self)
+        return {**schedule.stats(), **dict(self._evaluation_stats)}
+
+    def evaluation_hotspots(self, limit: int = 20) -> list[dict[str, Any]]:
+        """Return opt-in per-node cook statistics ordered by cumulative self time."""
+        rows = [dict(node_id=node_id, **values) for node_id, values in self._node_evaluation_profile.items()]
+        rows.sort(key=lambda row: (-float(row.get("total_ms") or 0.0), str(row["node_id"])))
+        return rows[:max(0, int(limit))]
 
     def add_node(
         self,
@@ -194,14 +292,7 @@ class EditableRigGraph:
         if native_id in self.nodes:
             raise ValueError(f"Rig node already exists: {native_id}")
         ownership, edit_policy = _source_ownership(source_ref)
-        sibling_order = 1 + max(
-            (
-                int(item.get("source_order", 0) or 0)
-                for item in self.nodes.values()
-                if str(item.get("dag_parent_id") or "") == str(parent_id or "")
-            ),
-            default=-1,
-        )
+        sibling_order = self._allocate_sibling_order(str(parent_id or ""))
         self.nodes[native_id] = {
             "id": native_id,
             "native_id": str((source_ref or {}).get("native_id") or native_id),
@@ -218,6 +309,9 @@ class EditableRigGraph:
             "ownership": ownership,
             "edit_policy": edit_policy,
         }
+        self._next_sibling_order_by_parent.setdefault(native_id, 0)
+        self.invalidate_evaluation_schedule()
+        self.mark_node_dirty(native_id)
         return native_id
 
     def connect_attributes(
@@ -260,6 +354,8 @@ class EditableRigGraph:
             "ownership": "native",
             "edit_policy": "full",
         }
+        self.invalidate_evaluation_schedule()
+        self.mark_node_dirty(source_node)
         return native_id
 
     def set_node_attribute(self, node_id: str, attribute: str, value: Any) -> None:
@@ -273,41 +369,46 @@ class EditableRigGraph:
         if not attribute:
             raise ValueError("An attribute name is required.")
         node.setdefault("attributes", {})[attribute] = value
+        self.mark_node_dirty(str(node_id))
 
     def evaluate_direct_attribute_connections(self) -> list[str]:
         """Propagate portable attr-to-attr links and report cyclic local nodes."""
-        local_nodes = {
-            node_id: node
-            for node_id, node in self.nodes.items()
-            if str(node.get("evaluation_mode") or "local") == "local"
-        }
-        outgoing: dict[str, list[dict[str, Any]]] = {node_id: [] for node_id in local_nodes}
-        indegree = {node_id: 0 for node_id in local_nodes}
-        for connection in self.connections.values():
-            if str(connection.get("connection_type") or "attribute") != "attribute":
-                continue
-            source_id = str(connection.get("source_node") or "")
-            target_id = str(connection.get("target_node") or "")
-            if source_id not in local_nodes or target_id not in local_nodes:
-                continue
-            outgoing[source_id].append(connection)
-            indegree[target_id] += 1
+        from tech_connector.game_engine.authoring.dependency_graph_runtime_service import (
+            cached_evaluation_schedule,
+        )
 
-        queue = [node_id for node_id in local_nodes if indegree[node_id] == 0]
-        visited: set[str] = set()
-        for source_id in queue:
-            visited.add(source_id)
-            source_attributes = local_nodes[source_id].setdefault("attributes", {})
-            for connection in outgoing[source_id]:
-                target_id = str(connection.get("target_node") or "")
-                source_attribute = str(connection.get("source_attribute") or "")
-                target_attribute = str(connection.get("target_attribute") or "")
-                if source_attribute in source_attributes:
-                    local_nodes[target_id].setdefault("attributes", {})[target_attribute] = source_attributes[source_attribute]
-                indegree[target_id] -= 1
-                if indegree[target_id] == 0:
-                    queue.append(target_id)
-        return [node_id for node_id in local_nodes if node_id not in visited]
+        started = time.perf_counter()
+        schedule = cached_evaluation_schedule(self)
+        dirty = set(self._dirty_node_ids)
+        mask = schedule.downstream_mask(dirty) if dirty else None
+        evaluated_count = 0
+        for source_index in schedule.topological_order:
+            if mask is not None and not mask[source_index]:
+                continue
+            source_id = schedule.node_ids[source_index]
+            source_attributes = self.nodes[source_id].setdefault("attributes", {})
+            evaluated_count += 1
+            for offset in range(
+                schedule.edge_offsets[source_index], schedule.edge_offsets[source_index + 1]
+            ):
+                target_index = schedule.edge_targets[offset]
+                if mask is not None and not mask[target_index]:
+                    continue
+                source_attribute = schedule.edge_source_attributes[offset]
+                if source_attribute not in source_attributes:
+                    continue
+                target_id = schedule.node_ids[target_index]
+                target_attribute = schedule.edge_target_attributes[offset]
+                self.nodes[target_id].setdefault("attributes", {})[target_attribute] = source_attributes[
+                    source_attribute
+                ]
+        self._dirty_node_ids.clear()
+        self._evaluation_stats.update({
+            "last_direct_evaluated_node_count": evaluated_count,
+            "last_direct_dirty_root_count": len(dirty),
+            "last_direct_evaluation_ms": round((time.perf_counter() - started) * 1000.0, 3),
+        })
+        return list(schedule.cyclic_node_ids)
 
     def evaluate_local(self):
         """Evaluate native rig nodes locally while leaving linked source-proxy nodes authoritative."""
@@ -322,6 +423,8 @@ class EditableRigGraph:
         if str(connection.get("edit_policy") or "full") != "full":
             raise PermissionError("Linked DCC connections must be edited in their source scene.")
         del self.connections[connection_id]
+        self.invalidate_evaluation_schedule()
+        self.mark_node_dirty(str(connection.get("target_node") or ""))
 
     def reparent_node(self, node_id: str, parent_id: str = "") -> None:
         if node_id not in self.nodes:
@@ -337,6 +440,9 @@ class EditableRigGraph:
                 raise ValueError("A rig node cannot be parented beneath its descendant.")
             cursor = str(self.nodes.get(cursor, {}).get("dag_parent_id") or "")
         node["dag_parent_id"] = str(parent_id or "")
+        node["source_order"] = self._allocate_sibling_order(str(parent_id or ""))
+        self.invalidate_evaluation_schedule()
+        self.mark_node_dirty(node_id)
 
     def merge_rig_topology(
         self,
@@ -346,6 +452,8 @@ class EditableRigGraph:
         topology_is_normalized: bool = False,
     ) -> None:
         """Merge an ordered provider DAG and its lossless plug-level rig graph."""
+        self.invalidate_evaluation_schedule()
+        self._next_sibling_order_by_parent.clear()
         provider = str(provider_id or topology.get("provider_id") or "").strip().lower()
         normalized = topology if topology_is_normalized else normalize_rig_topology(topology, provider_id=provider)
         if normalized.get("contract_errors"):
@@ -451,6 +559,7 @@ class EditableRigGraph:
             source_node = self.nodes.get(source_to_id.get(str(source_ref.get("native_id") or ""), ""), {})
             if source_node:
                 joint["source_order"] = int(source_node.get("source_order", 0) or 0)
+        self._rebuild_sibling_order_cache()
 
     def add_joint(
         self,
@@ -522,6 +631,8 @@ class EditableRigGraph:
         self.joints[joint_id]["parent_id"] = str(parent_id or "")
         if joint_id in self.nodes:
             self.nodes[joint_id]["dag_parent_id"] = str(parent_id or "")
+        self.invalidate_evaluation_schedule()
+        self.mark_node_dirty(joint_id)
 
     def remove_joint(self, joint_id: str) -> None:
         if joint_id not in self.joints:
@@ -541,6 +652,7 @@ class EditableRigGraph:
             raise ValueError("Disconnect this joint from the dependency graph before deleting it.")
         del self.joints[joint_id]
         self.nodes.pop(joint_id, None)
+        self.invalidate_evaluation_schedule()
 
     def add_skin(
         self,
@@ -1020,42 +1132,30 @@ class EditableRigGraph:
             str(item.get("id")): dict(item) for item in source.get("animation") or [] if item.get("id")
         }
         graph.metadata = copy.deepcopy(source.get("metadata") or {})
+        graph._rebuild_sibling_order_cache()
         errors = graph.validate()
         if errors:
             raise ValueError("Invalid editable rig graph: " + "; ".join(errors[:8]))
         return graph
 
     def validate(self) -> list[str]:
-        errors: list[str] = []
-        for node_id, node in self.nodes.items():
-            parent_id = str(node.get("dag_parent_id") or "")
-            if parent_id and parent_id not in self.nodes:
-                errors.append(f"{node_id}: missing DAG parent {parent_id}")
-            seen = {node_id}
-            cursor = parent_id
-            while cursor:
-                if cursor in seen:
-                    errors.append(f"{node_id}: cyclic DAG hierarchy")
-                    break
-                seen.add(cursor)
-                cursor = str(self.nodes.get(cursor, {}).get("dag_parent_id") or "")
+        errors = _parent_forest_errors(
+            self.nodes,
+            parent_key="dag_parent_id",
+            missing_label="missing DAG parent",
+            cycle_label="cyclic DAG hierarchy",
+        )
         for connection_id, connection in self.connections.items():
             if str(connection.get("source_node") or "") not in self.nodes:
                 errors.append(f"{connection_id}: missing source node")
             if str(connection.get("target_node") or "") not in self.nodes:
                 errors.append(f"{connection_id}: missing target node")
-        for joint_id, joint in self.joints.items():
-            parent_id = str(joint.get("parent_id") or "")
-            if parent_id and parent_id not in self.joints:
-                errors.append(f"{joint_id}: missing parent {parent_id}")
-            seen = {joint_id}
-            cursor = parent_id
-            while cursor:
-                if cursor in seen:
-                    errors.append(f"{joint_id}: cyclic hierarchy")
-                    break
-                seen.add(cursor)
-                cursor = str(self.joints.get(cursor, {}).get("parent_id") or "")
+        errors.extend(_parent_forest_errors(
+            self.joints,
+            parent_key="parent_id",
+            missing_label="missing parent",
+            cycle_label="cyclic hierarchy",
+        ))
         for skin_id, skin in self.skins.items():
             missing = [joint for joint in skin.get("joint_ids") or [] if joint not in self.joints]
             if missing:

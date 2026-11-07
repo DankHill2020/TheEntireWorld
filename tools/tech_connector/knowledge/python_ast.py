@@ -1,7 +1,12 @@
 """AST-based local symbol analysis."""
 
+from __future__ import annotations
+
 import ast
+from collections import OrderedDict
+import hashlib
 import re
+import threading
 
 
 def question_terms(question: str) -> list[str]:
@@ -46,13 +51,55 @@ def question_terms(question: str) -> list[str]:
 
 
 
-_ast_cache = {}
+_AST_CACHE_MAX_BYTES = 32 * 1024 * 1024
+_ast_cache: OrderedDict[bytes, tuple[list[dict], int]] = OrderedDict()
+_ast_cache_bytes = 0
+_ast_cache_lock = threading.Lock()
+
+
+def _cached_symbols(cache_key: bytes) -> list[dict] | None:
+    with _ast_cache_lock:
+        cached = _ast_cache.get(cache_key)
+        if cached is None:
+            return None
+        _ast_cache.move_to_end(cache_key)
+        return [dict(symbol) for symbol in cached[0]]
+
+
+def _store_cached_symbols(cache_key: bytes, symbols: list[dict], source_chars: int) -> None:
+    global _ast_cache_bytes
+    estimated_bytes = max(1, int(source_chars)) * 4 + sum(
+        len(str(symbol.get("doc") or "")) + len(" ".join(symbol.get("methods") or []))
+        for symbol in symbols
+    )
+    if estimated_bytes > _AST_CACHE_MAX_BYTES:
+        return
+    with _ast_cache_lock:
+        previous = _ast_cache.pop(cache_key, None)
+        if previous is not None:
+            _ast_cache_bytes -= previous[1]
+        _ast_cache[cache_key] = ([dict(symbol) for symbol in symbols], estimated_bytes)
+        _ast_cache_bytes += estimated_bytes
+        while _ast_cache_bytes > _AST_CACHE_MAX_BYTES and len(_ast_cache) > 1:
+            _key, (_symbols, removed_bytes) = _ast_cache.popitem(last=False)
+            _ast_cache_bytes -= removed_bytes
+
+
+def ast_cache_stats() -> dict[str, int]:
+    """Return bounded-cache diagnostics for long-running editor sessions."""
+    with _ast_cache_lock:
+        return {
+            "entries": len(_ast_cache),
+            "estimated_bytes": _ast_cache_bytes,
+            "max_bytes": _AST_CACHE_MAX_BYTES,
+        }
 
 
 def extract_python_symbols_from_text(text: str) -> list[dict]:
-    text_hash = hash(text)
-    if text_hash in _ast_cache:
-        return [dict(s) for s in _ast_cache[text_hash]]
+    text_hash = hashlib.blake2b(text.encode("utf-8", errors="surrogatepass"), digest_size=16).digest()
+    cached = _cached_symbols(text_hash)
+    if cached is not None:
+        return cached
 
     symbols = []
     lines = text.splitlines()
@@ -83,7 +130,7 @@ def extract_python_symbols_from_text(text: str) -> list[dict]:
                 "source": source,
                 "search": "\n".join([name, kind, doc, " ".join(methods), source]).lower(),
             })
-    _ast_cache[text_hash] = symbols
+    _store_cached_symbols(text_hash, symbols, len(text))
     return [dict(s) for s in symbols]
 
 

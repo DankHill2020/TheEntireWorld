@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import math
+import os
+import time
 from typing import Any
 
 try:
@@ -156,17 +158,22 @@ def evaluate_rig_graph(graph: Any) -> RigEvaluationResult:
     """Evaluate the acyclic local DG and transform DAG with explicit unsupported-node reporting."""
     if np is None:
         raise RuntimeError("NumPy is required for local rig evaluation.")
+    started = time.perf_counter()
+    from tech_connector.game_engine.authoring.dependency_graph_runtime_service import (
+        cached_evaluation_schedule,
+    )
+
+    schedule = cached_evaluation_schedule(graph)
     nodes = _graph_mapping(graph, "nodes")
     joints = _graph_mapping(graph, "joints")
     connections = _graph_mapping(graph, "connections")
     constraints = _graph_mapping(graph, "constraints")
     result = RigEvaluationResult()
     local_nodes = {
-        node_id: node
-        for node_id, node in nodes.items()
-        if str(node.get("evaluation_mode") or "local") == "local"
+        node_id: nodes[node_id]
+        for node_id in schedule.node_ids
     }
-    result.source_proxy_node_ids = [node_id for node_id in nodes if node_id not in local_nodes]
+    result.source_proxy_node_ids = list(schedule.source_proxy_node_ids)
     result.attributes = {
         node_id: dict(node.get("attributes") or {}) for node_id, node in local_nodes.items()
     }
@@ -175,41 +182,40 @@ def evaluate_rig_graph(graph: Any) -> RigEvaluationResult:
         for node_id, node in local_nodes.items()
         if not _local_node_supported(node_id, node, constraints)
     ]
+    profile_enabled = os.environ.get("TECH_CONNECTOR_PROFILE_GRAPH") == "1"
+    node_profile = getattr(graph, "_node_evaluation_profile", None)
 
-    outgoing: dict[str, list[dict[str, Any]]] = {node_id: [] for node_id in local_nodes}
-    indegree = {node_id: 0 for node_id in local_nodes}
-    for connection in connections.values():
-        if str(connection.get("connection_type") or "attribute") != "attribute":
-            continue
-        source_id = str(connection.get("source_node") or "")
-        target_id = str(connection.get("target_node") or "")
-        if source_id not in local_nodes or target_id not in local_nodes:
-            continue
-        outgoing[source_id].append(connection)
-        if source_id != target_id:
-            indegree[target_id] += 1
-
-    queue = [node_id for node_id in local_nodes if indegree[node_id] == 0]
-    for node_id in queue:
+    for source_index in schedule.topological_order:
+        node_id = schedule.node_ids[source_index]
         node_type = _contract_node_type(local_nodes[node_id])
         if _local_node_supported(node_id, local_nodes[node_id], constraints):
+            node_started = time.perf_counter() if profile_enabled else 0.0
             try:
                 _evaluate_node(node_type, result.attributes[node_id])
                 result.evaluated_node_ids.append(node_id)
             except Exception as exc:
                 result.errors.append(f"{node_id}: {exc}")
-        for connection in outgoing[node_id]:
-            target_id = str(connection.get("target_node") or "")
-            source_attribute = str(connection.get("source_attribute") or "")
-            target_attribute = str(connection.get("target_attribute") or "")
+            finally:
+                if profile_enabled and isinstance(node_profile, dict):
+                    elapsed_ms = (time.perf_counter() - node_started) * 1000.0
+                    row = node_profile.setdefault(node_id, {
+                        "node_type": node_type, "cook_count": 0,
+                        "total_ms": 0.0, "max_ms": 0.0, "last_ms": 0.0,
+                    })
+                    row["cook_count"] = int(row["cook_count"]) + 1
+                    row["total_ms"] = float(row["total_ms"]) + elapsed_ms
+                    row["max_ms"] = max(float(row["max_ms"]), elapsed_ms)
+                    row["last_ms"] = elapsed_ms
+        for offset in range(
+            schedule.edge_offsets[source_index], schedule.edge_offsets[source_index + 1]
+        ):
+            target_id = schedule.node_ids[schedule.edge_targets[offset]]
+            source_attribute = schedule.edge_source_attributes[offset]
+            target_attribute = schedule.edge_target_attributes[offset]
             source_attributes = result.attributes[node_id]
             if source_attribute in source_attributes:
                 result.attributes[target_id][target_attribute] = source_attributes[source_attribute]
-            if target_id != node_id:
-                indegree[target_id] -= 1
-                if indegree[target_id] == 0:
-                    queue.append(target_id)
-    result.cyclic_node_ids = [node_id for node_id, degree in indegree.items() if degree > 0]
+    result.cyclic_node_ids = list(schedule.cyclic_node_ids)
 
     for node_id, node in local_nodes.items():
         if _contract_node_type(node) not in {"dag.transform", "dag.joint", "dag.control"}:
@@ -223,6 +229,12 @@ def evaluate_rig_graph(graph: Any) -> RigEvaluationResult:
     _rebuild_world_matrices(local_nodes, result)
     _evaluate_constraints(constraints, local_nodes, result)
     _evaluate_pose_readers(local_nodes, result)
+    stats = getattr(graph, "_evaluation_stats", None)
+    if isinstance(stats, dict):
+        stats.update({
+            "last_full_evaluated_node_count": len(result.evaluated_node_ids),
+            "last_full_evaluation_ms": round((time.perf_counter() - started) * 1000.0, 3),
+        })
     return result
 
 

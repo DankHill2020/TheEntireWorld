@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import contextmanager
+from collections import OrderedDict
 from bisect import bisect_left
 from pathlib import Path
 import re
@@ -15,7 +16,8 @@ from tech_connector.models.constants import project_index_db_path
 
 
 _CACHE_LOCK = threading.Lock()
-_SYMBOL_CACHES: dict[str, "_SymbolHotCache"] = {}
+_SYMBOL_CACHE_PROJECT_LIMIT = 4
+_SYMBOL_CACHES: OrderedDict[str, "_SymbolHotCache"] = OrderedDict()
 
 
 def _query_terms(query: str) -> list[str]:
@@ -109,8 +111,8 @@ class TechConnectorSymbolLookupProvider(SymbolLookupProvider):
         query: SymbolQuery,
         name: str,
     ) -> list[dict[str, Any]]:
-        where = ["lower(s.name) = ?"]
-        params: list[Any] = [name.casefold()]
+        where = ["sl.key = ?", "lower(s.name) = ?"]
+        params: list[Any] = [name.casefold(), name.casefold()]
         if query.kind:
             where.append("lower(s.kind) = ?")
             params.append(query.kind.lower())
@@ -132,9 +134,11 @@ class TechConnectorSymbolLookupProvider(SymbolLookupProvider):
                 COALESCE(f.source_scope, 'project') AS source_scope,
                 100.0 AS lookup_weight,
                 'exact_name' AS match_kinds
-            FROM symbols s
+            FROM symbol_lookup sl
+            JOIN symbols s ON s.id = sl.symbol_id
             JOIN files f ON f.id = s.file_id
             WHERE {" AND ".join(where)}
+            GROUP BY s.id
             ORDER BY length(s.qualname), s.name
             LIMIT ?
             """,
@@ -428,6 +432,9 @@ def _cached_symbol_rows(db_path: Path, query: SymbolQuery, terms: list[str]) -> 
             except Exception:
                 return None
             _SYMBOL_CACHES[key] = cache
+        _SYMBOL_CACHES.move_to_end(key)
+        while len(_SYMBOL_CACHES) > _SYMBOL_CACHE_PROJECT_LIMIT:
+            _SYMBOL_CACHES.popitem(last=False)
     return cache.find(query, terms)
 
 
