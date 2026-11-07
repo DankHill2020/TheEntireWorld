@@ -295,6 +295,7 @@ class AssetBrowserWidget(QWidget):
         self._tracked_asset_retries: dict[str, tuple[str, Callable[[], object], dict, Callable[[object], tuple[str, str, dict]]]] = {}
         self._perforce_task = None
         self._asset_refresh_task = None
+        self._source_watch_task = None
         self._asset_scan_in_progress = bool(defer_initial_refresh)
         self._latest_import_asset_id = ""
         self._syncing_asset_selection = False
@@ -308,7 +309,7 @@ class AssetBrowserWidget(QWidget):
             self.refresh()
         self._source_watch_timer = QTimer(self)
         self._source_watch_timer.setInterval(2000)
-        self._source_watch_timer.timeout.connect(self.check_external_source_updates)
+        self._source_watch_timer.timeout.connect(self.check_external_source_updates_async)
         self._source_watch_timer.start()
 
     def _build_ui(self) -> None:
@@ -1664,8 +1665,9 @@ class AssetBrowserWidget(QWidget):
         self.statusMessage.emit(summary)
         return {"queued": supported, "skipped": unsupported, "folder": self.current_content_folder()}
 
-    def check_external_source_updates(self) -> tuple[str, ...]:
-        """Detect changed original source files and optionally reimport them in place."""
+    def _collect_external_source_updates(self) -> tuple[str, ...]:
+        """Read source mtimes outside the UI thread."""
+
         stale: list[str] = []
         for record in self.database.list_assets():
             source = Path(str(record.metadata.get("import_source") or "")).expanduser()
@@ -1674,6 +1676,9 @@ class AssetBrowserWidget(QWidget):
             recorded_ns = int(record.metadata.get("import_source_modified_ns") or record.modified_ns or 0)
             if source.stat().st_mtime_ns > recorded_ns:
                 stale.append(record.asset_id)
+        return tuple(stale)
+
+    def _apply_external_source_updates(self, stale: tuple[str, ...]) -> tuple[str, ...]:
         new_stale = set(stale)
         if new_stale != self._stale_source_asset_ids:
             self._stale_source_asset_ids = new_stale
@@ -1695,6 +1700,31 @@ class AssetBrowserWidget(QWidget):
             self.refresh()
             self.statusMessage.emit(f"Auto-reimported {completed} changed source asset(s).")
         return tuple(stale)
+
+    def check_external_source_updates(self) -> tuple[str, ...]:
+        """Synchronously detect source changes for explicit callers and tests."""
+
+        return self._apply_external_source_updates(self._collect_external_source_updates())
+
+    def check_external_source_updates_async(self) -> bool:
+        """Schedule the periodic source watch without stalling Qt's event loop."""
+
+        if self._source_watch_task is not None:
+            return False
+        task = _TrackedAssetTask("source_watch", self._collect_external_source_updates)
+        task.signals.finished.connect(self._external_source_updates_finished)
+        self._source_watch_task = task
+        QThreadPool.globalInstance().start(task)
+        return True
+
+    def _external_source_updates_finished(self, payload: object) -> None:
+        self._source_watch_task = None
+        result = dict(payload) if isinstance(payload, dict) else {}
+        if result.get("error"):
+            self.statusMessage.emit(f"Source watch warning: {result['error']}")
+            return
+        stale = result.get("result")
+        self._apply_external_source_updates(tuple(stale) if isinstance(stale, (list, tuple)) else ())
 
     def toggle_import_queue(self) -> None:
         self.import_queue_panel.setVisible(not self.import_queue_panel.isVisible())

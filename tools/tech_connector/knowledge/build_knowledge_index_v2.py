@@ -1375,27 +1375,44 @@ def module_from_rel_path(rel_path: str, ext: str) -> str:
     return p.replace("/", ".")
 
 
-def index_file(conn: sqlite3.Connection, root: Path, path: Path, *, symbols_only: bool = False) -> bool:
+def index_file(
+    conn: sqlite3.Connection,
+    root: Path,
+    path: Path,
+    *,
+    symbols_only: bool = False,
+    commit: bool = True,
+) -> bool:
     ext = path.suffix.lower()
-    if ext in ASSET_EXTS:
-        # Best-effort text scan of binary asset
-        try:
-            raw = path.read_bytes()
-            text = raw.decode("utf-8", errors="replace")[:MAX_FILE_CHARS]
-        except Exception:
+    stat = path.stat()
+    try:
+        raw = path.read_bytes()
+        text = raw.decode("utf-8", errors="replace")[:MAX_FILE_CHARS]
+    except Exception:
+        raw = None
+        if ext in ASSET_EXTS:
+            # Binary assets remain indexable even when their optional text
+            # metadata cannot be decoded.
             text = f"Asset file: {path.name}"
+        else:
+            text = ""
+    if not text and stat.st_size > 0 and ext not in ASSET_EXTS:
+        return False
+
+    if symbols_only:
+        sha = f"bootstrap:{stat.st_size}:{int(stat.st_mtime * 1000000)}"
+    elif raw is not None:
+        # The source snapshot used for parsing is also the hash snapshot. This
+        # avoids reading every text/Python file two or three times.
+        sha = hashlib.sha1(raw).hexdigest()
     else:
-        text = read_text(path)
-        if not text and path.stat().st_size > 0:
-            return False
+        sha = file_hash(path)
 
     try:
         rel = str(path.relative_to(root))
     except Exception:
         rel = str(path)
 
-    stat = path.stat()
-    sha = f"bootstrap:{stat.st_size}:{int(stat.st_mtime * 1000000)}" if symbols_only else file_hash(path)
     module = module_from_rel_path(rel, ext)
     source_scope = classify_source_scope(root, path)
 
@@ -1415,7 +1432,7 @@ def index_file(conn: sqlite3.Connection, root: Path, path: Path, *, symbols_only
             )
             return False
 
-    clear_file(conn, path)
+    clear_file(conn, path, commit=False)
 
     cur.execute("""
         INSERT INTO files(root, path, rel_path, module, ext, size, mtime, sha1, indexed_at, source_scope)
@@ -1440,10 +1457,7 @@ def index_file(conn: sqlite3.Connection, root: Path, path: Path, *, symbols_only
         # Keep chunks bounded for retrieval, but parse the full Python source
         # for AST symbols. Truncating at MAX_FILE_CHARS can cut large modules
         # inside a function body and make ast.parse silently return no symbols.
-        try:
-            symbol_text = path.read_text(encoding="utf-8", errors="replace")
-        except Exception:
-            symbol_text = text
+        symbol_text = raw.decode("utf-8", errors="replace") if raw is not None else text
         symbols = extract_python_symbols(symbol_text)
 
         file_import_records: list[PythonImport] = []
@@ -1620,7 +1634,8 @@ def index_file(conn: sqlite3.Connection, root: Path, path: Path, *, symbols_only
             ),
         )
 
-    conn.commit()
+    if commit:
+        conn.commit()
     return True
 
 
@@ -2138,25 +2153,59 @@ def main(argv: list[str] | None = None):
             except Exception as exc:
                 print(f"[ERROR] Could not remove stale index rows: {exc}")
 
+        def rollback_index_savepoint() -> None:
+            try:
+                conn.execute("ROLLBACK TO SAVEPOINT index_one_file")
+                conn.execute("RELEASE SAVEPOINT index_one_file")
+            except sqlite3.Error:
+                # A connection-level failure may already have invalidated the
+                # savepoint. Restore the outer transaction before continuing.
+                conn.rollback()
+
+        pending_commit_count = 0
         for root, path in file_plan:
             total += 1
+            savepoint_open = False
             try:
-                if index_file(conn, root, path, symbols_only=bool(args.symbols_only)):
+                conn.execute("SAVEPOINT index_one_file")
+                savepoint_open = True
+                changed = index_file(
+                    conn,
+                    root,
+                    path,
+                    symbols_only=bool(args.symbols_only),
+                    commit=False,
+                )
+                conn.execute("RELEASE SAVEPOINT index_one_file")
+                savepoint_open = False
+                pending_commit_count += 1
+                if pending_commit_count >= 50:
+                    conn.commit()
+                    pending_commit_count = 0
+                if changed:
                     updated += 1
                     if updated % 25 == 0:
                         print(f"Indexed/updated {updated} files...")
             except sqlite3.OperationalError as e:
+                if savepoint_open:
+                    rollback_index_savepoint()
                 # This is a database contention issue, not a source-file writability issue.
                 # The connection has a busy_timeout, so if we still get here, skip the file
                 # and let the user see the exact failing path without mutating source perms.
                 print(f"[ERROR] {path}: {e}")
                 continue
             except PermissionError as e:
+                if savepoint_open:
+                    rollback_index_savepoint()
                 print(f"[ERROR] {path}: permission denied while reading/indexing: {e}")
                 continue
             except Exception as e:
+                if savepoint_open:
+                    rollback_index_savepoint()
                 print(f"[ERROR] {path}: {e}")
                 continue
+        if pending_commit_count:
+            conn.commit()
 
         changed_index = bool(updated or removed or args.full)
         if not args.no_symbol_lookup and (changed_index or symbol_lookup_needs_rebuild(conn)):

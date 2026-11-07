@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections import OrderedDict
 import json
 import re
 import time
@@ -854,15 +855,36 @@ def _satisfy_required_dependencies_with_escalation(
     return retry_steps, retry_links, retry_gaps, diagnostics + retry_diagnostics
 
 
-_DISCOVER_SYMBOLS_CACHE: dict[tuple[str, ...], tuple[float, list[dict[str, Any]]]] = {}
+_DISCOVER_SYMBOLS_CACHE: OrderedDict[
+    tuple[str, ...], tuple[float, list[dict[str, Any]]]
+] = OrderedDict()
 _DISCOVER_SYMBOLS_CACHE_TTL_SECONDS = 15.0
+_DISCOVER_SYMBOLS_CACHE_MAX_PROJECTS = 4
+
+
+def _bounded_cache_get(cache: OrderedDict, key: tuple[str, ...], now: float):
+    cached = cache.get(key)
+    if cached is None:
+        return None
+    if now - float(cached[0]) >= _DISCOVER_SYMBOLS_CACHE_TTL_SECONDS:
+        cache.pop(key, None)
+        return None
+    cache.move_to_end(key)
+    return cached
+
+
+def _bounded_cache_put(cache: OrderedDict, key: tuple[str, ...], value: tuple) -> None:
+    cache[key] = value
+    cache.move_to_end(key)
+    while len(cache) > _DISCOVER_SYMBOLS_CACHE_MAX_PROJECTS:
+        cache.popitem(last=False)
 
 
 def _discover_symbols(project_roots: list[str]) -> list[dict[str, Any]]:
     cache_key = tuple(sorted(str(Path(root).resolve()) for root in project_roots if root))
-    cached = _DISCOVER_SYMBOLS_CACHE.get(cache_key)
     now = time.monotonic()
-    if cached and now - cached[0] < _DISCOVER_SYMBOLS_CACHE_TTL_SECONDS:
+    cached = _bounded_cache_get(_DISCOVER_SYMBOLS_CACHE, cache_key, now)
+    if cached:
         return list(cached[1])
 
     seen: set[tuple[str, str, int]] = set()
@@ -888,7 +910,7 @@ def _discover_symbols(project_roots: list[str]) -> list[dict[str, Any]]:
         seen.add(key)
         if str(symbol.get("kind", "")).lower() in {"function", "class"}:
             symbols.append(symbol)
-    _DISCOVER_SYMBOLS_CACHE[cache_key] = (now, list(symbols))
+    _bounded_cache_put(_DISCOVER_SYMBOLS_CACHE, cache_key, (now, list(symbols)))
     return symbols
 
 
@@ -936,13 +958,19 @@ def _resolve_scope_paths(prompt: str, roots: list[str]) -> list[Path]:
             # An absolute asset/output path is not a project symbol scope.
             # Recursively searching every project root for its basename made
             # ordinary FBX/texture prompts block the UI for many seconds.
-            for root_text in roots:
-                root = Path(root_text)
-                candidates.append(root / normalized)
-                candidates.extend(
-                    path for path in root.rglob(Path(normalized).name)
-                    if path.name.lower() == Path(normalized).name.lower()
-                )
+            direct_candidates = [Path(root_text) / normalized for root_text in roots]
+            candidates.extend(direct_candidates)
+            # The overwhelmingly common explicit @path case should never pay
+            # for a repository-wide basename search. Retain the fallback only
+            # when no direct project-relative path exists.
+            if not any(candidate.exists() for candidate in direct_candidates):
+                wanted_name = Path(normalized).name.lower()
+                for root_text in roots:
+                    root = Path(root_text)
+                    candidates.extend(
+                        path for path in root.rglob(Path(normalized).name)
+                        if path.name.lower() == wanted_name
+                    )
         for candidate in candidates:
             try:
                 candidate = candidate.resolve()
@@ -979,14 +1007,16 @@ def _scope_symbol_pools(symbols: list[dict[str, Any]], scope_paths: list[Path]) 
     return target_symbols or symbols, dependency_symbols or target_symbols or symbols
 
 
-_SCOPED_SYMBOL_CACHE: dict[tuple[str, ...], tuple[float, list[dict[str, Any]], list[dict[str, Any]]]] = {}
+_SCOPED_SYMBOL_CACHE: OrderedDict[
+    tuple[str, ...], tuple[float, list[dict[str, Any]], list[dict[str, Any]]]
+] = OrderedDict()
 
 
 def _discover_scoped_symbol_pools(scope_paths: list[Path]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     cache_key = tuple(sorted(str(path.resolve()) for path in scope_paths if path.exists()))
-    cached = _SCOPED_SYMBOL_CACHE.get(cache_key)
     now = time.monotonic()
-    if cached and now - cached[0] < _DISCOVER_SYMBOLS_CACHE_TTL_SECONDS:
+    cached = _bounded_cache_get(_SCOPED_SYMBOL_CACHE, cache_key, now)
+    if cached:
         return list(cached[1]), list(cached[2])
     target_symbols: list[dict[str, Any]] = []
     dependency_roots: list[str] = []
@@ -1000,7 +1030,11 @@ def _discover_scoped_symbol_pools(scope_paths: list[Path]) -> tuple[list[dict[st
     dependency_symbols = _discover_symbols(dependency_roots) if dependency_roots else list(target_symbols)
     if not target_symbols:
         target_symbols = list(dependency_symbols)
-    _SCOPED_SYMBOL_CACHE[cache_key] = (now, list(target_symbols), list(dependency_symbols))
+    _bounded_cache_put(
+        _SCOPED_SYMBOL_CACHE,
+        cache_key,
+        (now, list(target_symbols), list(dependency_symbols)),
+    )
     return target_symbols, dependency_symbols
 
 

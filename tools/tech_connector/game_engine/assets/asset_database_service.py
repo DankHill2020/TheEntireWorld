@@ -81,6 +81,7 @@ class AssetDatabase:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self.cache_root.mkdir(parents=True, exist_ok=True)
         self._write_lock = threading.RLock()
+        self._configure_database()
         self._initialize_schema()
 
     def register_asset(
@@ -309,23 +310,32 @@ class AssetDatabase:
         return record
 
     def dependency_closure(self, asset_ids: Iterable[str]) -> tuple[str, ...]:
+        roots = tuple(dict.fromkeys(str(value) for value in asset_ids))
+        if not roots:
+            return ()
         with self._connect() as connection:
-            return tuple(sorted(self._dependency_closure(connection, [str(value) for value in asset_ids])))
+            return tuple(sorted(self._dependency_closure(connection, roots)))
 
     def affected_assets(self, asset_ids: Iterable[str]) -> tuple[str, ...]:
-        pending = list(dict.fromkeys(str(value) for value in asset_ids))
-        affected = set(pending)
+        roots = tuple(dict.fromkeys(str(value) for value in asset_ids))
+        if not roots:
+            return ()
         with self._connect() as connection:
-            while pending:
-                current = pending.pop()
-                rows = connection.execute(
-                    "SELECT asset_id FROM dependencies WHERE dependency_id = ?", (current,)
-                ).fetchall()
-                for row in rows:
-                    if row[0] not in affected:
-                        affected.add(row[0])
-                        pending.append(row[0])
-        return tuple(sorted(affected))
+            values = ", ".join("(?)" for _value in roots)
+            rows = connection.execute(
+                f"""
+                WITH RECURSIVE affected(asset_id) AS (
+                    SELECT column1 FROM (VALUES {values})
+                    UNION
+                    SELECT dependencies.asset_id
+                    FROM dependencies
+                    JOIN affected ON dependencies.dependency_id = affected.asset_id
+                )
+                SELECT asset_id FROM affected
+                """,
+                roots,
+            ).fetchall()
+        return tuple(sorted(str(row[0]) for row in rows))
 
     def scan_changes(self) -> list[AssetChange]:
         changes: list[AssetChange] = []
@@ -495,18 +505,32 @@ class AssetDatabase:
 
     @staticmethod
     def _dependency_closure(connection: sqlite3.Connection, roots: Iterable[str]) -> set[str]:
-        closure = set(str(value) for value in roots)
-        pending = list(closure)
-        while pending:
-            current = pending.pop()
-            rows = connection.execute(
-                "SELECT dependency_id FROM dependencies WHERE asset_id = ?", (current,)
-            ).fetchall()
-            for row in rows:
-                if row[0] not in closure:
-                    closure.add(row[0])
-                    pending.append(row[0])
-        return closure
+        root_values = tuple(dict.fromkeys(str(value) for value in roots))
+        if not root_values:
+            return set()
+        values = ", ".join("(?)" for _value in root_values)
+        rows = connection.execute(
+            f"""
+            WITH RECURSIVE closure(asset_id) AS (
+                SELECT column1 FROM (VALUES {values})
+                UNION
+                SELECT dependencies.dependency_id
+                FROM dependencies
+                JOIN closure ON dependencies.asset_id = closure.asset_id
+            )
+            SELECT asset_id FROM closure
+            """,
+            root_values,
+        ).fetchall()
+        return {str(row[0]) for row in rows}
+
+    def _configure_database(self) -> None:
+        """Apply persistent SQLite settings once instead of on every read."""
+
+        with sqlite3.connect(self.database_path, timeout=30.0) as connection:
+            connection.execute("PRAGMA journal_mode = WAL")
+            connection.execute("PRAGMA synchronous = NORMAL")
+            connection.execute("PRAGMA busy_timeout = 30000")
 
     def _initialize_schema(self) -> None:
         with self._transaction() as connection:
@@ -548,7 +572,7 @@ class AssetDatabase:
         )
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute("PRAGMA busy_timeout = 30000")
         return connection
 
     def _transaction(self) -> Iterator[sqlite3.Connection]:
