@@ -68,6 +68,7 @@ class RigEvaluationResult:
     local_matrices: dict[str, list[float]] = field(default_factory=dict)
     world_matrices: dict[str, list[float]] = field(default_factory=dict)
     evaluated_node_ids: list[str] = field(default_factory=list)
+    reused_node_ids: list[str] = field(default_factory=list)
     source_proxy_node_ids: list[str] = field(default_factory=list)
     unsupported_local_node_ids: list[str] = field(default_factory=list)
     cyclic_node_ids: list[str] = field(default_factory=list)
@@ -84,6 +85,7 @@ class RigEvaluationResult:
             "local_matrices": self.local_matrices,
             "world_matrices": self.world_matrices,
             "evaluated_node_ids": self.evaluated_node_ids,
+            "reused_node_ids": self.reused_node_ids,
             "source_proxy_node_ids": self.source_proxy_node_ids,
             "unsupported_local_node_ids": self.unsupported_local_node_ids,
             "cyclic_node_ids": self.cyclic_node_ids,
@@ -174,9 +176,25 @@ def evaluate_rig_graph(graph: Any) -> RigEvaluationResult:
         for node_id in schedule.node_ids
     }
     result.source_proxy_node_ids = list(schedule.source_proxy_node_ids)
-    result.attributes = {
-        node_id: dict(node.get("attributes") or {}) for node_id, node in local_nodes.items()
-    }
+    attribute_cache = getattr(graph, "_evaluated_attribute_cache", None)
+    cache_valid = (
+        isinstance(attribute_cache, dict)
+        and len(attribute_cache) == len(local_nodes)
+        and all(node_id in attribute_cache for node_id in schedule.node_ids)
+    )
+    dirty_roots = set(getattr(graph, "_evaluation_output_dirty_node_ids", set()))
+    affected_mask = schedule.downstream_mask(dirty_roots) if cache_valid and dirty_roots else None
+    if cache_valid and not dirty_roots:
+        affected_mask = bytearray(schedule.node_count)
+    result.attributes = {}
+    for node_index, node_id in enumerate(schedule.node_ids):
+        if cache_valid and affected_mask is not None and not affected_mask[node_index]:
+            result.attributes[node_id] = _copy_attribute_values(attribute_cache[node_id])
+            result.reused_node_ids.append(node_id)
+        else:
+            cached_attributes = _copy_attribute_values(attribute_cache[node_id]) if cache_valid else {}
+            cached_attributes.update(_copy_attribute_values(local_nodes[node_id].get("attributes") or {}))
+            result.attributes[node_id] = cached_attributes
     result.unsupported_local_node_ids = [
         node_id
         for node_id, node in local_nodes.items()
@@ -188,7 +206,10 @@ def evaluate_rig_graph(graph: Any) -> RigEvaluationResult:
     for source_index in schedule.topological_order:
         node_id = schedule.node_ids[source_index]
         node_type = _contract_node_type(local_nodes[node_id])
-        if _local_node_supported(node_id, local_nodes[node_id], constraints):
+        should_evaluate = affected_mask is None or bool(affected_mask[source_index])
+        if not should_evaluate:
+            continue
+        if should_evaluate and _local_node_supported(node_id, local_nodes[node_id], constraints):
             node_started = time.perf_counter() if profile_enabled else 0.0
             try:
                 _evaluate_node(node_type, result.attributes[node_id])
@@ -210,6 +231,8 @@ def evaluate_rig_graph(graph: Any) -> RigEvaluationResult:
             schedule.edge_offsets[source_index], schedule.edge_offsets[source_index + 1]
         ):
             target_id = schedule.node_ids[schedule.edge_targets[offset]]
+            if affected_mask is not None and not affected_mask[schedule.edge_targets[offset]]:
+                continue
             source_attribute = schedule.edge_source_attributes[offset]
             target_attribute = schedule.edge_target_attributes[offset]
             source_attributes = result.attributes[node_id]
@@ -229,10 +252,35 @@ def evaluate_rig_graph(graph: Any) -> RigEvaluationResult:
     _rebuild_world_matrices(local_nodes, result)
     _evaluate_constraints(constraints, local_nodes, result)
     _evaluate_pose_readers(local_nodes, result)
+    max_cached_nodes = max(
+        0, int(os.environ.get("TECH_CONNECTOR_EVALUATION_CACHE_MAX_NODES", "100000") or 0)
+    )
+    cache_eligible = len(local_nodes) <= max_cached_nodes
+    if (
+        cache_eligible
+        and not result.errors
+        and not result.cyclic_node_ids
+        and isinstance(attribute_cache, dict)
+    ):
+        attribute_cache.clear()
+        attribute_cache.update(
+            (node_id, _copy_attribute_values(attributes))
+            for node_id, attributes in result.attributes.items()
+        )
+    elif isinstance(attribute_cache, dict):
+        attribute_cache.clear()
+    if not result.errors and not result.cyclic_node_ids:
+        output_dirty = getattr(graph, "_evaluation_output_dirty_node_ids", None)
+        if isinstance(output_dirty, set):
+            output_dirty.clear()
     stats = getattr(graph, "_evaluation_stats", None)
     if isinstance(stats, dict):
         stats.update({
             "last_full_evaluated_node_count": len(result.evaluated_node_ids),
+            "last_full_reused_node_count": len(result.reused_node_ids),
+            "last_full_dirty_root_count": len(dirty_roots),
+            "evaluated_output_cache_enabled": cache_eligible,
+            "evaluated_output_cache_node_count": len(attribute_cache) if isinstance(attribute_cache, dict) else 0,
             "last_full_evaluation_ms": round((time.perf_counter() - started) * 1000.0, 3),
         })
     return result
@@ -1145,6 +1193,27 @@ def _vector(attributes: dict[str, Any], name: str, default: Any) -> list[float]:
         float(attributes[name + suffix]) if name + suffix in attributes else components[index]
         for index, suffix in enumerate(suffixes)
     ]
+
+
+def _copy_attribute_values(attributes: Any) -> dict[str, Any]:
+    """Copy generated mutable outputs while preserving prior shallow input semantics."""
+
+    copied = dict(attributes or {})
+    for key in ("output", "outputMatrix", "matrixSum", "outColor", "outValue"):
+        if key not in copied:
+            continue
+        value = copied[key]
+        if isinstance(value, dict):
+            copied[key] = dict(value)
+        elif isinstance(value, list):
+            copied[key] = list(value)
+        elif isinstance(value, set):
+            copied[key] = set(value)
+        elif isinstance(value, bytearray):
+            copied[key] = bytearray(value)
+        elif np is not None and isinstance(value, np.ndarray):
+            copied[key] = value.copy()
+    return copied
 
 
 def _set_vector(attributes: dict[str, Any], name: str, values: Any) -> None:

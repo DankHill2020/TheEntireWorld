@@ -10,7 +10,7 @@ import os
 import copy
 from pathlib import Path
 import time
-from typing import Any
+from typing import Any, Iterable
 import uuid
 import zipfile
 
@@ -214,6 +214,12 @@ class EditableRigGraph:
     metadata: dict[str, Any] = field(default_factory=dict)
     _evaluation_schedule: Any = field(default=None, init=False, repr=False, compare=False)
     _dirty_node_ids: set[str] = field(default_factory=set, init=False, repr=False, compare=False)
+    _evaluation_output_dirty_node_ids: set[str] = field(
+        default_factory=set, init=False, repr=False, compare=False,
+    )
+    _evaluated_attribute_cache: dict[str, dict[str, Any]] = field(
+        default_factory=dict, init=False, repr=False, compare=False,
+    )
     _evaluation_stats: dict[str, Any] = field(default_factory=dict, init=False, repr=False, compare=False)
     _node_evaluation_profile: dict[str, dict[str, Any]] = field(
         default_factory=dict, init=False, repr=False, compare=False,
@@ -225,11 +231,24 @@ class EditableRigGraph:
     def invalidate_evaluation_schedule(self) -> None:
         """Drop compiled topology after a structural edit."""
         self._evaluation_schedule = None
+        self._evaluated_attribute_cache.clear()
 
     def mark_node_dirty(self, node_id: str) -> None:
         """Mark one edited node; dependents are resolved by the compiled schedule."""
         if str(node_id) in self.nodes:
             self._dirty_node_ids.add(str(node_id))
+            self._evaluation_output_dirty_node_ids.add(str(node_id))
+
+    def invalidate_evaluated_outputs(self, node_ids: Iterable[str] | None = None) -> None:
+        """Invalidate cached node outputs after direct third-party data mutation."""
+
+        if node_ids is None:
+            self._evaluated_attribute_cache.clear()
+            targets = self.nodes
+        else:
+            targets = tuple(dict.fromkeys(str(node_id) for node_id in node_ids))
+        for node_id in targets:
+            self.mark_node_dirty(str(node_id))
 
     def _allocate_sibling_order(self, parent_id: str) -> int:
         parent_key = str(parent_id or "")
