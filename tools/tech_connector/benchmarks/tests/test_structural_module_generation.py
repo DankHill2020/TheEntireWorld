@@ -325,11 +325,13 @@ def test_first_pass_multi_file_existing_owners_use_focused_repairs(tmp_path) -> 
         {"path": str(dependency_path), "kind": "module", "owner": "<module>",
          "requirements": [{"text": "Modify only this requested module."}]},
         {"path": str(dependency_path), "kind": "function", "owner": "dependency_order",
-         "existing_declaration": True, "requirements": [{"text": "Traverse dependencies before owners."}]},
+         "existing_declaration": True, "resolution": ["deterministic structural ownership"],
+         "requirements": [{"text": "Traverse dependencies before owners."}]},
         {"path": str(publish_path), "kind": "module", "owner": "<module>",
          "requirements": [{"text": "Preserve public names."}]},
         {"path": str(publish_path), "kind": "function", "owner": "build_bundle",
-         "existing_declaration": True, "requirements": [{"text": "Call dependency_order before filtering."}]},
+         "existing_declaration": True, "resolution": ["deterministic structural ownership"],
+         "requirements": [{"text": "Call dependency_order before filtering."}]},
     ]}
     files, timings, errors = generate_structural_modules(
         [

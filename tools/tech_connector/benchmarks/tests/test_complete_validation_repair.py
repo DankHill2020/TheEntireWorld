@@ -75,6 +75,24 @@ class CompleteValidationRepairTests(unittest.TestCase):
         self.assertIn('return list(ordered)',normalized)
         self.assertEqual('',validate_repair_response(stage,normalized))
 
+    def test_try_return_and_except_raise_satisfy_value_contract(self):
+        contract={
+            'source':'def build_bundle(graph, roots): return []',
+            'symbol':'build_bundle','callable_name':'build_bundle',
+            'atomic_owner_capsule_payload':{
+                'requirements':[{'text':'Return a list after calling dependency_order.'}],
+            },
+        }
+        stage=ProjectEditPromptStage(key='function_repair',label='Repair',system_prompt='Repair.',user_prompt='EXACT REPAIR OWNER\nbuild_bundle',metadata={'symbol':'build_bundle','canonical_repair_contract':contract})
+        source=(
+            'def build_bundle(graph, roots):\n'
+            '    try:\n'
+            '        return list(dependency_order(graph, roots))\n'
+            '    except ValueError:\n'
+            '        raise\n'
+        )
+        self.assertEqual('',validate_repair_response(stage,source))
+
     def test_requested_helper_import_survives_pre_repair_cleanup(self):
         source='from assets.dependencies import dependency_order\n\ndef build_bundle(graph, roots):\n    return list(roots)\n'
         files,fixes=remove_project_edit_unused_imports(

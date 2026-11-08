@@ -405,6 +405,23 @@ def _suite_definitely_terminates(statements: list[ast.stmt]) -> bool:
                 statement.orelse
             ):
                 return True
+        try_types = tuple(
+            value for value in (ast.Try, getattr(ast, "TryStar", None))
+            if value is not None
+        )
+        if isinstance(statement, try_types):
+            if statement.finalbody and _suite_definitely_terminates(
+                statement.finalbody
+            ):
+                return True
+            if (
+                _suite_definitely_terminates(statement.body)
+                and all(
+                    _suite_definitely_terminates(handler.body)
+                    for handler in statement.handlers
+                )
+            ):
+                return True
         match_type = getattr(ast, "Match", ())
         match_as_type = getattr(ast, "MatchAs", ())
         if match_type and isinstance(statement, match_type) and statement.cases:

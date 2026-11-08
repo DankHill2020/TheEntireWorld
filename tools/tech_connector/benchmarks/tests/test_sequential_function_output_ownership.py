@@ -37,6 +37,43 @@ class SequentialFunctionOutputOwnershipTests(unittest.TestCase):
         self.assertEqual(by_id["R5"], ["D2_1"])
         self.assertFalse({"R2", "R4", "R5"} & {row["id"] for row in unresolved})
 
+    def test_shared_helper_consumer_and_continuations_resolve_without_model(self):
+        manifest = [
+            {
+                "path": "assets/dependencies.py",
+                "public_symbols": [{"name": "dependency_order", "kind": "function", "existing_declaration": True}],
+                "requirement_ids": ["R1", "R2", "R3", "R4", "R5", "R6", "R9", "R10", "R11"],
+            },
+            {
+                "path": "assets/publish.py",
+                "public_symbols": [{"name": "build_bundle", "kind": "function", "existing_declaration": True}],
+                "requirement_ids": ["R1", "R6", "R7", "R8", "R9", "R10", "R11"],
+            },
+        ]
+        ledger = [
+            {"id": "R1", "text": "Repair assets/dependencies.py and assets/publish.py only."},
+            {"id": "R2", "text": "dependency_order(graph, roots) receives an ordered dependency mapping."},
+            {"id": "R3", "text": "Return each reachable asset in dependency-before-owner order."},
+            {"id": "R4", "text": "Missing keys are leaf assets."},
+            {"id": "R5", "text": "Raise ValueError for reachable cycles."},
+            {"id": "R6", "text": "Do not mutate inputs."},
+            {"id": "R7", "text": "build_bundle(graph, roots, excluded=()) must call the imported dependency_order."},
+            {"id": "R8", "text": "Return a list."},
+            {"id": "R9", "text": "dont exclude stuff before traversal and dont hide cycles."},
+            {"id": "R10", "text": "Preserve both public names."},
+            {"id": "R11", "text": "Add useful type hints and :param/:return: documentation."},
+        ]
+        assignments, unresolved = build_deterministic_project_edit_chunk_plan(
+            manifest, ledger
+        )
+        by_id = {row["requirement_id"]: row["declaration_ids"] for row in assignments}
+        self.assertEqual(["D2_1"], by_id["R7"])
+        self.assertEqual(["D2_1"], by_id["R8"])
+        self.assertEqual(["D2_1"], by_id["R9"])
+        self.assertEqual({"D1_1", "D2_1"}, set(by_id["R10"]))
+        self.assertEqual({"D1_1", "D2_1"}, set(by_id["R11"]))
+        self.assertEqual(["R1"], [row["id"] for row in unresolved])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -164,6 +164,11 @@ def generate_structural_modules(
             and all(
                 chunk.get("existing_declaration") is True
                 and str(chunk.get("owner") or "").strip()
+                and bool(chunk.get("resolution"))
+                and all(
+                    "deterministic" in str(reason).casefold()
+                    for reason in chunk.get("resolution") or []
+                )
                 for chunk in chunks
                 if chunk.get("kind") == "function"
             )

@@ -2698,6 +2698,22 @@ def build_deterministic_project_edit_chunk_plan(
         ):
             owners = explicitly_introduced_callable_ids
             active_explicit_function_id = owners[0]
+        if not explicit_owner and not owners:
+            governing_callable = re.match(
+                r"^\s*([a-z_][A-Za-z0-9_]*)\s*\(",
+                text,
+            )
+            if governing_callable:
+                governing_ids = [
+                    item["declaration_id"]
+                    for item in file_declarations
+                    if item["kind"] in {"function", "async_function"}
+                    and item["owner"].rsplit(".", 1)[-1]
+                    == governing_callable.group(1)
+                ]
+                if len(governing_ids) == 1:
+                    owners = governing_ids
+                    active_explicit_function_id = owners[0]
         if (
             not explicit_owner
             and not owners
@@ -2707,7 +2723,11 @@ def build_deterministic_project_edit_chunk_plan(
             and not unscoped_host_independence
             and re.search(
                 r"^\s*(?:return\s+a\s+tuple\s+of\s+dicts?\s+with\s+exactly\b"
-                r"|each\s+output_path\b)",
+                r"|return\s+(?:a|an|the|its|new|empty|immutable)?\s*"
+                r"(?:tuple|list|dict|mapping|value|result)\b"
+                r"|each\s+output_path\b"
+                r"|(?:do not|don't|dont|never)\s+"
+                r"(?:pre[- ]?filter|filter|exclude|sort|skip|hide|mutate)\b)",
                 text,
                 flags=re.IGNORECASE,
             )
@@ -2760,7 +2780,28 @@ def build_deterministic_project_edit_chunk_plan(
                 text,
                 flags=re.IGNORECASE,
             )
+            or (
+                re.search(r"\btype hints?\b", text, flags=re.IGNORECASE)
+                and re.search(
+                    r":param\b|:return\b|\bparameter documentation\b|"
+                    r"\breturn documentation\b",
+                    text,
+                    flags=re.IGNORECASE,
+                )
+            )
         )
+        public_surface_all = bool(
+            re.match(r"^\s*(?:keep|preserve|retain)\b", text, re.IGNORECASE)
+            and re.search(r"\b(?:both|all)\b", text, re.IGNORECASE)
+            and re.search(r"\bpublic\s+names?\b", text, re.IGNORECASE)
+        )
+        if not explicit_owner and not owners and public_surface_all:
+            owners = [
+                item["declaration_id"]
+                for item in file_declarations
+                if item["owner"] != "<module>"
+            ]
+            multi_owner_proven = len(owners) > 1
         if not explicit_owner and callable_quality_constraint:
             owners = [
                 item["declaration_id"]
@@ -3367,6 +3408,12 @@ def build_deterministic_project_edit_chunk_plan(
                 "depends_on": dependencies,
                 "reason": "deterministic structural ownership",
             })
+            if (
+                len(owners) == 1
+                and declaration_by_id[owners[0]]["kind"]
+                in {"function", "async_function"}
+            ):
+                active_explicit_function_id = owners[0]
         else:
             unresolved.append({
                 "id": requirement_id,
