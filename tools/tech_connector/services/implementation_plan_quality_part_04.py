@@ -700,6 +700,212 @@ def _explicit_boundary_contract_gaps(
                 *function.args.kwonlyargs,
             ]
         }
+        safe_ascii_name_required = (
+            "[a-za-z_][a-za-z0-9_]*" in requirements
+        )
+        if "type hints" in requirements:
+            untyped_parameters = [
+                argument.arg
+                for argument in (
+                    *function.args.posonlyargs,
+                    *function.args.args,
+                    *function.args.kwonlyargs,
+                )
+                if argument.arg not in {"self", "cls"}
+                and argument.annotation is None
+            ]
+            missing_annotations = [*untyped_parameters]
+            if function.returns is None:
+                missing_annotations.append("return")
+            if missing_annotations:
+                gaps.append(
+                    f"{path}:{owner}: public callable requires concrete type hints "
+                    "for every parameter and its return; missing: "
+                    + ", ".join(missing_annotations)
+                    + "."
+                )
+        virtual_path_parameters = {
+            parameter
+            for parameter in parameters
+            if parameter in {"destination", "unreal_folder", "virtual_path"}
+        }
+        if "/game" in requirements and virtual_path_parameters:
+            function_text = ast.unparse(function)
+            split_absolute_path = re.search(
+                r"\b([A-Za-z_]\w*)\s*=\s*[A-Za-z_]\w*"
+                r"(?:\.rstrip\(['\"]/[\'\"]\))?"
+                r"\.split\(['\"]/[\'\"]\)",
+                function_text,
+            )
+            if split_absolute_path and re.search(
+                rf"\b{re.escape(split_absolute_path.group(1))}\[0\]"
+                r"\s*(?:!=|==)\s*['\"]Game['\"]",
+                function_text,
+            ):
+                gaps.append(
+                    f"{path}:{owner}: virtual asset path `/Game` is absolute; "
+                    "splitting it on '/' yields a leading empty component, so "
+                    "index zero cannot be compared directly with 'Game'."
+                )
+            if ".rstrip('')" in function_text or '.rstrip("")' in function_text:
+                gaps.append(
+                    f"{path}:{owner}: virtual asset path normalization calls "
+                    "rstrip with an empty character set, which raises instead of "
+                    "accepting `/Game` and one trailing slash."
+                )
+            if (
+                "trailing slash" in requirements
+                and re.search(
+                    r"\b[A-Za-z_]\w*\.split\(['\"]/[\'\"]\)\[1:\]",
+                    function_text,
+                )
+                and not re.search(
+                    r"\b[A-Za-z_]\w*\.rstrip\(['\"]/[\'\"]\)"
+                    r"\.split\(['\"]/[\'\"]\)",
+                    function_text,
+                )
+            ):
+                gaps.append(
+                    f"{path}:{owner}: virtual asset path normalization validates "
+                    "the empty component produced by an approved trailing slash "
+                    "instead of removing exactly one trailing separator first."
+                )
+            validates_virtual_parameter = any(
+                any(
+                    isinstance(read, ast.Name)
+                    and read.id in virtual_path_parameters
+                    for read in ast.walk(branch.test)
+                )
+                for branch in ast.walk(function)
+                if isinstance(branch, ast.If)
+            )
+            if not validates_virtual_parameter:
+                local_helpers = {
+                    node.name: node
+                    for node in function.body
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                }
+                for call in ast.walk(function):
+                    if not (
+                        isinstance(call, ast.Call)
+                        and isinstance(call.func, ast.Name)
+                        and call.func.id in local_helpers
+                    ):
+                        continue
+                    helper = local_helpers[call.func.id]
+                    helper_parameters = [
+                        *helper.args.posonlyargs,
+                        *helper.args.args,
+                        *helper.args.kwonlyargs,
+                    ]
+                    forwarded = {
+                        helper_parameters[index].arg
+                        for index, argument in enumerate(call.args)
+                        if index < len(helper_parameters)
+                        and isinstance(argument, ast.Name)
+                        and argument.id in virtual_path_parameters
+                    }
+                    if forwarded and any(
+                        any(
+                            isinstance(read, ast.Name)
+                            and read.id in forwarded
+                            for read in ast.walk(branch.test)
+                        )
+                        for branch in ast.walk(helper)
+                        if isinstance(branch, ast.If)
+                    ):
+                        validates_virtual_parameter = True
+                        break
+            if not validates_virtual_parameter:
+                virtual_names = ", ".join(
+                    f"`{name}`" for name in sorted(virtual_path_parameters)
+                )
+                gaps.append(
+                    f"{path}:{owner}: virtual asset path parameter {virtual_names} must be "
+                    "validated as raw `/Game` slash-delimited text before it is "
+                    "joined into output paths."
+                )
+        if safe_ascii_name_required:
+            exact_pattern_present = any(
+                isinstance(node, ast.Constant)
+                and isinstance(node.value, str)
+                and "[A-Za-z_]" in node.value
+                and "[A-Za-z0-9_]*" in node.value
+                for node in ast.walk(function)
+            )
+            if not exact_pattern_present:
+                gaps.append(
+                    f"{path}:{owner}: approved safe names and virtual-path "
+                    "segments require a full-string ASCII match for "
+                    "[A-Za-z_][A-Za-z0-9_]*; generic isidentifier, isalnum, "
+                    "or broad path regexes accept a different language."
+                )
+        if (
+            "duplicate" in requirements
+            and re.search(
+                r"\breject(?:ed|s|ing)?\b[^.!?]{0,120}\bduplicates?\b"
+                r"|\bduplicates?\b[^.!?]{0,120}\b(?:raise|error|valueerror)\b",
+                requirements,
+            )
+            and any(token in requirements for token in ("stem", "name", "target"))
+        ):
+            for branch in (
+                node for node in ast.walk(function) if isinstance(node, ast.If)
+            ):
+                test_text = ast.unparse(branch.test).casefold()
+                if "seen" not in test_text or not any(
+                    isinstance(op, (ast.In, ast.NotIn))
+                    for comparison in ast.walk(branch.test)
+                    if isinstance(comparison, ast.Compare)
+                    for op in comparison.ops
+                ):
+                    continue
+                branch_raises = any(
+                    isinstance(node, ast.Raise)
+                    for node in ast.walk(branch)
+                )
+                if not branch_raises:
+                    gaps.append(
+                        f"{path}:{owner}: approved duplicate identities must "
+                        "raise; the seen-set branch silently skips or filters a "
+                        "duplicate instead of rejecting it."
+                    )
+                    break
+            lowercased_stems = {
+                target.id
+                for assignment in ast.walk(function)
+                if isinstance(assignment, (ast.Assign, ast.AnnAssign))
+                for target in (
+                    assignment.targets
+                    if isinstance(assignment, ast.Assign)
+                    else [assignment.target]
+                )
+                if isinstance(target, ast.Name)
+                and isinstance(assignment.value, ast.Call)
+                and isinstance(assignment.value.func, ast.Attribute)
+                and assignment.value.func.attr in {"lower", "casefold"}
+                and isinstance(assignment.value.func.value, ast.Attribute)
+                and assignment.value.func.value.attr == "stem"
+            }
+            for stem_name in sorted(lowercased_stems):
+                if any(
+                    isinstance(mapping, ast.Dict)
+                    and any(
+                        isinstance(key, ast.Constant)
+                        and key.value in {"asset_name", "unreal_path"}
+                        and any(
+                            isinstance(read, ast.Name) and read.id == stem_name
+                            for read in ast.walk(value)
+                        )
+                        for key, value in zip(mapping.keys, mapping.values)
+                    )
+                    for mapping in ast.walk(function)
+                ):
+                    gaps.append(
+                        f"{path}:{owner}: preserve original stem casing for output; "
+                        "use a separate normalized identity for duplicate checks."
+                    )
+                    break
         if re.search(r"\bintegers?\s+excluding\s+bool\b", requirements):
             bound = re.search(
                 r"\b([a-z_]\w*)\s*(?:<=|>=|<|>)\s*([a-z_]\w*)\b",
@@ -740,6 +946,238 @@ def _explicit_boundary_contract_gaps(
                         f"{path}:{owner}: field `{field}` requires a non-bool "
                         "integer, but isinstance(..., int) allows bool."
                     )
+            for call in (
+                node for node in ast.walk(function)
+                if isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "isinstance"
+                and len(node.args) == 2
+                and isinstance(node.args[0], ast.Name)
+                and isinstance(node.args[1], ast.Name)
+                and node.args[1].id == "int"
+            ):
+                field = call.args[0].id
+                exact_type_check = any(
+                    isinstance(compare, ast.Compare)
+                    and isinstance(compare.left, ast.Call)
+                    and isinstance(compare.left.func, ast.Name)
+                    and compare.left.func.id == "type"
+                    and len(compare.left.args) == 1
+                    and isinstance(compare.left.args[0], ast.Name)
+                    and compare.left.args[0].id == field
+                    and any(
+                        isinstance(value, ast.Name) and value.id == "int"
+                        for value in compare.comparators
+                    )
+                    for compare in ast.walk(function)
+                )
+                explicit_bool_rejection = any(
+                    isinstance(bool_call, ast.Call)
+                    and isinstance(bool_call.func, ast.Name)
+                    and bool_call.func.id == "isinstance"
+                    and len(bool_call.args) == 2
+                    and isinstance(bool_call.args[0], ast.Name)
+                    and bool_call.args[0].id == field
+                    and isinstance(bool_call.args[1], ast.Name)
+                    and bool_call.args[1].id == "bool"
+                    for bool_call in ast.walk(function)
+                )
+                if not exact_type_check and not explicit_bool_rejection:
+                    gaps.append(
+                        f"{path}:{owner}: field `{field}` requires a non-bool "
+                        "integer, but isinstance(..., int) allows bool."
+                    )
+        if all(
+            marker in requirements
+            for marker in ("static_mesh", "skeletal_mesh", "frame_range")
+        ) and "none for static" in requirements:
+            frame_helpers = [
+                helper
+                for helper in ast.walk(function)
+                if isinstance(helper, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and helper is not function
+                and {"frame_range", "asset_type"}.issubset({
+                    argument.arg
+                    for argument in (
+                        *helper.args.posonlyargs,
+                        *helper.args.args,
+                        *helper.args.kwonlyargs,
+                    )
+                })
+            ]
+            for helper in frame_helpers:
+                tuple_branches = [
+                    branch for branch in ast.walk(helper)
+                    if isinstance(branch, ast.If)
+                    and any(
+                        isinstance(read, ast.Name) and read.id == "frame_range"
+                        for read in ast.walk(branch.test)
+                    )
+                    and any(
+                        isinstance(read, ast.Name) and read.id == "tuple"
+                        for read in ast.walk(branch.test)
+                    )
+                ]
+                if tuple_branches and not all(
+                    any(
+                        isinstance(value, ast.Constant)
+                        and value.value == "skeletal_mesh"
+                        for value in ast.walk(branch.test)
+                    )
+                    for branch in tuple_branches
+                ):
+                    gaps.append(
+                        f"{path}:{owner}: frame_range tuple validation must be "
+                        "gated by skeletal_mesh; static_mesh accepts only None."
+                    )
+                    break
+        if (
+            "preset" in parameters
+            and re.search(r"\bpreset\b[^.!?]{0,80}\bnonblank string\b", requirements)
+            and not any(
+                isinstance(call, ast.Call)
+                and isinstance(call.func, ast.Attribute)
+                and call.func.attr == "strip"
+                and isinstance(call.func.value, ast.Name)
+                and call.func.value.id == "preset"
+                for call in ast.walk(function)
+            )
+        ):
+            gaps.append(
+                f"{path}:{owner}: nonblank string parameter `preset` must reject "
+                "whitespace-only text with strip()."
+            )
+        if re.search(
+            r"(?:require\s+type\s+to\s+be|type\s+must\s+be)\s+(?:a\s+)?string",
+            requirements,
+        ):
+            for branch in (
+                node for node in ast.walk(function)
+                if isinstance(node, ast.If)
+                and isinstance(node.test, ast.BoolOp)
+                and isinstance(node.test.op, ast.Or)
+                and not node.orelse
+                and len(node.body) == 1
+                and isinstance(node.body[0], ast.Continue)
+            ):
+                string_rejections = [
+                    value for value in branch.test.values
+                    if isinstance(value, ast.UnaryOp)
+                    and isinstance(value.op, ast.Not)
+                    and isinstance(value.operand, ast.Call)
+                    and isinstance(value.operand.func, ast.Name)
+                    and value.operand.func.id == "isinstance"
+                    and len(value.operand.args) == 2
+                    and isinstance(value.operand.args[0], ast.Name)
+                    and isinstance(value.operand.args[1], ast.Name)
+                    and value.operand.args[1].id == "str"
+                ]
+                if len(string_rejections) != 1 or len(branch.test.values) < 2:
+                    continue
+                field = string_rejections[0].operand.args[0].id
+                if not any(
+                    isinstance(value, ast.Compare)
+                    and any(
+                        isinstance(read, ast.Name) and read.id == field
+                        for read in ast.walk(value.left)
+                    )
+                    and any(
+                        isinstance(constant, ast.Constant)
+                        and isinstance(constant.value, str)
+                        for comparator in value.comparators
+                        for constant in ast.walk(comparator)
+                    )
+                    for value in branch.test.values
+                    if value is not string_rejections[0]
+                ):
+                    continue
+                gaps.append(
+                    f"{path}:{owner}: required string discriminator `{field}` "
+                    "is combined with an eligibility comparison and silently "
+                    "continued; reject the non-string branch before filtering "
+                    "unsupported string values."
+                )
+                break
+        if re.search(r"\breject invalid records?\b", requirements):
+            for loop in (
+                node for node in ast.walk(function)
+                if isinstance(node, (ast.For, ast.AsyncFor))
+            ):
+                for branch in (
+                    node for node in loop.body
+                    if isinstance(node, ast.If)
+                    and isinstance(node.test, ast.BoolOp)
+                    and not node.orelse
+                ):
+                    validators = {
+                        call.func.id
+                        for call in ast.walk(branch.test)
+                        if isinstance(call, ast.Call)
+                        and isinstance(call.func, ast.Name)
+                        and call.func.id.startswith("is_valid_")
+                    }
+                    appends_result = any(
+                        isinstance(call, ast.Call)
+                        and isinstance(call.func, ast.Attribute)
+                        and call.func.attr == "append"
+                        for statement in branch.body
+                        for call in ast.walk(statement)
+                    )
+                    if len(validators) >= 2 and appends_result:
+                        gaps.append(
+                            f"{path}:{owner}: invalid record predicate silently "
+                            "skips rows when a combined is_valid_* check is false; "
+                            "the approved contract requires invalid records to "
+                            "raise ValueError."
+                        )
+                        break
+                else:
+                    continue
+                break
+        if re.search(r"json object has exactly", requirements):
+            decoded_names = {
+                target.id
+                for assignment in ast.walk(function)
+                if isinstance(assignment, (ast.Assign, ast.AnnAssign))
+                and isinstance(assignment.value, ast.Call)
+                and isinstance(assignment.value.func, ast.Attribute)
+                and isinstance(assignment.value.func.value, ast.Name)
+                and assignment.value.func.value.id == "json"
+                and assignment.value.func.attr == "loads"
+                for target in (
+                    assignment.targets
+                    if isinstance(assignment, ast.Assign)
+                    else [assignment.target]
+                )
+                if isinstance(target, ast.Name)
+            }
+            for decoded_name in decoded_names:
+                keys_calls = [
+                    call for call in ast.walk(function)
+                    if isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Attribute)
+                    and call.func.attr == "keys"
+                    and isinstance(call.func.value, ast.Name)
+                    and call.func.value.id == decoded_name
+                ]
+                dict_guard = any(
+                    isinstance(call, ast.Call)
+                    and isinstance(call.func, ast.Name)
+                    and call.func.id == "isinstance"
+                    and len(call.args) == 2
+                    and isinstance(call.args[0], ast.Name)
+                    and call.args[0].id == decoded_name
+                    and isinstance(call.args[1], ast.Name)
+                    and call.args[1].id == "dict"
+                    for call in ast.walk(function)
+                )
+                if keys_calls and not dict_guard:
+                    gaps.append(
+                        f"{path}:{owner}: decoded JSON `{decoded_name}` calls "
+                        ".keys() before proving the parsed value is an object; "
+                        "reject non-dict JSON before exact-key validation."
+                    )
+                    break
         if "deduplicat" in requirements and "case-insensitiv" in requirements:
             for comparison in (
                 node for node in ast.walk(function)
@@ -1670,7 +2108,7 @@ def _virtual_asset_path_gaps(
             r"\bstr\(([A-Za-z_]\w*)\)", requirements
         ))
         for name in sorted(raw_names):
-            if any(
+            converts_original_to_path = any(
                 isinstance(node, ast.Assign)
                 and any(isinstance(target, ast.Name) and target.id == name
                         for target in node.targets)
@@ -1682,11 +2120,96 @@ def _virtual_asset_path_gaps(
                     and node.value.func.attr == "Path"
                 )
                 for node in nodes
-            ):
+            )
+            emits_converted_path = any(
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Name)
+                and node.func.id == "str"
+                and len(node.args) == 1
+                and isinstance(node.args[0], ast.Name)
+                and node.args[0].id == name
+                for node in nodes
+            )
+            if converts_original_to_path and emits_converted_path:
                 errors.append(
                     f"{path}:{owner}: preserve the original `{name}` for "
                     "str(original) output; normalize a separate Path variable."
                 )
+            if not converts_original_to_path:
+                converted_aliases = {
+                    target.id
+                    for node in nodes
+                    if isinstance(node, ast.Assign)
+                    for target in node.targets
+                    if isinstance(target, ast.Name)
+                    and isinstance(node.value, ast.Call)
+                    and (
+                        isinstance(node.value.func, ast.Name)
+                        and node.value.func.id == "Path"
+                        or isinstance(node.value.func, ast.Attribute)
+                        and node.value.func.attr == "Path"
+                    )
+                    and any(
+                        isinstance(read, ast.Name) and read.id == name
+                        for read in ast.walk(node.value)
+                    )
+                }
+                if converted_aliases and any(
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Name)
+                    and node.func.id == "str"
+                    and len(node.args) == 1
+                    and isinstance(node.args[0], ast.Name)
+                    and node.args[0].id in converted_aliases
+                    for node in nodes
+                ):
+                    errors.append(
+                        f"{path}:{owner}: preserve the original `{name}` for "
+                        "str(original) output; normalize a separate Path variable."
+                    )
+        if "source_file" in requirements and "str(" in requirements:
+            for helper in (
+                node for node in nodes
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            ):
+                helper_parameters = {
+                    argument.arg
+                    for argument in (
+                        *helper.args.posonlyargs,
+                        *helper.args.args,
+                        *helper.args.kwonlyargs,
+                    )
+                }
+                for parameter in sorted(helper_parameters):
+                    converts_in_place = any(
+                        isinstance(assignment, ast.Assign)
+                        and any(
+                            isinstance(target, ast.Name) and target.id == parameter
+                            for target in assignment.targets
+                        )
+                        and isinstance(assignment.value, ast.Call)
+                        and isinstance(assignment.value.func, ast.Name)
+                        and assignment.value.func.id == "Path"
+                        and any(
+                            isinstance(read, ast.Name) and read.id == parameter
+                            for read in ast.walk(assignment.value)
+                        )
+                        for assignment in ast.walk(helper)
+                    )
+                    emits_converted = any(
+                        isinstance(call, ast.Call)
+                        and isinstance(call.func, ast.Name)
+                        and call.func.id == "str"
+                        and len(call.args) == 1
+                        and isinstance(call.args[0], ast.Name)
+                        and call.args[0].id == parameter
+                        for call in ast.walk(helper)
+                    )
+                    if converts_in_place and emits_converted:
+                        errors.append(
+                            f"{path}:{owner}: preserve the original `{parameter}` for "
+                            "str(original) output; normalize a separate Path variable."
+                        )
     return errors
 
 

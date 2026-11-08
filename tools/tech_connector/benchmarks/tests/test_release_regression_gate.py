@@ -3,6 +3,7 @@
 from tech_connector.benchmarks.code_agent.release_regression_gate import (
     CaseFloor,
     evaluate_regression_gate,
+    remaining_lane_floors,
 )
 
 
@@ -64,3 +65,16 @@ def test_gate_rejects_worst_case_latency_above_bound() -> None:
 
     assert not result.passed
     assert any("worst wall time" in value for value in result.violations)
+
+
+def test_remaining_lane_gate_requires_every_open_family_and_prior_structural_wins() -> None:
+    floors = remaining_lane_floors()
+
+    assert floors["image_viewer_lru_cache"].assertions == 15
+    assert floors["game_multifile_asset_dependencies"].assertions == 10
+    assert floors["holdout_envelope_codec"].assertions == 13
+    assert floors["dev1104_asset_paths_professional"].assertions == 4
+    assert floors["edge_frame_rate_conversion"].assertions == 16
+    assert floors["holdout_dependency_batches"].assertions == 11
+    assert floors["holdout_backoff_tracker"].assertions == 11
+    assert floors["holdout_event_journal"].assertions == 14

@@ -25,6 +25,8 @@ class ImportedHelperOwnershipTests(unittest.TestCase):
         self.assertIn('local declaration shadows', imported_helper_shadow_error(copied,copied.body[0],original,clause))
         valid = ast.parse(original)
         self.assertEqual(imported_helper_shadow_error(valid,valid.body[1],original,clause),'')
+        relative = ast.parse('from .dependencies import order\ndef publish(graph):\n    return order(graph)\n')
+        self.assertEqual(imported_helper_shadow_error(relative,relative.body[1],original,clause),'')
         self.assertEqual(imported_helper_shadow_error(copied,copied.body[0],original,'Return a list'),'')
         separate = ast.parse('from assets.dependencies import order\ndef publish(graph):\n    def other():\n        def order(value):\n            return value\n        return order(1)\n    return order(graph)\n')
         self.assertEqual(imported_helper_shadow_error(separate,separate.body[1],original,clause),'')

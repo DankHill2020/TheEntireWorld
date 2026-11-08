@@ -100,9 +100,18 @@ def imported_helper_shadow_error(tree: ast.Module, owner: ast.AST, original: str
     if len(matches) != 1:
         return ''
     provider, name = next(iter(matches))
-    aliases = {alias.asname or alias.name for node in ast.walk(tree)
-               if isinstance(node, ast.ImportFrom) and node.module == provider and node.level == 0
-               for alias in node.names if alias.name == name}
+    aliases = {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom)
+        and node.module
+        and (
+            (node.level == 0 and node.module == provider)
+            or provider.endswith("." + node.module)
+        )
+        for alias in node.names
+        if alias.name == name
+    }
     pending = list(getattr(owner, 'body', []))
     while pending:
         node = pending.pop()

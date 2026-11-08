@@ -2148,6 +2148,30 @@ def _format_generated_long_statements(source: str) -> str:
         inline = indent + prefix + ast.unparse(expression)
         if isinstance(expression, ast.BoolOp):
             inline = indent + prefix + "(" + ast.unparse(expression) + ")"
+        if (
+            len(inline) > 100
+            and isinstance(expression, ast.Call)
+            and isinstance(expression.func, ast.Name)
+            and expression.func.id in {"all", "any"}
+            and len(expression.args) == 1
+            and not expression.keywords
+            and isinstance(expression.args[0], ast.GeneratorExp)
+            and len(expression.args[0].generators) == 1
+            and not expression.args[0].generators[0].is_async
+        ):
+            generator = expression.args[0]
+            clause = generator.generators[0]
+            return [
+                indent + prefix + expression.func.id + "(",
+                indent + "    " + ast.unparse(generator.elt),
+                indent + "    for " + ast.unparse(clause.target)
+                + " in " + ast.unparse(clause.iter),
+                *(
+                    indent + "    if " + ast.unparse(condition)
+                    for condition in clause.ifs
+                ),
+                indent + ")",
+            ]
         if len(inline) > 100 and isinstance(expression, ast.UnaryOp) and isinstance(
             expression.op, ast.Not
         ) and isinstance(expression.operand, ast.BoolOp):
@@ -2156,6 +2180,32 @@ def _format_generated_long_statements(source: str) -> str:
                 *render_boolean_expression(expression.operand, indent + "    "),
                 indent + ")",
             ]
+        if (
+            len(inline) > 100
+            and isinstance(expression, ast.Compare)
+            and len(expression.ops) == len(expression.comparators) == 1
+            and isinstance(expression.left, ast.BinOp)
+        ):
+            binary_symbols = {
+                ast.Add: "+", ast.Sub: "-", ast.Mult: "*", ast.Div: "/",
+                ast.FloorDiv: "//", ast.Mod: "%", ast.Pow: "**",
+            }
+            comparison_symbols = {
+                ast.Eq: "==", ast.NotEq: "!=", ast.Lt: "<", ast.LtE: "<=",
+                ast.Gt: ">", ast.GtE: ">=", ast.Is: "is", ast.IsNot: "is not",
+                ast.In: "in", ast.NotIn: "not in",
+            }
+            binary = binary_symbols.get(type(expression.left.op))
+            comparison = comparison_symbols.get(type(expression.ops[0]))
+            if binary and comparison:
+                nested = indent + "    "
+                return [
+                    indent + prefix + "(",
+                    nested + ast.unparse(expression.left.left),
+                    nested + binary + " " + ast.unparse(expression.left.right),
+                    nested + comparison + " " + ast.unparse(expression.comparators[0]),
+                    indent + ")",
+                ]
         if len(inline) <= 100 or not isinstance(expression, ast.BoolOp):
             return [inline]
         operator = "and " if isinstance(expression.op, ast.And) else "or "
@@ -2260,6 +2310,22 @@ def _format_generated_long_statements(source: str) -> str:
             continue
         indent_text = line[: len(line) - len(line.lstrip())]
         stripped = line.strip()
+        if stripped.startswith("while ") and stripped.endswith(":") and "#" not in line:
+            try:
+                parsed_while = ast.parse(
+                    "def _wrapper():\n    " + stripped + "\n        pass"
+                ).body[0].body[0]
+                condition = parsed_while.test
+                wrapped = [
+                    indent_text + "while (",
+                    *render_boolean_expression(condition, indent_text + "    "),
+                    indent_text + "):",
+                ]
+                if max(map(len, wrapped)) <= 100:
+                    formatted.extend(wrapped)
+                    continue
+            except (SyntaxError, ValueError):
+                pass
         if (
             stripped.startswith(("if ", "elif "))
             and stripped.endswith(":")
@@ -2627,14 +2693,9 @@ def _format_generated_long_statements(source: str) -> str:
             and isinstance(statement.value, ast.BoolOp)
             and "#" not in line
         ):
-            operator = "and" if isinstance(statement.value.op, ast.And) else "or"
             wrapped = [
                 indent_text + "return (",
-                indent_text + "    " + ast.unparse(statement.value.values[0]),
-                *(
-                    indent_text + "    " + operator + " " + ast.unparse(value)
-                    for value in statement.value.values[1:]
-                ),
+                *render_boolean_expression(statement.value, indent_text + "    "),
                 indent_text + ")",
             ]
             if all(len(part) <= 100 for part in wrapped):
@@ -2771,6 +2832,69 @@ def _format_generated_long_statements(source: str) -> str:
                     formatted.extend(wrapped)
                     continue
         if isinstance(statement, ast.Return) and "#" not in line:
+            outer_call = statement.value
+            chained_inner = (
+                outer_call.func.value
+                if isinstance(outer_call, ast.Call)
+                and isinstance(outer_call.func, ast.Attribute)
+                and isinstance(outer_call.func.value, ast.Call)
+                else None
+            )
+            if (
+                isinstance(chained_inner, ast.Call)
+                and all(keyword.arg is not None for keyword in chained_inner.keywords)
+                and all(keyword.arg is not None for keyword in outer_call.keywords)
+            ):
+                rendered_arguments: list[str] = []
+                for argument in chained_inner.args:
+                    if isinstance(argument, ast.Dict):
+                        rendered_dict = _render_generated_dict(
+                            argument,
+                            prefix=indent_text + "    ",
+                            indent=len(indent_text) + 4,
+                        )
+                        rendered_dict[-1] += ","
+                        rendered_arguments.extend(rendered_dict)
+                    else:
+                        rendered_arguments.append(
+                            indent_text + "    " + ast.unparse(argument) + ","
+                        )
+                rendered_arguments.extend(
+                    indent_text + "    " + keyword.arg + "="
+                    + ast.unparse(keyword.value) + ","
+                    for keyword in chained_inner.keywords
+                )
+                chained = [
+                    indent_text + "return " + ast.unparse(chained_inner.func) + "(",
+                    *rendered_arguments,
+                    indent_text + ")." + outer_call.func.attr + "(",
+                    *(
+                        indent_text + "    " + ast.unparse(argument) + ","
+                        for argument in outer_call.args
+                    ),
+                    *(
+                        indent_text + "    " + keyword.arg + "="
+                        + ast.unparse(keyword.value) + ","
+                        for keyword in outer_call.keywords
+                    ),
+                    indent_text + ")",
+                ]
+                if all(len(part) <= 100 for part in chained):
+                    try:
+                        rendered_statement = ast.parse(
+                            "def _wrapper():\n"
+                            + "\n".join(
+                                "    " + part[len(indent_text):]
+                                for part in chained
+                            )
+                        ).body[0].body[0]
+                    except SyntaxError:
+                        rendered_statement = None
+                    if rendered_statement is not None and ast.dump(
+                        statement, include_attributes=False
+                    ) == ast.dump(rendered_statement, include_attributes=False):
+                        formatted.extend(chained)
+                        continue
             nested = render_nested_generator_call(
                 statement.value, indent_text + "return ", len(indent_text)
             )

@@ -2625,6 +2625,13 @@ def validate_implementation_plan_completeness(
     """Reject plans that cannot serve as bounded generation contracts."""
 
     errors: list[str] = []
+    from tech_connector.services.structural_reasoning_lane_service import (
+        classify_structural_reasoning_lane,
+    )
+    structural_lane = classify_structural_reasoning_lane([original_prompt])
+    canonical_codec_task = bool(
+        structural_lane and structural_lane.name == "canonical_codec_boundary"
+    )
     len_protocol_requested = bool(
         re.search(
             r"\blen\([^()]+\)\s+(?:reports?|returns?|gives?|yields?)\b",
@@ -3233,6 +3240,10 @@ def validate_implementation_plan_completeness(
             if (
                 (owner_is_error or owner_is_data)
                 and owner not in requirement_text
+                # Wire validation clauses may be conservatively duplicated onto
+                # a preserved data model by planning. The provider-neutral
+                # codec module pass owns their executable implementation.
+                and not (canonical_codec_task and owner_is_data)
                 and not (
                     owner_is_data
                     and re.search(

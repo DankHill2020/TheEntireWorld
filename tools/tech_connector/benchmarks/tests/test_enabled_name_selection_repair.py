@@ -68,6 +68,30 @@ class EnabledNameSelectionRepairTests(unittest.TestCase):
         self.assertFalse(notes)
         self.assertEqual(files[0][2], SOURCE)
 
+    def test_accepts_pure_get_lower_and_any_normalization(self):
+        source = '''def collect_export_sets(texture_sets, selected_names=None):
+    if selected_names is None:
+        selected_names = set()
+    else:
+        selected_names = {name.lower() for name in selected_names}
+    result = []
+    for item in texture_sets:
+        name = item.get("name", "").strip()
+        if not name or any(char in name for char in "/\\\\"):
+            raise ValueError("unsafe")
+        if item.get("enabled", False) and (not selected_names or name.lower() in selected_names):
+            result.append(name)
+    return tuple(result)
+'''
+        files, notes = self.fixture(source=source)
+        self.assertEqual(len(notes), 1)
+        namespace = {}
+        exec(files[0][2], namespace)
+        collect = namespace["collect_export_sets"]
+        rows = [{"name": "Body", "enabled": True}]
+        self.assertEqual(collect(rows), ("Body",))
+        self.assertEqual(collect(rows, []), ())
+
     def test_declines_side_effecting_selector(self):
         source = SOURCE.replace(
             "    if selected_names is None:",

@@ -45,6 +45,46 @@ def test_unrelated_registry_and_path_tasks_stay_on_baseline_lane() -> None:
     assert not _lane("Normalize an export path and preserve its existing suffix.")
 
 
+def test_remaining_panel_families_use_narrow_opt_in_lanes() -> None:
+    assert _lane(
+        "The graph maps assets to dependencies and roots is ordered.",
+        "Use depth-first traversal, dependencies before dependents, and reject reachable cycles.",
+    ) == "reachable_dependency_dfs"
+    assert _lane(
+        "Implement a thread-safe LRU cache with capacity and TTL expiration.",
+        "A successful get refreshes recency but not the TTL timestamp.",
+    ) == "ttl_lru_cache"
+    assert _lane(
+        "Consume mapping snapshots in input order, deduplicate names case-insensitively.",
+        "Reject malformed records and unsafe paths; return a tuple of exact dicts.",
+    ) == "validated_record_projection"
+    assert _lane(
+        "Implement encode and decode for canonical JSON with sorted keys and compact separators.",
+        "Reject unknown or missing keys; the object has exactly the declared fields.",
+    ) == "canonical_codec_boundary"
+    assert _lane(
+        "Clean the duplicate registry entry and unused imports that shadow the correct action.",
+        "The registry must contain exactly the requested keys and unknown names raise KeyError.",
+    ) == "registry_integrity_cleanup"
+    assert _lane(
+        "Find and reuse the existing canonical_path helper.",
+        "Return canonical paths in first-seen order, dropping duplicates.",
+    ) == "shared_helper_delegation"
+    assert _lane(
+        "Convert by an exact rate ratio; halfway cases round away from zero.",
+        "Preserve exactness without floating arithmetic and do not use float.",
+    ) == "exact_rational_rounding"
+
+
+def test_new_lanes_do_not_capture_ordinary_neighboring_tasks() -> None:
+    assert not _lane("Cache the newest values up to capacity.")
+    assert not _lane("Decode a JSON settings file.")
+    assert not _lane("Return dictionaries for selected objects.")
+    assert not _lane("Register command aliases atomically and resolve them thread-safely.")
+    assert not _lane("Round a display value to two decimal places.")
+    assert not _lane("Walk all dependencies in a project.")
+
+
 def test_dependency_lane_is_opt_in_and_emits_mechanical_checklist() -> None:
     stage = ProjectEditPromptStage(
         key="function_repair",

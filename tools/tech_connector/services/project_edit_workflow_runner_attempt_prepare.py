@@ -925,6 +925,25 @@ class _ProjectEditAttemptPreparePhase:
                     "Applied explicit cross-file contracts before validation: "
                     + "; ".join(self.prevalidation_contract_repairs)
                 )
+        if not getattr(self, 'initial_structural_generation_attempted', False):
+            from tech_connector.services.structural_module_generation_service import generate_structural_modules
+            self.generated_files, structural_timings, structural_source_errors = generate_structural_modules(
+                self.generated_files, self.implementation_plan, self.prompt,
+                _deps._query_stage, self.selected_model, self.settings, self.timeout,
+            )
+            # Approval can run this phase before owner chunks are materialized.
+            # Consume the one-shot only after a structural call was actually made.
+            if structural_timings or structural_source_errors:
+                self.initial_structural_generation_attempted = True
+            self.timings.extend(structural_timings)
+            if structural_timings:
+                self.candidate = _deps.build_project_edit_multi_file_candidate(self.generated_files)
+                if self.status_callback:
+                    self.status_callback(
+                        'Structural owner generation: '
+                        + ('source rejected; preserving the candidate.' if structural_source_errors
+                           else 'complete module accepted for normal validation.')
+                    )
         if os.environ.get('TECH_CONNECTOR_CONTRACT_FIRST_CLASSES') == '1' and not getattr(self, 'initial_class_generation_attempted', False):
             self.initial_class_generation_attempted = True
             from tech_connector.services.contract_first_class_service import generate_initial_class

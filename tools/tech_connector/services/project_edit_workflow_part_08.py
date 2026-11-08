@@ -543,6 +543,12 @@ def _query_stage(
                     "temperature": repair_temperature,
                     "num_ctx": stage.num_ctx,
                     "num_predict": output_budget,
+                    **(
+                        {"seed": int(stage_metadata["inference_seed"])}
+                        if not explicit_cloud
+                        and stage_metadata.get("inference_seed") is not None
+                        else {}
+                    ),
                     **({'num_batch': 128} if stage_metadata.get('compact_function_proof')
                        and str(model).removeprefix('ollama:') == 'qwen3.5:9b' else {}),
                     **(

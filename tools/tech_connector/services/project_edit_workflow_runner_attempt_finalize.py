@@ -15,6 +15,123 @@ from tech_connector.services.project_edit_workflow_runner_control import (
 )
 
 
+def _repair_invalid_ordered_dict_peekitem(
+    records: list[tuple[str, str, str]],
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Replace a model-invented mapping API only on proven OrderedDict fields."""
+
+    updated = list(records)
+    notes: list[str] = []
+    for index, (path, original, source) in enumerate(updated):
+        try:
+            tree = ast.parse(source, filename=path)
+        except SyntaxError:
+            continue
+        ordered_dict_available = any(
+            (
+                isinstance(node, ast.ImportFrom)
+                and node.module == "collections"
+                and any(alias.name == "OrderedDict" for alias in node.names)
+            )
+            or (
+                isinstance(node, ast.Import)
+                and any(alias.name == "collections" for alias in node.names)
+            )
+            for node in tree.body
+        )
+        if not ordered_dict_available:
+            continue
+        receivers: set[str] = set()
+        for assignment in (
+            node for node in ast.walk(tree)
+            if isinstance(node, (ast.Assign, ast.AnnAssign))
+        ):
+            if not (
+                isinstance(assignment.value, ast.Call)
+                and (
+                    (
+                        isinstance(assignment.value.func, ast.Name)
+                        and assignment.value.func.id == "OrderedDict"
+                    )
+                    or (
+                        isinstance(assignment.value.func, ast.Attribute)
+                        and isinstance(assignment.value.func.value, ast.Name)
+                        and assignment.value.func.value.id == "collections"
+                        and assignment.value.func.attr == "OrderedDict"
+                    )
+                )
+            ):
+                continue
+            receivers.update(
+                ast.unparse(target)
+                for target in (
+                    assignment.targets
+                    if isinstance(assignment, ast.Assign)
+                    else [assignment.target]
+                )
+                if isinstance(target, (ast.Name, ast.Attribute))
+            )
+        if not receivers:
+            continue
+
+        class OrderedDictPeekRepair(ast.NodeTransformer):
+            repaired = False
+
+            def visit_Call(self, node: ast.Call) -> ast.AST:
+                node = self.generic_visit(node)
+                if not (
+                    isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == "peekitem"
+                    and ast.unparse(node.func.value) in receivers
+                    and len(node.args) <= 1
+                    and not node.keywords
+                    and (
+                        not node.args
+                        or (
+                            isinstance(node.args[0], ast.Constant)
+                            and node.args[0].value == 0
+                        )
+                    )
+                ):
+                    return node
+                self.repaired = True
+                receiver = copy.deepcopy(node.func.value)
+                return ast.Call(
+                    func=ast.Name(id="next", ctx=ast.Load()),
+                    args=[ast.Call(
+                        func=ast.Name(id="iter", ctx=ast.Load()),
+                        args=[ast.Call(
+                            func=ast.Attribute(
+                                value=receiver,
+                                attr="items",
+                                ctx=ast.Load(),
+                            ),
+                            args=[],
+                            keywords=[],
+                        )],
+                        keywords=[],
+                    )],
+                    keywords=[],
+                )
+
+        repair = OrderedDictPeekRepair()
+        repair.visit(tree)
+        if not repair.repaired:
+            continue
+        ast.fix_missing_locations(tree)
+        candidate = ast.unparse(tree).rstrip() + "\n"
+        formatted, _ = _deps.format_project_edit_generated_python([
+            (path, original, candidate)
+        ])
+        updated[index] = formatted[0]
+        notes.append(
+            f"{Path(path).name}: replaced unsupported OrderedDict.peekitem(0) "
+            "with first-item iteration"
+        )
+    return updated, notes
+
+
 def _bounded_repair_model_sequence(
     models: list[str],
     *,
@@ -1372,6 +1489,11 @@ class _ProjectEditAttemptFinalizePhase:
                     self.needs_repair_plan
                     or len(self.target_behavior_contracts) >= 3
                 ) and (
+                    # First-pass already has exact deterministic failures and one
+                    # bounded implementation repair. A separate diagnosis call
+                    # consumes the latency budget without producing a candidate.
+                    not bool(self.settings.get("project_edit_first_pass", False))
+                    and
                     not self.target_has_explicit_mechanical_fix
                     and not self.target_annotation_only
                     and not _validator_supplies_repair_instruction(self.target_errors)
@@ -2005,6 +2127,16 @@ class _ProjectEditAttemptFinalizePhase:
                                 _deps.format_project_edit_generated_python([record])
                             )
                             self.updated_files[file_index] = formatted[0]
+                            self.updated_files, stdlib_notes = (
+                                _repair_invalid_ordered_dict_peekitem(
+                                    self.updated_files
+                                )
+                            )
+                            if stdlib_notes and self.status_callback:
+                                self.status_callback(
+                                    "Applied verified standard-library API repair: "
+                                    + "; ".join(stdlib_notes)
+                                )
                             if formatting_notes and self.status_callback:
                                 self.status_callback(
                                     f"Normalized repaired callable presentation: "

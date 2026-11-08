@@ -659,7 +659,7 @@ def _repair_simple_enabled_name_selection(
             continue
         allowed_calls = {
             "str", "bool", "isinstance", "set", "tuple", "strip", "casefold",
-            "append", "add", "ValueError",
+            "append", "add", "ValueError", "get", "lower", "any",
         }
         if any(
             (

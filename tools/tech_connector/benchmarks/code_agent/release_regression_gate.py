@@ -78,6 +78,26 @@ STRUCTURAL_LANE_CONTROLS = (
 )
 
 
+REMAINING_LANE_ACCEPTANCE: dict[str, CaseFloor] = {
+    "dev1104_asset_paths_professional": CaseFloor(4, 4, True),
+    "game_multifile_asset_dependencies": CaseFloor(10, 10, True),
+    "image_viewer_lru_cache": CaseFloor(15, 15, True),
+    "blender_selected_mesh_export_plan": CaseFloor(12, 12, True),
+    "unreal_fbx_import_plan": CaseFloor(13, 13, True),
+    "project_cleanup_action_registry": CaseFloor(10, 10, True),
+    "maya_blender_unreal_handoff_manifest": CaseFloor(12, 12, True),
+    "holdout_envelope_codec": CaseFloor(13, 13, True),
+    "edge_frame_rate_conversion": CaseFloor(16, 16, True),
+}
+
+
+REMAINING_LANE_CONTROLS = (
+    "game_engine_command_registry",
+    "holdout_json_merge_patch",
+    "debug_optional_export_range",
+)
+
+
 def evaluate_regression_gate(
     runs: Iterable[dict[str, Any]],
     *,
@@ -161,6 +181,19 @@ def structural_lane_floors() -> dict[str, CaseFloor]:
     }
 
 
+def remaining_lane_floors() -> dict[str, CaseFloor]:
+    """Protect prior structural wins while closing every remaining panel family."""
+
+    return {
+        **REMAINING_LANE_ACCEPTANCE,
+        **STRUCTURAL_LANE_ACCEPTANCE,
+        **{
+            case_id: PROVEN_167_FLOORS[case_id]
+            for case_id in REMAINING_LANE_CONTROLS
+        },
+    }
+
+
 def main() -> int:
     """Evaluate one or more benchmark reports and emit machine-readable evidence."""
 
@@ -171,7 +204,7 @@ def main() -> int:
     for path in args.report:
         payload = json.loads(path.read_text(encoding="utf-8"))
         runs.extend(payload.get("runs") or [])
-    results = evaluate_regression_gate(runs, floors=structural_lane_floors())
+    results = evaluate_regression_gate(runs, floors=remaining_lane_floors())
     print(json.dumps([asdict(result) for result in results], indent=2))
     return 0 if all(result.passed for result in results) else 1
 
