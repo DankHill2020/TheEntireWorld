@@ -1,0 +1,825 @@
+{
+  "candidate_only": true,
+  "family_held_out_labeled_evaluation": {
+    "complete_scene_passes": 0,
+    "families": 9,
+    "joint_predictions": 8427,
+    "joints_at_or_above_1_percent": 1434,
+    "mean_error_percent_of_body_height": 0.7722106829596828,
+    "method_artifact": "p_drive_global_shape_donor_holdout_candidate_20261107.json",
+    "scenes": 30,
+    "worst_error_percent_of_body_height": 22.583735275678787
+  },
+  "inventory": {
+    "all_scene_files_discovered": 163,
+    "excluded_scene_mesh_presence_unverified": 1,
+    "scene_count": 149,
+    "scene_count_with_any_mesh": 149,
+    "scenes_excluded_from_target_matching": 14,
+    "scenes_with_joint_nodes": 64,
+    "scenes_with_origin_joint": 60,
+    "target_mesh_category_counts": {
+      "body": 174,
+      "eyes": 267,
+      "inferred_body": 11,
+      "teeth": 488,
+      "tongue": 115
+    },
+    "visible_mesh_shapes": 1055
+  },
+  "label_coverage": {
+    "inventory_labeled_sources": [
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\candidate_danni_pregnant.json",
+            "case_id": "candidate_danni_pregnant",
+            "label_count": 327
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_danni_pregnant.json",
+            "case_id": "candidate_danni_pregnant",
+            "label_count": 327
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_danni_pregnant.json",
+            "case_id": "candidate_danni_pregnant",
+            "label_count": 327
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_danni_pregnant.json",
+            "case_id": "candidate_danni_pregnant",
+            "label_count": 327
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/Danni_Pregnant/danni_pregnant_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\candidate_danni_young.json",
+            "case_id": "candidate_danni_young",
+            "label_count": 328
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_danni_young.json",
+            "case_id": "candidate_danni_young",
+            "label_count": 328
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_danni_young.json",
+            "case_id": "candidate_danni_young",
+            "label_count": 328
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_danni_young.json",
+            "case_id": "candidate_danni_young",
+            "label_count": 328
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/Danni_Young/danni_young_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_danni_young_rig_v3_sanitized_20261107.json",
+            "case_id": "p_ref_danni_young_rig_v3_sanitized_20261107",
+            "label_count": 328
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/Danni_Young/Work/Isabella/danni_young_rig_v3.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\p_drive_danni_young_lookdev_20261107.json",
+            "case_id": "p_drive_danni_young_lookdev_20261107",
+            "label_count": 328
+          },
+          {
+            "artifact": "additional_reference_examples\\p_ref_danni_young_lookdev_tt_sanitized_20261107.json",
+            "case_id": "p_ref_danni_young_lookdev_tt_sanitized_20261107",
+            "label_count": 328
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/Danni_Young/Work/LookdevTT/danni_young_lookdev_tt_v1.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_divine_being_cloak_fix_20261107.json",
+            "case_id": "p_ref_divine_being_cloak_fix_20261107",
+            "label_count": 149
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/DivineBeing/DivineBeing_Cloak_Fix.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\divine_rig_partial_upper_body_candidate_20261107.json",
+            "case_id": "divine_rig_partial_upper_body_candidate_20261107",
+            "label_count": 141
+          },
+          {
+            "artifact": "additional_reference_examples\\extra_divine_being.json",
+            "case_id": "extra_divine_being",
+            "label_count": 302
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/DivineBeing/DivineBeing_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\divine_cloak_partial_upper_body_candidate_20261107.json",
+            "case_id": "divine_cloak_partial_upper_body_candidate_20261107",
+            "label_count": 141
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/DivineBeing/Work/DivineBeing_cloak_pose.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_divine_being_backup_20261107.json",
+            "case_id": "p_ref_divine_being_backup_20261107",
+            "label_count": 141
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/DivineBeing/Work/DivineBeing_rig_backup.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\candidate_doctor_female.json",
+            "case_id": "candidate_doctor_female",
+            "label_count": 300
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_doctor_female.json",
+            "case_id": "candidate_doctor_female",
+            "label_count": 300
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_doctor_female.json",
+            "case_id": "candidate_doctor_female",
+            "label_count": 300
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_doctor_female.json",
+            "case_id": "candidate_doctor_female",
+            "label_count": 300
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/DoctorFemale_Hostpial_B/doctor_female_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\candidate_grandma.json",
+            "case_id": "candidate_grandma",
+            "label_count": 278
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_grandma.json",
+            "case_id": "candidate_grandma",
+            "label_count": 278
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_grandma.json",
+            "case_id": "candidate_grandma",
+            "label_count": 278
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_grandma.json",
+            "case_id": "candidate_grandma",
+            "label_count": 278
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/Grandma_LadywithCart/Grandma_LadywithCart_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_grandma_ladywithcart_rig_20261107.json",
+            "case_id": "p_ref_grandma_ladywithcart_rig_20261107",
+            "label_count": 283
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/Grandma_LadywithCart/Work/Grandma_LadywithCart_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_indian_woman_old_model_candidate_20261107.json",
+            "case_id": "p_ref_indian_woman_old_model_candidate_20261107",
+            "label_count": 280
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/IndianWoman_Old/Indian_Woman_Old_Model.mb"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\studio_indian_woman_old_reference_20261105.json",
+            "case_id": "studio_indian_woman_old_reference_20261105",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_indian_woman_old_reference_20261105.json",
+            "case_id": "studio_indian_woman_old_reference_20261105",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_indian_woman_old_reference_20261105.json",
+            "case_id": "studio_indian_woman_old_reference_20261105",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_indian_woman_old_reference_20261105.json",
+            "case_id": "studio_indian_woman_old_reference_20261105",
+            "label_count": 280
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/IndianWoman_Old/Indian_Woman_Old_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_extra_indian_woman_old_rig_candidate_20261107.json",
+            "case_id": "p_ref_extra_indian_woman_old_rig_candidate_20261107",
+            "label_count": 280
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/IndianWoman_Old/Indian_Woman_Old_rig.mb"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\candidate_indian_woman_young.json",
+            "case_id": "candidate_indian_woman_young",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_indian_woman_young.json",
+            "case_id": "candidate_indian_woman_young",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_indian_woman_young.json",
+            "case_id": "candidate_indian_woman_young",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_indian_woman_young.json",
+            "case_id": "candidate_indian_woman_young",
+            "label_count": 280
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/IndianWoman_Young/Indian_Woman_Young_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\studio_john_healthy_reference_20261105.json",
+            "case_id": "studio_john_healthy_reference_20261105",
+            "label_count": 281
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_john_healthy_reference_20261105.json",
+            "case_id": "studio_john_healthy_reference_20261105",
+            "label_count": 281
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_john_healthy_reference_20261105.json",
+            "case_id": "studio_john_healthy_reference_20261105",
+            "label_count": 281
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_john_healthy_reference_20261105.json",
+            "case_id": "studio_john_healthy_reference_20261105",
+            "label_count": 281
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/John_Healthy/johnHealthy_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_extra_johnhealthy_rig_backup_candidate_20261107.json",
+            "case_id": "p_ref_extra_johnhealthy_rig_backup_candidate_20261107",
+            "label_count": 281
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/John_Healthy/Work/johnHealthy_rig_backup.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_johnhealthy_rig_backup_2_20261107.json",
+            "case_id": "p_ref_johnhealthy_rig_backup_2_20261107",
+            "label_count": 281
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/John_Healthy/Work/johnHealthy_rig_backup_2.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_johnhealthy_rig_backup_3_20261107.json",
+            "case_id": "p_ref_johnhealthy_rig_backup_3_20261107",
+            "label_count": 281
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/John_Healthy/Work/johnHealthy_rig_backup_3.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\john_latest_unskinned_nonorigin_candidate_20261107.json",
+            "case_id": "john_latest_unskinned_nonorigin_candidate_20261107",
+            "label_count": 64
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/John_Healthy/Work/johnRigUnSkinnedLatestBackup.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_johnlayout_02_20261107.json",
+            "case_id": "p_ref_johnlayout_02_20261107",
+            "label_count": 281
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/John_Healthy/Work/Layout/JohnLayout_02.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_johnlayout_03_20261107.json",
+            "case_id": "p_ref_johnlayout_03_20261107",
+            "label_count": 281
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/John_Healthy/Work/Layout/JohnLayout_03.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_johnlayout_04_20261107.json",
+            "case_id": "p_ref_johnlayout_04_20261107",
+            "label_count": 281
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/John_Healthy/Work/Layout/JohnLayout_04.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_john_layout_05_sanitized_candidate_20261107.json",
+            "case_id": "p_ref_john_layout_05_sanitized_candidate_20261107",
+            "label_count": 281
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/John_Healthy/Work/Layout/JohnLayout_05.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_john_layout_06_sanitized_candidate_20261107.json",
+            "case_id": "p_ref_john_layout_06_sanitized_candidate_20261107",
+            "label_count": 281
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/John_Healthy/Work/Layout/JohnLayout_06.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_john_layout_07_sanitized_candidate_20261107.json",
+            "case_id": "p_ref_john_layout_07_sanitized_candidate_20261107",
+            "label_count": 281
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/John_Healthy/Work/Layout/JohnLayout_07.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\p_ref_johnlayout_08_20261107.json",
+            "case_id": "p_ref_johnlayout_08_20261107",
+            "label_count": 281
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/John_Healthy/Work/Layout/JohnLayout_08.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\studio_john_sick_reference_20261105.json",
+            "case_id": "studio_john_sick_reference_20261105",
+            "label_count": 284
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_john_sick_reference_20261105.json",
+            "case_id": "studio_john_sick_reference_20261105",
+            "label_count": 284
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_john_sick_reference_20261105.json",
+            "case_id": "studio_john_sick_reference_20261105",
+            "label_count": 284
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_john_sick_reference_20261105.json",
+            "case_id": "studio_john_sick_reference_20261105",
+            "label_count": 284
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/John_Sick/sick_john_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\candidate_lj.json",
+            "case_id": "candidate_lj",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_lj.json",
+            "case_id": "candidate_lj",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_lj.json",
+            "case_id": "candidate_lj",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_lj.json",
+            "case_id": "candidate_lj",
+            "label_count": 280
+          },
+          {
+            "artifact": "additional_reference_examples\\p_ref_lj_rig_candidate_20261107.json",
+            "case_id": "p_ref_lj_rig_candidate_20261107",
+            "label_count": 280
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/LJ/LJ_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\candidate_lj_healthy.json",
+            "case_id": "candidate_lj_healthy",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_lj_healthy.json",
+            "case_id": "candidate_lj_healthy",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_lj_healthy.json",
+            "case_id": "candidate_lj_healthy",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_lj_healthy.json",
+            "case_id": "candidate_lj_healthy",
+            "label_count": 280
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/LJ_Healthy/LJHealthy_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\candidate_lost_soul_kid.json",
+            "case_id": "candidate_lost_soul_kid",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_lost_soul_kid.json",
+            "case_id": "candidate_lost_soul_kid",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_lost_soul_kid.json",
+            "case_id": "candidate_lost_soul_kid",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_lost_soul_kid.json",
+            "case_id": "candidate_lost_soul_kid",
+            "label_count": 280
+          },
+          {
+            "artifact": "additional_reference_examples\\p_ref_lostsoulkid_rig_candidate_20261107.json",
+            "case_id": "p_ref_lostsoulkid_rig_candidate_20261107",
+            "label_count": 280
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/LostSoulKid/Lost_Soul_Kid_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\candidate_mayan_woman.json",
+            "case_id": "candidate_mayan_woman",
+            "label_count": 283
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_mayan_woman.json",
+            "case_id": "candidate_mayan_woman",
+            "label_count": 283
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_mayan_woman.json",
+            "case_id": "candidate_mayan_woman",
+            "label_count": 283
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_mayan_woman.json",
+            "case_id": "candidate_mayan_woman",
+            "label_count": 283
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/MayanWomen/Mayan_Woman_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\studio_tay_infant_reference_20261105.json",
+            "case_id": "studio_tay_infant_reference_20261105",
+            "label_count": 286
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_tay_infant_reference_20261105.json",
+            "case_id": "studio_tay_infant_reference_20261105",
+            "label_count": 286
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_tay_infant_reference_20261105.json",
+            "case_id": "studio_tay_infant_reference_20261105",
+            "label_count": 286
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_tay_infant_reference_20261105.json",
+            "case_id": "studio_tay_infant_reference_20261105",
+            "label_count": 286
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/Tay_Infant/tay_infant_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\candidate_tay_teen.json",
+            "case_id": "candidate_tay_teen",
+            "label_count": 288
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_tay_teen.json",
+            "case_id": "candidate_tay_teen",
+            "label_count": 288
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_tay_teen.json",
+            "case_id": "candidate_tay_teen",
+            "label_count": 288
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_tay_teen.json",
+            "case_id": "candidate_tay_teen",
+            "label_count": 288
+          },
+          {
+            "artifact": "additional_reference_examples\\p_ref_tay_teen_rig_candidate_20261107.json",
+            "case_id": "p_ref_tay_teen_rig_candidate_20261107",
+            "label_count": 288
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/Tay_Teen/tay_teen_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\candidate_tay_toddler.json",
+            "case_id": "candidate_tay_toddler",
+            "label_count": 295
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_tay_toddler.json",
+            "case_id": "candidate_tay_toddler",
+            "label_count": 295
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_tay_toddler.json",
+            "case_id": "candidate_tay_toddler",
+            "label_count": 295
+          },
+          {
+            "artifact": "atlas\\training_examples\\candidate_tay_toddler.json",
+            "case_id": "candidate_tay_toddler",
+            "label_count": 295
+          },
+          {
+            "artifact": "additional_reference_examples\\p_ref_tay_toddler_rig_candidate_20261107.json",
+            "case_id": "p_ref_tay_toddler_rig_candidate_20261107",
+            "label_count": 295
+          }
+        ],
+        "full_mesh_sidecar_count": 1,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/Tay_Toddler/tay_toddler_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\extra_temp_char_kyle.json",
+            "case_id": "extra_temp_char_kyle",
+            "label_count": 495
+          }
+        ],
+        "full_mesh_sidecar_count": 0,
+        "source_scene": "P:/The Other Side/Production/Assets/Chars/Temp_Char_Kyle/kyleMod_rig.mb"
+      }
+    ],
+    "inventory_scenes_with_labeled_joint_positions": 36,
+    "inventory_scenes_without_verified_joint_labels": 113,
+    "labeled_sources_outside_recovered_inventory": [
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\local_juice_rig_reference_20261107.json",
+            "case_id": "local_juice_rig_reference_20261107",
+            "label_count": 295
+          },
+          {
+            "artifact": "additional_reference_examples\\local_juice_rig_reference_20261107.json",
+            "case_id": "local_juice_rig_reference_20261107",
+            "label_count": 295
+          }
+        ],
+        "source_scene": "c:/depot/artsource/rigs/juice_rig_update.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\lester_phoenix_reference_20261106.json",
+            "case_id": "lester_phoenix_reference_20261106",
+            "label_count": 61
+          }
+        ],
+        "source_scene": "c:/depot/artsource/rigs/lesterphoenix_full_rig.ma"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\manny_reference_20261106.json",
+            "case_id": "manny_reference_20261106",
+            "label_count": 61
+          }
+        ],
+        "source_scene": "c:/depot/artsource/rigs/mannyrig_v01.mb"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\coolaid_current_scene_target_20261104.json",
+            "case_id": "coolaid_current_scene_target_20261104",
+            "label_count": 269
+          },
+          {
+            "artifact": "atlas\\training_examples\\coolaid_current_scene_target_20261104.json",
+            "case_id": "coolaid_current_scene_target_20261104",
+            "label_count": 269
+          },
+          {
+            "artifact": "atlas\\training_examples\\coolaid_current_scene_target_20261104.json",
+            "case_id": "coolaid_current_scene_target_20261104",
+            "label_count": 269
+          },
+          {
+            "artifact": "atlas\\training_examples\\coolaid_current_scene_target_20261104.json",
+            "case_id": "coolaid_current_scene_target_20261104",
+            "label_count": 269
+          }
+        ],
+        "source_scene": "c:/users/aaron/desktop/coolaid_rig.mb"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\studio_coolaid_default_bind_approved_20261023.json",
+            "case_id": "studio_coolaid_default_bind_approved_20261023",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_coolaid_default_bind_approved_20261023.json",
+            "case_id": "studio_coolaid_default_bind_approved_20261023",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_coolaid_default_bind_approved_20261023.json",
+            "case_id": "studio_coolaid_default_bind_approved_20261023",
+            "label_count": 280
+          },
+          {
+            "artifact": "atlas\\training_examples\\studio_coolaid_default_bind_approved_20261023.json",
+            "case_id": "studio_coolaid_default_bind_approved_20261023",
+            "label_count": 280
+          }
+        ],
+        "source_scene": "c:/users/aaron/downloads/coolaid_rigs/coolaid_rigs/coolaid_rig_defaultbind.mb"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "additional_reference_examples\\local_coolaid_painted_weights_reference_20261107.json",
+            "case_id": "local_coolaid_painted_weights_reference_20261107",
+            "label_count": 266
+          }
+        ],
+        "source_scene": "c:/users/aaron/downloads/coolaid_rigs/coolaid_rigs/coolaid_rig_paintedweights.001.mb"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\external_cc0_human_base_reference_20261106.json",
+            "case_id": "external_cc0_human_base_reference_20261106",
+            "label_count": 22
+          }
+        ],
+        "source_scene": "external_cc0_human_base_rigged.glb"
+      },
+      {
+        "examples": [
+          {
+            "artifact": "atlas\\training_examples\\external_cc0_male_163bone_reference_20261106.json",
+            "case_id": "external_cc0_male_163bone_reference_20261106",
+            "label_count": 31
+          }
+        ],
+        "source_scene": "external_cc0_male_163bone.glb"
+      }
+    ],
+    "labeled_sources_under_P_chars": 36,
+    "unique_labeled_sources": 44
+  },
+  "mesh_input_coverage": {
+    "mesh_candidates_matching_a_reference_vertex_count": 118,
+    "note": "The input set is filtered to body, eyes, tongue, and teeth meshes. Vertex-count compatibility is only a scan accelerator, not a validity criterion or an exact topology match. Exact hash coverage for this filtered set is pending.",
+    "prior_77_scene_topology_scan": {
+      "complete_for_prior_77_scene_inventory": true,
+      "scenes_topology_checked": 19,
+      "scenes_with_exact_reference_topology_candidate": 19,
+      "scenes_without_reference_vertex_count_candidate": 29
+    },
+    "proposal_accuracy": "Unmeasured. Proposals without ground-truth joint labels are not scored or counted as passes.",
+    "review_only_joint_coordinates": 6436,
+    "review_only_mesh_proposals": 23,
+    "scenes_with_large_meshes_matching_a_reference_vertex_count": 100,
+    "scenes_without_a_reference_vertex_count_candidate": 49
+  },
+  "official_tools_changed": false,
+  "scope_note": "Any character mesh in the P-drive character folder is a valid target. Exact topology only marks compatibility with one transfer method; it does not determine whether a mesh is a valid test target. Meshes lacking compatible labels remain unscored, never treated as passes.",
+  "source_root": "P:/The Other Side/Production/Assets/Chars",
+  "source_scenes_saved": false
+}
