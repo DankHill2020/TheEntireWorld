@@ -21,11 +21,23 @@ class CallableDocumentationTests(unittest.TestCase):
         self.assertEqual(apply_callable_documentation(source,json.dumps({'other':'Description'})),source)
 from tech_connector.services.helper_documentation_service import (
     missing_helper_documentation, apply_helper_documentation,
+    requests_nested_helper_documentation,
 )
 
 
 class HelperDocumentationTests(unittest.TestCase):
     source = 'def outer(value):\n    def double(item):\n        return item * 2\n    return double(value)\n'
+
+    def test_documentation_intent_accepts_professional_and_amateur_phrasing(self):
+        for prompt in (
+            'Add useful docstrings.',
+            'Add useful :param/:return: documentation.',
+            'add good type hints and :param / :return: docs',
+        ):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(requests_nested_helper_documentation(prompt))
+        self.assertFalse(requests_nested_helper_documentation('Repair the return value.'))
+        self.assertFalse(requests_nested_helper_documentation('Update the API docs page.'))
 
     def test_model_docstrings_cannot_replace_executable_statements(self):
         targets = missing_helper_documentation(self.source)

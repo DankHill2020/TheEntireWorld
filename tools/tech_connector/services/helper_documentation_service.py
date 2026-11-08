@@ -5,6 +5,23 @@ import json
 import re
 
 
+def requests_nested_helper_documentation(text: str) -> bool:
+    """Return whether a repair request explicitly requires callable documentation."""
+
+    lower = str(text or "").casefold()
+    return bool(
+        re.search(
+            r"\b(?:docstring|docstrings|function docs|function documentation)\b",
+            lower,
+        )
+        or (
+            re.search(r":param\b", lower)
+            and re.search(r":return\b", lower)
+            and re.search(r"\b(?:docs|documentation|docstrings?)\b", lower)
+        )
+    )
+
+
 def callable_documentation_targets(
     source: str, *, include_existing_docstrings: bool = True,
 ) -> dict[str, str]:

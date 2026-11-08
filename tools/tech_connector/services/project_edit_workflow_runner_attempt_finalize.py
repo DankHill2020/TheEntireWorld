@@ -1980,8 +1980,11 @@ class _ProjectEditAttemptFinalizePhase:
                         if self.status_callback:
                             self.status_callback('Retained original '+str(self.target['symbol'])+'; carrying exact source rejection into the next bounded repair attempt.')
                         continue
+                    from tech_connector.services.helper_documentation_service import (
+                        requests_nested_helper_documentation,
+                    )
                     if (not self.target_annotation_only and not self.target_is_harness
-                            and 'docstring' in self.prompt.casefold()):
+                            and requests_nested_helper_documentation(self.prompt)):
                         from tech_connector.services.helper_documentation_service import (
                             missing_helper_documentation, apply_helper_documentation,
                         )
