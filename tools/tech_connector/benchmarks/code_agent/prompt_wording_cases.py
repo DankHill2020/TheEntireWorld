@@ -49,13 +49,65 @@ ROUGH_PROMPTS = {
 }
 
 
+INTERMEDIATE_PROMPTS = {
+    "game_multifile_cooldowns": (
+        "Please repair gameplay/cooldowns.py and gameplay/abilities.py only. Keep "
+        "remaining_ticks(ready_tick, current_tick) and ready_abilities(cooldowns, "
+        "current_tick). Tick values must be nonnegative integers, excluding bool; "
+        "invalid ticks raise ValueError. remaining_ticks returns max(0, ready_tick "
+        "- current_tick). cooldowns is an ordered mapping from ability name to ready "
+        "tick. Return ready names as a tuple in input order without sorting or "
+        "mutation. Use the imported remaining_ticks for every entry. Validate "
+        "current_tick for empty mappings and validate later entries after a ready "
+        "one. Add useful type hints and :param/:return: documentation."
+    ),
+    "game_multifile_asset_dependencies": (
+        "Repair assets/dependencies.py and assets/publish.py only. "
+        "dependency_order(graph, roots) receives an asset-to-ordered-dependencies "
+        "mapping and ordered roots. Return each reachable asset once in depth-first "
+        "dependency-before-owner order, preserving root and dependency order. Missing "
+        "keys are leaf assets. Raise ValueError for reachable cycles but ignore "
+        "unreachable cycles. Do not mutate inputs and support generator roots. "
+        "build_bundle(graph, roots, excluded=()) must call the imported "
+        "dependency_order, then filter excluded names from the complete traversal and "
+        "return a list. Do not pre-filter traversal or hide cycles. Preserve both "
+        "public names and add useful type hints and :param/:return: documentation."
+    ),
+    "debug_pipeline_falsey_step_result": (
+        "Repair pipeline/results.py only. Keep record_step(results, node_name, value). "
+        "Return a new dict containing the prior mapping plus the new entry, without "
+        "mutating the mapping or value. False, 0, empty text, empty tuple, and empty "
+        "dict are valid; only None raises ValueError. Strip node-name whitespace and "
+        "reject a blank result with ValueError. Raise KeyError if the normalized name "
+        "already exists. Add useful type hints and a docstring with :param results:, "
+        ":param node_name:, :param value:, and :return:."
+    ),
+    "game_multifile_damage": (
+        "Repair game/combat.py and game/replay.py only. Preserve apply_hit and "
+        "simulate_hits. apply_hit(health, damage, armor=0) returns max(0, health - "
+        "max(0, damage - armor)); all three values must be nonnegative integers, "
+        "excluding bool, and invalid values raise ValueError. Do not change "
+        "DEFAULT_HEALTH. simulate_hits(health, hits) consumes damage/armor pairs in "
+        "order and returns health after each hit as a tuple. Validate starting health "
+        "even with no hits, reject malformed or invalid later pairs even after health "
+        "reaches zero, do not mutate inputs, and consume generators once. Use the "
+        "imported combat helper instead of duplicating its arithmetic. Add useful type "
+        "hints and :param/:return: documentation."
+    ),
+}
+
+
 def prompt_wording_cases(base_cases: tuple[BenchmarkCase, ...]) -> tuple[BenchmarkCase, ...]:
     """Pair complete formal and informal requests without changing fixtures or grading."""
     result = []
     for case in base_cases:
         if case.case_id not in ROUGH_PROMPTS:
             continue
-        for wording, prompt in (("professional", case.prompt), ("rough", ROUGH_PROMPTS[case.case_id])):
+        for wording, prompt in (
+            ("professional", case.prompt),
+            ("intermediate", INTERMEDIATE_PROMPTS[case.case_id]),
+            ("rough", ROUGH_PROMPTS[case.case_id]),
+        ):
             result.append(replace(case, case_id=f"{case.case_id}_{wording}",
                                   title=f"{case.title} ({wording} wording)",
                                   category="prompt_wording_robustness", prompt=prompt))

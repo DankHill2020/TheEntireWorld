@@ -1658,11 +1658,14 @@ def stabilize_project_edit_import_cycles(
 
 def remove_project_edit_unused_imports(
     generated_files: list[tuple[str, str, str]],
+    *,
+    protected_names: set[str] | None = None,
 ) -> tuple[list[tuple[str, str, str]], list[str]]:
     """Remove unused generated import aliases without discarding used siblings."""
 
     updated = list(generated_files)
     fixes: list[str] = []
+    protected_names = set(protected_names or ())
     for index, (path_text, original, source) in enumerate(updated):
         if Path(path_text).name == "__init__.py":
             continue
@@ -1674,6 +1677,7 @@ def remove_project_edit_unused_imports(
             node.id for node in ast.walk(tree)
             if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
         }
+        loaded_names.update(protected_names)
         module_import_ids = {
             id(node) for node in tree.body
             if isinstance(node, (ast.Import, ast.ImportFrom))

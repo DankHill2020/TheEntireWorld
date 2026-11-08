@@ -561,6 +561,71 @@ def normalize_repair_response(stage: Any, response: str) -> tuple[str, bool]:
             ast.fix_missing_locations(tree)
             text = ast.unparse(tree).strip()
             changed = True
+    if key == "function_repair":
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            return text, changed
+        symbols = _repair_symbols(
+            stage,
+            str(getattr(stage, "user_prompt", "") or ""),
+        )
+        expected_name = symbols[0].rsplit(".", 1)[-1] if symbols else ""
+        matching = [
+            node for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == expected_name
+        ]
+        sibling_names = {
+            node.name for node in tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+            and node.name != expected_name
+        }
+        if len(matching) == 1 and sibling_names:
+            referenced_names = {
+                node.id for node in ast.walk(matching[0])
+                if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+            }
+            if not sibling_names.intersection(referenced_names):
+                # Models sometimes echo another owner from the same multi-file
+                # request.  It is safe to discard only when the requested owner
+                # does not reference that declaration; referenced helpers stay
+                # rejected so no dependency is silently lost.
+                text = ast.unparse(matching[0]).strip()
+                changed = True
+        try:
+            return_tree = ast.parse(text)
+        except SyntaxError:
+            return text, changed
+        return_functions = [
+            node for node in return_tree.body
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and node.name == expected_name
+        ]
+        if len(return_functions) == 1:
+            function = return_functions[0]
+            contract = (getattr(stage, "metadata", {}) or {}).get(
+                "canonical_repair_contract"
+            ) or {}
+            capsule = contract.get("atomic_owner_capsule_payload") or {}
+            clauses = [
+                str(row.get("text") or "")
+                for row in capsule.get("requirements", [])
+                if isinstance(row, dict)
+            ]
+            clauses.extend(contract.get("shared_input_validation_clauses") or [])
+            if (
+                function.body
+                and isinstance(function.body[-1], ast.Expr)
+                and _explicit_return_fallthrough_errors(function, clauses)
+            ):
+                function.body[-1] = ast.copy_location(
+                    ast.Return(value=function.body[-1].value),
+                    function.body[-1],
+                )
+                ast.fix_missing_locations(return_tree)
+                text = ast.unparse(return_tree).strip()
+                changed = True
     if key == 'function_repair':
         from tech_connector.services.literal_context_echo_service import normalize_literal_context_echo
         contract=(getattr(stage,'metadata',{}) or {}).get('canonical_repair_contract') or {}

@@ -29,6 +29,33 @@ def _stage(requirement_count: int) -> ProjectEditPromptStage:
 
 
 class DeepLocalRepairRoutingTests(unittest.TestCase):
+    def test_local_class_set_repair_gets_bounded_completion_margin(self):
+        stage = _stage(8)
+        stage.key = "class_set_repair"
+        stage.timeout = 90
+        stage.no_progress_seconds = 45
+
+        self.assertEqual(
+            240,
+            _repair_stage_timeout(
+                stage,
+                "qwen2.5-coder:14b",
+                {"router_local_deep": "qwen3.5:9b"},
+                420,
+                explicit_cloud=False,
+            ),
+        )
+        self.assertEqual(
+            120,
+            _repair_no_progress_seconds(
+                stage,
+                "qwen2.5-coder:14b",
+                {"router_local_deep": "qwen3.5:9b"},
+                420,
+                explicit_cloud=False,
+            ),
+        )
+
     def test_deep_local_repair_gets_quality_model_time_budget(self):
         stage = _stage(8)
         stage.timeout = 90

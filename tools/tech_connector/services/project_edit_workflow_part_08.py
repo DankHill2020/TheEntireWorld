@@ -796,6 +796,11 @@ def _repair_stage_timeout(
     """Give an intentionally larger local repair model time to emit source."""
 
     stage_timeout = int(stage.timeout)
+    if (
+        not explicit_cloud
+        and stage.key == "class_set_repair"
+    ):
+        return max(stage_timeout, min(int(caller_timeout), 240))
     configured_deep_model = str(
         settings.get("router_local_deep") or "qwen3.5:9b"
     ).removeprefix("ollama:").casefold()
@@ -823,6 +828,11 @@ def _repair_no_progress_seconds(
     """Allow a cold quality model to load without weakening fast-lane stalls."""
 
     base = int(stage.no_progress_seconds)
+    if (
+        not explicit_cloud
+        and stage.key == "class_set_repair"
+    ):
+        return max(base, min(int(call_timeout), 120))
     configured_deep_model = str(
         settings.get("router_local_deep") or "qwen3.5:9b"
     ).removeprefix("ollama:").casefold()

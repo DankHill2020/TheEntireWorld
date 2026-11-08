@@ -155,6 +155,28 @@ def generate_structural_modules(
         path = str(chunk.get("path") or "")
         if path and chunk.get("kind") != "class":
             chunks_by_path.setdefault(Path(path).resolve(), []).append(chunk)
+    if (
+        settings.get("project_edit_first_pass")
+        and len(chunks_by_path) > 1
+        and all(
+            any(chunk.get("kind") == "function" for chunk in chunks)
+            and all(chunk.get("kind") in {"function", "module"} for chunk in chunks)
+            and all(
+                chunk.get("existing_declaration") is True
+                and str(chunk.get("owner") or "").strip()
+                for chunk in chunks
+                if chunk.get("kind") == "function"
+            )
+            for chunks in chunks_by_path.values()
+        )
+    ):
+        # Whole-module generation is a poor first-pass route when a multi-file
+        # plan has already resolved every requirement to existing callable
+        # owners.  It duplicates the later focused repairs, widens scope, and a
+        # syntax retry can consume most of the attempt budget before either
+        # verified owner is touched.  Preserve module boundaries and let the
+        # normal owner-scoped repair path handle these callables directly.
+        return files, [], []
     updated = list(files)
     timings: list[dict[str, Any]] = []
     errors: list[str] = []

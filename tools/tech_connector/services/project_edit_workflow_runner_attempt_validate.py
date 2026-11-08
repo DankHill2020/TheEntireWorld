@@ -1198,6 +1198,21 @@ class _ProjectEditAttemptValidatePhase:
             )
             not in self.stalled_callable_keys
         ]
+        if self.settings.get("project_edit_first_pass", False):
+            attempted_callable_keys = {
+                (str(_deps.Path(path).resolve()), symbol)
+                for (path, symbol), count in self.compact_callable_attempts.items()
+                if count
+            }
+            self.callable_targets = [
+                target
+                for target in self.callable_targets
+                if (
+                    str(_deps.Path(str(target.get("path") or "")).resolve()),
+                    str(target.get("symbol") or ""),
+                )
+                not in attempted_callable_keys
+            ]
         self.exact_callable_class_keys = {
             (
                 str(_deps.Path(str(target.get("path") or "")).resolve()),
@@ -1591,6 +1606,20 @@ class _ProjectEditAttemptValidatePhase:
                     project_root=self.root,
                     request_prompt=self.prompt,
                 )
+                from tech_connector.services.project_edit_workflow_runner_attempt_finalize import (
+                    _repair_invalid_ordered_dict_peekitem,
+                )
+                (
+                    self.proposed_class_files,
+                    self._post_class_stdlib_repairs,
+                ) = _repair_invalid_ordered_dict_peekitem(
+                    self.proposed_class_files
+                )
+                if self._post_class_stdlib_repairs and self.status_callback:
+                    self.status_callback(
+                        "Applied verified standard-library API repair: "
+                        + "; ".join(self._post_class_stdlib_repairs)
+                    )
                 self.proposed_class_files = _deps._enforce_manifest_symbol_owners(
                     self.proposed_class_files,
                     self.symbol_owners,

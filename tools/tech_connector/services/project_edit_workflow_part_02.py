@@ -691,7 +691,10 @@ def _normalize_generated_files(
         normalized,
         project_root=project_root,
     )
-    normalized, _ = remove_project_edit_unused_imports(normalized)
+    normalized, _ = remove_project_edit_unused_imports(
+        normalized,
+        protected_names=set(re.findall(r"\b[A-Za-z_]\w*\b", request_prompt or "")),
+    )
     normalized, _ = enforce_project_edit_requested_test_contracts(
         normalized,
         request_prompt=request_prompt,

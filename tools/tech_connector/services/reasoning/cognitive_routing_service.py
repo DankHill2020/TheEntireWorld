@@ -15,7 +15,11 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from tech_connector.services.prompt.prompt_route_service import PromptRouteDecision
-from tech_connector.services.prompt.prompt_intent_service import RequestTask, RequestUnderstanding
+from tech_connector.services.prompt.prompt_intent_service import (
+    RequestTask,
+    RequestUnderstanding,
+    has_explicit_no_project_edit_guard,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,12 +114,7 @@ class CognitivePromptRouter:
         has_ui_elements = bool(re.search(r"\b(ui|widget|dialog|window|menu|button|sidebar)\b", lower))
         
         # 2. Semantic Role Classification
-        is_read_only = bool(
-            re.search(r"\b(do not|don't|dont|never|without)\s+(edit|change|modify|write|save|apply|create|add|insert|execute|run|mutate)\b", lower)
-            or re.search(r"\b(not an edit|no edit|no edits|not editing|don't mutate|dont mutate|do not mutate|no wait just explain|example only|explain the fix|but do not edit)\b", lower)
-            or re.search(r"\bdo not touch\b", lower)
-            or re.search(r"\bdo not modify\b", lower)
-        )
+        is_read_only = has_explicit_no_project_edit_guard(prompt)
         is_explanation = bool(re.search(
             r"\b(explain|how does|why does|how to|how do|how can|how would|what would|is there a way to|show me how|show .* example)\b",
             lower
@@ -125,7 +124,7 @@ class CognitivePromptRouter:
             lower
         ))
         wants_mutation = bool(re.search(
-            r"\b(create|cretae|creete|make|mak|add|edit|editt|modify|modfy|update|fix|patch|delete|move|connect|conect|set|export|exprot|import|improt|refactor|clean up|cleanup|implement|put|write|test|rename|renmae|chagne|change)\b",
+            r"\b(create|cretae|creete|make|mak|add|edit|editt|modify|modfy|update|fix|repair|repir|reapir|repiar|patch|delete|move|connect|conect|set|export|exprot|import|improt|refactor|clean up|cleanup|implement|put|write|test|rename|renmae|chagne|change)\b",
             lower
         )) and not is_read_only and not is_placement_query and not is_explanation
 

@@ -16,6 +16,49 @@ import urllib.request
 from typing import Any
 
 
+def has_explicit_no_project_edit_guard(text: str) -> bool:
+    """Return whether the user globally forbids project/source edits.
+
+    Negative implementation constraints (for example, ``do not mutate inputs``
+    or ``do not change DEFAULT_LIMIT``) are deliberately not treated as global
+    read-only instructions when the same request explicitly asks for a repair.
+    """
+    lower = (text or "").strip().lower()
+    source_edit = bool(
+        re.search(r"\b[A-Za-z_][A-Za-z0-9_./\\-]*\.(?:py|pyi|cpp|cc|c|h|hpp|cs|qml|ui)\b", text or "", re.I)
+        and re.search(r"\b(?:fix|repair|repir|reapir|repiar|patch|implement|refactor|update|edit|modify|change)\b", lower)
+    )
+    negative = re.compile(
+        r"\b(?:do not|don't|dont|never|without)\s+"
+        r"(?P<verb>edit(?:ing)?|chang(?:e|ing)|modif(?:y|ying)|writ(?:e|ing)|"
+        r"sav(?:e|ing)|apply(?:ing)?|creat(?:e|ing)|add(?:ing)?|insert(?:ing)?|mutat(?:e|ing))\b"
+    )
+    for match in negative.finditer(lower):
+        tail = re.split(
+            r"[.;!?,]|\b(?:but|instead|however|while|and\s+then|then)\b",
+            lower[match.end():],
+            maxsplit=1,
+        )[0].strip()
+        if not tail:
+            return True
+        if re.match(
+            r"^(?:any\s+)?(?:files?|project|code|source|repository|repo|workspace|"
+            r"anything|it|them|the\s+implementation)\b",
+            tail,
+        ):
+            return True
+        if source_edit:
+            # The object of the negative clause is a scoped preservation
+            # contract within an otherwise explicit code-edit request.
+            continue
+        return True
+    return bool(re.search(
+        r"\b(?:not an edit|no edit|no edits|not editing|no wait just explain|"
+        r"example only|explain the fix)\b",
+        lower,
+    ))
+
+
 @dataclass
 class PromptIntent:
     kind: str = "general"
@@ -572,15 +615,12 @@ def _deterministic_understanding(text: str, host: str = "") -> RequestUnderstand
         )
         if execution_symbol_match and execution_symbol_match.group(1).lower() not in {"a", "an", "the", "this", "that"}:
             target_symbol = execution_symbol_match.group(1)
-    explicit_read_only = bool(
-        re.search(r"\b(do not|don't|dont|never|without)\s+(edit|change|modify|write|save|apply|create|add|insert|execute|run|mutate)\b", lower)
-        or re.search(r"\b(not an edit|no edit|no edits|not editing|don't mutate|dont mutate|do not mutate|no wait just explain|example only|explain the fix)\b", lower)
-    )
+    explicit_read_only = has_explicit_no_project_edit_guard(text)
     location_query = _is_project_symbol_location_query(lower)
     symbol_operations = _symbol_code_operations(lower)
     explicit_symbol_code_question = bool(explicit_qualified_symbol and symbol_operations)
     mutation_requested = bool(
-        re.search(r"\b(add|insert|edit|modify|change|create|build|make|put|delete|remove|save|write|wire|connect|implement|patch|fix|refactor|rename|improve|document)\b", lower)
+        re.search(r"\b(add|insert|edit|modify|change|create|build|make|put|delete|remove|save|write|wire|connect|implement|patch|fix|repair|repir|reapir|repiar|refactor|rename|improve|document)\b", lower)
         or re.search(r"\btest\s+that\b", lower)
     ) and not explicit_read_only and not location_query
     execution_requested = bool(host and re.search(r"\b(run|execute|call|launch|perform|apply)\b", lower))
@@ -987,7 +1027,12 @@ def _deterministic_understanding(text: str, host: str = "") -> RequestUnderstand
         estimated_steps=len(tasks),
         requires_project_search=any(task.capability == "project_index" for task in tasks),
         requires_graph=any(task.capability in {"action_graph", "workflow_graph"} for task in tasks),
-        requires_generation=any(task.goal_type in {"generate", "design", "implement"} for task in tasks),
+        requires_generation=any(
+            task.goal_type in {"generate", "design", "implement"}
+            or task.action in {"design", "generate", "modify_code"}
+            or task.capability == "project_edit"
+            for task in tasks
+        ),
         requires_validation=any(task.action == "validate" for task in tasks),
         requires_execution=any(task.action == "execute" for task in tasks),
         requires_clarification=False,
@@ -1715,7 +1760,12 @@ JSON schema:
             estimated_steps=len(tasks or baseline.tasks),
             requires_project_search=any(task.capability == "project_index" for task in (tasks or baseline.tasks)),
             requires_graph=any(task.capability in {"action_graph", "workflow_graph"} for task in (tasks or baseline.tasks)),
-            requires_generation=any(task.goal_type in {"generate", "design", "implement"} for task in (tasks or baseline.tasks)),
+            requires_generation=any(
+                task.goal_type in {"generate", "design", "implement"}
+                or task.action in {"design", "generate", "modify_code"}
+                or task.capability == "project_edit"
+                for task in (tasks or baseline.tasks)
+            ),
             requires_validation=any(task.action == "validate" for task in (tasks or baseline.tasks)),
             requires_execution=any(task.action == "execute" for task in (tasks or baseline.tasks)),
             requires_clarification=bool(parsed.get("requires_clarification", False)),
@@ -1805,7 +1855,12 @@ def _merge_and_verify(baseline: RequestUnderstanding, model: RequestUnderstandin
     model.estimated_steps = len(model.tasks)
     model.requires_project_search = any(task.capability == "project_index" for task in model.tasks)
     model.requires_graph = any(task.capability in {"action_graph", "workflow_graph"} for task in model.tasks)
-    model.requires_generation = any(task.goal_type in {"generate", "design", "implement"} for task in model.tasks)
+    model.requires_generation = any(
+        task.goal_type in {"generate", "design", "implement"}
+        or task.action in {"design", "generate", "modify_code"}
+        or task.capability == "project_edit"
+        for task in model.tasks
+    )
     model.requires_validation = any(task.action == "validate" for task in model.tasks)
     model.requires_execution = any(task.action == "execute" for task in model.tasks)
     model.requires_reuse_search = any(task.task_id == "inspect_existing" for task in model.tasks)

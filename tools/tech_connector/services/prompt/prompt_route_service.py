@@ -2880,7 +2880,7 @@ def classify_prompt_route(
             reasons=["Prompt asks for a prototype or replacement without changing current code."],
         ))
 
-    if re.search(r"\b(edit|modify|change|update|refactor|improve|fix|add|implement|clean up|cleanup)\b", lower) and (
+    if re.search(r"\b(edit|modify|change|update|refactor|improve|fix|repair|repir|reapir|repiar|patch|add|implement|clean up|cleanup)\b", lower) and (
         file_ref or symbol_ref or re.search(r"\b(file|files|function|functions|class|classes|method|methods|module|modules|tool|tools|existing|current|code|route|routing|eval|evaluation|tests?)\b", lower)
     ):
         return _finalize_with_context(PromptRouteDecision(

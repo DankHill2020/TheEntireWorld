@@ -7,6 +7,10 @@ from pathlib import Path
 import re
 from typing import Any
 
+from tech_connector.services.prompt.prompt_intent_service import (
+    has_explicit_no_project_edit_guard,
+)
+
 
 ENGINE_PROVIDERS = {"action_graph", "connection_status", "project_health", "target_discovery", "project_search", "import_coverage"}
 
@@ -1666,7 +1670,7 @@ def _known_unreal_operation_from_text(text: str) -> dict[str, Any]:
 def _has_no_execute_guard(lower: str) -> bool:
     """Distinguish a global no-action instruction from a code input contract."""
     source_edit=bool(_explicit_source_file_references(lower) and re.search(
-        r'\b(?:fix|repair|patch|implement|refactor|update|edit|modify)\b',lower))
+        r'\b(?:fix|repair|repir|reapir|repiar|patch|implement|refactor|update|edit|modify)\b',lower))
     pattern=r"\b(?:do not|don't|dont|never)\s+(run|execute|call|launch|apply|change|modify|edit|write|save|mutate)\b"
     for match in re.finditer(pattern,lower):
         verb=match.group(1)
@@ -2231,34 +2235,46 @@ def _finalize_decision(decision: PromptRouteDecision, lower: str) -> PromptRoute
                 "source_scopes": ["project", "external_tools"],
             }
     if _has_no_execute_guard(lower):
-        read_only_navigation = (
-            decision.route == "unreal_capability"
-            and decision.target_type == "dcc_navigation"
-            and str(decision.target_identifier or "").startswith("navigation.")
-            and decision.mutation_scope == "read_only"
+        execution_only_guard = (
+            not has_explicit_no_project_edit_guard(lower)
+            and decision.route == "target_discovery"
+            and decision.mutation_scope == "file_modification"
         )
-        read_only_query = (
-            decision.route in {"dcc_query", "unreal_capability"}
-            and decision.operation_mode == "query"
-            and decision.mutation_scope == "read_only"
-            and str(decision.target_identifier or "") in {"project.snapshot", "selection", "scene.list_joints", "scene.ls", "scene"}
-        )
-        if read_only_navigation:
-            decision.operation_mode = decision.operation_mode or "navigate"
-            decision.can_execute_directly = True
-        elif read_only_query:
-            decision.can_execute_directly = True
-        elif decision.route in {"dcc_execute", "dcc_prototype", "unreal_capability", "function_execution"}:
-            decision.operation_mode = "preview"
-        elif not decision.operation_mode:
-            decision.operation_mode = "preview"
-        decision.mutation_scope = "read_only"
-        decision.requires_dcc_connection = False
-        decision.requires_confirmation = False
-        if not (read_only_navigation or read_only_query):
-            decision.can_execute_directly = False
-        decision.risk_level = "low"
-        decision.disqualifiers.append("Prompt explicitly blocked execution or mutation.")
+        if execution_only_guard:
+            decision.requires_execution = False
+            decision.requires_dcc_connection = False
+            decision.disqualifiers.append(
+                "Prompt blocked execution but still requested a project code edit."
+            )
+        else:
+            read_only_navigation = (
+                decision.route == "unreal_capability"
+                and decision.target_type == "dcc_navigation"
+                and str(decision.target_identifier or "").startswith("navigation.")
+                and decision.mutation_scope == "read_only"
+            )
+            read_only_query = (
+                decision.route in {"dcc_query", "unreal_capability"}
+                and decision.operation_mode == "query"
+                and decision.mutation_scope == "read_only"
+                and str(decision.target_identifier or "") in {"project.snapshot", "selection", "scene.list_joints", "scene.ls", "scene"}
+            )
+            if read_only_navigation:
+                decision.operation_mode = decision.operation_mode or "navigate"
+                decision.can_execute_directly = True
+            elif read_only_query:
+                decision.can_execute_directly = True
+            elif decision.route in {"dcc_execute", "dcc_prototype", "unreal_capability", "function_execution"}:
+                decision.operation_mode = "preview"
+            elif not decision.operation_mode:
+                decision.operation_mode = "preview"
+            decision.mutation_scope = "read_only"
+            decision.requires_dcc_connection = False
+            decision.requires_confirmation = False
+            if not (read_only_navigation or read_only_query):
+                decision.can_execute_directly = False
+            decision.risk_level = "low"
+            decision.disqualifiers.append("Prompt explicitly blocked execution or mutation.")
     if decision.compound_kind == "atomic":
         decision.compound_kind = _detect_compound_kind(lower)
     if not decision.operations:

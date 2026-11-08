@@ -1787,6 +1787,16 @@ class _ProjectEditAttemptFinalizePhase:
                         user_prompt=self.repair_stage.user_prompt
                         + "\n\nFRESH RESULT REPAIR:\nHonor this owner's exact mapping transformation. Start from a separate copy of caller-owned input when a fresh mapping is required; write only to owned copies and return the requested result. Do not mutate the original on success or rejection, including missing-key reads. A fresh-result requirement does not itself request insertion, normalization, clamping, or any other new behavior. Apply only the transformations and rejection conditions in the numbered owner clauses.\n",
                     )
+                if re.search(
+                    r"\breturn(?:s|ing)?\s+(?:a|an|the|its|new|empty|immutable|tuple|list|dict|mapping|value|result)\b",
+                    str(self.repair_stage.user_prompt or ""),
+                    re.I,
+                ):
+                    self.repair_stage = _deps.replace(
+                        self.repair_stage,
+                        system_prompt=str(self.repair_stage.system_prompt or "")
+                        + "\nThe approved owner contract requires a returned value. Every successful control-flow path must end in an explicit return of that value; never emit a conditional-only return that can fall through to None.\n",
+                    )
                 if self.status_callback:
                     self.status_callback(
                         f"Repairing callable {self.target['symbol']}, attempt {self.attempt + 1}"

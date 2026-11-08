@@ -307,3 +307,38 @@ def test_first_pass_does_not_spend_second_model_call_on_rejected_edit(tmp_path) 
     ]
     assert not any(row["stage"] == "structural_module_focused_edit_retry" for row in timings)
     assert not errors
+
+
+def test_first_pass_multi_file_existing_owners_use_focused_repairs(tmp_path) -> None:
+    dependency_path = tmp_path / "dependencies.py"
+    publish_path = tmp_path / "publish.py"
+    dependency_source = "def dependency_order(graph, roots):\n    return tuple(roots)\n"
+    publish_source = (
+        "from dependencies import dependency_order\n\n"
+        "def build_bundle(graph, roots):\n    return list(roots)\n"
+    )
+
+    def query(*_args, **_kwargs):
+        raise AssertionError("verified existing owners must use focused repair")
+
+    plan = {"chunks": [
+        {"path": str(dependency_path), "kind": "module", "owner": "<module>",
+         "requirements": [{"text": "Modify only this requested module."}]},
+        {"path": str(dependency_path), "kind": "function", "owner": "dependency_order",
+         "existing_declaration": True, "requirements": [{"text": "Traverse dependencies before owners."}]},
+        {"path": str(publish_path), "kind": "module", "owner": "<module>",
+         "requirements": [{"text": "Preserve public names."}]},
+        {"path": str(publish_path), "kind": "function", "owner": "build_bundle",
+         "existing_declaration": True, "requirements": [{"text": "Call dependency_order before filtering."}]},
+    ]}
+    files, timings, errors = generate_structural_modules(
+        [
+            (str(dependency_path), dependency_source, dependency_source),
+            (str(publish_path), publish_source, publish_source),
+        ],
+        plan,
+        "Implement reachable dependency order with cycle detection and shared helper delegation.",
+        query, "ollama:test", {"project_edit_first_pass": True}, 120,
+    )
+    assert [row[2] for row in files] == [dependency_source, publish_source]
+    assert not timings and not errors
