@@ -14,4 +14,15 @@ class UserEvidencePreservationTests(unittest.TestCase):
  def test_repeated_literals_and_blank_lines_are_evidence(self):
   source='a = """\nvalue\nvalue\n\n\n"""\n'
   self.assertTrue(self.envelope(source).endswith(source))
+ def test_amateur_loop_wording_gets_final_dfs_probes(self):
+  source='depth first through dependencies; reachable loops raise; missing keys are leaves'
+  envelope=self.envelope(source)
+  self.assertIn('FINAL STRUCTURAL COUNTEREXAMPLE PROBES',envelope)
+  self.assertIn('separate active-path and completed sets',envelope)
+  self.assertIn('append that node to the output exactly once',envelope)
+ def test_professional_cycle_wording_keeps_original_envelope(self):
+  source='depth-first through dependencies; reject reachable cycles; missing keys are leaves'
+  envelope=self.envelope(source)
+  self.assertNotIn('FINAL STRUCTURAL COUNTEREXAMPLE PROBES',envelope)
+  self.assertTrue(envelope.endswith(source))
 if __name__=='__main__':unittest.main()

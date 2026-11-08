@@ -90,6 +90,37 @@ def compact_project_edit_system_prompt(system_prompt: str, *, stage_key: str = '
     }
 
 
+def _amateur_dependency_probes(stage_key: str, source: str, *, owner: str) -> list[str]:
+    """Return final DFS probes only for informal loop-based dependency wording."""
+
+    if stage_key != "function_repair":
+        return []
+    text = str(source or "").casefold()
+    if not (
+        re.search(r"\bdepth[- ]?first\b", text)
+        and re.search(r"\b(?:loop|loops)\b", text)
+    ):
+        return []
+    probes = [
+        "- Shared dependency is not a loop: use separate active-path and completed sets; check active-path membership first.",
+        "- In DFS, mark active before dependencies; only after every dependency succeeds, remove active, mark complete, and append that node to the output exactly once. Never append only roots outside DFS, and do not finalize nodes in a finally block.",
+        "- Treat a missing adjacency key as an empty-dependency leaf and still append it. Traverse only supplied roots; do not scan unrelated graph keys.",
+    ]
+    if (
+        re.search(r"\b(?:call|calls|use|uses)\b[^\n.]{0,100}\b(?:imported|helper)\b", text)
+        and re.search(r"\b(?:filter|filters|exclude|excluded|remove|removes)\b", text)
+        and re.search(r"\b(?:full|complete|after|then)\b", text)
+    ):
+        probes.extend([
+            "- Call the evidenced helper binding directly; do not redefine it, duplicate it, or catch and replace its required exception.",
+            "- Obtain the helper's complete result before filtering; excluded inputs still participate in traversal and loop detection.",
+        ])
+    probes.append(
+        f"- Keep the replacement and every docstring about owner `{owner}` only; sibling clauses are context, not this owner's documentation. Document any generated nested helper when documentation is requested."
+    )
+    return probes
+
+
 def build_project_edit_task_envelope(
     *,
     stage_key: str,
@@ -115,6 +146,7 @@ def build_project_edit_task_envelope(
         or (details.get('single_body_proof') or {}).get('owner')
         or "request scope"
     )
+    probes = _amateur_dependency_probes(stage_key, source, owner=owner)
     envelope = (
         "PROJECT EDIT TASK\n"
         f"Stage: {stage_key} - {stage_label}\n"
@@ -126,6 +158,12 @@ def build_project_edit_task_envelope(
         # User evidence can contain repeated code, JSON delimiters and literals.
         # Deduplicate instructions only; preserve the data payload byte for byte.
         + source
+        + (
+            "\n\nFINAL STRUCTURAL COUNTEREXAMPLE PROBES\n"
+            + "\n".join(probes)
+            if probes
+            else ""
+        )
     )
     return envelope, {
         "user_chars_before": len(source),

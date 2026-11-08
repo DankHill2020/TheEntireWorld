@@ -76,6 +76,13 @@ def test_remaining_panel_families_use_narrow_opt_in_lanes() -> None:
     ) == "exact_rational_rounding"
 
 
+def test_reachable_dependency_lane_understands_amateur_loop_wording() -> None:
+    assert _lane(
+        "dependency_order gets a graph and ordered roots; walk depth first",
+        "reachable loops raise ValueError but ignore loops never reached",
+    ) == "reachable_dependency_dfs"
+
+
 def test_new_lanes_do_not_capture_ordinary_neighboring_tasks() -> None:
     assert not _lane("Cache the newest values up to capacity.")
     assert not _lane("Decode a JSON settings file.")

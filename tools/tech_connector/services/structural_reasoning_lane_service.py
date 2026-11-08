@@ -352,7 +352,7 @@ def classify_structural_reasoning_lane(
         any(marker in text for marker in ("graph maps", "dependency", "dependencies"))
         and "roots" in text
         and any(marker in text for marker in ("depth-first", "depth first", "reachable"))
-        and "cycle" in text
+        and any(marker in text for marker in ("cycle", "loop"))
     )
     if reachable_dependency:
         return REACHABLE_DEPENDENCY_LANE
@@ -371,6 +371,7 @@ def classify_structural_reasoning_lane(
         marker in text
         for marker in (
             "cycle",
+            "loop",
             "execution batch",
             "topological",
             "ready set",
