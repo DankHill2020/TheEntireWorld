@@ -327,14 +327,30 @@ $pyiArgs = @(
     "--paths", $stageDir,
     "--collect-submodules", "tech_connector",
     "--collect-submodules", "reasoning_runtime",
-    "--collect-all", "PySide6",
-    "--collect-all", "shiboken6",
     "--add-data", "$stageDir\tech_connector\game_engine\integration\blender_fbx_extract.py;tech_connector\game_engine\integration",
     "--add-data", "$stageDir\tech_connector\game_engine\integration\maya_offline_scene_extract.py;tech_connector\game_engine\integration",
     "--add-binary", "$nativeGraphDll;tech_connector\game_engine\native\bin",
     "--add-binary", "$nativePlayerExe;tech_connector\game_engine\native\bin",
     $launcherPath
 )
+# PyInstaller's Qt hooks collect the plugins and transitive binaries required
+# by these modules. Collecting all of PySide6 added thousands of unrelated
+# tools, SQL drivers, WebEngine resources, and QML plugins, which made Windows
+# scan the onedir bundle for tens of seconds before Python could start.
+foreach ($qtModule in @(
+    "PySide6.QtCore",
+    "PySide6.QtGui",
+    "PySide6.QtWidgets",
+    "PySide6.QtMultimedia",
+    "PySide6.QtMultimediaWidgets",
+    "PySide6.QtQml",
+    "PySide6.QtQuick",
+    "PySide6.QtQuick3D",
+    "PySide6.QtQuickWidgets",
+    "PySide6.QtSvg"
+)) {
+    $pyiArgs += @("--hidden-import", $qtModule)
+}
 foreach ($relativeData in @(
     "tech_connector\assets",
     "tech_connector\config",

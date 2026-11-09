@@ -15,8 +15,17 @@ def _build_script_source() -> str:
 def test_frozen_build_bundles_and_smoke_tests_matched_qt_runtime():
     source = _build_script_source()
     assert "PySide6.__version__ == shiboken6.__version__" in source
-    assert '"--collect-all", "PySide6"' in source
-    assert '"--collect-all", "shiboken6"' in source
+    assert '"--collect-all", "PySide6"' not in source
+    assert '"--collect-all", "shiboken6"' not in source
+    for module in (
+        "PySide6.QtCore",
+        "PySide6.QtGui",
+        "PySide6.QtWidgets",
+        "PySide6.QtMultimedia",
+        "PySide6.QtMultimediaWidgets",
+        "PySide6.QtQuick3D",
+    ):
+        assert f'"{module}"' in source
     assert "_internal\\PySide6\\Qt6Core.dll" in source
     assert '$env:TECH_CONNECTOR_SMOKE_TEST = "1"' in source
     assert source.index('$env:TECH_CONNECTOR_SMOKE_TEST = "1"') < source.index("Portable zip:")
