@@ -700,6 +700,8 @@ def build_main_menu_bar(window) -> QMenuBar:
     _add_if_present(studio_menu, "View Current Changelists...", window, "show_vcs_changelists_dialog")
 
     updates_menu = tools_menu.addMenu("App Updates")
+    _add_if_present(updates_menu, "Check for Updates...", window, "check_for_app_updates")
+    updates_menu.addSeparator()
     _add_if_present(updates_menu, "Check App Git Status", window, "check_app_update_status")
     _add_if_present(updates_menu, "Update from Latest", window, "update_app_from_latest")
     _add_if_present(updates_menu, "Update from Git Ref...", window, "update_app_from_git_ref")

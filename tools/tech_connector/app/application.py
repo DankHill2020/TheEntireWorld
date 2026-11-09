@@ -2,13 +2,8 @@
 
 from __future__ import annotations
 
-from __future__ import annotations
-
-from __future__ import annotations
-
 import sys
 import os
-from pathlib import Path
 
 from tech_connector.services.environment_service import (
     normalize_current_process_environment,
@@ -16,15 +11,11 @@ from tech_connector.services.environment_service import (
 
 normalize_current_process_environment()
 
-from PySide6.QtCore import QTimer, QUrl, Qt, Signal
+from PySide6.QtCore import QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget, QVBoxLayout
 from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from tech_connector.models.constants import TOOLS_ROOT, APP_ROOT
-
-from tech_connector.app.main_window import MainWindow
-from tech_connector.services.splash_preloader_service import SplashPreloadWorker
-
 
 class VideoSplashScreen(QWidget):
     """Borderless video splash screen playing Tech Connector logo."""
@@ -70,6 +61,21 @@ class VideoSplashScreen(QWidget):
     def _on_status_changed(self, status):
         if status == QMediaPlayer.MediaStatus.EndOfMedia:
             self.finished.emit()
+
+
+class MainWindowImportWorker(QThread):
+    """Load the large window module without starving splash video frames."""
+
+    loaded = Signal(object)
+    failed = Signal(str)
+
+    def run(self):
+        try:
+            from tech_connector.app.main_window import MainWindow
+
+            self.loaded.emit(MainWindow)
+        except Exception as exc:
+            self.failed.emit(str(exc))
 
 
 def _apply_window_show_mode(win, *, activate: bool = False):
@@ -200,6 +206,8 @@ def run_application():
     skip_video = settings.get("skip_splash_video", False) or bool(os.environ.get("AI_STUDIO_SKIP_SPLASH"))
 
     if skip_video:
+        from tech_connector.app.main_window import MainWindow
+
         win = MainWindow(
             application_service=service,
             license_preflight_complete=True,
@@ -227,18 +235,9 @@ def run_application():
         # Process events to force rendering of the splash screen immediately
         app.processEvents()
 
-        # 2. Build and warm the main window while the splash video is visible.
-        win = MainWindow(
-            preload_for_splash=True,
-            application_service=service,
-            license_preflight_complete=True,
-        )
-        QTimer.singleShot(0, lambda: realize_main_window_behind_splash(app, win, splash))
-        preloader = SplashPreloadWorker()
-        win._splash_preloader = preloader
-        win._splash_preloaded_cache = {}
-        win._splash_reveal_complete = False
-
+        # 2. Import the large window graph on a worker thread. Importing it on
+        # the Qt thread made QMediaPlayer visibly stall on frozen builds.
+        win = None
         preload_done = False
         window_warmup_done = False
         video_done = False
@@ -247,7 +246,7 @@ def run_application():
         transitioned = False
 
         def maybe_finish_splash():
-            if transitioned or not video_done or not preload_done or not window_warmup_done:
+            if transitioned or win is None or not video_done or not preload_done or not window_warmup_done:
                 return
             finish_splash()
 
@@ -256,7 +255,7 @@ def run_application():
             if preload_done:
                 return
             preload_done = True
-            if isinstance(cache, dict):
+            if win is not None and isinstance(cache, dict):
                 win._splash_preloaded_cache = dict(cache)
             maybe_finish_splash()
 
@@ -274,7 +273,7 @@ def run_application():
 
         def finish_splash():
             nonlocal transitioned
-            if transitioned:
+            if transitioned or win is None:
                 return
             transitioned = True
             try:
@@ -285,6 +284,8 @@ def run_application():
             splash.close()
             show_main_window(win)
             win._splash_reveal_complete = True
+            if hasattr(win, "start_visible_startup"):
+                QTimer.singleShot(0, win.start_visible_startup)
             try:
                 win._last_live_process = ""
             except Exception:
@@ -294,17 +295,35 @@ def run_application():
             if hasattr(win, "run_deferred_startup_prompts"):
                 QTimer.singleShot(450, win.run_deferred_startup_prompts)
 
-        preloader.preload_finished.connect(mark_preload_finished)
-        preloader.finished.connect(lambda: mark_preload_finished())
-        preloader.start()
+        def construct_main_window(main_window_class):
+            nonlocal win
+            try:
+                win = main_window_class(
+                    preload_for_splash=True,
+                    application_service=service,
+                    license_preflight_complete=True,
+                )
+                win._splash_import_worker = importer
+                win._splash_preloaded_cache = {}
+                win._splash_reveal_complete = False
+                win.startup_warmup_finished.connect(mark_window_warmup_finished)
+                QTimer.singleShot(0, lambda: realize_main_window_behind_splash(app, win, splash))
+                mark_preload_finished()
+            except Exception as exc:
+                import_failed(str(exc))
 
-        try:
-            win.startup_warmup_finished.connect(mark_window_warmup_finished)
-        except Exception:
-            pass
+        def import_failed(message):
+            splash.stop()
+            splash.close()
+            QMessageBox.critical(None, "Startup failed", message or "The main window could not be loaded.")
+            app.quit()
+
+        importer = MainWindowImportWorker(splash)
+        importer.loaded.connect(construct_main_window)
+        importer.failed.connect(import_failed)
+        importer.start()
+
         splash.finished.connect(mark_video_finished)
         QTimer.singleShot(10000, mark_video_finished)
-        QTimer.singleShot(30000, mark_preload_finished)
-        QTimer.singleShot(30000, mark_window_warmup_finished)
 
     sys.exit(app.exec())

@@ -2,10 +2,6 @@
 
 from __future__ import annotations
 
-from __future__ import annotations
-
-from __future__ import annotations
-
 import os
 import sys
 import threading
@@ -201,6 +197,15 @@ class AppGitUpdateWorker(QThread):
             self.finished.emit(self.mode, UpdateResult(ok=False, message=str(exc)))
 
 
+class AppReleaseCheckWorker(QThread):
+    checked = Signal(object)
+
+    def run(self):
+        from tech_connector.services.release_update_service import WebsiteReleaseChecker
+
+        self.checked.emit(WebsiteReleaseChecker().check(APP_VERSION))
+
+
 class MainWindowCoreMixin:
     @property
     def code_editor(self) -> CodeEditor:
@@ -368,14 +373,18 @@ class MainWindowCoreMixin:
         self.update_initial_status_cards()
         self.status.setText("Loading workspace...")
 
-        first_paint_delay = 0 if self._preload_for_splash else 250
-        model_check_delay = 1500 if self._preload_for_splash else 12000
-        dcc_setup_delay = 2500 if self._preload_for_splash else 18000
-        self._schedule_startup_step("first paint startup", first_paint_delay, self.run_after_first_paint_startup)
-        self._schedule_startup_step("model availability check", model_check_delay, self.ensure_required_models_on_startup)
-        self._schedule_startup_step("DCC bridge setup check", dcc_setup_delay, self.ensure_dcc_bridge_setup_on_startup)
         if self._preload_for_splash:
+            # Keep the Qt thread free while QMediaPlayer owns the visible
+            # startup experience. Project scans, model discovery, bridge
+            # checks, and Garden construction all cause visible dropped video
+            # frames when they run behind the splash.
+            self._schedule_startup_step("hidden first-show polish", 0, self._prepare_hidden_first_show)
+            self._schedule_startup_step("hidden startup warmup complete", 100, self._mark_startup_warmup_complete)
             self._last_live_process = "Startup: waiting for hidden warmup"
+        else:
+            self._schedule_startup_step("first paint startup", 250, self.run_after_first_paint_startup)
+            self._schedule_startup_step("model availability check", 12000, self.ensure_required_models_on_startup)
+            self._schedule_startup_step("DCC bridge setup check", 18000, self.ensure_dcc_bridge_setup_on_startup)
 
     def start_mobile_second_screen(self):
         try:
@@ -586,25 +595,23 @@ class MainWindowCoreMixin:
         self._schedule_startup_step("Unreal daemon startup", 7500 if preload else 22000, self.start_unreal_daemon_on_startup)
         self._schedule_startup_step("project watcher startup", 8500 if preload else 26000, self.start_project_index_change_watcher_late)
         self._schedule_startup_step("project index status timer", 9000 if preload else 27000, self.start_project_index_status_timer)
-        if preload:
-            # Garden owns a QMainWindow-sized editor surface with a GPU viewport,
-            # asset database, and many docks. Building it on the first visible
-            # click makes Windows briefly deactivate/repaint the parent window.
-            # Pay that one-time Qt construction cost behind the existing splash
-            # so opening Garden is only a tab attachment.
-            self._schedule_startup_step(
-                "Garden workspace prewarm", 5800, self._prewarm_the_garden_workspace_tab
-            )
-            self._schedule_startup_step("hidden first-show polish", 9200, self._prepare_hidden_first_show)
-            self._schedule_startup_step("hidden startup warmup complete", 9800, self._mark_startup_warmup_complete)
-            self._schedule_startup_step("enable deferred background work", 13500, self._enable_startup_background_work)
-
         import time
         self.last_chat_activity_time = time.time()
         self.ollama_is_idle = False
         self.keep_alive_timer = QTimer(self)
         self.keep_alive_timer.timeout.connect(self.keep_ollama_warm)
         self.keep_alive_timer.start(240000)
+
+    def start_visible_startup(self):
+        """Begin ordinary workspace hydration after the splash is gone."""
+        if bool(getattr(self, "_startup_visible_phase_started", False)):
+            return
+        self._startup_visible_phase_started = True
+        self._preload_for_splash = False
+        self._enable_startup_background_work()
+        self._schedule_startup_step("first paint startup", 0, self.run_after_first_paint_startup)
+        self._schedule_startup_step("model availability check", 12000, self.ensure_required_models_on_startup)
+        self._schedule_startup_step("DCC bridge setup check", 18000, self.ensure_dcc_bridge_setup_on_startup)
 
     def _schedule_startup_step(self, label, delay_ms, fn):
         def run_step():
@@ -1579,6 +1586,67 @@ class MainWindowCoreMixin:
     def check_app_update_status(self):
         result = GitUpdater().status()
         self.show_update_result("Git Status", result)
+
+    def check_for_app_updates(self):
+        progress = QProgressDialog("Checking The Entire World for updates...", "", 0, 0, self)
+        progress.setWindowTitle("Check for Updates")
+        progress.setWindowModality(Qt.WindowModal)
+        progress.setCancelButton(None)
+        progress.setMinimumDuration(0)
+        progress.show()
+
+        worker = AppReleaseCheckWorker(self)
+        self._app_release_check_worker = worker
+        self._app_release_check_progress = progress
+        worker.checked.connect(self.on_app_release_checked)
+        worker.start()
+
+    def on_app_release_checked(self, result):
+        progress = getattr(self, "_app_release_check_progress", None)
+        if progress is not None:
+            progress.close()
+        self._app_release_check_progress = None
+        worker = getattr(self, "_app_release_check_worker", None)
+        if worker is not None:
+            worker.deleteLater()
+        self._app_release_check_worker = None
+
+        if not result.ok or result.release is None:
+            QMessageBox.warning(
+                self,
+                "Update Check Unavailable",
+                result.message + "\n\nYou can still check https://theentireworld.net/download/ manually.",
+            )
+            return
+
+        release = result.release
+        notes = "\n".join(f"• {note}" for note in release.notes) or "No release notes were published."
+        status = "Update available" if result.update_available else "You are up to date"
+        box = QMessageBox(self)
+        box.setWindowTitle("Tech Connector Updates")
+        box.setIcon(QMessageBox.Information)
+        box.setText(status)
+        box.setInformativeText(
+            f"Installed: {result.installed_version}\n"
+            f"Latest: {release.version}\n\n"
+            f"What's new:\n{notes}"
+        )
+        if release.commit:
+            box.setDetailedText(f"Published commit: {release.commit}\nPublished: {release.published_at or 'Not specified'}")
+        open_button = box.addButton("Open Download Page", QMessageBox.ActionRole)
+        git_button = None
+        try:
+            GitUpdater()
+            git_button = box.addButton("Update Source Checkout", QMessageBox.ActionRole)
+        except Exception:
+            pass
+        box.addButton(QMessageBox.Close)
+        box.exec()
+        clicked = box.clickedButton()
+        if clicked is open_button:
+            QDesktopServices.openUrl(QUrl(release.download_page_url))
+        elif git_button is not None and clicked is git_button:
+            self.update_app_from_latest()
 
     def update_app_from_latest(self):
         reply = QMessageBox.question(
