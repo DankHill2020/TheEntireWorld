@@ -317,7 +317,6 @@ New-Item -ItemType Directory -Force -Path $freezeRoot | Out-Null
 
 $pyiArgs = @(
     "--noconfirm",
-    "--clean",
     "--windowed",
     "--onedir",
     "--name", $exeName,
@@ -333,6 +332,9 @@ $pyiArgs = @(
     "--add-binary", "$nativePlayerExe;tech_connector\game_engine\native\bin",
     $launcherPath
 )
+if (-not $NoClean) {
+    $pyiArgs += "--clean"
+}
 # PyInstaller's Qt hooks collect the plugins and transitive binaries required
 # by these modules. Collecting all of PySide6 added thousands of unrelated
 # tools, SQL drivers, WebEngine resources, and QML plugins, which made Windows
@@ -385,6 +387,19 @@ $frozenAppDir = Join-Path $freezeRoot $exeName
 $frozenExe = Join-Path $frozenAppDir "$exeName.exe"
 if (-not (Test-Path -LiteralPath $frozenExe)) {
     throw "Frozen executable was not created: $frozenExe"
+}
+# PyInstaller can resolve Qt6Core's unversioned Windows ICU dependency to an
+# unrelated third-party ICU runtime found elsewhere on the build machine.
+# PySide6 6.11 uses the Windows ICU compatibility DLL on supported Windows
+# releases. Keeping the unrelated DLL ahead of System32 makes QtCore fail with
+# "procedure could not be found" before QApplication exists.
+$frozenInternalDir = Join-Path $frozenAppDir "_internal"
+$foreignIcu = Join-Path $frozenInternalDir "icuuc.dll"
+if (Test-Path -LiteralPath $foreignIcu -PathType Leaf) {
+    Remove-Item -LiteralPath $foreignIcu -Force
+    Get-ChildItem -LiteralPath $frozenInternalDir -File -Filter "icudt*.dll" | ForEach-Object {
+        Remove-Item -LiteralPath $_.FullName -Force
+    }
 }
 foreach ($requiredFile in @(
     "_internal\PySide6\QtCore.pyd",

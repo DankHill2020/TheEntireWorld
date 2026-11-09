@@ -27,6 +27,8 @@ def test_frozen_build_bundles_and_smoke_tests_matched_qt_runtime():
     ):
         assert f'"{module}"' in source
     assert "_internal\\PySide6\\Qt6Core.dll" in source
+    assert '$foreignIcu = Join-Path $frozenInternalDir "icuuc.dll"' in source
+    assert source.index('$foreignIcu = Join-Path $frozenInternalDir "icuuc.dll"') < source.index('$env:TECH_CONNECTOR_SMOKE_TEST = "1"')
     assert '$env:TECH_CONNECTOR_SMOKE_TEST = "1"' in source
     assert source.index('$env:TECH_CONNECTOR_SMOKE_TEST = "1"') < source.index("Portable zip:")
 
