@@ -454,27 +454,45 @@ def _discover_unreal_tools_functions() -> dict[str, dict[str, Any]]:
 
 
 def _count_base_unreal_python_api(project_root: str | None = None) -> int:
+    from tech_connector.services.unreal.unreal_api_index_service import (
+        load_cached_unreal_api_records,
+    )
+
+    names = set(load_cached_unreal_api_records())
     try:
         from tech_connector.bridges.unreal.unreal_intelligence import resolve_db_path
     except Exception:
-        return 0
+        return len(names)
     db_path = resolve_db_path(project_root)
     if not db_path.is_file():
-        return 0
+        return len(names)
     try:
         conn = sqlite3.connect(str(db_path))
         try:
-            return int(conn.execute("SELECT COUNT(*) FROM python_api WHERE dcc=?", ("Unreal",)).fetchone()[0])
+            names.update(
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT qualified_name FROM python_api WHERE dcc=?",
+                    ("Unreal",),
+                )
+                if row and row[0]
+            )
         finally:
             conn.close()
     except sqlite3.Error:
-        return 0
+        pass
+    return len(names)
 
 
 def _base_unreal_python_api_provider_status(
     project_root: str | None,
     count: int,
 ) -> dict[str, Any]:
+    from tech_connector.services.unreal.unreal_api_index_service import (
+        unreal_api_index_status,
+    )
+
+    cached_status = unreal_api_index_status()
     try:
         from tech_connector.bridges.unreal.unreal_intelligence import resolve_db_path
 
@@ -486,18 +504,22 @@ def _base_unreal_python_api_provider_status(
             "database": "",
             "reason": f"provider_import_failed: {exc}",
         }
-    if not db_path.is_file() or db_path.stat().st_size <= 0:
+    live_database_available = db_path.is_file() and db_path.stat().st_size > 0
+    if not cached_status["available"] and not live_database_available:
         return {
             "available": False,
             "count": 0,
             "database": str(db_path),
             "reason": "reflection_index_missing",
+            "canonical_cache": cached_status,
         }
     return {
         "available": int(count) > 0,
         "count": int(count),
         "database": str(db_path),
-        "reason": "" if int(count) > 0 else "reflection_index_has_no_unreal_rows",
+        "live_database_available": live_database_available,
+        "canonical_cache": cached_status,
+        "reason": "" if int(count) > 0 else "unreal_api_index_has_no_rows",
     }
 
 
@@ -559,35 +581,60 @@ def _resolve_base_unreal_python_api_item(name: str, project_root: str | None = N
     except Exception:
         return None
     db_path = resolve_db_path(project_root)
-    if not db_path.is_file():
-        return None
-    try:
-        conn = sqlite3.connect(str(db_path))
-        conn.row_factory = sqlite3.Row
+    row = None
+    if db_path.is_file():
         try:
-            row = conn.execute(
-                "SELECT qualified_name, object_type, signature, docstring, source, tags_json, metadata_json "
-                "FROM python_api WHERE dcc=? AND qualified_name=? LIMIT 1",
-                ("Unreal", name),
-            ).fetchone()
-        finally:
-            conn.close()
-    except sqlite3.Error:
+            conn = sqlite3.connect(str(db_path))
+            conn.row_factory = sqlite3.Row
+            try:
+                row = conn.execute(
+                    "SELECT qualified_name, object_type, signature, docstring, source, tags_json, metadata_json "
+                    "FROM python_api WHERE dcc=? AND qualified_name=? LIMIT 1",
+                    ("Unreal", name),
+                ).fetchone()
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            row = None
+    if row:
+        qualified = str(row["qualified_name"] or "")
+        return {
+            "kind": "base_unreal_python_api",
+            "name": qualified,
+            "function": qualified,
+            "object_type": row["object_type"],
+            "signature": row["signature"],
+            "docstring": row["docstring"],
+            "location": "base_unreal_api",
+            "source": row["source"],
+            "tags": _json_loads(row["tags_json"], []),
+            "metadata": _json_loads(row["metadata_json"], {}),
+            "implementation_state": "documented_or_reflected",
+        }
+
+    from tech_connector.services.unreal.unreal_api_index_service import (
+        resolve_cached_unreal_api_item,
+    )
+
+    cached = resolve_cached_unreal_api_item(name)
+    if not cached:
         return None
-    if not row:
-        return None
-    qualified = str(row["qualified_name"] or "")
+    qualified = str(cached.get("qualified_name") or name)
     return {
         "kind": "base_unreal_python_api",
         "name": qualified,
         "function": qualified,
-        "object_type": row["object_type"],
-        "signature": row["signature"],
-        "docstring": row["docstring"],
-        "location": "base_unreal_api",
-        "source": row["source"],
-        "tags": _json_loads(row["tags_json"], []),
-        "metadata": _json_loads(row["metadata_json"], {}),
+        "object_type": cached.get("object_type") or "unknown",
+        "signature": cached.get("signature") or "",
+        "docstring": cached.get("summary") or "",
+        "location": "canonical_unreal_docs_cache",
+        "source": cached.get("url") or cached.get("cache_file") or "",
+        "tags": ["unreal", "python_api", "official_docs_cache"],
+        "metadata": {
+            "docs_version": cached.get("docs_version"),
+            "source_kind": cached.get("source_kind"),
+            "cache_file": cached.get("cache_file"),
+        },
         "implementation_state": "documented_or_reflected",
     }
 

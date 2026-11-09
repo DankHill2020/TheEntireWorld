@@ -1245,7 +1245,7 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
                 found->second.events.push_back({frame,decode(row[3])});
             } else if(type=="ANIMCURVE"&&row.size()>=10){const std::string clip_id=decode(row[1]);auto found=world_.animation_clips.find(clip_id);if(found==world_.animation_clips.end())throw std::runtime_error("curve references unknown animation: "+clip_id);AnimationCurve curve;curve.joint_id=decode(row[2]);curve.attribute=decode(row[3]);curve.layer_weight=real_number(row,4,1.0);curve.additive=flag(row,5);const std::size_t count=static_cast<std::size_t>(std::stoull(row[6]));if(count>1000000U||row.size()<7+count*3)throw std::runtime_error("invalid animation key count");for(std::size_t index=0;index<count;++index)curve.keys.push_back({real_number(row,7+index*3),real_number(row,8+index*3),decode(row[9+index*3])});found->second.curves.push_back(std::move(curve));
             } else if(type=="SKIN"&&row.size()>=13){SkinBinding skin;skin.id=decode(row[1]);if(world_.skin_bindings.contains(skin.id))throw std::runtime_error("duplicate skin binding: "+skin.id);skin.mesh_id=decode(row[2]);skin.skeleton_id=decode(row[3]);skin.deformation_mode=decode(row[4]);skin.vertex_count=static_cast<std::size_t>(std::stoull(row[5]));skin.maximum_influences=static_cast<std::size_t>(std::stoull(row[6]));const std::size_t joint_count=static_cast<std::size_t>(std::stoull(row[7]));if(joint_count==0||joint_count>65535U||row.size()<8+joint_count+5)throw std::runtime_error("invalid skin joint map: "+skin.id);for(std::size_t index=0;index<joint_count;++index)skin.joint_ids.push_back(decode(row[8+index]));const std::size_t asset_start=8+joint_count;skin.inverse_bind_asset=row[asset_start];skin.rest_positions_asset=row[asset_start+1];skin.influence_offsets_asset=row[asset_start+2];skin.joint_indices_asset=row[asset_start+3];skin.weights_asset=row[asset_start+4];if(skin.vertex_count==0||skin.vertex_count>10000000U||skin.maximum_influences>32U)throw std::runtime_error("invalid skin binding dimensions: "+skin.id);world_.skin_bindings[skin.id]=std::move(skin);
-            } else if(type=="PHYSANIM"&&row.size()>=9){PhysicalAnimationBinding binding;binding.skeleton_id=decode(row[1]);binding.joint_id=decode(row[2]);binding.body=world_.find_entity(decode(row[3]));binding.pose_drive_strength=std::clamp(real_number(row,4,0.8),0.0,1.0);binding.damping=std::max(0.0,real_number(row,5,0.5));binding.maximum_force=std::max(0.0,real_number(row,6,10000.0));binding.physics_blend=std::clamp(real_number(row,7,1.0),0.0,1.0);binding.muscle_strength=std::clamp(real_number(row,8,1.0),0.0,1.0);if(binding.body==0U||!world_.rigid_bodies.contains(binding.body))throw std::runtime_error("physical animation references invalid rigid body");const auto skeleton=world_.skeletons.find(binding.skeleton_id);if(skeleton==world_.skeletons.end()||!skeleton->second.joint_indices.contains(binding.joint_id))throw std::runtime_error("physical animation references invalid skeleton joint: "+binding.joint_id);world_.physical_animation_bindings.push_back(std::move(binding));
+            } else if(type=="PHYSANIM"&&row.size()>=9){PhysicalAnimationBinding binding;binding.skeleton_id=decode(row[1]);binding.joint_id=decode(row[2]);binding.body=world_.find_entity(decode(row[3]));binding.pose_drive_strength=std::clamp(real_number(row,4,0.8),0.0,1.0);binding.damping=std::max(0.0,real_number(row,5,0.5));binding.maximum_force=std::max(0.0,real_number(row,6,10000.0));binding.physics_blend=std::clamp(real_number(row,7,1.0),0.0,1.0);binding.muscle_strength=std::clamp(real_number(row,8,1.0),0.0,1.0);binding.ragdoll_weight=std::clamp(real_number(row,9,1.0),0.0,1.0);if(binding.body==0U||!world_.rigid_bodies.contains(binding.body))throw std::runtime_error("physical animation references invalid rigid body");const auto skeleton=world_.skeletons.find(binding.skeleton_id);if(skeleton==world_.skeletons.end()||!skeleton->second.joint_indices.contains(binding.joint_id))throw std::runtime_error("physical animation references invalid skeleton joint: "+binding.joint_id);world_.physical_animation_bindings.push_back(std::move(binding));
             } else {
                 throw std::runtime_error("Invalid runtime record at line " +
                     std::to_string(line_number) + ": " + type);
@@ -1340,8 +1340,11 @@ void Runtime::set_camera_orbit(float yaw_degrees, float pitch_degrees) noexcept 
 void Runtime::tick(float delta_seconds) {
     const auto frame_start = Clock::now();
     const auto graph_start = Clock::now();
+    profile_.character_sweep_queries = 0;
+    profile_.character_sweep_hits = 0;
     locomotion_entity_=0U;
     execute(world_.tick, delta_seconds);
+    update_ragdoll_lifecycle(std::max(0.0F, delta_seconds));
     const auto clip=world_.animation_clips.find(active_animation_id_);
     const bool travel_matched=locomotion_entity_!=0U&&world_.transforms.contains(locomotion_entity_)&&clip!=world_.animation_clips.end()&&clip->second.reference_speed>0.0;
     const WorldVector3 start=travel_matched?world_.transforms.at(locomotion_entity_).position:WorldVector3{};
@@ -1492,7 +1495,11 @@ void Runtime::apply_physical_animation_drives(double step_seconds) {
         const Matrix4& target = skeleton->second.joints[joint_index->second].world;
         const WorldVector3 target_position{target[12], target[13], target[14]};
         const WorldVector3 position_error = subtract(target_position, transform->second.position);
-        const double strength = binding.pose_drive_strength * binding.muscle_strength;
+        double lifecycle_muscle = 1.0;
+        if (const auto state = ragdoll_states_.find(binding.skeleton_id); state != ragdoll_states_.end())
+            lifecycle_muscle = 1.0 +
+                (state->second.diagnostic.effective_muscle_strength - 1.0) * binding.ragdoll_weight;
+        const double strength = binding.pose_drive_strength * binding.muscle_strength * lifecycle_muscle;
         const double spring = 120.0 * strength;
         WorldVector3 force = subtract(scale(position_error, spring), scale(body->second.velocity, binding.damping * 12.0));
         const double force_length = vector_length(force);
@@ -1529,7 +1536,10 @@ void Runtime::blend_physical_animation_pose() {
         const auto joint_index = skeleton->second.joint_indices.find(binding.joint_id);
         if (joint_index == skeleton->second.joint_indices.end()) continue;
         Matrix4& pose = skeleton->second.joints[joint_index->second].world;
-        const double blend = binding.physics_blend * binding.muscle_strength;
+        double lifecycle_blend = 1.0;
+        if (const auto state = ragdoll_states_.find(binding.skeleton_id); state != ragdoll_states_.end())
+            lifecycle_blend = state->second.diagnostic.effective_physics_blend * binding.ragdoll_weight;
+        const double blend = binding.physics_blend * binding.muscle_strength * lifecycle_blend;
         const Matrix4 body_rotation = rotation_matrix(
             transform->second.rotation.x, transform->second.rotation.y, transform->second.rotation.z);
         for (std::size_t index = 0; index < 12; ++index)
@@ -1537,6 +1547,175 @@ void Runtime::blend_physical_animation_pose() {
         pose[12] = pose[12] * (1.0 - blend) + transform->second.position.x * blend;
         pose[13] = pose[13] * (1.0 - blend) + transform->second.position.y * blend;
         pose[14] = pose[14] * (1.0 - blend) + transform->second.position.z * blend;
+    }
+}
+
+bool Runtime::enter_ragdoll(const std::string& skeleton_id, EntityId character_root,
+                            double blend_seconds, double muscle_strength) {
+    if (!world_.skeletons.contains(skeleton_id) || character_root == 0U ||
+        !world_.transforms.contains(character_root) || !world_.rigid_bodies.contains(character_root) ||
+        !std::isfinite(blend_seconds) ||
+        !std::isfinite(muscle_strength) || blend_seconds < 0.0)
+        return false;
+    const bool has_physics = std::any_of(
+        world_.physical_animation_bindings.begin(), world_.physical_animation_bindings.end(),
+        [&](const PhysicalAnimationBinding& binding) {
+            return binding.skeleton_id == skeleton_id && world_.rigid_bodies.contains(binding.body) &&
+                world_.transforms.contains(binding.body);
+        });
+    if (!has_physics) return false;
+    RagdollState& state = ragdoll_states_[skeleton_id];
+    state = {};
+    state.diagnostic.skeleton_id = skeleton_id;
+    state.diagnostic.character_root = character_root;
+    state.diagnostic.phase = blend_seconds <= 1.0e-9 ? RagdollPhase::ragdoll : RagdollPhase::entering;
+    state.diagnostic.phase_alpha = blend_seconds <= 1.0e-9 ? 1.0 : 0.0;
+    state.diagnostic.effective_muscle_strength = 1.0;
+    state.diagnostic.effective_physics_blend = blend_seconds <= 1.0e-9 ? 1.0 : 0.0;
+    state.diagnostic.movement_locked = true;
+    state.enter_seconds = blend_seconds;
+    state.ragdoll_muscle_strength = std::clamp(muscle_strength, 0.0, 1.0);
+    world_.events.push_back("RagdollRequested:" + skeleton_id);
+    if (state.diagnostic.phase == RagdollPhase::ragdoll)
+        world_.events.push_back("RagdollEntered:" + skeleton_id);
+    return true;
+}
+
+bool Runtime::recover_ragdoll(const std::string& skeleton_id,
+                              double recovery_seconds, double get_up_seconds,
+                              std::string face_up_clip, std::string face_down_clip) {
+    auto found = ragdoll_states_.find(skeleton_id);
+    if (found == ragdoll_states_.end() || !std::isfinite(recovery_seconds) ||
+        !std::isfinite(get_up_seconds) || recovery_seconds < 0.0 || get_up_seconds < 0.0 ||
+        found->second.diagnostic.phase == RagdollPhase::active)
+        return false;
+    const auto valid_clip = [&](const std::string& clip_id) {
+        if (clip_id.empty()) return true;
+        const auto clip = world_.animation_clips.find(clip_id);
+        return clip != world_.animation_clips.end() && clip->second.skeleton_id == skeleton_id;
+    };
+    if (!valid_clip(face_up_clip) || !valid_clip(face_down_clip)) return false;
+    RagdollState& state = found->second;
+    const auto primary = std::find_if(
+        world_.physical_animation_bindings.begin(), world_.physical_animation_bindings.end(),
+        [&](const PhysicalAnimationBinding& binding) {
+            return binding.skeleton_id == skeleton_id && world_.transforms.contains(binding.body);
+        });
+    if (primary == world_.physical_animation_bindings.end()) return false;
+    const Transform& body_transform = world_.transforms.at(primary->body);
+    state.diagnostic.face_up = std::sin(
+        static_cast<double>(body_transform.rotation.x) * 0.017453292519943295) >= 0.0;
+    state.diagnostic.get_up_variant = state.diagnostic.face_up ? "face_up" : "face_down";
+    state.face_up_clip = std::move(face_up_clip);
+    state.face_down_clip = std::move(face_down_clip);
+    state.diagnostic.selected_get_up_clip = state.diagnostic.face_up
+        ? state.face_up_clip : state.face_down_clip;
+    Transform& root_transform = world_.transforms.at(state.diagnostic.character_root);
+    state.recovery_start = root_transform.position;
+    state.recovery_start_yaw = root_transform.rotation.y;
+    state.recovery_target_yaw = body_transform.rotation.y;
+    state.diagnostic.recovery_position = body_transform.position;
+    if (world_.simulation_settings.floor_enabled) {
+        const auto collider = world_.colliders.find(state.diagnostic.character_root);
+        state.diagnostic.recovery_position.y = collider == world_.colliders.end()
+            ? std::max(0.0, state.diagnostic.recovery_position.y)
+            : collider->second.half_extents.y - collider->second.center_offset.y;
+    }
+    if (auto root_body = world_.rigid_bodies.find(state.diagnostic.character_root);
+        root_body != world_.rigid_bodies.end()) {
+        root_body->second.velocity = {};
+        root_body->second.angular_velocity = {};
+        root_body->second.sleeping = false;
+    }
+    state.elapsed = 0.0;
+    state.recovery_seconds = recovery_seconds;
+    state.get_up_seconds = get_up_seconds;
+    state.diagnostic.phase = RagdollPhase::recovering;
+    state.diagnostic.phase_alpha = recovery_seconds <= 1.0e-9 ? 1.0 : 0.0;
+    state.diagnostic.movement_locked = true;
+    world_.events.push_back(
+        "RagdollRecoveryStarted:" + skeleton_id + ":" + state.diagnostic.get_up_variant);
+    return true;
+}
+
+const RagdollDiagnostic* Runtime::ragdoll_diagnostic(const std::string& skeleton_id) const noexcept {
+    const auto found = ragdoll_states_.find(skeleton_id);
+    return found == ragdoll_states_.end() ? nullptr : &found->second.diagnostic;
+}
+
+bool Runtime::ragdoll_locks_character(EntityId entity) const noexcept {
+    return std::any_of(ragdoll_states_.begin(), ragdoll_states_.end(),
+        [entity](const auto& item) {
+            return item.second.diagnostic.character_root == entity &&
+                item.second.diagnostic.movement_locked;
+        });
+}
+
+void Runtime::update_ragdoll_lifecycle(double step_seconds) {
+    for (auto& [skeleton_id, state] : ragdoll_states_) {
+        state.elapsed += step_seconds;
+        auto& diagnostic = state.diagnostic;
+        const auto alpha_for = [&](double duration) {
+            return duration <= 1.0e-9 ? 1.0 : std::clamp(state.elapsed / duration, 0.0, 1.0);
+        };
+        if (diagnostic.phase == RagdollPhase::entering) {
+            diagnostic.phase_alpha = alpha_for(state.enter_seconds);
+            diagnostic.effective_muscle_strength = 1.0 +
+                (state.ragdoll_muscle_strength - 1.0) * diagnostic.phase_alpha;
+            diagnostic.effective_physics_blend = diagnostic.phase_alpha;
+            if (diagnostic.phase_alpha >= 1.0) {
+                diagnostic.phase = RagdollPhase::ragdoll;
+                state.elapsed = 0.0;
+                world_.events.push_back("RagdollEntered:" + skeleton_id);
+            }
+        } else if (diagnostic.phase == RagdollPhase::ragdoll) {
+            diagnostic.phase_alpha = 1.0;
+            diagnostic.effective_muscle_strength = state.ragdoll_muscle_strength;
+            diagnostic.effective_physics_blend = 1.0;
+        } else if (diagnostic.phase == RagdollPhase::recovering) {
+            diagnostic.phase_alpha = alpha_for(state.recovery_seconds);
+            diagnostic.effective_muscle_strength = state.ragdoll_muscle_strength +
+                (1.0 - state.ragdoll_muscle_strength) * diagnostic.phase_alpha;
+            diagnostic.effective_physics_blend = 1.0;
+            if (auto root = world_.transforms.find(diagnostic.character_root);
+                root != world_.transforms.end()) {
+                const double alpha = diagnostic.phase_alpha;
+                root->second.position = add(
+                    state.recovery_start,
+                    scale(subtract(diagnostic.recovery_position, state.recovery_start), alpha));
+                const double yaw_delta = std::remainder(
+                    state.recovery_target_yaw - state.recovery_start_yaw, 360.0);
+                root->second.rotation.y = static_cast<float>(state.recovery_start_yaw + yaw_delta * alpha);
+            }
+            if (diagnostic.phase_alpha >= 1.0) {
+                diagnostic.phase = RagdollPhase::getting_up;
+                state.elapsed = 0.0;
+                if (!diagnostic.selected_get_up_clip.empty()) {
+                    previous_animation_id_ = active_animation_id_;
+                    active_animation_id_ = diagnostic.selected_get_up_clip;
+                    animation_time_seconds_ = 0.0;
+                    animation_playing_ = true;
+                }
+                world_.events.push_back(
+                    "RagdollGetUpStarted:" + skeleton_id + ":" + diagnostic.get_up_variant);
+            }
+        } else if (diagnostic.phase == RagdollPhase::getting_up) {
+            diagnostic.phase_alpha = alpha_for(state.get_up_seconds);
+            diagnostic.effective_muscle_strength = 1.0;
+            diagnostic.effective_physics_blend = 1.0 - diagnostic.phase_alpha;
+            if (diagnostic.phase_alpha >= 1.0) {
+                diagnostic.phase = RagdollPhase::active;
+                diagnostic.movement_locked = false;
+                diagnostic.effective_physics_blend = 0.0;
+                state.elapsed = 0.0;
+                world_.events.push_back("RagdollRecovered:" + skeleton_id);
+            }
+        } else {
+            diagnostic.phase_alpha = 1.0;
+            diagnostic.effective_muscle_strength = 1.0;
+            diagnostic.effective_physics_blend = 0.0;
+            diagnostic.movement_locked = false;
+        }
     }
 }
 
@@ -1604,6 +1783,27 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                 body.velocity.z = input_axis_.y * speed;
             } else if (item.operation == "input.read_axis" && !args.empty()) {
                 store_vector(graph_value_key(item, "value"), {input_axis_.x, input_axis_.y, 0.0});
+            } else if (item.operation == "character.ragdoll" && args.size() >= 2) {
+                const auto id = resolve_entity(args[0]);
+                if (!enter_ragdoll(args[1], id, argument_real(item, 2, 0.15),
+                                   argument_real(item, 3, 0.0)))
+                    throw std::runtime_error("unable to enter ragdoll for skeleton: " + args[1]);
+            } else if (item.operation == "character.recover" && args.size() >= 2) {
+                const auto id = resolve_entity(args[0]);
+                const auto* state = ragdoll_diagnostic(args[1]);
+                if (state == nullptr || state->character_root != id ||
+                    !recover_ragdoll(args[1], argument_real(item, 2, 0.35),
+                                     argument_real(item, 3, 0.45),
+                                     args.size() > 4 ? args[4] : std::string{},
+                                     args.size() > 5 ? args[5] : std::string{}))
+                    throw std::runtime_error("unable to recover ragdoll for skeleton: " + args[1]);
+            } else if (item.operation == "character.move" && args.size() >= 6 &&
+                       ragdoll_locks_character(resolve_entity(args[0]))) {
+                const auto id = resolve_entity(args[0]);
+                auto& body = world_.rigid_bodies.at(id);
+                body.velocity.x = 0.0;
+                body.velocity.z = 0.0;
+                motion_intents_[id] = {};
             } else if (item.operation == "character.move" && args.size() >= 6) {
                 const auto id = resolve_entity(args[0]);
                 if (id == 0U || !world_.rigid_bodies.contains(id) || !world_.transforms.contains(id))
@@ -1699,7 +1899,28 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                 };
                 body.velocity.x = approach(body.velocity.x, input_x * speed);
                 body.velocity.z = approach(body.velocity.z, input_z * speed);
+                if (delta_seconds > 0.0F) {
+                    const auto collider = world_.colliders.find(id);
+                    if (collider != world_.colliders.end() && collider->second.shape == ColliderShape::capsule) {
+                        const WorldVector3 proposed{
+                            body.velocity.x * delta_seconds, 0.0, body.velocity.z * delta_seconds,
+                        };
+                        const CharacterMoveResult safe_move = move_capsule(
+                            world_.transforms.at(id).position, proposed,
+                            collider->second.radius, collider->second.half_height,
+                            0.005, 4, collider->second.mask, id);
+                        ++profile_.character_sweep_queries;
+                        profile_.character_sweep_hits += safe_move.hits.size();
+                        body.velocity.x = (safe_move.position.x - world_.transforms.at(id).position.x) /
+                            static_cast<double>(delta_seconds);
+                        body.velocity.z = (safe_move.position.z - world_.transforms.at(id).position.z) /
+                            static_cast<double>(delta_seconds);
+                    }
+                }
                 body.sleeping = false;
+            } else if (item.operation == "character.jump" && args.size() >= 4 &&
+                       ragdoll_locks_character(resolve_entity(args[0]))) {
+                character_jump_buffer_seconds_[resolve_entity(args[0])] = 0.0;
             } else if (item.operation == "character.jump" && args.size() >= 4) {
                 const auto id = resolve_entity(args[0]);
                 if (id == 0U || !world_.rigid_bodies.contains(id))
@@ -2763,6 +2984,193 @@ const std::vector<PhysicsContact>& Runtime::physics_contacts() const noexcept { 
 
 const std::vector<PhysicsJointDiagnostic>& Runtime::physics_joint_diagnostics() const noexcept {
     return physics_joint_diagnostics_;
+}
+
+std::vector<EntityId> Runtime::overlap_capsule(
+    const WorldVector3& position, double radius, double half_height,
+    std::uint32_t layer_mask, EntityId ignored_entity, bool ignore_triggers) const {
+    if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z) ||
+        !std::isfinite(radius) || !std::isfinite(half_height) || radius <= 0.0 || half_height < 0.0)
+        throw std::invalid_argument("Capsule overlap requires a finite position and positive dimensions.");
+    Collider query{};
+    query.shape = ColliderShape::capsule;
+    query.radius = radius;
+    query.half_height = half_height;
+    query.half_extents = {radius, radius + half_height, radius};
+    query.world_up = true;
+    Transform query_transform{};
+    query_transform.position = position;
+    const WorldVector3 query_extents{radius, radius + half_height, radius};
+    std::vector<EntityId> result;
+    for (const auto& [entity, collider] : world_.colliders) {
+        if (entity == ignored_entity || (ignore_triggers && collider.trigger) ||
+            (collider.layer & layer_mask) == 0U || !world_.transforms.contains(entity)) continue;
+        const Transform& obstacle_transform = world_.transforms.at(entity);
+        const WorldVector3 obstacle_center = add(
+            obstacle_transform.position,
+            collider.world_up
+                ? collider.center_offset
+                : rotate_local_vector(collider.center_offset, obstacle_transform.rotation));
+        const WorldVector3 obstacle_extents = collider_world_half_extents(obstacle_transform, collider);
+        if (std::fabs(position.x - obstacle_center.x) > query_extents.x + obstacle_extents.x ||
+            std::fabs(position.y - obstacle_center.y) > query_extents.y + obstacle_extents.y ||
+            std::fabs(position.z - obstacle_center.z) > query_extents.z + obstacle_extents.z)
+            continue;
+        if (collider_manifold(query_transform, query, obstacle_transform, collider).hit)
+            result.push_back(entity);
+    }
+    std::sort(result.begin(), result.end());
+    return result;
+}
+
+bool Runtime::sweep_capsule(
+    const WorldVector3& start, const WorldVector3& delta, double radius, double half_height,
+    PhysicsSweepHit& hit, std::uint32_t layer_mask, EntityId ignored_entity,
+    bool ignore_triggers) const {
+    hit = {};
+    if (!std::isfinite(start.x) || !std::isfinite(start.y) || !std::isfinite(start.z) ||
+        !std::isfinite(delta.x) || !std::isfinite(delta.y) || !std::isfinite(delta.z) ||
+        !std::isfinite(radius) || !std::isfinite(half_height) || radius <= 0.0 || half_height < 0.0)
+        throw std::invalid_argument("Capsule sweep requires finite vectors and positive dimensions.");
+
+    Collider query{};
+    query.shape = ColliderShape::capsule;
+    query.radius = radius;
+    query.half_height = half_height;
+    query.half_extents = {radius, radius + half_height, radius};
+    query.world_up = true;
+    const WorldVector3 end = add(start, delta);
+    const WorldVector3 query_extents{radius, radius + half_height, radius};
+    const WorldVector3 sweep_min{
+        std::min(start.x, end.x) - query_extents.x,
+        std::min(start.y, end.y) - query_extents.y,
+        std::min(start.z, end.z) - query_extents.z};
+    const WorldVector3 sweep_max{
+        std::max(start.x, end.x) + query_extents.x,
+        std::max(start.y, end.y) + query_extents.y,
+        std::max(start.z, end.z) + query_extents.z};
+    std::vector<EntityId> candidates;
+    candidates.reserve(world_.colliders.size());
+    for (const auto& [entity, collider] : world_.colliders) {
+        if (entity == ignored_entity || (ignore_triggers && collider.trigger) ||
+            (collider.layer & layer_mask) == 0U || !world_.transforms.contains(entity))
+            continue;
+        const Transform& obstacle_transform = world_.transforms.at(entity);
+        const WorldVector3 obstacle_center = add(
+            obstacle_transform.position,
+            collider.world_up
+                ? collider.center_offset
+                : rotate_local_vector(collider.center_offset, obstacle_transform.rotation));
+        const WorldVector3 obstacle_extents = collider_world_half_extents(obstacle_transform, collider);
+        if (obstacle_center.x + obstacle_extents.x < sweep_min.x ||
+            obstacle_center.y + obstacle_extents.y < sweep_min.y ||
+            obstacle_center.z + obstacle_extents.z < sweep_min.z ||
+            obstacle_center.x - obstacle_extents.x > sweep_max.x ||
+            obstacle_center.y - obstacle_extents.y > sweep_max.y ||
+            obstacle_center.z - obstacle_extents.z > sweep_max.z)
+            continue;
+        candidates.push_back(entity);
+    }
+    std::sort(candidates.begin(), candidates.end());
+
+    struct QueryContact { EntityId entity{0}; ContactManifold manifold{}; };
+    const auto contact_at = [&](const WorldVector3& position) {
+        QueryContact best{};
+        Transform query_transform{};
+        query_transform.position = position;
+        for (const EntityId entity : candidates) {
+            const ContactManifold candidate = collider_manifold(
+                query_transform, query, world_.transforms.at(entity), world_.colliders.at(entity));
+            if (!candidate.hit) continue;
+            if (best.entity == 0U || candidate.penetration > best.manifold.penetration + 1.0e-12 ||
+                (std::fabs(candidate.penetration - best.manifold.penetration) <= 1.0e-12 && entity < best.entity))
+                best = {entity, candidate};
+        }
+        return best;
+    };
+    const auto write_hit = [&](const QueryContact& contact, double fraction, bool start_penetrating) {
+        hit.entity = contact.entity;
+        hit.point = contact.manifold.point;
+        hit.normal = scale(contact.manifold.normal, -1.0);
+        hit.fraction = std::clamp(fraction, 0.0, 1.0);
+        hit.distance = vector_length(delta) * hit.fraction;
+        hit.penetration = contact.manifold.penetration;
+        hit.start_penetrating = start_penetrating;
+    };
+
+    const QueryContact initial = contact_at(start);
+    if (initial.entity != 0U) {
+        write_hit(initial, 0.0, true);
+        return true;
+    }
+    const double distance = vector_length(delta);
+    if (distance <= 1.0e-12 || candidates.empty()) return false;
+
+    // Character movement is short-range and frame-local. Sampling at a fraction
+    // of capsule radius gives stable broad coverage; binary refinement makes the
+    // final impact independent of the sample spacing.
+    const double sample_distance = std::max(0.005, std::min(0.05, radius * 0.2));
+    const int sample_count = std::clamp(
+        static_cast<int>(std::ceil(distance / sample_distance)), 1, 1024);
+    double previous_fraction = 0.0;
+    for (int sample = 1; sample <= sample_count; ++sample) {
+        const double fraction = static_cast<double>(sample) / static_cast<double>(sample_count);
+        const QueryContact contact = contact_at(add(start, scale(delta, fraction)));
+        if (contact.entity == 0U) {
+            previous_fraction = fraction;
+            continue;
+        }
+        double low = previous_fraction;
+        double high = fraction;
+        QueryContact refined = contact;
+        for (int iteration = 0; iteration < 18; ++iteration) {
+            const double middle = 0.5 * (low + high);
+            const QueryContact middle_contact = contact_at(add(start, scale(delta, middle)));
+            if (middle_contact.entity == 0U) low = middle;
+            else { high = middle; refined = middle_contact; }
+        }
+        write_hit(refined, high, false);
+        return true;
+    }
+    return false;
+}
+
+CharacterMoveResult Runtime::move_capsule(
+    const WorldVector3& start, const WorldVector3& desired_delta,
+    double radius, double half_height, double skin_width, int maximum_iterations,
+    std::uint32_t layer_mask, EntityId ignored_entity) const {
+    if (!std::isfinite(skin_width) || skin_width < 0.0)
+        throw std::invalid_argument("Character move skin width must be finite and nonnegative.");
+    CharacterMoveResult result{};
+    result.position = start;
+    result.remaining_delta = desired_delta;
+    const int iteration_limit = std::clamp(maximum_iterations, 1, 16);
+    for (int iteration = 0; iteration < iteration_limit; ++iteration) {
+        const double remaining_distance = vector_length(result.remaining_delta);
+        if (remaining_distance <= 1.0e-9) { result.remaining_delta = {}; break; }
+        ++result.iterations;
+        PhysicsSweepHit hit{};
+        if (!sweep_capsule(result.position, result.remaining_delta, radius, half_height, hit,
+                           layer_mask, ignored_entity, true)) {
+            result.position = add(result.position, result.remaining_delta);
+            result.remaining_delta = {};
+            break;
+        }
+        result.hits.push_back(hit);
+        result.started_penetrating = result.started_penetrating || hit.start_penetrating;
+        if (hit.start_penetrating) {
+            result.position = add(result.position, scale(hit.normal, hit.penetration + skin_width));
+            continue;
+        }
+        const double safe_fraction = std::max(0.0, hit.fraction - skin_width / remaining_distance);
+        result.position = add(result.position, scale(result.remaining_delta, safe_fraction));
+        result.position = add(result.position, scale(hit.normal, skin_width));
+        WorldVector3 leftover = scale(result.remaining_delta, 1.0 - safe_fraction);
+        const double into_surface = dot(leftover, hit.normal);
+        if (into_surface < 0.0) leftover = subtract(leftover, scale(hit.normal, into_surface));
+        result.remaining_delta = leftover;
+    }
+    return result;
 }
 
 bool Runtime::raycast(const WorldVector3& origin, const WorldVector3& direction, double maximum_distance,

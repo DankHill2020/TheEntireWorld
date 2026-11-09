@@ -58,17 +58,30 @@
 #include "PhysicsEngine/BodyInstance.h"
 #include "PhysicsEngine/PhysicsConstraintTemplate.h"
 #include "PhysicsEngine/SkeletalBodySetup.h"
+#include "PhysicsEngine/PhysicsSettings.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "ControlRig.h"
+#include "ControlRigBlueprintLegacy.h"
+#include "Units/Execution/RigUnit_BeginExecution.h"
 #include "Factories/PhysicsAssetFactory.h"
 #include "PhysicsAssetUtils.h"
 #include "PoseSearch/PoseSearchDatabase.h"
+#include "PoseSearch/PoseSearchContext.h"
+#include "PoseSearch/PoseSearchDerivedData.h"
+#include "PoseSearch/PoseSearchEvent.h"
 #include "PoseSearch/PoseSearchFeatureChannel.h"
+#include "PoseSearch/PoseSearchHistory.h"
+#include "PoseSearch/PoseSearchIndex.h"
 #include "PoseSearch/PoseSearchSchema.h"
+#include "IObjectChooser.h"
 #include "UObject/UnrealType.h"
 #include "Dom/JsonObject.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
 #include "JsonObjectConverter.h"
 #include "Misc/PackageName.h"
+#include "Misc/MemStack.h"
 #include "AssetRegistry/AssetRegistryModule.h"
 #include "AssetToolsModule.h"
 #include "IAssetTools.h"
@@ -110,6 +123,22 @@
 #include "Sound/SoundCue.h"
 #include "Sound/SoundWave.h"
 #include "Sound/SoundNodeWavePlayer.h"
+#endif
+
+// UE 5.8 exposes FSearchContext::AddNewFeatureVectorBuilder but does not export
+// FCachedQuery's trivial constructor from PoseSearch. Keep this adapter pinned
+// to 5.8 so editor automation can submit real off-index feature vectors to
+// UPoseSearchDatabase::Search without duplicating the search implementation.
+#if ENGINE_MAJOR_VERSION == 5 && ENGINE_MINOR_VERSION == 8
+namespace UE::PoseSearch
+{
+FCachedQuery::FCachedQuery(const UPoseSearchSchema* InSchema)
+    : Schema(InSchema)
+{
+    check(InSchema);
+    Values.SetNumZeroed(InSchema->SchemaCardinality);
+}
+}
 #endif
 
 static FString AIStudioJsonString(const TSharedRef<FJsonObject>& Object)

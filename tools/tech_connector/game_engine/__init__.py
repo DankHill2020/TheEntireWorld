@@ -1,118 +1,37 @@
 """The Entire World scene authoring and game-runtime package.
 
-This package is intentionally independent from ``tech_connector.engine``, which
-owns AI request reasoning. Qt windows consume these headless systems but do not
-live here, so the same scene can run in the desktop DCC, tools, tests, or a game.
-Game-engine editor surfaces live in ``tech_connector.ui.game_engine`` and the
-connected scene viewer lives in ``tech_connector.ui.dcc_viewer``.
+The package root deliberately stays lightweight. Importing a focused helper
+must not construct the whole authoring, deformation, scene, and runtime stack.
+Legacy deformation symbols remain available through lazy attribute resolution.
 """
 
-from tech_connector.game_engine import authoring, deformation, integration, runtime, scene
-from tech_connector.game_engine.deformation import (
-    DeformationWeightMap,
-    DeformationStackRuntime,
-    DeformationStackTelemetry,
-    DeformationLodController,
-    FleshDeformerSettings,
-    FleshRuntimeState,
-    GpuSecondaryMotionState,
-    MuscleDeformerSettings,
-    MuscleRuntimeState,
-    PoseSpaceTissueDriver,
-    JiggleDeformerSettings,
-    JiggleRuntimeState,
-    SECONDARY_MOTION_PRESETS,
-    SecondaryMotionPreset,
-    SimulationMeshBinding,
-    SimulationMeshBindingEntry,
-    attach_deformation_map,
-    attach_flesh_deformer,
-    attach_jiggle_deformer,
-    attach_muscle_deformer,
-    attach_secondary_motion_preset,
-    blend_deformation,
-    evaluate_jiggle,
-    evaluate_flesh,
-    evaluate_gpu_deformation_stack,
-    evaluate_muscle,
-    flesh_export_contract,
-    secondary_motion_export_contract,
-    secondary_motion_preset,
-    muscle_export_contract,
-    set_muscle_activation,
-    sample_simulation_mesh,
-    DeformationTransferArtifact,
-    build_deformation_transfer_plan,
-    qualify_deformation_point_cache,
-    BlendShapeCorrectiveDriver,
-    BlendShapeFrame,
-    BlendShapeTarget,
-    BlendShapeTelemetry,
-    attach_blend_shape_deformer,
-    blend_shape_export_contract,
-    blend_shape_payload,
-    blend_shape_target_from_positions,
-    blend_shape_target_from_dict,
-    blend_shape_targets_from_payload,
-    build_blend_shape_destination_manifest,
-    blend_shape_targets_from_destination_manifest,
-    evaluate_blend_shape,
-    set_blend_shape_weights,
-)
+from __future__ import annotations
 
-__all__ = [
-    "DeformationWeightMap",
-    "DeformationStackRuntime",
-    "DeformationStackTelemetry",
-    "DeformationLodController",
-    "FleshDeformerSettings",
-    "FleshRuntimeState",
-    "GpuSecondaryMotionState",
-    "MuscleDeformerSettings",
-    "MuscleRuntimeState",
-    "PoseSpaceTissueDriver",
-    "JiggleDeformerSettings",
-    "JiggleRuntimeState",
-    "SECONDARY_MOTION_PRESETS",
-    "SecondaryMotionPreset",
-    "SimulationMeshBinding",
-    "SimulationMeshBindingEntry",
-    "attach_deformation_map",
-    "attach_flesh_deformer",
-    "attach_jiggle_deformer",
-    "attach_muscle_deformer",
-    "attach_secondary_motion_preset",
-    "authoring",
-    "blend_deformation",
-    "deformation",
-    "evaluate_jiggle",
-    "evaluate_flesh",
-    "evaluate_gpu_deformation_stack",
-    "evaluate_muscle",
-    "flesh_export_contract",
-    "secondary_motion_export_contract",
-    "secondary_motion_preset",
-    "muscle_export_contract",
-    "set_muscle_activation",
-    "integration",
-    "runtime",
-    "sample_simulation_mesh",
-    "scene",
-    "DeformationTransferArtifact",
-    "build_deformation_transfer_plan",
-    "qualify_deformation_point_cache",
-    "BlendShapeCorrectiveDriver",
-    "BlendShapeFrame",
-    "BlendShapeTarget",
-    "BlendShapeTelemetry",
-    "attach_blend_shape_deformer",
-    "blend_shape_export_contract",
-    "blend_shape_payload",
-    "blend_shape_target_from_positions",
-    "blend_shape_target_from_dict",
-    "blend_shape_targets_from_payload",
-    "build_blend_shape_destination_manifest",
-    "blend_shape_targets_from_destination_manifest",
-    "evaluate_blend_shape",
-    "set_blend_shape_weights",
-]
+from importlib import import_module
+from typing import Any
+
+
+_SUBMODULES = frozenset({"authoring", "deformation", "integration", "runtime", "scene"})
+
+
+def __getattr__(name: str) -> Any:
+    if name in _SUBMODULES:
+        module = import_module(f"{__name__}.{name}")
+        globals()[name] = module
+        return module
+
+    deformation = import_module(f"{__name__}.deformation")
+    try:
+        value = getattr(deformation, name)
+    except AttributeError as exc:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}") from exc
+    globals()[name] = value
+    return value
+
+
+def __dir__() -> list[str]:
+    deformation = import_module(f"{__name__}.deformation")
+    return sorted(set(globals()) | set(_SUBMODULES) | set(getattr(deformation, "__all__", ())))
+
+
+__all__ = sorted(_SUBMODULES)

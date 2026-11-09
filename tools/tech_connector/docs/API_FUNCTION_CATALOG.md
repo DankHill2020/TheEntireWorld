@@ -12,7 +12,7 @@ target path through the host namespace's `.call(...)` method.
 - [blender](#blender) (35 functions)
 - [gimp](#gimp) (0 functions)
 - [houdini](#houdini) (19 functions)
-- [maya](#maya) (458 functions)
+- [maya](#maya) (463 functions)
 - [motionbuilder](#motionbuilder) (43 functions)
 - [photoshop](#photoshop) (0 functions)
 - [substance_painter](#substance_painter) (3 functions)
@@ -49,8 +49,8 @@ target path through the host namespace's `.call(...)` method.
 - API names: `api_call`
 - Args:
   - `function` (str), required
-  - `args` (list[Any] | None), default `None`
-  - `kwargs` (dict[str, Any] | None), default `None`
+  - `args` (list[Any] | None), required
+  - `kwargs` (dict[str, Any] | None), required
 - Source: [operations.py:204](C:/depot/tools/max_tools/operations.py:204)
 
 ### `api.dcc.host("3dsmax").camera_names(...)`
@@ -59,7 +59,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `camera_names(*, runtime=None) -> list[str]`
 - API names: `camera_names`
 - Args:
-  - `runtime`, default `None`
+  - `runtime`, required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").rig_names(...)`](#apidcchost3dsmaxrig_names) -> `max_tools.Cinematics.SequenceUI.sequence_utils.rig_names` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:63](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:63)
   - same_module: [`api.dcc.host("3dsmax").selected_node_names(...)`](#apidcchost3dsmaxselected_node_names) -> `max_tools.Cinematics.SequenceUI.sequence_utils.selected_node_names` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:54](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:54)
@@ -71,7 +71,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `display_range(*, runtime=None) -> tuple[int, int]`
 - API names: `display_range`
 - Args:
-  - `runtime`, default `None`
+  - `runtime`, required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").set_display_range(...)`](#apidcchost3dsmaxset_display_range) -> `max_tools.Cinematics.SequenceUI.sequence_utils.set_display_range` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:47](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:47)
 - Source: [sequence_utils.py:41](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:41)
@@ -82,7 +82,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `entries_from_cameras(*, runtime=None) -> list[dict[str, Any]]`
 - API names: `entries_from_cameras`
 - Args:
-  - `runtime`, default `None`
+  - `runtime`, required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").entries_from_selection(...)`](#apidcchost3dsmaxentries_from_selection) -> `max_tools.Cinematics.SequenceUI.sequence_utils.entries_from_selection` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:152](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:152)
 - Source: [sequence_utils.py:169](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:169)
@@ -93,7 +93,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `entries_from_selection(*, runtime=None) -> list[dict[str, Any]]`
 - API names: `entries_from_selection`
 - Args:
-  - `runtime`, default `None`
+  - `runtime`, required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").entries_from_cameras(...)`](#apidcchost3dsmaxentries_from_cameras) -> `max_tools.Cinematics.SequenceUI.sequence_utils.entries_from_cameras` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:169](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:169)
 - Source: [sequence_utils.py:152](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:152)
@@ -106,7 +106,7 @@ target path through the host namespace's `.call(...)` method.
 - Args:
   - `capability` (str), required
   - `payload` (dict[str, Any]), required
-- Source: [rigging_host_adapter.py:260](C:/depot/tools/max_tools/Rigging/rigging_host_adapter.py:260)
+- Source: [rigging_host_adapter.py:261](C:/depot/tools/max_tools/Rigging/rigging_host_adapter.py:261)
 
 ### `api.dcc.host("3dsmax").export_entry(...)`
 
@@ -115,8 +115,8 @@ target path through the host namespace's `.call(...)` method.
 - API names: `export_entry`
 - Args:
   - `entry` (Mapping[str, Any]), required
-  - `default_directory` (str), default `''`
-  - `runtime`, default `None`
+  - `default_directory` (str), required
+  - `runtime`, required
 - Source: [sequence_utils.py:182](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:182)
 
 ### `api.dcc.host("3dsmax").export_file_checked(...)`
@@ -126,9 +126,9 @@ target path through the host namespace's `.call(...)` method.
 - API names: `export_file_checked`
 - Args:
   - `filepath` (str), required
-  - `selected_only` (bool), default `False`
-  - `runtime`, default `None`
-  - `exporter`, default `None`
+  - `selected_only` (bool), required
+  - `runtime`, required
+  - `exporter`, required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").io_export(...)`](#apidcchost3dsmaxio_export) -> `max_tools.operations.io_export` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:117](C:/depot/tools/max_tools/operations.py:117)
 - Description: Export with the caller's Max settings and verify the resulting file.
@@ -140,7 +140,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `frames_per_second(*, runtime=None) -> float`
 - API names: `frames_per_second`
 - Args:
-  - `runtime`, default `None`
+  - `runtime`, required
 - Source: [sequence_utils.py:25](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:25)
 
 ### `api.dcc.host("3dsmax").install_engine_publisher(...)`
@@ -162,13 +162,13 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `install_unreal_publisher(`
 - API names: `install_unreal_publisher`
 - Args:
-  - `destination_path`, default `'/Game/Animations'`
-  - `mode`, default `'gameplay'`
-  - `conflict_policy`, default `'update'`
-  - `source_control_policy`, default `'auto'`
-  - `unreal_project_path`, default `''`
-  - `unreal_command_path`, default `''`
-  - `log_file_path`, default `''`
+  - `destination_path`, default `/Game/Animations`
+  - `mode`, default `gameplay`
+  - `conflict_policy`, default `update`
+  - `source_control_policy`, default `auto`
+  - `unreal_project_path`, required
+  - `unreal_command_path`, required
+  - `log_file_path`, required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").install_engine_publisher(...)`](#apidcchost3dsmaxinstall_engine_publisher) -> `max_tools.Cinematics.SequenceUI.sequence_utils.install_engine_publisher` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:116](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:116)
 - Description: Install the concrete Tech Connector → Unreal Sequence publisher.
@@ -181,7 +181,7 @@ target path through the host namespace's `.call(...)` method.
 - API names: `io_export`
 - Args:
   - `filepath` (str), required
-  - `selected_only` (bool), default `False`
+  - `selected_only` (bool), required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").export_file_checked(...)`](#apidcchost3dsmaxexport_file_checked) -> `max_tools.operations.export_file_checked` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:101](C:/depot/tools/max_tools/operations.py:101)
 - Source: [operations.py:117](C:/depot/tools/max_tools/operations.py:117)
@@ -214,7 +214,7 @@ target path through the host namespace's `.call(...)` method.
 - API names: `material_create`
 - Args:
   - `material_name` (str), required
-  - `color` (Iterable[float] | None), default `None`
+  - `color` (Iterable[float] | None), required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").material_assign(...)`](#apidcchost3dsmaxmaterial_assign) -> `max_tools.operations.material_assign` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:84](C:/depot/tools/max_tools/operations.py:84)
   - same_module: [`api.dcc.host("3dsmax").mesh_create_box(...)`](#apidcchost3dsmaxmesh_create_box) -> `max_tools.operations.mesh_create_box` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:50](C:/depot/tools/max_tools/operations.py:50)
@@ -228,7 +228,7 @@ target path through the host namespace's `.call(...)` method.
 - Args:
   - `node` (str), required
   - `modifier` (str), required
-  - `parameters` (dict[str, Any] | None), default `None`
+  - `parameters` (dict[str, Any] | None), required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").mesh_create_box(...)`](#apidcchost3dsmaxmesh_create_box) -> `max_tools.operations.mesh_create_box` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:50](C:/depot/tools/max_tools/operations.py:50)
   - same_module: [`api.dcc.host("3dsmax").workflow_inspect_modifier_asset(...)`](#apidcchost3dsmaxworkflow_inspect_modifier_asset) -> `max_tools.operations.workflow_inspect_modifier_asset` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:154](C:/depot/tools/max_tools/operations.py:154)
@@ -240,7 +240,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `mesh_create_box(*, name: str = "Box", size: Iterable[float] = (1.0, 1.0, 1.0)) -> str`
 - API names: `mesh_create_box`
 - Args:
-  - `name` (str), default `'Box'`
+  - `name` (str), default `Box`
   - `size` (Iterable[float]), default `(1.0, 1.0, 1.0)`
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").material_create(...)`](#apidcchost3dsmaxmaterial_create) -> `max_tools.operations.material_create` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:72](C:/depot/tools/max_tools/operations.py:72)
@@ -265,7 +265,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `read_document(*, runtime=None) -> dict[str, Any]`
 - API names: `read_document`
 - Args:
-  - `runtime`, default `None`
+  - `runtime`, required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").publish_document(...)`](#apidcchost3dsmaxpublish_document) -> `max_tools.Cinematics.SequenceUI.sequence_utils.publish_document` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:124](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:124)
   - same_module: [`api.dcc.host("3dsmax").write_document(...)`](#apidcchost3dsmaxwrite_document) -> `max_tools.Cinematics.SequenceUI.sequence_utils.write_document` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:93](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:93)
@@ -278,7 +278,7 @@ target path through the host namespace's `.call(...)` method.
 - API names: `reload_dependencies`
 - Args: none
 - Description: Refresh the shared portable contract used by this live Max host.
-- Source: [rigging_host_adapter.py:26](C:/depot/tools/max_tools/Rigging/rigging_host_adapter.py:26)
+- Source: [rigging_host_adapter.py:27](C:/depot/tools/max_tools/Rigging/rigging_host_adapter.py:27)
 
 ### `api.dcc.host("3dsmax").rig_names(...)`
 
@@ -286,7 +286,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `rig_names(*, runtime=None) -> list[str]`
 - API names: `rig_names`
 - Args:
-  - `runtime`, default `None`
+  - `runtime`, required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").camera_names(...)`](#apidcchost3dsmaxcamera_names) -> `max_tools.Cinematics.SequenceUI.sequence_utils.camera_names` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:58](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:58)
   - same_module: [`api.dcc.host("3dsmax").selected_node_names(...)`](#apidcchost3dsmaxselected_node_names) -> `max_tools.Cinematics.SequenceUI.sequence_utils.selected_node_names` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:54](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:54)
@@ -298,7 +298,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `scene_joints() -> dict[str, Any]`
 - API names: `scene_joints`
 - Args: none
-- Source: [rigging_host_adapter.py:234](C:/depot/tools/max_tools/Rigging/rigging_host_adapter.py:234)
+- Source: [rigging_host_adapter.py:235](C:/depot/tools/max_tools/Rigging/rigging_host_adapter.py:235)
 
 ### `api.dcc.host("3dsmax").scene_list(...)`
 
@@ -306,7 +306,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `scene_list(*, selected: bool = False, limit: int = 500) -> list[str]`
 - API names: `scene_list`
 - Args:
-  - `selected` (bool), default `False`
+  - `selected` (bool), required
   - `limit` (int), default `500`
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").scene_move(...)`](#apidcchost3dsmaxscene_move) -> `max_tools.operations.scene_move` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:38](C:/depot/tools/max_tools/operations.py:38)
@@ -333,7 +333,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `scene_path(*, runtime=None) -> str`
 - API names: `scene_path`
 - Args:
-  - `runtime`, default `None`
+  - `runtime`, required
 - Source: [sequence_utils.py:29](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:29)
 
 ### `api.dcc.host("3dsmax").scene_select(...)`
@@ -364,7 +364,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `selected_node_names(*, runtime=None) -> list[str]`
 - API names: `selected_node_names`
 - Args:
-  - `runtime`, default `None`
+  - `runtime`, required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").camera_names(...)`](#apidcchost3dsmaxcamera_names) -> `max_tools.Cinematics.SequenceUI.sequence_utils.camera_names` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:58](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:58)
   - same_module: [`api.dcc.host("3dsmax").rig_names(...)`](#apidcchost3dsmaxrig_names) -> `max_tools.Cinematics.SequenceUI.sequence_utils.rig_names` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:63](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:63)
@@ -376,7 +376,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `selection() -> dict[str, Any]`
 - API names: `selection`
 - Args: none
-- Source: [rigging_host_adapter.py:256](C:/depot/tools/max_tools/Rigging/rigging_host_adapter.py:256)
+- Source: [rigging_host_adapter.py:257](C:/depot/tools/max_tools/Rigging/rigging_host_adapter.py:257)
 
 ### `api.dcc.host("3dsmax").set_display_range(...)`
 
@@ -386,7 +386,7 @@ target path through the host namespace's `.call(...)` method.
 - Args:
   - `start_frame` (int), required
   - `end_frame` (int), required
-  - `runtime`, default `None`
+  - `runtime`, required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").display_range(...)`](#apidcchost3dsmaxdisplay_range) -> `max_tools.Cinematics.SequenceUI.sequence_utils.display_range` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:41](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:41)
   - same_module: [`api.dcc.host("3dsmax").set_engine_context(...)`](#apidcchost3dsmaxset_engine_context) -> `max_tools.Cinematics.SequenceUI.sequence_utils.set_engine_context` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:103](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:103)
@@ -399,10 +399,10 @@ target path through the host namespace's `.call(...)` method.
 - API names: `set_engine_context`
 - Args:
   - `status` (str), required
-  - `project` (str), default `''`
-  - `known_skeletons`, default `()`
-  - `message` (str), default `''`
-  - `runtime`, default `None`
+  - `project` (str), required
+  - `known_skeletons`, required
+  - `message` (str), required
+  - `runtime`, required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").install_engine_publisher(...)`](#apidcchost3dsmaxinstall_engine_publisher) -> `max_tools.Cinematics.SequenceUI.sequence_utils.install_engine_publisher` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:116](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:116)
   - same_module: [`api.dcc.host("3dsmax").set_display_range(...)`](#apidcchost3dsmaxset_display_range) -> `max_tools.Cinematics.SequenceUI.sequence_utils.set_display_range` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:47](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:47)
@@ -430,7 +430,7 @@ target path through the host namespace's `.call(...)` method.
   - `animation_frame` (int), required
   - `animation_value` (Any), required
   - `export_path` (str), required
-  - `modifier_parameters` (dict[str, Any] | None), default `None`
+  - `modifier_parameters` (dict[str, Any] | None), required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").mesh_apply_modifier(...)`](#apidcchost3dsmaxmesh_apply_modifier) -> `max_tools.operations.mesh_apply_modifier` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:59](C:/depot/tools/max_tools/operations.py:59)
 - Source: [operations.py:154](C:/depot/tools/max_tools/operations.py:154)
@@ -442,7 +442,7 @@ target path through the host namespace's `.call(...)` method.
 - API names: `write_document`
 - Args:
   - `document` (Mapping[str, Any]), required
-  - `runtime`, default `None`
+  - `runtime`, required
 - Related functions:
   - same_module: [`api.dcc.host("3dsmax").publish_document(...)`](#apidcchost3dsmaxpublish_document) -> `max_tools.Cinematics.SequenceUI.sequence_utils.publish_document` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:124](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:124)
   - same_module: [`api.dcc.host("3dsmax").read_document(...)`](#apidcchost3dsmaxread_document) -> `max_tools.Cinematics.SequenceUI.sequence_utils.read_document` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:76](C:/depot/tools/max_tools/Cinematics/SequenceUI/sequence_utils.py:76)
@@ -481,7 +481,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `armature_names(*, bpy_module=None) -> list[str]`
 - API names: `armature_names`
 - Args:
-  - `bpy_module`, default `None`
+  - `bpy_module`, required
 - Related functions:
   - same_module: [`api.dcc.blender.camera_names(...)`](#apidccblendercamera_names) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.camera_names` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:56](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:56)
   - same_module: [`api.dcc.blender.selected_node_names(...)`](#apidccblenderselected_node_names) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.selected_node_names` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:52](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:52)
@@ -504,11 +504,11 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `build_control_rig_from_import(`
 - API names: `build_control_rig_from_import`
 - Args:
-  - `armatures` (list[str] | None), default `None`
-  - `set_t_pose` (bool), default `False`
-  - `ik_fk_blend` (float), default `0.0`
+  - `armatures` (list[str] | None), required
+  - `set_t_pose` (bool), required
+  - `ik_fk_blend` (float), required
 - Description: Build editable controls for one imported armature and report the result. The import stage supplies its newly created armature names. Refusing an ambiguous scene keeps a prompt from rigging an unrelated open character.
-- Source: [rigging_host_adapter.py:1125](C:/depot/tools/blender_tools/Rigging/rigging_host_adapter.py:1125)
+- Source: [rigging_host_adapter.py:1140](C:/depot/tools/blender_tools/Rigging/rigging_host_adapter.py:1140)
 
 ### `api.dcc.blender.camera_names(...)`
 
@@ -516,7 +516,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `camera_names(*, bpy_module=None) -> list[str]`
 - API names: `camera_names`
 - Args:
-  - `bpy_module`, default `None`
+  - `bpy_module`, required
 - Related functions:
   - same_module: [`api.dcc.blender.armature_names(...)`](#apidccblenderarmature_names) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.armature_names` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:61](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:61)
   - same_module: [`api.dcc.blender.selected_node_names(...)`](#apidccblenderselected_node_names) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.selected_node_names` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:52](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:52)
@@ -543,8 +543,8 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `display_range(scene=None, *, bpy_module=None) -> tuple[int, int]`
 - API names: `display_range`
 - Args:
-  - `scene`, default `None`
-  - `bpy_module`, default `None`
+  - `scene`, required
+  - `bpy_module`, required
 - Related functions:
   - same_module: [`api.dcc.blender.set_display_range(...)`](#apidccblenderset_display_range) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.set_display_range` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:44](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:44)
 - Source: [sequence_utils.py:38](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:38)
@@ -555,8 +555,8 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `entries_from_selection(scene=None, *, bpy_module=None) -> list[dict[str, Any]]`
 - API names: `entries_from_selection`
 - Args:
-  - `scene`, default `None`
-  - `bpy_module`, default `None`
+  - `scene`, required
+  - `bpy_module`, required
 - Related functions:
   - same_module: [`api.dcc.blender.entries_from_timeline(...)`](#apidccblenderentries_from_timeline) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.entries_from_timeline` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:168](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:168)
 - Source: [sequence_utils.py:143](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:143)
@@ -567,8 +567,8 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `entries_from_timeline(scene=None, *, bpy_module=None) -> list[dict[str, Any]]`
 - API names: `entries_from_timeline`
 - Args:
-  - `scene`, default `None`
-  - `bpy_module`, default `None`
+  - `scene`, required
+  - `bpy_module`, required
 - Related functions:
   - same_module: [`api.dcc.blender.entries_from_selection(...)`](#apidccblenderentries_from_selection) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.entries_from_selection` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:143](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:143)
 - Description: Create camera and character export rows from Blender timeline markers.
@@ -582,7 +582,7 @@ target path through the host namespace's `.call(...)` method.
 - Args:
   - `capability` (str), required
   - `payload` (dict[str, Any]), required
-- Source: [rigging_host_adapter.py:283](C:/depot/tools/blender_tools/Rigging/rigging_host_adapter.py:283)
+- Source: [rigging_host_adapter.py:284](C:/depot/tools/blender_tools/Rigging/rigging_host_adapter.py:284)
 
 ### `api.dcc.blender.export_entry(...)`
 
@@ -591,8 +591,8 @@ target path through the host namespace's `.call(...)` method.
 - API names: `export_entry`
 - Args:
   - `entry` (Mapping[str, Any]), required
-  - `default_directory` (str), default `''`
-  - `bpy_module`, default `None`
+  - `default_directory` (str), required
+  - `bpy_module`, required
 - Source: [sequence_utils.py:209](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:209)
 
 ### `api.dcc.blender.export_fbx(...)`
@@ -604,11 +604,11 @@ target path through the host namespace's `.call(...)` method.
   - `filepath` (str), required
   - `selected_only` (bool), default `True`
   - `apply_unit_scale` (bool), default `True`
-  - `axis_forward` (str), default `'-Z'`
-  - `axis_up` (str), default `'Y'`
-  - `object_names` (list[str] | tuple[str, ...] | None), default `None`
+  - `axis_forward` (str), default `-Z`
+  - `axis_up` (str), default `Y`
+  - `object_names` (list[str] | tuple[str, ...] | None), required
   - `bake_animation` (bool), default `True`
-  - `add_leaf_bones` (bool), default `False`
+  - `add_leaf_bones` (bool), required
 - Related functions:
   - same_module: [`api.dcc.blender.export_fbx_file(...)`](#apidccblenderexport_fbx_file) -> `blender_tools.io.export_fbx_file` - Shares module and name terms; may be useful in the same workflow.; source [io.py:9](C:/depot/tools/blender_tools/io.py:9)
   - same_module: [`api.dcc.blender.clean_imported_skeletal_fbx(...)`](#apidccblenderclean_imported_skeletal_fbx) -> `blender_tools.io.clean_imported_skeletal_fbx` - Shares module and name terms; may be useful in the same workflow.; source [io.py:73](C:/depot/tools/blender_tools/io.py:73)
@@ -622,7 +622,7 @@ target path through the host namespace's `.call(...)` method.
 - API names: `export_fbx_file`
 - Args:
   - `filepath` (str), required
-  - `bpy_module`, default `None`
+  - `bpy_module`, required
   - `**options` (Any), required
 - Related functions:
   - same_module: [`api.dcc.blender.export_fbx(...)`](#apidccblenderexport_fbx) -> `blender_tools.io.export_fbx` - Shares module and name terms; may be useful in the same workflow.; source [io.py:211](C:/depot/tools/blender_tools/io.py:211)
@@ -637,8 +637,8 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `frames_per_second(scene=None, *, bpy_module=None) -> float`
 - API names: `frames_per_second`
 - Args:
-  - `scene`, default `None`
-  - `bpy_module`, default `None`
+  - `scene`, required
+  - `bpy_module`, required
 - Source: [sequence_utils.py:27](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:27)
 
 ### `api.dcc.blender.import_fbx(...)`
@@ -649,7 +649,7 @@ target path through the host namespace's `.call(...)` method.
 - Args:
   - `filepath` (str), required
   - `use_image_search` (bool), default `True`
-  - `animation_offset` (float), default `0.0`
+  - `animation_offset` (float), required
 - Related functions:
   - same_module: [`api.dcc.blender.clean_imported_skeletal_fbx(...)`](#apidccblenderclean_imported_skeletal_fbx) -> `blender_tools.io.clean_imported_skeletal_fbx` - Shares module and name terms; may be useful in the same workflow.; source [io.py:73](C:/depot/tools/blender_tools/io.py:73)
   - same_module: [`api.dcc.blender.export_fbx(...)`](#apidccblenderexport_fbx) -> `blender_tools.io.export_fbx` - Shares module and name terms; may be useful in the same workflow.; source [io.py:211](C:/depot/tools/blender_tools/io.py:211)
@@ -674,14 +674,14 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `install_unreal_publisher(`
 - API names: `install_unreal_publisher`
 - Args:
-  - `destination_path`, default `'/Game/Animations'`
-  - `mode`, default `'gameplay'`
-  - `conflict_policy`, default `'update'`
-  - `source_control_policy`, default `'auto'`
-  - `unreal_project_path`, default `''`
-  - `unreal_command_path`, default `''`
-  - `log_file_path`, default `''`
-  - `bpy_module`, default `None`
+  - `destination_path`, default `/Game/Animations`
+  - `mode`, default `gameplay`
+  - `conflict_policy`, default `update`
+  - `source_control_policy`, default `auto`
+  - `unreal_project_path`, required
+  - `unreal_command_path`, required
+  - `log_file_path`, required
+  - `bpy_module`, required
 - Description: Install the concrete Tech Connector → Unreal Sequence publisher.
 - Source: [sequence_utils.py:123](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:123)
 
@@ -691,13 +691,13 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `process_meshes_for_transfer(`
 - API names: `process_meshes_for_transfer`
 - Args:
-  - `objects` (list[str] | tuple[str, ...] | None), default `None`
+  - `objects` (list[str] | tuple[str, ...] | None), required
   - `clean_names` (bool), default `True`
   - `apply_transforms` (bool), default `True`
-  - `lod_count` (int), default `0`
-  - `ensure_material_slots` (bool), default `False`
-  - `create_collision` (bool), default `False`
-  - `bevel_width` (float), default `0.0`
+  - `lod_count` (int), required
+  - `ensure_material_slots` (bool), required
+  - `create_collision` (bool), required
+  - `bevel_width` (float), required
   - `bevel_segments` (int), default `2`
 - Description: Prepare Blender meshes for export and report every mutation.
 - Source: [pipeline_transfer.py:8](C:/depot/tools/blender_tools/pipeline_transfer.py:8)
@@ -709,7 +709,7 @@ target path through the host namespace's `.call(...)` method.
 - API names: `publish_document`
 - Args:
   - `document` (Mapping[str, Any]), required
-  - `bpy_module`, default `None`
+  - `bpy_module`, required
 - Related functions:
   - same_module: [`api.dcc.blender.read_document(...)`](#apidccblenderread_document) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.read_document` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:66](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:66)
   - same_module: [`api.dcc.blender.write_document(...)`](#apidccblenderwrite_document) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.write_document` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:82](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:82)
@@ -722,8 +722,8 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `read_document(scene=None, *, bpy_module=None) -> dict[str, Any]`
 - API names: `read_document`
 - Args:
-  - `scene`, default `None`
-  - `bpy_module`, default `None`
+  - `scene`, required
+  - `bpy_module`, required
 - Related functions:
   - same_module: [`api.dcc.blender.publish_document(...)`](#apidccblenderpublish_document) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.publish_document` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:111](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:111)
   - same_module: [`api.dcc.blender.write_document(...)`](#apidccblenderwrite_document) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.write_document` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:82](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:82)
@@ -736,7 +736,7 @@ target path through the host namespace's `.call(...)` method.
 - API names: `reload_dependencies`
 - Args: none
 - Description: Refresh the shared portable contract used by this live Blender host.
-- Source: [rigging_host_adapter.py:32](C:/depot/tools/blender_tools/Rigging/rigging_host_adapter.py:32)
+- Source: [rigging_host_adapter.py:33](C:/depot/tools/blender_tools/Rigging/rigging_host_adapter.py:33)
 
 ### `api.dcc.blender.render_scene(...)`
 
@@ -744,8 +744,8 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `render_scene(output_path: str = "", animation: bool = False, write_still: bool = True) -> dict[str, Any]`
 - API names: `render_scene`
 - Args:
-  - `output_path` (str), default `''`
-  - `animation` (bool), default `False`
+  - `output_path` (str), required
+  - `animation` (bool), required
   - `write_still` (bool), default `True`
 - Source: [render.py:8](C:/depot/tools/blender_tools/render.py:8)
 
@@ -755,7 +755,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `scene_joints() -> dict[str, Any]`
 - API names: `scene_joints`
 - Args: none
-- Source: [rigging_host_adapter.py:255](C:/depot/tools/blender_tools/Rigging/rigging_host_adapter.py:255)
+- Source: [rigging_host_adapter.py:256](C:/depot/tools/blender_tools/Rigging/rigging_host_adapter.py:256)
 
 ### `api.dcc.blender.scene_path(...)`
 
@@ -763,7 +763,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `scene_path(*, bpy_module=None) -> str`
 - API names: `scene_path`
 - Args:
-  - `bpy_module`, default `None`
+  - `bpy_module`, required
 - Source: [sequence_utils.py:34](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:34)
 
 ### `api.dcc.blender.selected_node_names(...)`
@@ -772,7 +772,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `selected_node_names(*, bpy_module=None) -> list[str]`
 - API names: `selected_node_names`
 - Args:
-  - `bpy_module`, default `None`
+  - `bpy_module`, required
 - Related functions:
   - same_module: [`api.dcc.blender.armature_names(...)`](#apidccblenderarmature_names) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.armature_names` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:61](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:61)
   - same_module: [`api.dcc.blender.camera_names(...)`](#apidccblendercamera_names) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.camera_names` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:56](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:56)
@@ -784,7 +784,7 @@ target path through the host namespace's `.call(...)` method.
 - Signature: `selection() -> dict[str, Any]`
 - API names: `selection`
 - Args: none
-- Source: [rigging_host_adapter.py:274](C:/depot/tools/blender_tools/Rigging/rigging_host_adapter.py:274)
+- Source: [rigging_host_adapter.py:275](C:/depot/tools/blender_tools/Rigging/rigging_host_adapter.py:275)
 
 ### `api.dcc.blender.set_display_range(...)`
 
@@ -794,8 +794,8 @@ target path through the host namespace's `.call(...)` method.
 - Args:
   - `start_frame` (int), required
   - `end_frame` (int), required
-  - `scene`, default `None`
-  - `bpy_module`, default `None`
+  - `scene`, required
+  - `bpy_module`, required
 - Related functions:
   - same_module: [`api.dcc.blender.display_range(...)`](#apidccblenderdisplay_range) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.display_range` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:38](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:38)
   - same_module: [`api.dcc.blender.set_engine_context(...)`](#apidccblenderset_engine_context) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.set_engine_context` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:95](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:95)
@@ -808,11 +808,11 @@ target path through the host namespace's `.call(...)` method.
 - API names: `set_engine_context`
 - Args:
   - `status` (str), required
-  - `project` (str), default `''`
-  - `known_skeletons` (Iterable[str]), default `()`
-  - `message` (str), default `''`
-  - `scene`, default `None`
-  - `bpy_module`, default `None`
+  - `project` (str), required
+  - `known_skeletons` (Iterable[str]), required
+  - `message` (str), required
+  - `scene`, required
+  - `bpy_module`, required
 - Related functions:
   - same_module: [`api.dcc.blender.set_display_range(...)`](#apidccblenderset_display_range) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.set_display_range` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:44](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:44)
 - Description: Update connection facts supplied by Tech Connector or an engine bridge.
@@ -846,8 +846,8 @@ target path through the host namespace's `.call(...)` method.
 - API names: `write_document`
 - Args:
   - `document` (Mapping[str, Any]), required
-  - `scene`, default `None`
-  - `bpy_module`, default `None`
+  - `scene`, required
+  - `bpy_module`, required
 - Related functions:
   - same_module: [`api.dcc.blender.publish_document(...)`](#apidccblenderpublish_document) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.publish_document` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:111](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:111)
   - same_module: [`api.dcc.blender.read_document(...)`](#apidccblenderread_document) -> `blender_tools.Cinematics.SequenceUI.sequence_utils.read_document` - Shares module and name terms; may be useful in the same workflow.; source [sequence_utils.py:66](C:/depot/tools/blender_tools/Cinematics/SequenceUI/sequence_utils.py:66)
@@ -898,8 +898,8 @@ No public functions discovered.
 - API names: `api_call`
 - Args:
   - `function` (str), required
-  - `args` (list[Any] | None), default `None`
-  - `kwargs` (dict[str, Any] | None), default `None`
+  - `args` (list[Any] | None), required
+  - `kwargs` (dict[str, Any] | None), required
 - Source: [operations.py:120](C:/depot/tools/houdini_tools/operations.py:120)
 
 ### `api.dcc.houdini.execute(...)`
@@ -919,8 +919,8 @@ No public functions discovered.
 - API names: `export`
 - Args:
   - `filepath` (str), required
-  - `node_path` (str), default `'/obj'`
-  - `frame_range` (list[int] | tuple[int, int] | None), default `None`
+  - `node_path` (str), default `/obj`
+  - `frame_range` (list[int] | tuple[int, int] | None), required
 - Source: [usd.py:9](C:/depot/tools/houdini_tools/usd.py:9)
 
 ### `api.dcc.houdini.export_file(...)`
@@ -943,8 +943,8 @@ No public functions discovered.
 - API names: `import_file`
 - Args:
   - `filepath` (str), required
-  - `parent` (str), default `'/obj'`
-  - `name` (str), default `'ai_import'`
+  - `parent` (str), default `/obj`
+  - `name` (str), default `ai_import`
 - Related functions:
   - same_module: [`api.dcc.houdini.export_file(...)`](#apidcchoudiniexport_file) -> `houdini_tools.geometry.export_file` - Shares module and name terms; may be useful in the same workflow.; source [geometry.py:25](C:/depot/tools/houdini_tools/geometry.py:25)
 - Source: [geometry.py:9](C:/depot/tools/houdini_tools/geometry.py:9)
@@ -970,8 +970,8 @@ No public functions discovered.
 - API names: `material_assign`
 - Args:
   - `material_path` (str), required
-  - `node_path` (str), default `''`
-  - `nodes` (Iterable[str] | None), default `None`
+  - `node_path` (str), required
+  - `nodes` (Iterable[str] | None), required
 - Related functions:
   - same_module: [`api.dcc.houdini.material_create(...)`](#apidcchoudinimaterial_create) -> `houdini_tools.operations.material_create` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:81](C:/depot/tools/houdini_tools/operations.py:81)
 - Source: [operations.py:100](C:/depot/tools/houdini_tools/operations.py:100)
@@ -983,9 +983,9 @@ No public functions discovered.
 - API names: `material_create`
 - Args:
   - `material_name` (str), required
-  - `network` (str), default `'/mat'`
-  - `shader_type` (str), default `'principledshader::2.0'`
-  - `color` (Iterable[float] | None), default `None`
+  - `network` (str), default `/mat`
+  - `shader_type` (str), default `principledshader::2.0`
+  - `color` (Iterable[float] | None), required
 - Related functions:
   - same_module: [`api.dcc.houdini.material_assign(...)`](#apidcchoudinimaterial_assign) -> `houdini_tools.operations.material_assign` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:100](C:/depot/tools/houdini_tools/operations.py:100)
   - same_module: [`api.dcc.houdini.node_create(...)`](#apidcchoudininode_create) -> `houdini_tools.operations.node_create` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:45](C:/depot/tools/houdini_tools/operations.py:45)
@@ -999,8 +999,8 @@ No public functions discovered.
 - Args:
   - `source_path` (str), required
   - `destination_path` (str), required
-  - `output_index` (int), default `0`
-  - `input_index` (int), default `0`
+  - `output_index` (int), required
+  - `input_index` (int), required
 - Related functions:
   - same_module: [`api.dcc.houdini.node_create(...)`](#apidcchoudininode_create) -> `houdini_tools.operations.node_create` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:45](C:/depot/tools/houdini_tools/operations.py:45)
   - same_module: [`api.dcc.houdini.node_set_parm(...)`](#apidcchoudininode_set_parm) -> `houdini_tools.operations.node_set_parm` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:51](C:/depot/tools/houdini_tools/operations.py:51)
@@ -1013,8 +1013,8 @@ No public functions discovered.
 - API names: `node_create`
 - Args:
   - `node_type` (str), required
-  - `parent` (str), default `'/obj'`
-  - `name` (str), default `''`
+  - `parent` (str), default `/obj`
+  - `name` (str), required
 - Related functions:
   - same_module: [`api.dcc.houdini.material_create(...)`](#apidcchoudinimaterial_create) -> `houdini_tools.operations.material_create` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:81](C:/depot/tools/houdini_tools/operations.py:81)
   - same_module: [`api.dcc.houdini.node_connect(...)`](#apidcchoudininode_connect) -> `houdini_tools.operations.node_connect` - Shares module and name terms; may be useful in the same workflow.; source [operations.py:60](C:/depot/tools/houdini_tools/operations.py:60)
@@ -1070,7 +1070,7 @@ No public functions discovered.
 - Signature: `scene_list(network: str = "/obj", recursive: bool = True, limit: int = 500) -> dict[str, Any]`
 - API names: `scene_list`
 - Args:
-  - `network` (str), default `'/obj'`
+  - `network` (str), default `/obj`
   - `recursive` (bool), default `True`
   - `limit` (int), default `500`
 - Related functions:
@@ -1182,7 +1182,7 @@ No public functions discovered.
 - API names: `aim_joint_x_axis_to_world_x`
 - Args:
   - `joint_name`, required
-  - `side`, default `None`
+  - `side`, required
 - Related functions:
   - same_module: [`api.dcc.maya.get_world_position(...)`](#apidccmayaget_world_position) -> `maya_tools.Rigging.mocap.setup_hik.get_world_position` - Shares module and name terms; may be useful in the same workflow.; source [setup_hik.py:215](C:/depot/tools/maya_tools/Rigging/mocap/setup_hik.py:215)
   - same_module: [`api.dcc.maya.guess_joint_map_from_root(...)`](#apidccmayaguess_joint_map_from_root) -> `maya_tools.Rigging.mocap.setup_hik.guess_joint_map_from_root` - Shares module and name terms; may be useful in the same workflow.; source [setup_hik.py:2105](C:/depot/tools/maya_tools/Rigging/mocap/setup_hik.py:2105)
@@ -1225,15 +1225,15 @@ No public functions discovered.
 - API names: `align_studio_center_face_positions`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10106](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10106)
-  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12154](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12154)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
-  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9552](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9552)
-  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7523](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7523)
+  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10389)
+  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12444](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12444)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
+  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9835](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9835)
+  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7769](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7769)
 - Description: Place central body and face anchors on the mesh front-view midline. Capture targets before moving parents and preserve child world matrices.
-- Source: [joint_placer.py:10063](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10063)
+- Source: [joint_placer.py:10346](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10346)
 
 ### `api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`
 
@@ -1242,15 +1242,15 @@ No public functions discovered.
 - API names: `align_studio_knees_to_final_mesh_line`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10063](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10063)
-  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9552](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9552)
-  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7523](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7523)
-  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9675](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9675)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
+  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10346](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10346)
+  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9835](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9835)
+  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7769](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7769)
+  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9958](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9958)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
 - Description: Place knee pivots on the final guided hip-to-ankle line in the mesh. The mesh core pass runs before optional scene guides are restored. A later thigh guide can therefore move the femoral root while leaving its knee at the pre-guide position. Recompute the knee's front and depth placement after guides, clamp both coordinates to that side's mesh section, and keep knee height fixed. This prevents a mesh-depth offset from making a neutral leg look like it is already hinging backward.
-- Source: [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
+- Source: [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
 
 ### `api.dcc.maya.align_studio_leg_front_projection(...)`
 
@@ -1258,16 +1258,16 @@ No public functions discovered.
 - Signature: `align_studio_leg_front_projection(`
 - API names: `align_studio_leg_front_projection`
 - Args:
-  - `mesh` (str), default `''`
-  - `namespace` (str), default `''`
+  - `mesh` (str), required
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10063](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10063)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
-  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7523](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7523)
-  - same_module: [`api.dcc.maya.fit_studio_foot_front_flare(...)`](#apidccmayafit_studio_foot_front_flare) -> `maya_tools.Rigging.joint_placer.fit_studio_foot_front_flare` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7287](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7287)
-  - same_module: [`api.dcc.maya.mirror_studio_right_leg_from_left(...)`](#apidccmayamirror_studio_right_leg_from_left) -> `maya_tools.Rigging.joint_placer.mirror_studio_right_leg_from_left` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6868](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6868)
+  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10346](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10346)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
+  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7769](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7769)
+  - same_module: [`api.dcc.maya.fit_studio_foot_front_flare(...)`](#apidccmayafit_studio_foot_front_flare) -> `maya_tools.Rigging.joint_placer.fit_studio_foot_front_flare` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7533)
+  - same_module: [`api.dcc.maya.mirror_studio_right_leg_from_left(...)`](#apidccmayamirror_studio_right_leg_from_left) -> `maya_tools.Rigging.joint_placer.mirror_studio_right_leg_from_left` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7114](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7114)
 - Description: Place each knee on its hip-to-ankle line in front view only. Knee Y (height) and Z (sagittal depth) remain mesh-fitted. Only lateral X is corrected. Front-plane continuity is authoritative even when imperfect or asymmetric geometry means the pivot is not the exact kneecap center.
-- Source: [joint_placer.py:9552](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9552)
+- Source: [joint_placer.py:9835](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9835)
 
 ### `api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`
 
@@ -1275,15 +1275,15 @@ No public functions discovered.
 - Signature: `align_studio_thigh_roots_to_pelvis_depth(`
 - API names: `align_studio_thigh_roots_to_pelvis_depth`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10063](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10063)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
-  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9552](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9552)
-  - same_module: [`api.dcc.maya.fit_studio_pelvis_ridge(...)`](#apidccmayafit_studio_pelvis_ridge) -> `maya_tools.Rigging.joint_placer.fit_studio_pelvis_ridge` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7586](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7586)
-  - same_module: [`api.dcc.maya.fit_studio_thumb_root_depth(...)`](#apidccmayafit_studio_thumb_root_depth) -> `maya_tools.Rigging.joint_placer.fit_studio_thumb_root_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6393](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6393)
+  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10346](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10346)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
+  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9835](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9835)
+  - same_module: [`api.dcc.maya.fit_studio_pelvis_ridge(...)`](#apidccmayafit_studio_pelvis_ridge) -> `maya_tools.Rigging.joint_placer.fit_studio_pelvis_ridge` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7827](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7827)
+  - same_module: [`api.dcc.maya.fit_studio_thumb_root_depth(...)`](#apidccmayafit_studio_thumb_root_depth) -> `maya_tools.Rigging.joint_placer.fit_studio_thumb_root_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6639](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6639)
 - Description: Align both femoral roots with the pelvis in side view.
-- Source: [joint_placer.py:7523](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7523)
+- Source: [joint_placer.py:7769](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7769)
 
 ### `api.dcc.maya.analyze_mesh_for_joint_placement(...)`
 
@@ -1293,13 +1293,13 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.preview_selected_mesh_joint_placement(...)`](#apidccmayapreview_selected_mesh_joint_placement) -> `maya_tools.Rigging.joint_placer.preview_selected_mesh_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15460](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15460)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15431)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15481](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15481)
-  - same_module: [`api.dcc.maya.preview_biped_joint_placement(...)`](#apidccmayapreview_biped_joint_placement) -> `maya_tools.Rigging.joint_placer.preview_biped_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15072](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15072)
-  - same_module: [`api.dcc.maya.refine_studio_core_targets_for_mesh(...)`](#apidccmayarefine_studio_core_targets_for_mesh) -> `maya_tools.Rigging.joint_placer.refine_studio_core_targets_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6925)
+  - same_module: [`api.dcc.maya.preview_selected_mesh_joint_placement(...)`](#apidccmayapreview_selected_mesh_joint_placement) -> `maya_tools.Rigging.joint_placer.preview_selected_mesh_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16044)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16015](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16015)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16067](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16067)
+  - same_module: [`api.dcc.maya.preview_biped_joint_placement(...)`](#apidccmayapreview_biped_joint_placement) -> `maya_tools.Rigging.joint_placer.preview_biped_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15651](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15651)
+  - same_module: [`api.dcc.maya.refine_studio_core_targets_for_mesh(...)`](#apidccmayarefine_studio_core_targets_for_mesh) -> `maya_tools.Rigging.joint_placer.refine_studio_core_targets_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7171](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7171)
 - Description: Return topology facts that determine how trustworthy volume tests are.
-- Source: [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
+- Source: [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
 
 ### `api.dcc.maya.apply_auto_weights(...)`
 
@@ -1310,14 +1310,14 @@ No public functions discovered.
   - `mesh` (str), required
   - `root_joint` (str), required
   - `max_influences` (int), default `DEFAULT_MAX_INFLUENCES`
-  - `replace_existing_skin` (bool), default `False`
+  - `replace_existing_skin` (bool), required
   - `falloff_power` (float), default `2.0`
   - `bind_method` (int), default `DEFAULT_BIND_METHOD`
   - `custom_distance_weights` (bool), default `True`
-  - `geodesic_voxel_falloff` (float), default `0.0`
+  - `geodesic_voxel_falloff` (float), required
   - `geodesic_voxel_resolution` (int), default `256`
-  - `shoulder_profile` (Optional[object]), default `None`
-  - `shoulder_blend_strength` (float), default `0.0`
+  - `shoulder_profile` (Optional[object]), required
+  - `shoulder_blend_strength` (float), required
 - Related functions:
   - same_module: [`api.dcc.maya.apply_shoulder_profile_to_weights(...)`](#apidccmayaapply_shoulder_profile_to_weights) -> `maya_tools.Rigging.auto_skinner.apply_shoulder_profile_to_weights` - Shares module and name terms; may be useful in the same workflow.; source [auto_skinner.py:296](C:/depot/tools/maya_tools/Rigging/auto_skinner.py:296)
   - same_module: [`api.dcc.maya.apply_shoulder_profile_to_skin(...)`](#apidccmayaapply_shoulder_profile_to_skin) -> `maya_tools.Rigging.auto_skinner.apply_shoulder_profile_to_skin` - Shares module and name terms; may be useful in the same workflow.; source [auto_skinner.py:329](C:/depot/tools/maya_tools/Rigging/auto_skinner.py:329)
@@ -1402,7 +1402,7 @@ No public functions discovered.
 - API names: `attach_ground`
 - Args:
   - `meshes` (Iterable[str]), required
-  - `rig_root` (Optional[str]), default `None`
+  - `rig_root` (Optional[str]), required
 - Related functions:
   - same_module: [`api.dcc.maya.attach_selected_ground(...)`](#apidccmayaattach_selected_ground) -> `maya_tools.Rigging.vehicle_rig.attach_selected_ground` - Shares module and name terms; may be useful in the same workflow.; source [vehicle_rig.py:405](C:/depot/tools/maya_tools/Rigging/vehicle_rig.py:405)
   - same_module: [`api.dcc.maya.bake_ground(...)`](#apidccmayabake_ground) -> `maya_tools.Rigging.vehicle_rig.bake_ground` - Shares module and name terms; may be useful in the same workflow.; source [vehicle_rig.py:1277](C:/depot/tools/maya_tools/Rigging/vehicle_rig.py:1277)
@@ -1417,7 +1417,7 @@ No public functions discovered.
 - Signature: `attach_selected_ground(rig_root: Optional[str] = None) -> dict[str, Any]`
 - API names: `attach_selected_ground`
 - Args:
-  - `rig_root` (Optional[str]), default `None`
+  - `rig_root` (Optional[str]), required
 - Related functions:
   - same_module: [`api.dcc.maya.attach_ground(...)`](#apidccmayaattach_ground) -> `maya_tools.Rigging.vehicle_rig.attach_ground` - Shares module and name terms; may be useful in the same workflow.; source [vehicle_rig.py:390](C:/depot/tools/maya_tools/Rigging/vehicle_rig.py:390)
   - same_module: [`api.dcc.maya.bake_ground(...)`](#apidccmayabake_ground) -> `maya_tools.Rigging.vehicle_rig.bake_ground` - Shares module and name terms; may be useful in the same workflow.; source [vehicle_rig.py:1277](C:/depot/tools/maya_tools/Rigging/vehicle_rig.py:1277)
@@ -1433,17 +1433,17 @@ No public functions discovered.
 - API names: `auto_skin_mesh`
 - Args:
   - `mesh` (str), required
-  - `root_joint` (str), default `'origin'`
+  - `root_joint` (str), default `origin`
   - `max_influences` (int), default `DEFAULT_MAX_INFLUENCES`
   - `smooth_iterations` (int), default `2`
-  - `replace_existing_skin` (bool), default `False`
+  - `replace_existing_skin` (bool), required
   - `falloff_power` (float), default `2.0`
   - `bind_method` (int), default `DEFAULT_BIND_METHOD`
   - `custom_distance_weights` (bool), default `True`
-  - `geodesic_voxel_falloff` (float), default `0.0`
+  - `geodesic_voxel_falloff` (float), required
   - `geodesic_voxel_resolution` (int), default `256`
-  - `shoulder_profile` (Optional[object]), default `None`
-  - `shoulder_blend_strength` (float), default `0.0`
+  - `shoulder_profile` (Optional[object]), required
+  - `shoulder_blend_strength` (float), required
 - Related functions:
   - same_module: [`api.dcc.maya.auto_skin_selected(...)`](#apidccmayaauto_skin_selected) -> `maya_tools.Rigging.auto_skinner.auto_skin_selected` - Shares module and name terms; may be useful in the same workflow.; source [auto_skinner.py:622](C:/depot/tools/maya_tools/Rigging/auto_skinner.py:622)
   - same_module: [`api.dcc.maya.apply_auto_weights(...)`](#apidccmayaapply_auto_weights) -> `maya_tools.Rigging.auto_skinner.apply_auto_weights` - Shares module and name terms; may be useful in the same workflow.; source [auto_skinner.py:475](C:/depot/tools/maya_tools/Rigging/auto_skinner.py:475)
@@ -1458,17 +1458,17 @@ No public functions discovered.
 - Signature: `auto_skin_selected(`
 - API names: `auto_skin_selected`
 - Args:
-  - `root_joint` (str), default `'origin'`
+  - `root_joint` (str), default `origin`
   - `max_influences` (int), default `DEFAULT_MAX_INFLUENCES`
   - `smooth_iterations` (int), default `2`
-  - `replace_existing_skin` (bool), default `False`
+  - `replace_existing_skin` (bool), required
   - `falloff_power` (float), default `2.0`
   - `bind_method` (int), default `DEFAULT_BIND_METHOD`
   - `custom_distance_weights` (bool), default `True`
-  - `geodesic_voxel_falloff` (float), default `0.0`
+  - `geodesic_voxel_falloff` (float), required
   - `geodesic_voxel_resolution` (int), default `256`
-  - `shoulder_profile` (Optional[object]), default `None`
-  - `shoulder_blend_strength` (float), default `0.0`
+  - `shoulder_profile` (Optional[object]), required
+  - `shoulder_blend_strength` (float), required
 - Related functions:
   - same_module: [`api.dcc.maya.auto_skin_mesh(...)`](#apidccmayaauto_skin_mesh) -> `maya_tools.Rigging.auto_skinner.auto_skin_mesh` - Shares module and name terms; may be useful in the same workflow.; source [auto_skinner.py:588](C:/depot/tools/maya_tools/Rigging/auto_skinner.py:588)
   - same_module: [`api.dcc.maya.apply_auto_weights(...)`](#apidccmayaapply_auto_weights) -> `maya_tools.Rigging.auto_skinner.apply_auto_weights` - Shares module and name terms; may be useful in the same workflow.; source [auto_skinner.py:475](C:/depot/tools/maya_tools/Rigging/auto_skinner.py:475)
@@ -1497,9 +1497,9 @@ No public functions discovered.
 - Signature: `bake_ground(`
 - API names: `bake_ground`
 - Args:
-  - `rig_root` (Optional[str]), default `None`
-  - `start` (Optional[float]), default `None`
-  - `end` (Optional[float]), default `None`
+  - `rig_root` (Optional[str]), required
+  - `start` (Optional[float]), required
+  - `end` (Optional[float]), required
   - `step` (float), default `1.0`
 - Related functions:
   - same_module: [`api.dcc.maya.attach_ground(...)`](#apidccmayaattach_ground) -> `maya_tools.Rigging.vehicle_rig.attach_ground` - Shares module and name terms; may be useful in the same workflow.; source [vehicle_rig.py:390](C:/depot/tools/maya_tools/Rigging/vehicle_rig.py:390)
@@ -1515,7 +1515,7 @@ No public functions discovered.
 - Signature: `bake_joint_orient_to_rotate(joints=None)`
 - API names: `bake_joint_orient_to_rotate`
 - Args:
-  - `joints`, default `None`
+  - `joints`, required
 - Related functions:
   - same_module: [`api.dcc.maya.create_joint_controls(...)`](#apidccmayacreate_joint_controls) -> `maya_tools.Rigging.create_rig_core.create_joint_controls` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:2222](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:2222)
   - same_module: [`api.dcc.maya.mirror_joint_yz_behavior_with_label_flip(...)`](#apidccmayamirror_joint_yz_behavior_with_label_flip) -> `maya_tools.Rigging.create_rig_core.mirror_joint_yz_behavior_with_label_flip` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5460](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5460)
@@ -1534,8 +1534,8 @@ No public functions discovered.
   - `rig_namespace` (str), required
   - `solved_namespace` (str), required
   - `mapping_profile` (str | Path), required
-  - `start_frame` (float | None), default `None`
-  - `end_frame` (float | None), default `None`
+  - `start_frame` (float | None), required
+  - `end_frame` (float | None), required
   - `sample_subdivisions` (int), default `4`
 - Related functions:
   - same_module: [`api.dcc.maya.discover_create_rig_bindings(...)`](#apidccmayadiscover_create_rig_bindings) -> `maya_tools.Rigging.mocap.referenced_animation_scene.discover_create_rig_bindings` - Shares module and name terms; may be useful in the same workflow.; source [referenced_animation_scene.py:219](C:/depot/tools/maya_tools/Rigging/mocap/referenced_animation_scene.py:219)
@@ -1551,7 +1551,7 @@ No public functions discovered.
   - `mesh` (str), required
   - `joints` (Sequence[str]), required
   - `max_influences` (int), default `DEFAULT_MAX_INFLUENCES`
-  - `replace_existing` (bool), default `False`
+  - `replace_existing` (bool), required
   - `bind_method` (int), default `DEFAULT_BIND_METHOD`
 - Related functions:
   - same_module: [`api.dcc.maya.auto_skin_mesh(...)`](#apidccmayaauto_skin_mesh) -> `maya_tools.Rigging.auto_skinner.auto_skin_mesh` - Shares module and name terms; may be useful in the same workflow.; source [auto_skinner.py:588](C:/depot/tools/maya_tools/Rigging/auto_skinner.py:588)
@@ -1585,8 +1585,8 @@ No public functions discovered.
 - API names: `build_atlas`
 - Args:
   - `cases` (Iterable[Tuple[str, str]]), required
-  - `output_directory` (str), default `''`
-- Source: [joint_placement_reference_builder.py:248](C:/depot/tools/maya_tools/Rigging/joint_placement_reference_builder.py:248)
+  - `output_directory` (str), required
+- Source: [joint_placement_reference_builder.py:258](C:/depot/tools/maya_tools/Rigging/joint_placement_reference_builder.py:258)
 
 ### `api.dcc.maya.build_basic_biped_skeleton(...)`
 
@@ -1597,21 +1597,22 @@ No public functions discovered.
   - `mesh` (str), required
   - `orient` (bool), default `True`
   - `replace_existing` (bool), default `True`
-  - `create_guides` (bool), default `False`
-  - `solver` (str), default `'production'`
-  - `landmark_points` (Optional[Dict[str, Vector3]]), default `None`
+  - `create_guides` (bool), required
+  - `solver` (str), default `production`
+  - `landmark_points` (Optional[Dict[str, Vector3]]), required
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
-  - `template_namespace` (str), default `''`
-  - `require_interior` (bool), default `False`
-  - `joint_map` (Optional[dict]), default `None`
-  - `import_skin_weights` (bool), default `False`
+  - `template_namespace` (str), required
+  - `require_interior` (bool), required
+  - `joint_map` (Optional[dict]), required
+  - `import_skin_weights` (bool), required
+  - `use_topology_reference` (bool), required
 - Related functions:
-  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3929)
-  - same_module: [`api.dcc.maya.solve_basic_biped_points(...)`](#apidccmayasolve_basic_biped_points) -> `maya_tools.Rigging.joint_placer.solve_basic_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3121](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3121)
-  - same_module: [`api.dcc.maya.delete_existing_generated_skeleton(...)`](#apidccmayadelete_existing_generated_skeleton) -> `maya_tools.Rigging.joint_placer.delete_existing_generated_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3832](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3832)
-  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13512](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13512)
-  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13733](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13733)
-- Source: [joint_placer.py:15146](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15146)
+  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4044)
+  - same_module: [`api.dcc.maya.solve_basic_biped_points(...)`](#apidccmayasolve_basic_biped_points) -> `maya_tools.Rigging.joint_placer.solve_basic_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3188](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3188)
+  - same_module: [`api.dcc.maya.delete_existing_generated_skeleton(...)`](#apidccmayadelete_existing_generated_skeleton) -> `maya_tools.Rigging.joint_placer.delete_existing_generated_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3947](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3947)
+  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13797](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13797)
+  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14247](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14247)
+- Source: [joint_placer.py:15727](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15727)
 
 ### `api.dcc.maya.build_bone_segments(...)`
 
@@ -1673,7 +1674,7 @@ No public functions discovered.
 - API names: `build_enum_names_for_space_targets`
 - Args:
   - `targets`, required
-  - `side`, default `None`
+  - `side`, required
 - Related functions:
   - same_module: [`api.dcc.maya.build_rfl_ik_and_constraints(...)`](#apidccmayabuild_rfl_ik_and_constraints) -> `maya_tools.Rigging.create_rig_core.build_rfl_ik_and_constraints` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:2011](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:2011)
   - same_module: [`api.dcc.maya.create_arm_space_switches(...)`](#apidccmayacreate_arm_space_switches) -> `maya_tools.Rigging.create_rig_core.create_arm_space_switches` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5650](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5650)
@@ -1717,12 +1718,12 @@ No public functions discovered.
   - `rig_scene` (str | Path), required
   - `solved_animation_fbx` (str | Path), required
   - `output_scene` (str | Path), required
-  - `rig_namespace` (str), default `'CharacterRig'`
-  - `solved_namespace` (str), default `'RetargetSolved'`
-  - `rig_adapter` (str), default `'create_rig'`
-  - `mapping_profile` (str | Path | None), default `None`
-  - `start_frame` (float | None), default `None`
-  - `end_frame` (float | None), default `None`
+  - `rig_namespace` (str), default `CharacterRig`
+  - `solved_namespace` (str), default `RetargetSolved`
+  - `rig_adapter` (str), default `create_rig`
+  - `mapping_profile` (str | Path | None), required
+  - `start_frame` (float | None), required
+  - `end_frame` (float | None), required
 - Related functions:
   - same_module: [`api.dcc.maya.publish_referenced_animation_source(...)`](#apidccmayapublish_referenced_animation_source) -> `maya_tools.Rigging.mocap.referenced_animation_scene.publish_referenced_animation_source` - Shares module and name terms; may be useful in the same workflow.; source [referenced_animation_scene.py:772](C:/depot/tools/maya_tools/Rigging/mocap/referenced_animation_scene.py:772)
 - Source: [referenced_animation_scene.py:718](C:/depot/tools/maya_tools/Rigging/mocap/referenced_animation_scene.py:718)
@@ -1753,18 +1754,18 @@ No public functions discovered.
 - API names: `build_skeleton_from_points`
 - Args:
   - `points` (Dict[str, Vector3]), required
-  - `root_name` (str), default `'origin'`
+  - `root_name` (str), default `origin`
   - `orient` (bool), default `True`
   - `replace_existing` (bool), default `True`
-  - `pose_type` (str), default `'unknown'`
-  - `pose_angle_degrees` (float), default `0.0`
+  - `pose_type` (str), default `unknown`
+  - `pose_angle_degrees` (float), required
 - Related functions:
-  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15146](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15146)
-  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4004)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.delete_existing_generated_skeleton(...)`](#apidccmayadelete_existing_generated_skeleton) -> `maya_tools.Rigging.joint_placer.delete_existing_generated_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3832](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3832)
-  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1449](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1449)
-- Source: [joint_placer.py:3929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3929)
+  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15727](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15727)
+  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4119](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4119)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.delete_existing_generated_skeleton(...)`](#apidccmayadelete_existing_generated_skeleton) -> `maya_tools.Rigging.joint_placer.delete_existing_generated_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3947](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3947)
+  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1478)
+- Source: [joint_placer.py:4044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4044)
 
 ### `api.dcc.maya.build_vehicle_rig(...)`
 
@@ -1772,8 +1773,8 @@ No public functions discovered.
 - Signature: `build_vehicle_rig(`
 - API names: `build_vehicle_rig`
 - Args:
-  - `root_joint` (Optional[str]), default `None`
-  - `ground_meshes` (Optional[Iterable[str]]), default `None`
+  - `root_joint` (Optional[str]), required
+  - `ground_meshes` (Optional[Iterable[str]]), required
   - `create_preview_geometry` (bool), default `True`
 - Related functions:
   - same_module: [`api.dcc.maya.save_vehicle_rig(...)`](#apidccmayasave_vehicle_rig) -> `maya_tools.Rigging.vehicle_rig.save_vehicle_rig` - Shares module and name terms; may be useful in the same workflow.; source [vehicle_rig.py:1316](C:/depot/tools/maya_tools/Rigging/vehicle_rig.py:1316)
@@ -1791,13 +1792,13 @@ No public functions discovered.
   - `mesh` (str), required
   - `path` (str), required
   - `canonical_to_source_joint` (Dict[str, str]), required
-  - `case_id` (str), default `''`
-  - `notes` (str), default `''`
-  - `thresholds` (Optional[Dict[str, object]]), default `None`
+  - `case_id` (str), required
+  - `notes` (str), required
+  - `thresholds` (Optional[Dict[str, object]]), required
 - Related functions:
   - same_module: [`api.dcc.maya.capture_baseline(...)`](#apidccmayacapture_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:126](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:126)
   - same_module: [`api.dcc.maya.capture_mapped_baseline(...)`](#apidccmayacapture_mapped_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_mapped_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:184](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:184)
-  - same_module: [`api.dcc.maya.capture_selected_baseline(...)`](#apidccmayacapture_selected_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_selected_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:761](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:761)
+  - same_module: [`api.dcc.maya.capture_selected_baseline(...)`](#apidccmayacapture_selected_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_selected_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:738](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:738)
   - same_module: [`api.dcc.maya.evaluate_mesh_against_baseline(...)`](#apidccmayaevaluate_mesh_against_baseline) -> `maya_tools.Rigging.joint_placement_regression.evaluate_mesh_against_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:438](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:438)
   - same_module: [`api.dcc.maya.load_baseline(...)`](#apidccmayaload_baseline) -> `maya_tools.Rigging.joint_placement_regression.load_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:296](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:296)
 - Description: Capture approved core anchors from an older or differently named rig.
@@ -1811,14 +1812,14 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
   - `path` (str), required
-  - `case_id` (str), default `''`
-  - `namespace` (str), default `''`
-  - `notes` (str), default `''`
-  - `thresholds` (Optional[Dict[str, object]]), default `None`
+  - `case_id` (str), required
+  - `namespace` (str), required
+  - `notes` (str), required
+  - `thresholds` (Optional[Dict[str, object]]), required
 - Related functions:
   - same_module: [`api.dcc.maya.capture_anchor_baseline(...)`](#apidccmayacapture_anchor_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_anchor_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:239](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:239)
   - same_module: [`api.dcc.maya.capture_mapped_baseline(...)`](#apidccmayacapture_mapped_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_mapped_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:184](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:184)
-  - same_module: [`api.dcc.maya.capture_selected_baseline(...)`](#apidccmayacapture_selected_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_selected_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:761](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:761)
+  - same_module: [`api.dcc.maya.capture_selected_baseline(...)`](#apidccmayacapture_selected_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_selected_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:738](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:738)
   - same_module: [`api.dcc.maya.evaluate_mesh_against_baseline(...)`](#apidccmayaevaluate_mesh_against_baseline) -> `maya_tools.Rigging.joint_placement_regression.evaluate_mesh_against_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:438](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:438)
   - same_module: [`api.dcc.maya.load_baseline(...)`](#apidccmayaload_baseline) -> `maya_tools.Rigging.joint_placement_regression.load_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:296](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:296)
 - Description: Capture the currently approved fitted skeleton as a golden baseline.
@@ -1832,12 +1833,12 @@ No public functions discovered.
 - Args:
   - `root` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9487](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9487)
-  - same_module: [`api.dcc.maya.classify_arm_pose(...)`](#apidccmayaclassify_arm_pose) -> `maya_tools.Rigging.joint_placer.classify_arm_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:464](C:/depot/tools/maya_tools/Rigging/joint_placer.py:464)
-  - same_module: [`api.dcc.maya.snap_all_reverse_foot_helpers_after_t_pose(...)`](#apidccmayasnap_all_reverse_foot_helpers_after_t_pose) -> `maya_tools.Rigging.joint_placer.snap_all_reverse_foot_helpers_after_t_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4829](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4829)
-  - same_module: [`api.dcc.maya.tag_pose_metadata(...)`](#apidccmayatag_pose_metadata) -> `maya_tools.Rigging.joint_placer.tag_pose_metadata` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3827](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3827)
+  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9770](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9770)
+  - same_module: [`api.dcc.maya.classify_arm_pose(...)`](#apidccmayaclassify_arm_pose) -> `maya_tools.Rigging.joint_placer.classify_arm_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:465)
+  - same_module: [`api.dcc.maya.snap_all_reverse_foot_helpers_after_t_pose(...)`](#apidccmayasnap_all_reverse_foot_helpers_after_t_pose) -> `maya_tools.Rigging.joint_placer.snap_all_reverse_foot_helpers_after_t_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4944](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4944)
+  - same_module: [`api.dcc.maya.tag_pose_metadata(...)`](#apidccmayatag_pose_metadata) -> `maya_tools.Rigging.joint_placer.tag_pose_metadata` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3942](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3942)
 - Description: Store the completed placed pose as every joint's preferred angles. This must run after all placement and orientation cleanup. Preferred angles are pose data, so deriving them from nominal prebend constants can disagree with the skeleton the artist is actually looking at (and can make an IK solve jump as soon as it is enabled).
-- Source: [joint_placer.py:5072](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5072)
+- Source: [joint_placer.py:5187](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5187)
 
 ### `api.dcc.maya.capture_mapped_baseline(...)`
 
@@ -1848,13 +1849,13 @@ No public functions discovered.
   - `mesh` (str), required
   - `path` (str), required
   - `target_to_source_joint` (Dict[str, str]), required
-  - `case_id` (str), default `''`
-  - `notes` (str), default `''`
-  - `thresholds` (Optional[Dict[str, object]]), default `None`
+  - `case_id` (str), required
+  - `notes` (str), required
+  - `thresholds` (Optional[Dict[str, object]]), required
 - Related functions:
   - same_module: [`api.dcc.maya.capture_anchor_baseline(...)`](#apidccmayacapture_anchor_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_anchor_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:239](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:239)
   - same_module: [`api.dcc.maya.capture_baseline(...)`](#apidccmayacapture_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:126](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:126)
-  - same_module: [`api.dcc.maya.capture_selected_baseline(...)`](#apidccmayacapture_selected_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_selected_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:761](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:761)
+  - same_module: [`api.dcc.maya.capture_selected_baseline(...)`](#apidccmayacapture_selected_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_selected_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:738](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:738)
   - same_module: [`api.dcc.maya.evaluate_mesh_against_baseline(...)`](#apidccmayaevaluate_mesh_against_baseline) -> `maya_tools.Rigging.joint_placement_regression.evaluate_mesh_against_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:438](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:438)
   - same_module: [`api.dcc.maya.load_baseline(...)`](#apidccmayaload_baseline) -> `maya_tools.Rigging.joint_placement_regression.load_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:296](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:296)
 - Description: Capture joints from an external approved rig under studio target names.
@@ -1867,7 +1868,7 @@ No public functions discovered.
 - API names: `capture_module_rebuild_identity`
 - Args:
   - `module_id`, required
-  - `controls`, default `None`
+  - `controls`, required
 - Related functions:
   - same_module: [`api.dcc.maya.restore_module_rebuild_identity(...)`](#apidccmayarestore_module_rebuild_identity) -> `maya_tools.Rigging.create_rig.restore_module_rebuild_identity` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:4466](C:/depot/tools/maya_tools/Rigging/create_rig.py:4466)
   - same_module: [`api.dcc.maya.clear_module_metadata(...)`](#apidccmayaclear_module_metadata) -> `maya_tools.Rigging.create_rig.clear_module_metadata` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:5587](C:/depot/tools/maya_tools/Rigging/create_rig.py:5587)
@@ -1887,7 +1888,7 @@ No public functions discovered.
   - `case_id` (str), required
   - `output_directory` (str), required
 - Description: Capture every uniquely named deform joint from a file or current scene. Pass an empty ``scene`` to capture the active Maya scene without opening, saving, or otherwise modifying it. This is used when an artist marks the current joint placement as the approved production reference.
-- Source: [joint_placement_reference_builder.py:132](C:/depot/tools/maya_tools/Rigging/joint_placement_reference_builder.py:132)
+- Source: [joint_placement_reference_builder.py:135](C:/depot/tools/maya_tools/Rigging/joint_placement_reference_builder.py:135)
 
 ### `api.dcc.maya.capture_selected_baseline(...)`
 
@@ -1896,15 +1897,15 @@ No public functions discovered.
 - API names: `capture_selected_baseline`
 - Args:
   - `path` (str), required
-  - `case_id` (str), default `''`
-  - `namespace` (str), default `''`
+  - `case_id` (str), required
+  - `namespace` (str), required
 - Related functions:
   - same_module: [`api.dcc.maya.capture_anchor_baseline(...)`](#apidccmayacapture_anchor_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_anchor_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:239](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:239)
   - same_module: [`api.dcc.maya.capture_baseline(...)`](#apidccmayacapture_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:126](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:126)
   - same_module: [`api.dcc.maya.capture_mapped_baseline(...)`](#apidccmayacapture_mapped_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_mapped_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:184](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:184)
   - same_module: [`api.dcc.maya.evaluate_mesh_against_baseline(...)`](#apidccmayaevaluate_mesh_against_baseline) -> `maya_tools.Rigging.joint_placement_regression.evaluate_mesh_against_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:438](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:438)
-  - same_module: [`api.dcc.maya.evaluate_selected_mesh(...)`](#apidccmayaevaluate_selected_mesh) -> `maya_tools.Rigging.joint_placement_regression.evaluate_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:768](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:768)
-- Source: [joint_placement_regression.py:761](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:761)
+  - same_module: [`api.dcc.maya.evaluate_selected_mesh(...)`](#apidccmayaevaluate_selected_mesh) -> `maya_tools.Rigging.joint_placement_regression.evaluate_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:745](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:745)
+- Source: [joint_placement_regression.py:738](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:738)
 
 ### `api.dcc.maya.capture_studio_template_knee_bend_axes(...)`
 
@@ -1912,15 +1913,15 @@ No public functions discovered.
 - Signature: `capture_studio_template_knee_bend_axes(`
 - API names: `capture_studio_template_knee_bend_axes`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.configure_studio_bend_axes(...)`](#apidccmayaconfigure_studio_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_studio_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9262](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9262)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
-  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10149](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10149)
-  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11809](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11809)
+  - same_module: [`api.dcc.maya.configure_studio_bend_axes(...)`](#apidccmayaconfigure_studio_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_studio_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9545](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9545)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
+  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10432](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10432)
+  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12099](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12099)
 - Description: Tag knees with the studio template's authored local-Y hinge.
-- Source: [joint_placer.py:9487](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9487)
+- Source: [joint_placer.py:9770](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9770)
 
 ### `api.dcc.maya.classify_arm_pose(...)`
 
@@ -1929,15 +1930,15 @@ No public functions discovered.
 - API names: `classify_arm_pose`
 - Args:
   - `points` (Dict[str, Vector3]), required
-  - `frame` (Optional[PlacementFrame]), default `None`
+  - `frame` (Optional[PlacementFrame]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.capture_current_pose_as_preferred_angles(...)`](#apidccmayacapture_current_pose_as_preferred_angles) -> `maya_tools.Rigging.joint_placer.capture_current_pose_as_preferred_angles` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5072](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5072)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
-  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6496](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6496)
-  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11537](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11537)
+  - same_module: [`api.dcc.maya.capture_current_pose_as_preferred_angles(...)`](#apidccmayacapture_current_pose_as_preferred_angles) -> `maya_tools.Rigging.joint_placer.capture_current_pose_as_preferred_angles` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5187](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5187)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
+  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6742](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6742)
+  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11834](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11834)
 - Description: Classify generated arm placement as T-pose or A-pose from shoulder-to-hand slope. Returns: tuple[str, float]: pose label and absolute arm-down angle from horizontal.
-- Source: [joint_placer.py:464](C:/depot/tools/maya_tools/Rigging/joint_placer.py:464)
+- Source: [joint_placer.py:465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:465)
 
 ### `api.dcc.maya.cleanup_command_port_files(...)`
 
@@ -1973,13 +1974,13 @@ No public functions discovered.
 - API names: `clear_mesh_query_cache`
 - Args: none
 - Related functions:
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15431)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15481](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15481)
-  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9675](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9675)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16015](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16015)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16067](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16067)
+  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9958](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9958)
 - Description: Release placement acceleration structures before a new mesh solve.
-- Source: [joint_placer.py:1434](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1434)
+- Source: [joint_placer.py:1463](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1463)
 
 ### `api.dcc.maya.clear_module_metadata(...)`
 
@@ -2014,8 +2015,8 @@ No public functions discovered.
 - Signature: `collect_enum_data(nodes=None, attr_filter=None, strip_namespaces=True)`
 - API names: `collect_enum_data`
 - Args:
-  - `nodes`, default `None`
-  - `attr_filter`, default `None`
+  - `nodes`, required
+  - `attr_filter`, required
   - `strip_namespaces`, default `True`
 - Related functions:
   - same_module: [`api.dcc.maya.apply_enum_data(...)`](#apidccmayaapply_enum_data) -> `maya_tools.Rigging.enum_attrs.apply_enum_data` - Shares module and name terms; may be useful in the same workflow.; source [enum_attrs.py:348](C:/depot/tools/maya_tools/Rigging/enum_attrs.py:348)
@@ -2035,13 +2036,13 @@ No public functions discovered.
   - `root` (str), required
   - `joint_map` (dict), required
 - Related functions:
-  - same_module: [`api.dcc.maya.configure_studio_bend_axes(...)`](#apidccmayaconfigure_studio_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_studio_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9262](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9262)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9487](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9487)
-  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
-  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13512](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13512)
+  - same_module: [`api.dcc.maya.configure_studio_bend_axes(...)`](#apidccmayaconfigure_studio_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_studio_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9545](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9545)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9770](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9770)
+  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
+  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13797](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13797)
 - Description: Apply the same hinge policy through user-defined HIK joint mappings.
-- Source: [joint_placer.py:10149](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10149)
+- Source: [joint_placer.py:10432](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10432)
 
 ### `api.dcc.maya.configure_studio_bend_axes(...)`
 
@@ -2050,15 +2051,15 @@ No public functions discovered.
 - API names: `configure_studio_bend_axes`
 - Args:
   - `root` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9487](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9487)
-  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10149](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10149)
-  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
-  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12154](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12154)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9770](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9770)
+  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10432](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10432)
+  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
+  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12444](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12444)
 - Description: Author one preferred bend axis while leaving all channels editable.
-- Source: [joint_placer.py:9262](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9262)
+- Source: [joint_placer.py:9545](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9545)
 
 ### `api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`
 
@@ -2066,15 +2067,15 @@ No public functions discovered.
 - Signature: `configure_studio_elbow_bend_axes_from_channels(`
 - API names: `configure_studio_elbow_bend_axes_from_channels`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.configure_studio_bend_axes(...)`](#apidccmayaconfigure_studio_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_studio_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9262](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9262)
-  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9487](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9487)
-  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10149](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10149)
-  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11700](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11700)
-  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
+  - same_module: [`api.dcc.maya.configure_studio_bend_axes(...)`](#apidccmayaconfigure_studio_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_studio_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9545](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9545)
+  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9770](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9770)
+  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10432](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10432)
+  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11997](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11997)
+  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
 - Description: Bias elbow IK to local Z while keeping every rotate channel editable.
-- Source: [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
+- Source: [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
 
 ### `api.dcc.maya.constrain_controls_to_two_parents(...)`
 
@@ -2086,7 +2087,7 @@ No public functions discovered.
   - `parent1`, required
   - `parent2`, required
   - `parent1_value`, default `1.0`
-  - `parent2_value`, default `0.0`
+  - `parent2_value`, required
   - `maintain_offset`, default `True`
 - Related functions:
   - same_module: [`api.dcc.maya.create_joint_controls(...)`](#apidccmayacreate_joint_controls) -> `maya_tools.Rigging.create_rig_core.create_joint_controls` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:2222](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:2222)
@@ -2119,7 +2120,7 @@ No public functions discovered.
 - API names: `create_arm_space_switches`
 - Args:
   - `side`, required
-  - `body_joint_map`, default `None`
+  - `body_joint_map`, required
 - Related functions:
   - same_module: [`api.dcc.maya.create_leg_space_switches(...)`](#apidccmayacreate_leg_space_switches) -> `maya_tools.Rigging.create_rig_core.create_leg_space_switches` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5516](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5516)
   - same_module: [`api.dcc.maya.create_rig_space_switches(...)`](#apidccmayacreate_rig_space_switches) -> `maya_tools.Rigging.create_rig_core.create_rig_space_switches` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5802](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5802)
@@ -2138,21 +2139,21 @@ No public functions discovered.
   - `mesh` (str), required
   - `orient` (bool), default `True`
   - `replace_existing` (bool), default `True`
-  - `create_guides` (bool), default `False`
-  - `solver` (str), default `'production'`
-  - `landmark_points` (Optional[Dict[str, Vector3]]), default `None`
+  - `create_guides` (bool), required
+  - `solver` (str), default `production`
+  - `landmark_points` (Optional[Dict[str, Vector3]]), required
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
-  - `template_namespace` (str), default `''`
-  - `require_interior` (bool), default `False`
-  - `joint_map` (Optional[dict]), default `None`
-  - `import_skin_weights` (bool), default `False`
+  - `template_namespace` (str), required
+  - `require_interior` (bool), required
+  - `joint_map` (Optional[dict]), required
+  - `import_skin_weights` (bool), required
 - Related functions:
-  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15481](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15481)
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
-  - same_module: [`api.dcc.maya.refine_studio_core_targets_for_mesh(...)`](#apidccmayarefine_studio_core_targets_for_mesh) -> `maya_tools.Rigging.joint_placer.refine_studio_core_targets_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6925)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
-  - same_module: [`api.dcc.maya.clear_mesh_query_cache(...)`](#apidccmayaclear_mesh_query_cache) -> `maya_tools.Rigging.joint_placer.clear_mesh_query_cache` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1434](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1434)
-- Source: [joint_placer.py:15431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15431)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16067](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16067)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
+  - same_module: [`api.dcc.maya.refine_studio_core_targets_for_mesh(...)`](#apidccmayarefine_studio_core_targets_for_mesh) -> `maya_tools.Rigging.joint_placer.refine_studio_core_targets_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7171](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7171)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
+  - same_module: [`api.dcc.maya.clear_mesh_query_cache(...)`](#apidccmayaclear_mesh_query_cache) -> `maya_tools.Rigging.joint_placer.clear_mesh_query_cache` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1463](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1463)
+- Source: [joint_placer.py:16015](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16015)
 
 ### `api.dcc.maya.create_auto_joints_for_selected_mesh(...)`
 
@@ -2162,20 +2163,20 @@ No public functions discovered.
 - Args:
   - `orient` (bool), default `True`
   - `replace_existing` (bool), default `True`
-  - `create_guides` (bool), default `False`
-  - `solver` (str), default `'production'`
-  - `landmark_points` (Optional[Dict[str, Vector3]]), default `None`
+  - `create_guides` (bool), required
+  - `solver` (str), default `production`
+  - `landmark_points` (Optional[Dict[str, Vector3]]), required
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
-  - `template_namespace` (str), default `''`
-  - `require_interior` (bool), default `False`
-  - `joint_map` (Optional[dict]), default `None`
+  - `template_namespace` (str), required
+  - `require_interior` (bool), required
+  - `joint_map` (Optional[dict]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15431)
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
-  - same_module: [`api.dcc.maya.preview_selected_mesh_joint_placement(...)`](#apidccmayapreview_selected_mesh_joint_placement) -> `maya_tools.Rigging.joint_placer.preview_selected_mesh_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15460](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15460)
-  - same_module: [`api.dcc.maya.refine_studio_core_targets_for_mesh(...)`](#apidccmayarefine_studio_core_targets_for_mesh) -> `maya_tools.Rigging.joint_placer.refine_studio_core_targets_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6925)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
-- Source: [joint_placer.py:15481](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15481)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16015](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16015)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
+  - same_module: [`api.dcc.maya.fit_selected_mapped_joints(...)`](#apidccmayafit_selected_mapped_joints) -> `maya_tools.Rigging.joint_placer.fit_selected_mapped_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14016](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14016)
+  - same_module: [`api.dcc.maya.preview_selected_mesh_joint_placement(...)`](#apidccmayapreview_selected_mesh_joint_placement) -> `maya_tools.Rigging.joint_placer.preview_selected_mesh_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16044)
+  - same_module: [`api.dcc.maya.refine_studio_core_targets_for_mesh(...)`](#apidccmayarefine_studio_core_targets_for_mesh) -> `maya_tools.Rigging.joint_placer.refine_studio_core_targets_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7171](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7171)
+- Source: [joint_placer.py:16067](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16067)
 
 ### `api.dcc.maya.create_bi_arrow_ctrl(...)`
 
@@ -2201,7 +2202,7 @@ No public functions discovered.
 - API names: `create_brow_main_setup`
 - Args:
   - `side`, required
-  - `root_parent`, default `'head1_ctrl'`
+  - `root_parent`, default `head1_ctrl`
 - Related functions:
   - same_module: [`api.dcc.maya.create_full_rig(...)`](#apidccmayacreate_full_rig) -> `maya_tools.Rigging.create_rig.create_full_rig` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:688](C:/depot/tools/maya_tools/Rigging/create_rig.py:688)
   - same_module: [`api.dcc.maya.create_rfl_joints_template(...)`](#apidccmayacreate_rfl_joints_template) -> `maya_tools.Rigging.create_rig.create_rfl_joints_template` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:4745](C:/depot/tools/maya_tools/Rigging/create_rig.py:4745)
@@ -2218,7 +2219,7 @@ No public functions discovered.
 - API names: `create_command_port`
 - Args:
   - `port`, default `COMMAND_PORT_START`
-  - `stp`, default `'python'`
+  - `stp`, default `python`
 - Related functions:
   - same_module: [`api.dcc.maya.cleanup_command_port_files(...)`](#apidccmayacleanup_command_port_files) -> `maya_tools.maya_menu.cleanup_command_port_files` - Shares module and name terms; may be useful in the same workflow.; source [maya_menu.py:262](C:/depot/tools/maya_tools/maya_menu.py:262)
   - same_module: [`api.dcc.maya.get_command_port(...)`](#apidccmayaget_command_port) -> `maya_tools.maya_menu.get_command_port` - Shares module and name terms; may be useful in the same workflow.; source [maya_menu.py:299](C:/depot/tools/maya_tools/maya_menu.py:299)
@@ -2236,7 +2237,7 @@ No public functions discovered.
   - `name`, required
   - `parents`, required
   - `match_to`, required
-  - `parent_node`, default `None`
+  - `parent_node`, required
 - Related functions:
   - same_module: [`api.dcc.maya.create_arm_space_switches(...)`](#apidccmayacreate_arm_space_switches) -> `maya_tools.Rigging.create_rig_core.create_arm_space_switches` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5650](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5650)
   - same_module: [`api.dcc.maya.create_leg_space_switches(...)`](#apidccmayacreate_leg_space_switches) -> `maya_tools.Rigging.create_rig_core.create_leg_space_switches` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5516](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5516)
@@ -2287,10 +2288,10 @@ No public functions discovered.
 - Signature: `create_eye_aim_setup(`
 - API names: `create_eye_aim_setup`
 - Args:
-  - `left_eye_joint`, default `'l_eye'`
-  - `right_eye_joint`, default `'r_eye'`
+  - `left_eye_joint`, default `l_eye`
+  - `right_eye_joint`, default `r_eye`
   - `aim_distance`, default `25`
-  - `head_ctrl`, default `'head1_ctrl'`
+  - `head_ctrl`, default `head1_ctrl`
 - Related functions:
   - same_module: [`api.dcc.maya.create_arm_space_switches(...)`](#apidccmayacreate_arm_space_switches) -> `maya_tools.Rigging.create_rig_core.create_arm_space_switches` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5650](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5650)
   - same_module: [`api.dcc.maya.create_bi_arrow_ctrl(...)`](#apidccmayacreate_bi_arrow_ctrl) -> `maya_tools.Rigging.create_rig_core.create_bi_arrow_ctrl` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:363](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:363)
@@ -2307,7 +2308,7 @@ No public functions discovered.
 - API names: `create_finger_rigs`
 - Args:
   - `finger_joints`, required
-  - `hand_driver`, default `None`
+  - `hand_driver`, required
 - Related functions:
   - same_module: [`api.dcc.maya.create_arm_space_switches(...)`](#apidccmayacreate_arm_space_switches) -> `maya_tools.Rigging.create_rig_core.create_arm_space_switches` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5650](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5650)
   - same_module: [`api.dcc.maya.create_bi_arrow_ctrl(...)`](#apidccmayacreate_bi_arrow_ctrl) -> `maya_tools.Rigging.create_rig_core.create_bi_arrow_ctrl` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:363](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:363)
@@ -2323,16 +2324,16 @@ No public functions discovered.
 - Signature: `create_full_rig(arm_joints=None, leg_joints=None, spine_joints=None, neck_joints=None, root_joints=None,`
 - API names: `create_full_rig`
 - Args:
-  - `arm_joints`, default `None`
-  - `leg_joints`, default `None`
-  - `spine_joints`, default `None`
-  - `neck_joints`, default `None`
-  - `root_joints`, default `None`
-  - `hip_swing`, default `'hipswing'`
-  - `face_joint_map`, default `None`
-  - `face_joints`, default `None`
+  - `arm_joints`, required
+  - `leg_joints`, required
+  - `spine_joints`, required
+  - `neck_joints`, required
+  - `root_joints`, required
+  - `hip_swing`, default `hipswing`
+  - `face_joint_map`, required
+  - `face_joints`, required
   - `snap_rfl`, default `True`
-  - `shoe_meshes`, default `None`
+  - `shoe_meshes`, required
 - Related functions:
   - same_module: [`api.dcc.maya.create_rig(...)`](#apidccmayacreate_rig) -> `maya_tools.Rigging.create_rig.create_rig_from_mapping` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2373](C:/depot/tools/maya_tools/Rigging/create_rig.py:2373)
   - same_module: [`api.dcc.maya.remove_full_rig(...)`](#apidccmayaremove_full_rig) -> `maya_tools.Rigging.create_rig.remove_full_rig` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2295](C:/depot/tools/maya_tools/Rigging/create_rig.py:2295)
@@ -2349,17 +2350,17 @@ No public functions discovered.
 - API names: `create_guides_from_points`
 - Args:
   - `points` (Dict[str, Vector3]), required
-  - `group_name` (str), default `'auto_joint_guides_grp'`
-  - `confidence` (Optional[Dict[str, float]]), default `None`
-  - `outside_joints` (Optional[Iterable[str]]), default `None`
+  - `group_name` (str), default `auto_joint_guides_grp`
+  - `confidence` (Optional[Dict[str, float]]), required
+  - `outside_joints` (Optional[Iterable[str]]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3929)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15431)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15481](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15481)
-  - same_module: [`api.dcc.maya.create_joint(...)`](#apidccmayacreate_joint) -> `maya_tools.Rigging.joint_placer.create_joint` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3842](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3842)
+  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4044)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16015](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16015)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16067](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16067)
+  - same_module: [`api.dcc.maya.create_joint(...)`](#apidccmayacreate_joint) -> `maya_tools.Rigging.joint_placer.create_joint` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3957](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3957)
 - Description: Create or update color-coded guides without rebuilding the DAG.
-- Source: [joint_placer.py:4004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4004)
+- Source: [joint_placer.py:4119](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4119)
 
 ### `api.dcc.maya.create_ik_fk_limb(...)`
 
@@ -2386,15 +2387,15 @@ No public functions discovered.
 - Args:
   - `name` (str), required
   - `position` (Vector3), required
-  - `parent` (Optional[str]), default `None`
+  - `parent` (Optional[str]), required
   - `radius` (float), default `1.0`
 - Related functions:
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15431)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15481](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15481)
-  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4004)
-  - same_module: [`api.dcc.maya.delete_auto_joint_guides(...)`](#apidccmayadelete_auto_joint_guides) -> `maya_tools.Rigging.joint_placer.delete_auto_joint_guides` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4090](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4090)
-- Source: [joint_placer.py:3842](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3842)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16015](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16015)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16067](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16067)
+  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4119](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4119)
+  - same_module: [`api.dcc.maya.delete_auto_joint_guides(...)`](#apidccmayadelete_auto_joint_guides) -> `maya_tools.Rigging.joint_placer.delete_auto_joint_guides` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4205](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4205)
+- Source: [joint_placer.py:3957](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3957)
 
 ### `api.dcc.maya.create_joint_controls(...)`
 
@@ -2402,13 +2403,13 @@ No public functions discovered.
 - Signature: `create_joint_controls(`
 - API names: `create_joint_controls`
 - Args:
-  - `joint_list`, default `None`
-  - `control_shape`, default `'sphere'`
-  - `root_parent`, default `None`
-  - `sub_ctrls`, default `False`
+  - `joint_list`, required
+  - `control_shape`, default `sphere`
+  - `root_parent`, required
+  - `sub_ctrls`, required
   - `keep_constraint`, default `True`
-  - `sub_ctrl_shape_rotation_x`, default `0.0`
-  - `sub_ctrl_shape_rotation_z`, default `0.0`
+  - `sub_ctrl_shape_rotation_x`, required
+  - `sub_ctrl_shape_rotation_z`, required
 - Related functions:
   - same_module: [`api.dcc.maya.bake_joint_orient_to_rotate(...)`](#apidccmayabake_joint_orient_to_rotate) -> `maya_tools.Rigging.create_rig_core.bake_joint_orient_to_rotate` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:3966](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:3966)
   - same_module: [`api.dcc.maya.constrain_controls_to_two_parents(...)`](#apidccmayaconstrain_controls_to_two_parents) -> `maya_tools.Rigging.create_rig_core.constrain_controls_to_two_parents` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:3899](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:3899)
@@ -2427,7 +2428,7 @@ No public functions discovered.
   - `curve`, required
   - `joint_count`, default `5`
   - `keep_attached`, default `True`
-  - `name_prefix`, default `None`
+  - `name_prefix`, required
 - Related functions:
   - same_module: [`api.dcc.maya.create_loft_surface_with_follicle_joints(...)`](#apidccmayacreate_loft_surface_with_follicle_joints) -> `maya_tools.Rigging.create_rig_core.create_loft_surface_with_follicle_joints` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:2828](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:2828)
   - same_module: [`api.dcc.maya.create_surface_from_joints_original(...)`](#apidccmayacreate_surface_from_joints_original) -> `maya_tools.Rigging.create_rig_core.create_surface_from_joints_original` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:2698](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:2698)
@@ -2444,7 +2445,7 @@ No public functions discovered.
 - API names: `create_leg_space_switches`
 - Args:
   - `side`, required
-  - `body_joint_map`, default `None`
+  - `body_joint_map`, required
 - Related functions:
   - same_module: [`api.dcc.maya.create_arm_space_switches(...)`](#apidccmayacreate_arm_space_switches) -> `maya_tools.Rigging.create_rig_core.create_arm_space_switches` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5650](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5650)
   - same_module: [`api.dcc.maya.create_rig_space_switches(...)`](#apidccmayacreate_rig_space_switches) -> `maya_tools.Rigging.create_rig_core.create_rig_space_switches` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5802](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5802)
@@ -2461,7 +2462,7 @@ No public functions discovered.
 - API names: `create_loft_surface_with_follicle_joints`
 - Args:
   - `joint_chain`, required
-  - `name`, default `'surface'`
+  - `name`, default `surface`
   - `offset`, default `0.5`
 - Related functions:
   - same_module: [`api.dcc.maya.create_surface_from_joints_original(...)`](#apidccmayacreate_surface_from_joints_original) -> `maya_tools.Rigging.create_rig_core.create_surface_from_joints_original` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:2698](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:2698)
@@ -2554,10 +2555,10 @@ No public functions discovered.
 ### `api.dcc.maya.create_rig_mapping(...)`
 
 - Target: `maya_tools.Rigging.mocap.setup_hik.create_rig_mapping`
-- Signature: `create_rig_mapping(root_joint=None)`
+- Signature: `create_rig_mapping(root_joint="origin")`
 - API names: `create_rig_mapping`
 - Args:
-  - `root_joint`, default `None`
+  - `root_joint`, default `origin`
 - Related functions:
   - consumer: [`api.dcc.maya.create_rig(...)`](#apidccmayacreate_rig) -> `maya_tools.Rigging.create_rig.create_rig_from_mapping` - Consumes this function's output in a known workflow.; source [create_rig.py:2373](C:/depot/tools/maya_tools/Rigging/create_rig.py:2373)
 - Description: Standalone HIK mapping function. Auto-detects the skeleton root if none is provided, then runs guess_joint_map_from_root and populate_default_face_map_from_scene. Returns a tuple of (body_joint_map, face_joint_map) suitable for passing to create_rig.hik_map_to_rig_args. :param root_joint: Optional root joint name. If None, auto-detected from scene. :return: (body_joint_map dict, face_joint_map dict)
@@ -2585,7 +2586,7 @@ No public functions discovered.
 - Signature: `create_rigged_proxy(`
 - API names: `create_rigged_proxy`
 - Args:
-  - `name_prefix` (str), default `'AIStudio_Proxy'`
+  - `name_prefix` (str), default `AIStudio_Proxy`
   - `start_frame` (int), default `1`
   - `end_frame` (int), default `24`
   - `travel_distance` (float), default `100.0`
@@ -2601,10 +2602,10 @@ No public functions discovered.
 - Args:
   - `driven`, required
   - `targets`, required
-  - `attr_name`, default `'space'`
-  - `dup_suffix`, default `'_spaceTarget'`
-  - `constraint_type`, default `'parent'`
-  - `enum_names`, default `None`
+  - `attr_name`, default `space`
+  - `dup_suffix`, default `_spaceTarget`
+  - `constraint_type`, default `parent`
+  - `enum_names`, required
 - Related functions:
   - same_module: [`api.dcc.maya.create_arm_space_switches(...)`](#apidccmayacreate_arm_space_switches) -> `maya_tools.Rigging.create_rig_core.create_arm_space_switches` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5650](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5650)
   - same_module: [`api.dcc.maya.create_composite_space(...)`](#apidccmayacreate_composite_space) -> `maya_tools.Rigging.create_rig_core.create_composite_space` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:4928](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:4928)
@@ -2638,7 +2639,7 @@ No public functions discovered.
 - API names: `create_surface_from_joints_original`
 - Args:
   - `joint_chain`, required
-  - `name`, default `'surface'`
+  - `name`, default `surface`
 - Related functions:
   - same_module: [`api.dcc.maya.create_loft_surface_with_follicle_joints(...)`](#apidccmayacreate_loft_surface_with_follicle_joints) -> `maya_tools.Rigging.create_rig_core.create_loft_surface_with_follicle_joints` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:2828](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:2828)
   - same_module: [`api.dcc.maya.create_joints_along_curve(...)`](#apidccmayacreate_joints_along_curve) -> `maya_tools.Rigging.create_rig_core.create_joints_along_curve` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:764](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:764)
@@ -2654,11 +2655,11 @@ No public functions discovered.
 - Signature: `create_twist_driver(driver_bone="l_thigh_driver",`
 - API names: `create_twist_driver`
 - Args:
-  - `driver_bone`, default `'l_thigh_driver'`
-  - `child_bone`, default `'l_knee_driver'`
-  - `parent`, default `'hipswing_ctrl'`
-  - `surface`, default `'l_thigh_surface'`
-  - `constraint_settings`, default `None`
+  - `driver_bone`, default `l_thigh_driver`
+  - `child_bone`, default `l_knee_driver`
+  - `parent`, default `hipswing_ctrl`
+  - `surface`, default `l_thigh_surface`
+  - `constraint_settings`, required
 - Related functions:
   - same_module: [`api.dcc.maya.create_arm_space_switches(...)`](#apidccmayacreate_arm_space_switches) -> `maya_tools.Rigging.create_rig_core.create_arm_space_switches` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5650](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5650)
   - same_module: [`api.dcc.maya.create_bi_arrow_ctrl(...)`](#apidccmayacreate_bi_arrow_ctrl) -> `maya_tools.Rigging.create_rig_core.create_bi_arrow_ctrl` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:363](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:363)
@@ -2699,13 +2700,13 @@ No public functions discovered.
 - API names: `delete_auto_joint_guides`
 - Args: none
 - Related functions:
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15431)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15481](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15481)
-  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4004)
-  - same_module: [`api.dcc.maya.create_joint(...)`](#apidccmayacreate_joint) -> `maya_tools.Rigging.joint_placer.create_joint` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3842](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3842)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16015](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16015)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16067](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16067)
+  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4119](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4119)
+  - same_module: [`api.dcc.maya.create_joint(...)`](#apidccmayacreate_joint) -> `maya_tools.Rigging.joint_placer.create_joint` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3957](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3957)
 - Description: Delete only the temporary guide hierarchy owned by joint placement.
-- Source: [joint_placer.py:4090](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4090)
+- Source: [joint_placer.py:4205](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4205)
 
 ### `api.dcc.maya.delete_existing_generated_skeleton(...)`
 
@@ -2713,14 +2714,14 @@ No public functions discovered.
 - Signature: `delete_existing_generated_skeleton(root_name: str = "origin") -> None`
 - API names: `delete_existing_generated_skeleton`
 - Args:
-  - `root_name` (str), default `'origin'`
+  - `root_name` (str), default `origin`
 - Related functions:
-  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15146](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15146)
-  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3929)
-  - same_module: [`api.dcc.maya.delete_auto_joint_guides(...)`](#apidccmayadelete_auto_joint_guides) -> `maya_tools.Rigging.joint_placer.delete_auto_joint_guides` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4090](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4090)
-  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13512](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13512)
-  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13733](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13733)
-- Source: [joint_placer.py:3832](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3832)
+  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15727](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15727)
+  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4044)
+  - same_module: [`api.dcc.maya.delete_auto_joint_guides(...)`](#apidccmayadelete_auto_joint_guides) -> `maya_tools.Rigging.joint_placer.delete_auto_joint_guides` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4205](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4205)
+  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13797](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13797)
+  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14247](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14247)
+- Source: [joint_placer.py:3947](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3947)
 
 ### `api.dcc.maya.delete_temp_bones(...)`
 
@@ -2728,7 +2729,7 @@ No public functions discovered.
 - Signature: `delete_temp_bones(exclude=())`
 - API names: `delete_temp_bones`
 - Args:
-  - `exclude`, default `()`
+  - `exclude`, required
 - Related functions:
   - same_module: [`api.dcc.maya.cleanup_temp_bones(...)`](#apidccmayacleanup_temp_bones) -> `maya_tools.Rigging.temp_cleanup.cleanup_temp_bones` - Shares module and name terms; may be useful in the same workflow.; source [temp_cleanup.py:73](C:/depot/tools/maya_tools/Rigging/temp_cleanup.py:73)
 - Description: Delete newly created construction joints with a distinct ``temp`` token. Non-temporary children are first reparented beside the temporary joint so cleanup cannot accidentally remove a persistent skeleton branch. Referenced and explicitly excluded joints are left untouched because they predate the current operation and may be valid rig data despite their name.
@@ -2778,7 +2779,7 @@ No public functions discovered.
 - Args:
   - `rig_namespace` (str), required
   - `solved_namespace` (str), required
-  - `allowed_bones` (set[str] | None), default `None`
+  - `allowed_bones` (set[str] | None), required
 - Related functions:
   - same_module: [`api.dcc.maya.bake_solved_skeleton_to_create_rig_controls(...)`](#apidccmayabake_solved_skeleton_to_create_rig_controls) -> `maya_tools.Rigging.mocap.referenced_animation_scene.bake_solved_skeleton_to_create_rig_controls` - Shares module and name terms; may be useful in the same workflow.; source [referenced_animation_scene.py:446](C:/depot/tools/maya_tools/Rigging/mocap/referenced_animation_scene.py:446)
   - same_module: [`api.dcc.maya.reference_rig(...)`](#apidccmayareference_rig) -> `maya_tools.Rigging.mocap.referenced_animation_scene.reference_rig` - Shares module and name terms; may be useful in the same workflow.; source [referenced_animation_scene.py:42](C:/depot/tools/maya_tools/Rigging/mocap/referenced_animation_scene.py:42)
@@ -2805,7 +2806,7 @@ No public functions discovered.
 - API names: `duplicate_static_hierarchy`
 - Args:
   - `root`, required
-  - `suffix`, default `'static'`
+  - `suffix`, default `static`
 - Related functions:
   - same_module: [`api.dcc.maya.get_ordered_hierarchy(...)`](#apidccmayaget_ordered_hierarchy) -> `maya_tools.Rigging.create_rig.get_ordered_hierarchy` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2739](C:/depot/tools/maya_tools/Rigging/create_rig.py:2739)
 - Description: Duplicate static hierarchy. :param root: root :param suffix: suffix :return: result
@@ -2818,7 +2819,7 @@ No public functions discovered.
 - API names: `dynamic_module_spec`
 - Args:
   - `joints`, required
-  - `parent`, default `None`
+  - `parent`, required
   - `**settings`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
@@ -2847,17 +2848,17 @@ No public functions discovered.
 - API names: `enforce_limb_planarity`
 - Args:
   - `points` (Dict[str, Vector3]), required
-  - `minimum_bend` (float), default `0.0`
-  - `inside_query` (Optional['MeshInteriorQuery']), default `None`
-  - `frame` (Optional[PlacementFrame]), default `None`
+  - `minimum_bend` (float), required
+  - `inside_query` (Optional['MeshInteriorQuery']), required
+  - `frame` (Optional[PlacementFrame]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5462](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5462)
-  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10106](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10106)
-  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11700](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11700)
-  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
-  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11809](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11809)
+  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5657](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5657)
+  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10389)
+  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11997](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11997)
+  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
+  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12099](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12099)
 - Description: Put the primary IK chains on explicit anatomical planes. Arms use the template's side/up bend plane: depth is the outward hinge axis (local Y), so the elbow prebend must be vertical rather than drifting toward character-front/back. Legs and the spine use YZ planes (constant X). A small elbow/knee prebend is retained or introduced inside the corresponding plane so a rotate-plane IK solver never receives a singular straight chain.
-- Source: [joint_placer.py:516](C:/depot/tools/maya_tools/Rigging/joint_placer.py:516)
+- Source: [joint_placer.py:517](C:/depot/tools/maya_tools/Rigging/joint_placer.py:517)
 
 ### `api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`
 
@@ -2865,16 +2866,16 @@ No public functions discovered.
 - Signature: `enforce_studio_center_face_local_zeroes(`
 - API names: `enforce_studio_center_face_local_zeroes`
 - Args:
-  - `namespace` (str), default `''`
-  - `preserve_nose_root_depth` (bool), default `False`
+  - `namespace` (str), required
+  - `preserve_nose_root_depth` (bool), required
 - Related functions:
-  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10063](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10063)
-  - same_module: [`api.dcc.maya.enforce_studio_neck2_head1_local_x_plane(...)`](#apidccmayaenforce_studio_neck2_head1_local_x_plane) -> `maya_tools.Rigging.joint_placer.enforce_studio_neck2_head1_local_x_plane` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10019](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10019)
-  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12154](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12154)
-  - same_module: [`api.dcc.maya.orient_studio_face_local_y_up(...)`](#apidccmayaorient_studio_face_local_y_up) -> `maya_tools.Rigging.joint_placer.orient_studio_face_local_y_up` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12663](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12663)
-  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11700](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11700)
+  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10346](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10346)
+  - same_module: [`api.dcc.maya.enforce_studio_neck2_head1_local_x_plane(...)`](#apidccmayaenforce_studio_neck2_head1_local_x_plane) -> `maya_tools.Rigging.joint_placer.enforce_studio_neck2_head1_local_x_plane` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10302](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10302)
+  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12444](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12444)
+  - same_module: [`api.dcc.maya.orient_studio_face_local_y_up(...)`](#apidccmayaorient_studio_face_local_y_up) -> `maya_tools.Rigging.joint_placer.orient_studio_face_local_y_up` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12953](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12953)
+  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11997](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11997)
 - Description: Enforce studio nose local-channel zeroes without moving child branches.
-- Source: [joint_placer.py:10106](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10106)
+- Source: [joint_placer.py:10389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10389)
 
 ### `api.dcc.maya.enforce_studio_elbow_z_hinges(...)`
 
@@ -2882,15 +2883,15 @@ No public functions discovered.
 - Signature: `enforce_studio_elbow_z_hinges(`
 - API names: `enforce_studio_elbow_z_hinges`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11809](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11809)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10106](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10106)
-  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5462](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5462)
-  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
+  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12099](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12099)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10389)
+  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5657](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5657)
+  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
 - Description: Preserve the authored arm frame and identify its local bend axis. Arm roll is already transferred from approved production rigs by :func:`orient_studio_arm_chains`. Do not rebuild that frame from the shoulder/elbow/wrist triangle here: on relaxed arms the triangle can be nearly degenerate and its normal can rotate local Y/Z by 90 degrees, separating the shoulder and elbow frames from the project standard. Preserve the transferred frame and record the dominant local hinge axis.
-- Source: [joint_placer.py:11700](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11700)
+- Source: [joint_placer.py:11997](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11997)
 
 ### `api.dcc.maya.enforce_studio_finger_planarity(...)`
 
@@ -2899,16 +2900,16 @@ No public functions discovered.
 - API names: `enforce_studio_finger_planarity`
 - Args:
   - `root` (str), required
-  - `namespace` (str), default `''`
-  - `mesh` (str), default `''`
+  - `namespace` (str), required
+  - `mesh` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_limb_planarity(...)`](#apidccmayaenforce_limb_planarity) -> `maya_tools.Rigging.joint_placer.enforce_limb_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:516](C:/depot/tools/maya_tools/Rigging/joint_placer.py:516)
-  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10106](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10106)
-  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11700](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11700)
-  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
-  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11809](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11809)
+  - same_module: [`api.dcc.maya.enforce_limb_planarity(...)`](#apidccmayaenforce_limb_planarity) -> `maya_tools.Rigging.joint_placer.enforce_limb_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:517](C:/depot/tools/maya_tools/Rigging/joint_placer.py:517)
+  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10389)
+  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11997](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11997)
+  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
+  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12099](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12099)
 - Description: Make joints 02 through the terminal of each digit one bend plane. Joint 01 is the metacarpal fan/root and may approach joint 02 from outside that plane. The articulated finger starts at 02; projecting only that subchain preserves the approved palm spread while guaranteeing that joints 03-05 can use one local curl axis.
-- Source: [joint_placer.py:5462](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5462)
+- Source: [joint_placer.py:5657](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5657)
 
 ### `api.dcc.maya.enforce_studio_joint_dof_policy(...)`
 
@@ -2916,15 +2917,15 @@ No public functions discovered.
 - Signature: `enforce_studio_joint_dof_policy(`
 - API names: `enforce_studio_joint_dof_policy`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10106](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10106)
-  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11700](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11700)
-  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5462](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5462)
-  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11809](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11809)
-  - same_module: [`api.dcc.maya.enforce_studio_neck2_head1_local_x_plane(...)`](#apidccmayaenforce_studio_neck2_head1_local_x_plane) -> `maya_tools.Rigging.joint_placer.enforce_studio_neck2_head1_local_x_plane` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10019](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10019)
+  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10389)
+  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11997](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11997)
+  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5657](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5657)
+  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12099](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12099)
+  - same_module: [`api.dcc.maya.enforce_studio_neck2_head1_local_x_plane(...)`](#apidccmayaenforce_studio_neck2_head1_local_x_plane) -> `maya_tools.Rigging.joint_placer.enforce_studio_neck2_head1_local_x_plane` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10302](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10302)
 - Description: Set animator-facing hinge axes without locking transform channels.
-- Source: [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
+- Source: [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
 
 ### `api.dcc.maya.enforce_studio_knee_y_hinges(...)`
 
@@ -2932,15 +2933,15 @@ No public functions discovered.
 - Signature: `enforce_studio_knee_y_hinges(`
 - API names: `enforce_studio_knee_y_hinges`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11700](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11700)
-  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9487](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9487)
-  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10106](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10106)
-  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5462](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5462)
-  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
+  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11997](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11997)
+  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9770](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9770)
+  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10389)
+  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5657](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5657)
+  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
 - Description: Express each fitted knee pose exclusively on local rotateY. The thigh frame comes from the hip-knee-ankle plane, with local Y normal to that plane. Mesh-relative pivots stay fixed while the knee and every child through toeTip use signed local Translate X only.
-- Source: [joint_placer.py:11809](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11809)
+- Source: [joint_placer.py:12099](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12099)
 
 ### `api.dcc.maya.enforce_studio_neck2_head1_local_x_plane(...)`
 
@@ -2948,15 +2949,15 @@ No public functions discovered.
 - Signature: `enforce_studio_neck2_head1_local_x_plane(`
 - API names: `enforce_studio_neck2_head1_local_x_plane`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10106](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10106)
-  - same_module: [`api.dcc.maya.enforce_studio_neck2_midpoint(...)`](#apidccmayaenforce_studio_neck2_midpoint) -> `maya_tools.Rigging.joint_placer.enforce_studio_neck2_midpoint` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9996](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9996)
-  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11700](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11700)
-  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5462](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5462)
-  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
+  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10389)
+  - same_module: [`api.dcc.maya.enforce_studio_neck2_midpoint(...)`](#apidccmayaenforce_studio_neck2_midpoint) -> `maya_tools.Rigging.joint_placer.enforce_studio_neck2_midpoint` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10279](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10279)
+  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11997](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11997)
+  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5657](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5657)
+  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
 - Description: Keep neck2->head1 on the joint's local X axis after final restores. The head pivot remains at its fitted mesh-relative location to within the tiny off-plane correction required to put the segment in a single plane.
-- Source: [joint_placer.py:10019](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10019)
+- Source: [joint_placer.py:10302](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10302)
 
 ### `api.dcc.maya.enforce_studio_neck2_midpoint(...)`
 
@@ -2964,15 +2965,15 @@ No public functions discovered.
 - Signature: `enforce_studio_neck2_midpoint(`
 - API names: `enforce_studio_neck2_midpoint`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_studio_neck2_head1_local_x_plane(...)`](#apidccmayaenforce_studio_neck2_head1_local_x_plane) -> `maya_tools.Rigging.joint_placer.enforce_studio_neck2_head1_local_x_plane` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10019](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10019)
-  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10106](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10106)
-  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11700](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11700)
-  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5462](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5462)
-  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
+  - same_module: [`api.dcc.maya.enforce_studio_neck2_head1_local_x_plane(...)`](#apidccmayaenforce_studio_neck2_head1_local_x_plane) -> `maya_tools.Rigging.joint_placer.enforce_studio_neck2_head1_local_x_plane` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10302](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10302)
+  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10389)
+  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11997](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11997)
+  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5657](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5657)
+  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
 - Description: Keep neck2 exactly halfway between the final neck1 and head1 pivots.
-- Source: [joint_placer.py:9996](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9996)
+- Source: [joint_placer.py:10279](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10279)
 
 ### `api.dcc.maya.enforce_studio_thumb_z_only_rotates(...)`
 
@@ -2980,15 +2981,15 @@ No public functions discovered.
 - Signature: `enforce_studio_thumb_z_only_rotates(`
 - API names: `enforce_studio_thumb_z_only_rotates`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10106](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10106)
-  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11700](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11700)
-  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5462](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5462)
-  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
-  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11809](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11809)
+  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10389)
+  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11997](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11997)
+  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5657](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5657)
+  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
+  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12099](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12099)
 - Description: Keep thumb 02-terminal animator rotations on the curl channel only. Approved thumb pivots can require a multi-axis rest frame under a lowered, scaled hand. Store that fitted rest frame in jointOrient, leaving rotate channels neutral and local Z available as the sole authored curl channel. Child matrices are detached and restored so the operation cannot move any descendant pivot.
-- Source: [joint_placer.py:9437](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9437)
+- Source: [joint_placer.py:9720](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9720)
 
 ### `api.dcc.maya.enforce_studio_twist_translate_x(...)`
 
@@ -2998,13 +2999,13 @@ No public functions discovered.
 - Args:
   - `root` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10106](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10106)
-  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11700](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11700)
-  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5462](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5462)
-  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
-  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11809](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11809)
+  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10389)
+  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11997](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11997)
+  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5657](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5657)
+  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
+  - same_module: [`api.dcc.maya.enforce_studio_knee_y_hinges(...)`](#apidccmayaenforce_studio_knee_y_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_knee_y_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12099](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12099)
 - Description: Put every deformation twist joint solely on its parent's local X axis. Twist pivots are fitted along their parent segment and inherit that segment's basis. Final elbow/leg orientation cleanup can nevertheless leave stale local Y/Z offsets. Zero those offsets while preserving any children in world space so this channel cleanup cannot disturb auxiliary branches below a twist joint.
-- Source: [joint_placer.py:13057](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13057)
+- Source: [joint_placer.py:13342](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13342)
 
 ### `api.dcc.maya.ensure_rfl_attrs(...)`
 
@@ -3044,14 +3045,14 @@ No public functions discovered.
   - `mesh` (str), required
   - `baseline_path` (str), required
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
-  - `build_skeleton` (bool), default `False`
-  - `use_topology_reference` (bool), default `False`
+  - `build_skeleton` (bool), required
+  - `use_topology_reference` (bool), required
 - Related functions:
-  - same_module: [`api.dcc.maya.evaluate_selected_mesh(...)`](#apidccmayaevaluate_selected_mesh) -> `maya_tools.Rigging.joint_placement_regression.evaluate_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:768](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:768)
+  - same_module: [`api.dcc.maya.evaluate_selected_mesh(...)`](#apidccmayaevaluate_selected_mesh) -> `maya_tools.Rigging.joint_placement_regression.evaluate_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:745](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:745)
   - same_module: [`api.dcc.maya.capture_anchor_baseline(...)`](#apidccmayacapture_anchor_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_anchor_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:239](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:239)
   - same_module: [`api.dcc.maya.capture_baseline(...)`](#apidccmayacapture_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:126](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:126)
   - same_module: [`api.dcc.maya.capture_mapped_baseline(...)`](#apidccmayacapture_mapped_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_mapped_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:184](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:184)
-  - same_module: [`api.dcc.maya.capture_selected_baseline(...)`](#apidccmayacapture_selected_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_selected_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:761](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:761)
+  - same_module: [`api.dcc.maya.capture_selected_baseline(...)`](#apidccmayacapture_selected_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_selected_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:738](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:738)
 - Source: [joint_placement_regression.py:438](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:438)
 
 ### `api.dcc.maya.evaluate_points(...)`
@@ -3063,15 +3064,15 @@ No public functions discovered.
   - `mesh` (str), required
   - `points` (Dict[str, Tuple[float, float, float]]), required
   - `baseline` (Dict[str, object]), required
-  - `preview` (Optional[joint_placer.PlacementPreview]), default `None`
-  - `template_joint_count` (int), default `0`
-  - `reverse_foot_joint_count` (int), default `0`
-  - `fitted_points` (Optional[Dict[str, Tuple[float, float, float]]]), default `None`
+  - `preview` (Optional[joint_placer.PlacementPreview]), required
+  - `template_joint_count` (int), required
+  - `reverse_foot_joint_count` (int), required
+  - `fitted_points` (Optional[Dict[str, Tuple[float, float, float]]]), required
 - Related functions:
   - same_module: [`api.dcc.maya.evaluate_mesh_against_baseline(...)`](#apidccmayaevaluate_mesh_against_baseline) -> `maya_tools.Rigging.joint_placement_regression.evaluate_mesh_against_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:438](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:438)
-  - same_module: [`api.dcc.maya.evaluate_selected_mesh(...)`](#apidccmayaevaluate_selected_mesh) -> `maya_tools.Rigging.joint_placement_regression.evaluate_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:768](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:768)
+  - same_module: [`api.dcc.maya.evaluate_selected_mesh(...)`](#apidccmayaevaluate_selected_mesh) -> `maya_tools.Rigging.joint_placement_regression.evaluate_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:745](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:745)
   - same_module: [`api.dcc.maya.evaluate_studio_foot_contract(...)`](#apidccmayaevaluate_studio_foot_contract) -> `maya_tools.Rigging.joint_placement_regression.evaluate_studio_foot_contract` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:497](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:497)
-  - same_module: [`api.dcc.maya.evaluate_studio_pelvis_contract(...)`](#apidccmayaevaluate_studio_pelvis_contract) -> `maya_tools.Rigging.joint_placement_regression.evaluate_studio_pelvis_contract` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:652](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:652)
+  - same_module: [`api.dcc.maya.evaluate_studio_pelvis_contract(...)`](#apidccmayaevaluate_studio_pelvis_contract) -> `maya_tools.Rigging.joint_placement_regression.evaluate_studio_pelvis_contract` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:641](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:641)
 - Description: Compare a placement result with one approved normalized baseline.
 - Source: [joint_placement_regression.py:308](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:308)
 
@@ -3085,11 +3086,11 @@ No public functions discovered.
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
 - Related functions:
   - same_module: [`api.dcc.maya.evaluate_mesh_against_baseline(...)`](#apidccmayaevaluate_mesh_against_baseline) -> `maya_tools.Rigging.joint_placement_regression.evaluate_mesh_against_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:438](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:438)
-  - same_module: [`api.dcc.maya.capture_selected_baseline(...)`](#apidccmayacapture_selected_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_selected_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:761](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:761)
+  - same_module: [`api.dcc.maya.capture_selected_baseline(...)`](#apidccmayacapture_selected_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_selected_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:738](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:738)
   - same_module: [`api.dcc.maya.evaluate_points(...)`](#apidccmayaevaluate_points) -> `maya_tools.Rigging.joint_placement_regression.evaluate_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:308](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:308)
   - same_module: [`api.dcc.maya.evaluate_studio_foot_contract(...)`](#apidccmayaevaluate_studio_foot_contract) -> `maya_tools.Rigging.joint_placement_regression.evaluate_studio_foot_contract` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:497](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:497)
-  - same_module: [`api.dcc.maya.evaluate_studio_pelvis_contract(...)`](#apidccmayaevaluate_studio_pelvis_contract) -> `maya_tools.Rigging.joint_placement_regression.evaluate_studio_pelvis_contract` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:652](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:652)
-- Source: [joint_placement_regression.py:768](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:768)
+  - same_module: [`api.dcc.maya.evaluate_studio_pelvis_contract(...)`](#apidccmayaevaluate_studio_pelvis_contract) -> `maya_tools.Rigging.joint_placement_regression.evaluate_studio_pelvis_contract` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:641](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:641)
+- Source: [joint_placement_regression.py:745](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:745)
 
 ### `api.dcc.maya.evaluate_studio_foot_contract(...)`
 
@@ -3097,14 +3098,14 @@ No public functions discovered.
 - Signature: `evaluate_studio_foot_contract(`
 - API names: `evaluate_studio_foot_contract`
 - Args:
-  - `namespace` (str), default `''`
-  - `mesh` (str), default `''`
+  - `namespace` (str), required
+  - `mesh` (str), required
   - `require_mirror` (bool), default `True`
 - Related functions:
-  - same_module: [`api.dcc.maya.evaluate_studio_pelvis_contract(...)`](#apidccmayaevaluate_studio_pelvis_contract) -> `maya_tools.Rigging.joint_placement_regression.evaluate_studio_pelvis_contract` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:652](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:652)
+  - same_module: [`api.dcc.maya.evaluate_studio_pelvis_contract(...)`](#apidccmayaevaluate_studio_pelvis_contract) -> `maya_tools.Rigging.joint_placement_regression.evaluate_studio_pelvis_contract` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:641](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:641)
   - same_module: [`api.dcc.maya.evaluate_mesh_against_baseline(...)`](#apidccmayaevaluate_mesh_against_baseline) -> `maya_tools.Rigging.joint_placement_regression.evaluate_mesh_against_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:438](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:438)
   - same_module: [`api.dcc.maya.evaluate_points(...)`](#apidccmayaevaluate_points) -> `maya_tools.Rigging.joint_placement_regression.evaluate_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:308](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:308)
-  - same_module: [`api.dcc.maya.evaluate_selected_mesh(...)`](#apidccmayaevaluate_selected_mesh) -> `maya_tools.Rigging.joint_placement_regression.evaluate_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:768](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:768)
+  - same_module: [`api.dcc.maya.evaluate_selected_mesh(...)`](#apidccmayaevaluate_selected_mesh) -> `maya_tools.Rigging.joint_placement_regression.evaluate_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:745](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:745)
 - Description: Validate the animator-facing foot result on a fitted studio skeleton.
 - Source: [joint_placement_regression.py:497](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:497)
 
@@ -3115,14 +3116,14 @@ No public functions discovered.
 - API names: `evaluate_studio_pelvis_contract`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
   - same_module: [`api.dcc.maya.evaluate_studio_foot_contract(...)`](#apidccmayaevaluate_studio_foot_contract) -> `maya_tools.Rigging.joint_placement_regression.evaluate_studio_foot_contract` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:497](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:497)
   - same_module: [`api.dcc.maya.evaluate_mesh_against_baseline(...)`](#apidccmayaevaluate_mesh_against_baseline) -> `maya_tools.Rigging.joint_placement_regression.evaluate_mesh_against_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:438](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:438)
   - same_module: [`api.dcc.maya.evaluate_points(...)`](#apidccmayaevaluate_points) -> `maya_tools.Rigging.joint_placement_regression.evaluate_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:308](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:308)
-  - same_module: [`api.dcc.maya.evaluate_selected_mesh(...)`](#apidccmayaevaluate_selected_mesh) -> `maya_tools.Rigging.joint_placement_regression.evaluate_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:768](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:768)
+  - same_module: [`api.dcc.maya.evaluate_selected_mesh(...)`](#apidccmayaevaluate_selected_mesh) -> `maya_tools.Rigging.joint_placement_regression.evaluate_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:745](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:745)
 - Description: Validate the shared pelvis-ridge lift on a fitted studio skeleton.
-- Source: [joint_placement_regression.py:652](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:652)
+- Source: [joint_placement_regression.py:641](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:641)
 
 ### `api.dcc.maya.execute(...)`
 
@@ -3132,7 +3133,7 @@ No public functions discovered.
 - Args:
   - `capability` (str), required
   - `payload` (dict[str, Any]), required
-- Source: [rigging_host_adapter.py:105](C:/depot/tools/maya_tools/Rigging/rigging_host_adapter.py:105)
+- Source: [rigging_host_adapter.py:107](C:/depot/tools/maya_tools/Rigging/rigging_host_adapter.py:107)
 
 ### `api.dcc.maya.export_animation(...)`
 
@@ -3145,9 +3146,9 @@ No public functions discovered.
   - `namespace`, required
   - `start_frame`, required
   - `end_frame`, required
-  - `nodes`, default `None`
-  - `reference_paths`, default `None`
-  - `changelist`, default `None`
+  - `nodes`, required
+  - `reference_paths`, required
+  - `changelist`, required
 - Related functions:
   - same_module: [`api.dcc.maya.export_metahuman_sliders_as_fbx(...)`](#apidccmayaexport_metahuman_sliders_as_fbx) -> `maya_tools.Animation.anim_export.anim_export.export_metahuman_sliders_as_fbx` - Shares module and name terms; may be useful in the same workflow.; source [anim_export.py:171](C:/depot/tools/maya_tools/Animation/anim_export/anim_export.py:171)
 - Description: Opens Maya file and exports animation to FBX using `mayapy`. :param maya_file: (str): Path to the Maya scene file. :param export_path: (str): Path where the FBX should be saved. :param namespace: (str): Namespace of the skeleton. :param start_frame: (int): Start frame of the animation. :param end_frame: (int): End frame of the animation. :param nodes: (list, optional): Specific nodes to export instead. :param reference_paths: (str, optional): Specific reference path to load :return:
@@ -3178,9 +3179,9 @@ No public functions discovered.
   - `namespace`, required
   - `start_frame`, required
   - `end_frame`, required
-  - `nodes`, default `None`
-  - `reference_paths`, default `None`
-  - `changelist`, default `None`
+  - `nodes`, required
+  - `reference_paths`, required
+  - `changelist`, required
 - Related functions:
   - same_module: [`api.dcc.maya.export_animation_async(...)`](#apidccmayaexport_animation_async) -> `maya_tools.Animation.anim_export.anim_export_command.export_animation_async` - Shares module and name terms; may be useful in the same workflow.; source [anim_export_command.py:93](C:/depot/tools/maya_tools/Animation/anim_export/anim_export_command.py:93)
   - same_module: [`api.dcc.maya.run_export(...)`](#apidccmayarun_export) -> `maya_tools.Animation.anim_export.anim_export_command.run_export` - Shares module and name terms; may be useful in the same workflow.; source [anim_export_command.py:67](C:/depot/tools/maya_tools/Animation/anim_export/anim_export_command.py:67)
@@ -3197,10 +3198,10 @@ No public functions discovered.
   - `output_fbx` (str | Path), required
   - `start_frame` (int), required
   - `end_frame` (int), required
-  - `rig_namespace` (str), default `'CharacterRig'`
-  - `solved_namespace` (str), default `'RetargetSolved'`
-  - `mapping_profile` (str | Path | None), default `None`
-  - `overwrite` (bool), default `False`
+  - `rig_namespace` (str), default `CharacterRig`
+  - `solved_namespace` (str), default `RetargetSolved`
+  - `mapping_profile` (str | Path | None), required
+  - `overwrite` (bool), required
 - Description: Open a baked-control scene, export its clean deform skeleton, reopen-audit it. The solved skeleton identifies the intended deform-joint subset, not the motion to export: the referenced control rig is sampled after any edits. Requires mayapy/Maya's Python environment.
 - Source: [clean_skeleton_export.py:47](C:/depot/tools/maya_tools/Animation/anim_export/clean_skeleton_export.py:47)
 
@@ -3214,9 +3215,9 @@ No public functions discovered.
   - `start_frame` (int), default `1`
   - `end_frame` (int), default `120`
   - `selected_only` (bool), default `True`
-  - `nodes` (Iterable[str] | None), default `None`
+  - `nodes` (Iterable[str] | None), required
   - `bake_animation` (bool), default `True`
-  - `use_animation_range` (bool), default `False`
+  - `use_animation_range` (bool), required
 - Source: [bridge_export.py:12](C:/depot/tools/maya_tools/Animation/anim_export/bridge_export.py:12)
 
 ### `api.dcc.maya.export_fbx_with_settings(...)`
@@ -3228,8 +3229,8 @@ No public functions discovered.
   - `filepath` (str | Path), required
   - `settings` (Iterable[str]), required
   - `selected_only` (bool), default `True`
-  - `cmds_module`, default `None`
-  - `mel_module`, default `None`
+  - `cmds_module`, required
+  - `mel_module`, required
 - Source: [fbx_export_core.py:9](C:/depot/tools/maya_tools/Animation/anim_export/fbx_export_core.py:9)
 
 ### `api.dcc.maya.export_metahuman_sliders_as_fbx(...)`
@@ -3238,10 +3239,10 @@ No public functions discovered.
 - Signature: `export_metahuman_sliders_as_fbx(slider_set='FacialControls', fbx_path='', start_frame=None, end_frame=None)`
 - API names: `export_metahuman_sliders_as_fbx`
 - Args:
-  - `slider_set`, default `'FacialControls'`
-  - `fbx_path`, default `''`
-  - `start_frame`, default `None`
-  - `end_frame`, default `None`
+  - `slider_set`, default `FacialControls`
+  - `fbx_path`, required
+  - `start_frame`, required
+  - `end_frame`, required
 - Related functions:
   - same_module: [`api.dcc.maya.export_animation(...)`](#apidccmayaexport_animation) -> `maya_tools.Animation.anim_export.anim_export.export_animation` - Shares module and name terms; may be useful in the same workflow.; source [anim_export.py:16](C:/depot/tools/maya_tools/Animation/anim_export/anim_export.py:16)
 - Description: Bakes facial slider animation and exports it as an FBX. :param slider_set: Name of the set containing facial sliders. :param fbx_path: Full file path for the FBX export. :param start_frame: Start frame of baking range. Defaults to timeline start. :param end_frame: End frame of baking range. Defaults to timeline end.
@@ -3265,7 +3266,7 @@ No public functions discovered.
 - API names: `export_selected_enum_orders`
 - Args:
   - `filepath`, required
-  - `attr_filter`, default `None`
+  - `attr_filter`, required
 - Related functions:
   - same_module: [`api.dcc.maya.import_enum_orders(...)`](#apidccmayaimport_enum_orders) -> `maya_tools.Rigging.enum_attrs.import_enum_orders` - Shares module and name terms; may be useful in the same workflow.; source [enum_attrs.py:439](C:/depot/tools/maya_tools/Rigging/enum_attrs.py:439)
   - same_module: [`api.dcc.maya.apply_enum_data(...)`](#apidccmayaapply_enum_data) -> `maya_tools.Rigging.enum_attrs.apply_enum_data` - Shares module and name terms; may be useful in the same workflow.; source [enum_attrs.py:348](C:/depot/tools/maya_tools/Rigging/enum_attrs.py:348)
@@ -3283,8 +3284,8 @@ No public functions discovered.
 - Args:
   - `rig_name` (str), required
   - `output_directory` (str), required
-  - `meshes` (list[str] | tuple[str, ...] | None), default `None`
-  - `skeletal_mesh_name` (str), default `''`
+  - `meshes` (list[str] | tuple[str, ...] | None), required
+  - `skeletal_mesh_name` (str), required
 - Related functions:
   - same_module: [`api.dcc.maya.remove_rig_restore_bind_pose_and_export(...)`](#apidccmayaremove_rig_restore_bind_pose_and_export) -> `maya_tools.Rigging.unreal_skeletal_export.remove_rig_restore_bind_pose_and_export` - Shares module and name terms; may be useful in the same workflow.; source [unreal_skeletal_export.py:170](C:/depot/tools/maya_tools/Rigging/unreal_skeletal_export.py:170)
 - Source: [unreal_skeletal_export.py:118](C:/depot/tools/maya_tools/Rigging/unreal_skeletal_export.py:118)
@@ -3296,7 +3297,7 @@ No public functions discovered.
 - API names: `export_skin_weights`
 - Args:
   - `meshes`, required
-  - `export_dir`, default `'C:/temp/weights'`
+  - `export_dir`, default `C:/temp/weights`
 - Related functions:
   - same_module: [`api.dcc.maya.import_skin_weights(...)`](#apidccmayaimport_skin_weights) -> `maya_tools.Rigging.skinning_utils.import_skin_weights` - Shares module and name terms; may be useful in the same workflow.; source [skinning_utils.py:1756](C:/depot/tools/maya_tools/Rigging/skinning_utils.py:1756)
   - same_module: [`api.dcc.maya.smooth_skin_weights_spatial(...)`](#apidccmayasmooth_skin_weights_spatial) -> `maya_tools.Rigging.skinning_utils.smooth_skin_weights_spatial` - Shares module and name terms; may be useful in the same workflow.; source [skinning_utils.py:271](C:/depot/tools/maya_tools/Rigging/skinning_utils.py:271)
@@ -3314,13 +3315,13 @@ No public functions discovered.
 - Args:
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
 - Related functions:
-  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
-  - same_module: [`api.dcc.maya.solve_studio_template_points(...)`](#apidccmayasolve_studio_template_points) -> `maya_tools.Rigging.joint_placer.solve_studio_template_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1577](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1577)
-  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9487](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9487)
-  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9675](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9675)
-  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13733](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13733)
+  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
+  - same_module: [`api.dcc.maya.solve_studio_template_points(...)`](#apidccmayasolve_studio_template_points) -> `maya_tools.Rigging.joint_placer.solve_studio_template_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1606](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1606)
+  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9770](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9770)
+  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9958](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9958)
+  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14247](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14247)
 - Description: Read authored bind-pose world positions directly from a Maya ASCII template.
-- Source: [joint_placer.py:1449](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1449)
+- Source: [joint_placer.py:1478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1478)
 
 ### `api.dcc.maya.extract_studio_template_joint_axes(...)`
 
@@ -3330,13 +3331,13 @@ No public functions discovered.
 - Args:
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
 - Related functions:
-  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9487](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9487)
-  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1449](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1449)
-  - same_module: [`api.dcc.maya.configure_studio_bend_axes(...)`](#apidccmayaconfigure_studio_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_studio_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9262](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9262)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
+  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9770](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9770)
+  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1478)
+  - same_module: [`api.dcc.maya.configure_studio_bend_axes(...)`](#apidccmayaconfigure_studio_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_studio_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9545](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9545)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
 - Description: Read each joint's authored world-space XYZ basis from its bind matrix.
-- Source: [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
+- Source: [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
 
 ### `api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`
 
@@ -3345,15 +3346,15 @@ No public functions discovered.
 - API names: `finalize_studio_core_positions_from_mesh`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.refine_studio_core_targets_for_mesh(...)`](#apidccmayarefine_studio_core_targets_for_mesh) -> `maya_tools.Rigging.joint_placer.refine_studio_core_targets_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6925)
-  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10063](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10063)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1449](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1449)
+  - same_module: [`api.dcc.maya.refine_studio_core_targets_for_mesh(...)`](#apidccmayarefine_studio_core_targets_for_mesh) -> `maya_tools.Rigging.joint_placer.refine_studio_core_targets_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7171](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7171)
+  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10346](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10346)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1478)
 - Description: Re-fit the central spine and leg pivots after orientation restores. Preserve the fitted spine heights from the selected mesh/reference solve, recenter each vertebra in its own torso section, and center each ankle in its own side's mesh section. The knee stays on the hip-to-ankle front-view line, clamped to the knee's mesh section.
-- Source: [joint_placer.py:9675](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9675)
+- Source: [joint_placer.py:9958](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9958)
 
 ### `api.dcc.maya.finalize_studio_spine_neck_head(...)`
 
@@ -3362,15 +3363,15 @@ No public functions discovered.
 - API names: `finalize_studio_spine_neck_head`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_neck_head_jaw_relative(...)`](#apidccmayafit_studio_neck_head_jaw_relative) -> `maya_tools.Rigging.joint_placer.fit_studio_neck_head_jaw_relative` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12182](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12182)
-  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9675](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9675)
-  - same_module: [`api.dcc.maya.orient_studio_head_chains(...)`](#apidccmayaorient_studio_head_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_head_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12037](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12037)
-  - same_module: [`api.dcc.maya.orient_studio_spine_vertical(...)`](#apidccmayaorient_studio_spine_vertical) -> `maya_tools.Rigging.joint_placer.orient_studio_spine_vertical` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11937](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11937)
-  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10063](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10063)
+  - same_module: [`api.dcc.maya.fit_studio_neck_head_jaw_relative(...)`](#apidccmayafit_studio_neck_head_jaw_relative) -> `maya_tools.Rigging.joint_placer.fit_studio_neck_head_jaw_relative` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12472](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12472)
+  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9958](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9958)
+  - same_module: [`api.dcc.maya.orient_studio_head_chains(...)`](#apidccmayaorient_studio_head_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_head_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12327](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12327)
+  - same_module: [`api.dcc.maya.orient_studio_spine_vertical(...)`](#apidccmayaorient_studio_spine_vertical) -> `maya_tools.Rigging.joint_placer.orient_studio_spine_vertical` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12227](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12227)
+  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10346](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10346)
 - Description: Reassert the central torso/head line after all detail volume fitting.
-- Source: [joint_placer.py:9956](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9956)
+- Source: [joint_placer.py:10239](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10239)
 
 ### `api.dcc.maya.find_face_joints(...)`
 
@@ -3459,7 +3460,7 @@ No public functions discovered.
 - Signature: `find_skinned_or_top_joints(namespace='')`
 - API names: `find_skinned_or_top_joints`
 - Args:
-  - `namespace`, default `''`
+  - `namespace`, required
 - Description: Finds the topmost joint in the skinned joint hierarchy. If no skinClusters exist, walks up from any joint in the namespace and returns the highest ancestor. :param namespace: Namespace string with colon suffix (e.g., 'MyChar:') :return: Name of the topmost joint (str)
 - Source: [joints.py:4](C:/depot/tools/maya_tools/Utilities/joints.py:4)
 
@@ -3483,13 +3484,31 @@ No public functions discovered.
   - `points` (Dict[str, Vector3]), required
   - `joint_map` (dict), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13733](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13733)
-  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15146](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15146)
-  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3929)
-  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10149](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10149)
-  - same_module: [`api.dcc.maya.delete_existing_generated_skeleton(...)`](#apidccmayadelete_existing_generated_skeleton) -> `maya_tools.Rigging.joint_placer.delete_existing_generated_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3832](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3832)
+  - same_module: [`api.dcc.maya.fit_selected_mapped_joints(...)`](#apidccmayafit_selected_mapped_joints) -> `maya_tools.Rigging.joint_placer.fit_selected_mapped_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14016](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14016)
+  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14247](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14247)
+  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15727](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15727)
+  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4044)
+  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10432](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10432)
 - Description: Fit solved anatomical roles onto an existing user-defined hierarchy.
-- Source: [joint_placer.py:13512](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13512)
+- Source: [joint_placer.py:13797](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13797)
+
+### `api.dcc.maya.fit_selected_mapped_joints(...)`
+
+- Target: `maya_tools.Rigging.joint_placer.fit_selected_mapped_joints`
+- Signature: `fit_selected_mapped_joints(`
+- API names: `fit_selected_mapped_joints`
+- Args:
+  - `mesh` (str), required
+  - `joint_map` (dict), required
+  - `selected_joints` (Sequence[str]), required
+- Related functions:
+  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16067](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16067)
+  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13797](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13797)
+  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8009)
+  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7925)
+  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6478)
+- Description: Fit only the requested mapped joints; mesh-detail fitters are scoped on return. The face fitters operate on complete arcs for consistency. Snapshotting and restoring unselected transforms lets the UI expose those proven fitters for a selected subset without moving the rest of the character.
+- Source: [joint_placer.py:14016](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14016)
 
 ### `api.dcc.maya.fit_studio_arm_hand_from_reference(...)`
 
@@ -3498,16 +3517,16 @@ No public functions discovered.
 - API names: `fit_studio_arm_hand_from_reference`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
-  - `reference_targets` (Optional[Dict[str, Vector3]]), default `None`
+  - `namespace` (str), required
+  - `reference_targets` (Optional[Dict[str, Vector3]]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
-  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6496](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6496)
-  - same_module: [`api.dcc.maya.fit_studio_brows_from_left_profile(...)`](#apidccmayafit_studio_brows_from_left_profile) -> `maya_tools.Rigging.joint_placer.fit_studio_brows_from_left_profile` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7876](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7876)
-  - same_module: [`api.dcc.maya.fit_studio_hand_joints(...)`](#apidccmayafit_studio_hand_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_hand_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5957](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5957)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
+  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6742](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6742)
+  - same_module: [`api.dcc.maya.fit_studio_brows_from_left_profile(...)`](#apidccmayafit_studio_brows_from_left_profile) -> `maya_tools.Rigging.joint_placer.fit_studio_brows_from_left_profile` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8122](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8122)
+  - same_module: [`api.dcc.maya.fit_studio_hand_joints(...)`](#apidccmayafit_studio_hand_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_hand_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6186](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6186)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
 - Description: Restore approved mesh-relative arm and hand landmarks exactly. Topology transfer from the approved rig corpus owns elbow, wrist, and digit anatomy. No independent per-joint section-centering is allowed here: that post-process bent otherwise correct arms and pushed fingertips onto a shell edge. A later hand-volume pass may adjust only the through-volume coordinate before digit planarity and orientation are finalized.
-- Source: [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
+- Source: [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
 
 ### `api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`
 
@@ -3516,15 +3535,15 @@ No public functions discovered.
 - API names: `fit_studio_arm_hinge_plane_to_mesh`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6496](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6496)
-  - same_module: [`api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`](#apidccmayafit_studio_elbow_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_elbow_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6647](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6647)
-  - same_module: [`api.dcc.maya.fit_studio_face_pivots_to_mesh(...)`](#apidccmayafit_studio_face_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_face_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2541](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2541)
-  - same_module: [`api.dcc.maya.fit_studio_wrist_pivots_to_mesh(...)`](#apidccmayafit_studio_wrist_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_wrist_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9877](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9877)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6742](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6742)
+  - same_module: [`api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`](#apidccmayafit_studio_elbow_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_elbow_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6893](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6893)
+  - same_module: [`api.dcc.maya.fit_studio_face_pivots_to_mesh(...)`](#apidccmayafit_studio_face_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_face_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2596](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2596)
+  - same_module: [`api.dcc.maya.fit_studio_fingertips_to_mesh_sections(...)`](#apidccmayafit_studio_fingertips_to_mesh_sections) -> `maya_tools.Rigging.joint_placer.fit_studio_fingertips_to_mesh_sections` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5479](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5479)
 - Description: Conform arm pivots without flattening an authored A-pose into a T-pose. Atlas transfer supplies stable longitudinal landmarks, while the target mesh owns each pivot's through-volume depth. Shoulder, elbow, and wrist must *not* share one world-Y value: doing that drags an A-pose shoulder down into the armpit. Preserve the fitted shoulder and the atlas elbow height, center their depth independently, and apply the 60-percent dorsal rule only inside the wrist's own section. The later hinge-orientati
-- Source: [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
+- Source: [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
 
 ### `api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`
 
@@ -3533,15 +3552,15 @@ No public functions discovered.
 - API names: `fit_studio_arm_red_dot_refinement`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
-  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7929)
-  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7768](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7768)
-  - same_module: [`api.dcc.maya.fit_studio_brows_from_left_profile(...)`](#apidccmayafit_studio_brows_from_left_profile) -> `maya_tools.Rigging.joint_placer.fit_studio_brows_from_left_profile` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7876](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7876)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
+  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8175](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8175)
+  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8009)
+  - same_module: [`api.dcc.maya.fit_studio_brows_from_left_profile(...)`](#apidccmayafit_studio_brows_from_left_profile) -> `maya_tools.Rigging.joint_placer.fit_studio_brows_from_left_profile` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8122](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8122)
 - Description: Audit the topology-fitted shoulder, elbow, and wrist landmarks. The approved topology transfer already places these pivots from the source rigs. A former post-pass recentered the chain independently and then projected the wrist onto a synthetic plane. That destroyed the fitted shoulder/wrist landmarks and translated the complete finger hierarchy. Arm orientation is now solved from this immutable triangle instead.
-- Source: [joint_placer.py:6496](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6496)
+- Source: [joint_placer.py:6742](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6742)
 
 ### `api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`
 
@@ -3551,17 +3570,17 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
   - `root` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
   - `iterations` (int), default `4`
   - `strength` (float), default `0.35`
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7768](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7768)
-  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8465)
-  - same_module: [`api.dcc.maya.fit_studio_lip_joints_to_surface(...)`](#apidccmayafit_studio_lip_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_lip_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8260](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8260)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
+  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8009)
+  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8711](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8711)
+  - same_module: [`api.dcc.maya.fit_studio_lip_joints_to_surface(...)`](#apidccmayafit_studio_lip_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_lip_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8506](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8506)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
 - Description: Fair each complete brow row into one smooth surface-following arc.
-- Source: [joint_placer.py:7929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7929)
+- Source: [joint_placer.py:8175](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8175)
 
 ### `api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`
 
@@ -3571,15 +3590,15 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
   - `root` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7929)
-  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8465)
-  - same_module: [`api.dcc.maya.fit_studio_lip_joints_to_surface(...)`](#apidccmayafit_studio_lip_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_lip_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8260](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8260)
-  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7684](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7684)
-  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6232](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6232)
+  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8175](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8175)
+  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8711](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8711)
+  - same_module: [`api.dcc.maya.fit_studio_lip_joints_to_surface(...)`](#apidccmayafit_studio_lip_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_lip_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8506](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8506)
+  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7925)
+  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6478)
 - Description: Continue each outer brow arc using the approved rig proportions. Brow landmarks are independent children of the head, so a generic local surface transfer can accidentally fold ``brow_end`` back toward the eye. Approved rigs consistently continue outward from brow4 through brow5. Preserve that component-wise continuation, then solve only its depth from the target face surface.
-- Source: [joint_placer.py:7768](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7768)
+- Source: [joint_placer.py:8009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8009)
 
 ### `api.dcc.maya.fit_studio_brows_from_left_profile(...)`
 
@@ -3588,15 +3607,15 @@ No public functions discovered.
 - API names: `fit_studio_brows_from_left_profile`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-  - same_module: [`api.dcc.maya.mirror_studio_right_leg_from_left(...)`](#apidccmayamirror_studio_right_leg_from_left) -> `maya_tools.Rigging.joint_placer.mirror_studio_right_leg_from_left` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6868](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6868)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9675](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9675)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+  - same_module: [`api.dcc.maya.mirror_studio_right_leg_from_left(...)`](#apidccmayamirror_studio_right_leg_from_left) -> `maya_tools.Rigging.joint_placer.mirror_studio_right_leg_from_left` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7114](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7114)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9958](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9958)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
 - Description: Transfer the approved left-brow spacing and surface proximity.
-- Source: [joint_placer.py:7876](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7876)
+- Source: [joint_placer.py:8122](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8122)
 
 ### `api.dcc.maya.fit_studio_detail_joints_to_volume(...)`
 
@@ -3606,16 +3625,16 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
   - `root` (str), required
-  - `namespace` (str), default `''`
-  - `preserve_reference_layout` (bool), default `False`
+  - `namespace` (str), required
+  - `preserve_reference_layout` (bool), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7768](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7768)
-  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6232](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6232)
-  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8465)
-  - same_module: [`api.dcc.maya.fit_studio_hand_joints(...)`](#apidccmayafit_studio_hand_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_hand_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5957](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5957)
-  - same_module: [`api.dcc.maya.fit_studio_lip_joints_to_surface(...)`](#apidccmayafit_studio_lip_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_lip_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8260](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8260)
+  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8009)
+  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6478)
+  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8711](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8711)
+  - same_module: [`api.dcc.maya.fit_studio_hand_joints(...)`](#apidccmayafit_studio_hand_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_hand_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6186](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6186)
+  - same_module: [`api.dcc.maya.fit_studio_lip_joints_to_surface(...)`](#apidccmayafit_studio_lip_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_lip_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8506](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8506)
 - Description: Conform every non-root studio joint to the character volume.
-- Source: [joint_placer.py:7684](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7684)
+- Source: [joint_placer.py:7925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7925)
 
 ### `api.dcc.maya.fit_studio_distal_thumb_joints(...)`
 
@@ -3624,17 +3643,17 @@ No public functions discovered.
 - API names: `fit_studio_distal_thumb_joints`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
-  - `smoothing` (float), default `0.0`
+  - `namespace` (str), required
+  - `smoothing` (float), required
   - `minimum_bend_degrees` (float), default `4.0`
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7768](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7768)
-  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7684](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7684)
-  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8465)
-  - same_module: [`api.dcc.maya.fit_studio_hand_joints(...)`](#apidccmayafit_studio_hand_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_hand_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5957](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5957)
-  - same_module: [`api.dcc.maya.fit_studio_lip_joints_to_surface(...)`](#apidccmayafit_studio_lip_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_lip_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8260](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8260)
+  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8009)
+  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7925)
+  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8711](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8711)
+  - same_module: [`api.dcc.maya.fit_studio_hand_joints(...)`](#apidccmayafit_studio_hand_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_hand_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6186](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6186)
+  - same_module: [`api.dcc.maya.fit_studio_lip_joints_to_surface(...)`](#apidccmayafit_studio_lip_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_lip_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8506](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8506)
 - Description: Restore the topology-authored distal thumb pivots and rest bend. The topology/reference solve already owns the longitudinal knuckle and fingertip locations. ``smoothing`` is retained as an explicit opt-in for legacy data, but defaults to zero so a generic chord fraction cannot replace those anatomical landmarks.
-- Source: [joint_placer.py:6232](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6232)
+- Source: [joint_placer.py:6478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6478)
 
 ### `api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`
 
@@ -3643,15 +3662,15 @@ No public functions discovered.
 - API names: `fit_studio_elbow_pivots_to_mesh`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_face_pivots_to_mesh(...)`](#apidccmayafit_studio_face_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_face_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2541](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2541)
-  - same_module: [`api.dcc.maya.fit_studio_wrist_pivots_to_mesh(...)`](#apidccmayafit_studio_wrist_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_wrist_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9877](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9877)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
-  - same_module: [`api.dcc.maya.fit_studio_toe_pivots_to_volume(...)`](#apidccmayafit_studio_toe_pivots_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_toe_pivots_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7334](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7334)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
+  - same_module: [`api.dcc.maya.fit_studio_face_pivots_to_mesh(...)`](#apidccmayafit_studio_face_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_face_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2596](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2596)
+  - same_module: [`api.dcc.maya.fit_studio_wrist_pivots_to_mesh(...)`](#apidccmayafit_studio_wrist_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_wrist_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10160](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10160)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
+  - same_module: [`api.dcc.maya.fit_studio_fingertips_to_mesh_sections(...)`](#apidccmayafit_studio_fingertips_to_mesh_sections) -> `maya_tools.Rigging.joint_placer.fit_studio_fingertips_to_mesh_sections` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5479](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5479)
+  - same_module: [`api.dcc.maya.fit_studio_toe_pivots_to_volume(...)`](#apidccmayafit_studio_toe_pivots_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_toe_pivots_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7580](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7580)
 - Description: Fit both elbow pivots consistently at the approved arm-chain fraction.
-- Source: [joint_placer.py:6647](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6647)
+- Source: [joint_placer.py:6893](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6893)
 
 ### `api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`
 
@@ -3661,15 +3680,15 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
   - `root` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7768](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7768)
-  - same_module: [`api.dcc.maya.fit_studio_lip_joints_to_surface(...)`](#apidccmayafit_studio_lip_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_lip_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8260](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8260)
-  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7929)
-  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7684](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7684)
-  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6232](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6232)
+  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8009)
+  - same_module: [`api.dcc.maya.fit_studio_lip_joints_to_surface(...)`](#apidccmayafit_studio_lip_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_lip_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8506](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8506)
+  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8175](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8175)
+  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7925)
+  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6478)
 - Description: Collapse eyelid roots to each eye and ray their tips onto the lid skin.
-- Source: [joint_placer.py:8465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8465)
+- Source: [joint_placer.py:8711](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8711)
 
 ### `api.dcc.maya.fit_studio_face_pivots_to_mesh(...)`
 
@@ -3678,15 +3697,15 @@ No public functions discovered.
 - API names: `fit_studio_face_pivots_to_mesh`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`](#apidccmayafit_studio_elbow_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_elbow_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6647](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6647)
-  - same_module: [`api.dcc.maya.fit_studio_wrist_pivots_to_mesh(...)`](#apidccmayafit_studio_wrist_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_wrist_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9877](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9877)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
-  - same_module: [`api.dcc.maya.fit_studio_toe_pivots_to_volume(...)`](#apidccmayafit_studio_toe_pivots_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_toe_pivots_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7334](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7334)
-  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10063](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10063)
+  - same_module: [`api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`](#apidccmayafit_studio_elbow_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_elbow_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6893](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6893)
+  - same_module: [`api.dcc.maya.fit_studio_wrist_pivots_to_mesh(...)`](#apidccmayafit_studio_wrist_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_wrist_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10160](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10160)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
+  - same_module: [`api.dcc.maya.fit_studio_fingertips_to_mesh_sections(...)`](#apidccmayafit_studio_fingertips_to_mesh_sections) -> `maya_tools.Rigging.joint_placer.fit_studio_fingertips_to_mesh_sections` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5479](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5479)
+  - same_module: [`api.dcc.maya.fit_studio_toe_pivots_to_volume(...)`](#apidccmayafit_studio_toe_pivots_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_toe_pivots_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7580](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7580)
 - Description: Finish internal face pivots from this character's face and throat mesh. These anchors are especially vulnerable to atlas transfer: a nose root can collapse onto the head pivot, a tongue can drift away from its separate tongue surface, and an Adam's apple can land at the neck base. Use local face landmarks and sagittal mesh sections so the rules scale with each character rather than relying on scene-space offsets.
-- Source: [joint_placer.py:2541](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2541)
+- Source: [joint_placer.py:2596](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2596)
 
 ### `api.dcc.maya.fit_studio_finger_knuckle_height(...)`
 
@@ -3695,16 +3714,33 @@ No public functions discovered.
 - API names: `fit_studio_finger_knuckle_height`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
   - `upper_fraction` (float), default `2.0 / 3.0`
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5462](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5462)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
-  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6496](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6496)
-  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7929)
+  - same_module: [`api.dcc.maya.enforce_studio_finger_planarity(...)`](#apidccmayaenforce_studio_finger_planarity) -> `maya_tools.Rigging.joint_placer.enforce_studio_finger_planarity` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5657](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5657)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
+  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6742](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6742)
+  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8175](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8175)
 - Description: Seat each finger joint 02 two thirds toward the dorsal surface. Joints 03-04 retain their mesh-derived pose and joint 05 remains centered in the fingertip. The later planar pass makes that 02-05 chain a stable single-axis curl plane without flattening every pivot to one shell height.
-- Source: [joint_placer.py:6445](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6445)
+- Source: [joint_placer.py:6691](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6691)
+
+### `api.dcc.maya.fit_studio_fingertips_to_mesh_sections(...)`
+
+- Target: `maya_tools.Rigging.joint_placer.fit_studio_fingertips_to_mesh_sections`
+- Signature: `fit_studio_fingertips_to_mesh_sections(`
+- API names: `fit_studio_fingertips_to_mesh_sections`
+- Args:
+  - `mesh` (str), required
+  - `namespace` (str), required
+- Related functions:
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
+  - same_module: [`api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`](#apidccmayafit_studio_elbow_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_elbow_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6893](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6893)
+  - same_module: [`api.dcc.maya.fit_studio_face_pivots_to_mesh(...)`](#apidccmayafit_studio_face_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_face_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2596](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2596)
+  - same_module: [`api.dcc.maya.fit_studio_wrist_pivots_to_mesh(...)`](#apidccmayafit_studio_wrist_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_wrist_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10160](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10160)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
+- Description: Move fingertip pivots to their local mesh-section centers. This is the final geometry-only correction for arbitrary topology. The authored chain direction defines the longitudinal axis; the hand's local Y axis and its perpendicular define the two cross-section directions.
+- Source: [joint_placer.py:5479](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5479)
 
 ### `api.dcc.maya.fit_studio_foot_front_flare(...)`
 
@@ -3713,15 +3749,15 @@ No public functions discovered.
 - API names: `fit_studio_foot_front_flare`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9552](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9552)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
-  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6496](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6496)
-  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7929)
+  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9835](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9835)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
+  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6742](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6742)
+  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8175](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8175)
 - Description: Recenter each foot joint in its own same-side mesh section. Reference toe tips can initially sit beyond the mesh end. Applying this correction after containment lets the final foot use the actual local footprint instead of a fixed character-height flare.
-- Source: [joint_placer.py:7287](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7287)
+- Source: [joint_placer.py:7533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7533)
 
 ### `api.dcc.maya.fit_studio_hand_joints(...)`
 
@@ -3731,16 +3767,16 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
   - `root` (str), required
-  - `namespace` (str), default `''`
-  - `preserve_reference_layout` (bool), default `False`
+  - `namespace` (str), required
+  - `preserve_reference_layout` (bool), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7768](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7768)
-  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7684](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7684)
-  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6232](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6232)
-  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8465)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8009)
+  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7925)
+  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6478)
+  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8711](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8711)
 - Description: Fit detailed studio fingers to the actual hand volume. The template supplies digit spread, proportions, and bend planes. Each chain is kept as long as the mesh allows and is centered through the local mesh thickness, so placement is not merely a front-view projection.
-- Source: [joint_placer.py:5957](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5957)
+- Source: [joint_placer.py:6186](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6186)
 
 ### `api.dcc.maya.fit_studio_lip_joints_to_surface(...)`
 
@@ -3749,17 +3785,17 @@ No public functions discovered.
 - API names: `fit_studio_lip_joints_to_surface`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
   - `iterations` (int), default `8`
   - `strength` (float), default `1.0`
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7768](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7768)
-  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8465)
-  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7929)
-  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7684](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7684)
-  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6232](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6232)
+  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8009)
+  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8711](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8711)
+  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8175](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8175)
+  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7925)
+  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6478)
 - Description: Author two clean, symmetric lip arcs from mesh-fitted face anchors. The approved center and commissure pivots are anchors. Only the four intermediate pivots on each half are faired; this prevents the upper and lower passes from fighting over their shared corners. The front-view curve is an elliptical half-arc. Depth comes from the frontmost facial-shell intersection at each clean X/Y sample, rather than a nearest hit that can jump to the oral cavity. This keeps the arc smooth in front view and r
-- Source: [joint_placer.py:8260](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8260)
+- Source: [joint_placer.py:8506](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8506)
 
 ### `api.dcc.maya.fit_studio_neck_head_jaw_relative(...)`
 
@@ -3768,16 +3804,16 @@ No public functions discovered.
 - API names: `fit_studio_neck_head_jaw_relative`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
-  - `placement_names` (Optional[Iterable[str]]), default `None`
+  - `namespace` (str), required
+  - `placement_names` (Optional[Iterable[str]]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.finalize_studio_spine_neck_head(...)`](#apidccmayafinalize_studio_spine_neck_head) -> `maya_tools.Rigging.joint_placer.finalize_studio_spine_neck_head` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9956](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9956)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
-  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6496](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6496)
-  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7929)
+  - same_module: [`api.dcc.maya.finalize_studio_spine_neck_head(...)`](#apidccmayafinalize_studio_spine_neck_head) -> `maya_tools.Rigging.joint_placer.finalize_studio_spine_neck_head` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10239](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10239)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
+  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6742](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6742)
+  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8175](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8175)
 - Description: Transfer approved neck/head/jaw pivots by mesh-relative proportions.
-- Source: [joint_placer.py:12182](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12182)
+- Source: [joint_placer.py:12472](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12472)
 
 ### `api.dcc.maya.fit_studio_pelvis_ridge(...)`
 
@@ -3786,15 +3822,15 @@ No public functions discovered.
 - API names: `fit_studio_pelvis_ridge`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7523](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7523)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
-  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6496](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6496)
-  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7929)
+  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7769](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7769)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
+  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6742](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6742)
+  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8175](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8175)
 - Description: Raise the pelvis branch toward the visible pelvic ridge. Pelvis, hipswing, and both femoral roots move by one shared scale-relative amount. Every other joint is restored to its original world position so the correction does not translate the spine, knees, or detailed branches.
-- Source: [joint_placer.py:7586](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7586)
+- Source: [joint_placer.py:7827](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7827)
 
 ### `api.dcc.maya.fit_studio_scene_feature_joints(...)`
 
@@ -3803,15 +3839,15 @@ No public functions discovered.
 - API names: `fit_studio_scene_feature_joints`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7768](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7768)
-  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7684](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7684)
-  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6232](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6232)
-  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8465)
-  - same_module: [`api.dcc.maya.fit_studio_hand_joints(...)`](#apidccmayafit_studio_hand_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_hand_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5957](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5957)
+  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8009)
+  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7925)
+  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6478)
+  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8711](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8711)
+  - same_module: [`api.dcc.maya.fit_studio_hand_joints(...)`](#apidccmayafit_studio_hand_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_hand_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6186](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6186)
 - Description: Reapply authoritative eye, teeth, and tongue mesh centers after volume fitting.
-- Source: [joint_placer.py:2524](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2524)
+- Source: [joint_placer.py:2579](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2579)
 
 ### `api.dcc.maya.fit_studio_template_skeleton(...)`
 
@@ -3820,19 +3856,20 @@ No public functions discovered.
 - API names: `fit_studio_template_skeleton`
 - Args:
   - `points` (Dict[str, Vector3]), required
-  - `mesh` (str), default `''`
+  - `mesh` (str), required
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
   - `replace_existing` (bool), default `True`
-  - `approved_world_matrices` (Optional[Dict[str, Sequence[float]]]), default `None`
+  - `approved_world_matrices` (Optional[Dict[str, Sequence[float]]]), required
+  - `use_topology_reference` (bool), required
 - Related functions:
-  - same_module: [`api.dcc.maya.is_studio_template_skeleton(...)`](#apidccmayais_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.is_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4113](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4113)
-  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9487](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9487)
-  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1449](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1449)
-  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
-  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13512](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13512)
+  - same_module: [`api.dcc.maya.is_studio_template_skeleton(...)`](#apidccmayais_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.is_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4228](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4228)
+  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9770](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9770)
+  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1478)
+  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
+  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13797](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13797)
 - Description: Load or reuse the complete studio skeleton and fit it to solved anchors.
-- Source: [joint_placer.py:13733](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13733)
+- Source: [joint_placer.py:14247](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14247)
 
 ### `api.dcc.maya.fit_studio_thumb_root_depth(...)`
 
@@ -3841,16 +3878,16 @@ No public functions discovered.
 - API names: `fit_studio_thumb_root_depth`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
   - `dorsal_fraction` (float), default `0.45`
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6232](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6232)
-  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7523](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7523)
-  - same_module: [`api.dcc.maya.enforce_studio_thumb_z_only_rotates(...)`](#apidccmayaenforce_studio_thumb_z_only_rotates) -> `maya_tools.Rigging.joint_placer.enforce_studio_thumb_z_only_rotates` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9437](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9437)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
+  - same_module: [`api.dcc.maya.fit_studio_distal_thumb_joints(...)`](#apidccmayafit_studio_distal_thumb_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_distal_thumb_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6478)
+  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7769](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7769)
+  - same_module: [`api.dcc.maya.enforce_studio_thumb_z_only_rotates(...)`](#apidccmayaenforce_studio_thumb_z_only_rotates) -> `maya_tools.Rigging.joint_placer.enforce_studio_thumb_z_only_rotates` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9720](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9720)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
 - Description: Seat thumb_01 slightly palmar of center without moving its children. A world-axis hand-depth solve is unreliable where the thumb mound turns away from the palm. Use the topology-transferred thumb dorsal vector (or the joint's local Y fallback), then place the CMC pivot at a modest 45% through that local section. The distal knuckle chain stays fixed in world space while only thumb_01 moves inward from the dorsal shell.
-- Source: [joint_placer.py:6393](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6393)
+- Source: [joint_placer.py:6639](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6639)
 
 ### `api.dcc.maya.fit_studio_toe_pivots_to_volume(...)`
 
@@ -3859,15 +3896,15 @@ No public functions discovered.
 - API names: `fit_studio_toe_pivots_to_volume`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7684](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7684)
-  - same_module: [`api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`](#apidccmayafit_studio_elbow_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_elbow_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6647](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6647)
-  - same_module: [`api.dcc.maya.fit_studio_face_pivots_to_mesh(...)`](#apidccmayafit_studio_face_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_face_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2541](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2541)
-  - same_module: [`api.dcc.maya.fit_studio_toe_tips_to_ground(...)`](#apidccmayafit_studio_toe_tips_to_ground) -> `maya_tools.Rigging.joint_placer.fit_studio_toe_tips_to_ground` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7547](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7547)
-  - same_module: [`api.dcc.maya.fit_studio_wrist_pivots_to_mesh(...)`](#apidccmayafit_studio_wrist_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_wrist_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9877](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9877)
+  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7925)
+  - same_module: [`api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`](#apidccmayafit_studio_elbow_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_elbow_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6893](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6893)
+  - same_module: [`api.dcc.maya.fit_studio_face_pivots_to_mesh(...)`](#apidccmayafit_studio_face_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_face_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2596](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2596)
+  - same_module: [`api.dcc.maya.fit_studio_toe_tips_to_ground(...)`](#apidccmayafit_studio_toe_tips_to_ground) -> `maya_tools.Rigging.joint_placer.fit_studio_toe_tips_to_ground` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7793](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7793)
+  - same_module: [`api.dcc.maya.fit_studio_wrist_pivots_to_mesh(...)`](#apidccmayafit_studio_wrist_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_wrist_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10160](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10160)
 - Description: Center toe pivots on the full forefoot and toe-end centerline. The toe base uses the center of the complete same-side forefoot width, not one digit's interval. The terminal helper sits at the center of the toe-end line, just inside the longest toe, and barely above the sole contact surface.
-- Source: [joint_placer.py:7334](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7334)
+- Source: [joint_placer.py:7580](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7580)
 
 ### `api.dcc.maya.fit_studio_toe_tips_to_ground(...)`
 
@@ -3875,16 +3912,16 @@ No public functions discovered.
 - Signature: `fit_studio_toe_tips_to_ground(`
 - API names: `fit_studio_toe_tips_to_ground`
 - Args:
-  - `namespace` (str), default `''`
-  - `ground_y` (float), default `0.0`
+  - `namespace` (str), required
+  - `ground_y` (float), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_toe_pivots_to_volume(...)`](#apidccmayafit_studio_toe_pivots_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_toe_pivots_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7334](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7334)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
-  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6496](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6496)
-  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7929)
+  - same_module: [`api.dcc.maya.fit_studio_toe_pivots_to_volume(...)`](#apidccmayafit_studio_toe_pivots_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_toe_pivots_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7580](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7580)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
+  - same_module: [`api.dcc.maya.fit_studio_arm_red_dot_refinement(...)`](#apidccmayafit_studio_arm_red_dot_refinement) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_red_dot_refinement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6742](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6742)
+  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8175](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8175)
 - Description: Put terminal toe pivots on the supplied mesh ground without lateral drift. The old extrapolation * (toe_depth / foot_depth) amplified any ankle to toe X mismatch and pulled tips across the character centerline. The local foot section pass now owns X/Z; this pass changes Y only.
-- Source: [joint_placer.py:7547](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7547)
+- Source: [joint_placer.py:7793](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7793)
 
 ### `api.dcc.maya.fit_studio_wrist_pivots_to_mesh(...)`
 
@@ -3893,15 +3930,15 @@ No public functions discovered.
 - API names: `fit_studio_wrist_pivots_to_mesh`
 - Args:
   - `mesh` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`](#apidccmayafit_studio_elbow_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_elbow_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6647](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6647)
-  - same_module: [`api.dcc.maya.fit_studio_face_pivots_to_mesh(...)`](#apidccmayafit_studio_face_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_face_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2541](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2541)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
-  - same_module: [`api.dcc.maya.fit_studio_toe_pivots_to_volume(...)`](#apidccmayafit_studio_toe_pivots_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_toe_pivots_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7334](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7334)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
+  - same_module: [`api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`](#apidccmayafit_studio_elbow_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_elbow_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6893](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6893)
+  - same_module: [`api.dcc.maya.fit_studio_face_pivots_to_mesh(...)`](#apidccmayafit_studio_face_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_face_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2596](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2596)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
+  - same_module: [`api.dcc.maya.fit_studio_fingertips_to_mesh_sections(...)`](#apidccmayafit_studio_fingertips_to_mesh_sections) -> `maya_tools.Rigging.joint_placer.fit_studio_fingertips_to_mesh_sections` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5479](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5479)
+  - same_module: [`api.dcc.maya.fit_studio_toe_pivots_to_volume(...)`](#apidccmayafit_studio_toe_pivots_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_toe_pivots_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7580](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7580)
 - Description: Re-seat wrist pivots in the hand volume after all reference restores. Later approved-frame restores can put the wrist back on the dorsal edge after the earlier arm fit. Reapply the established 60-percent section placement as the last positional pass, preserving every child in world space so the finger roots/tips do not move with the wrist correction.
-- Source: [joint_placer.py:9877](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9877)
+- Source: [joint_placer.py:10160](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10160)
 
 ### `api.dcc.maya.from_character_definition(...)`
 
@@ -3910,7 +3947,7 @@ No public functions discovered.
 - API names: `from_character_definition`
 - Args:
   - `character`, required
-  - `base_joint_map`, default `None`
+  - `base_joint_map`, required
 - Description: Read slot connections supported by the active Maya HIK node version.
 - Source: [hik_mapping.py:69](C:/depot/tools/maya_tools/Rigging/mocap/hik_mapping.py:69)
 
@@ -4176,7 +4213,7 @@ No public functions discovered.
 - Signature: `get_facial_sliders(namespace=None)`
 - API names: `get_facial_sliders`
 - Args:
-  - `namespace`, default `None`
+  - `namespace`, required
 - Related functions:
   - same_module: [`api.dcc.maya.get_facial_joints(...)`](#apidccmayaget_facial_joints) -> `maya_tools.Animation.anim_export.anim_export_utils.get_facial_joints` - Shares module and name terms; may be useful in the same workflow.; source [anim_export_utils.py:28](C:/depot/tools/maya_tools/Animation/anim_export/anim_export_utils.py:28)
 - Description: Detects the 'FacialControls' set under any namespace (including nested ones) and returns the slider nodes and the actual namespace they belong to. :param namespace: (optional) A base namespace to filter by. :return: Tuple (slider_nodes, actual_namespace) or None if not found.
@@ -4217,12 +4254,12 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
-  - same_module: [`api.dcc.maya.clear_mesh_query_cache(...)`](#apidccmayaclear_mesh_query_cache) -> `maya_tools.Rigging.joint_placer.clear_mesh_query_cache` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1434](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1434)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15431)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15481](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15481)
-- Source: [joint_placer.py:1112](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1112)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
+  - same_module: [`api.dcc.maya.clear_mesh_query_cache(...)`](#apidccmayaclear_mesh_query_cache) -> `maya_tools.Rigging.joint_placer.clear_mesh_query_cache` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1463](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1463)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16015](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16015)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16067](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16067)
+- Source: [joint_placer.py:1129](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1129)
 
 ### `api.dcc.maya.get_mesh_vertices(...)`
 
@@ -4261,7 +4298,7 @@ No public functions discovered.
 - Signature: `get_nose_joints(face_joint_map=None)`
 - API names: `get_nose_joints`
 - Args:
-  - `face_joint_map`, default `None`
+  - `face_joint_map`, required
 - Related functions:
   - same_module: [`api.dcc.maya.get_region_size_from_joints(...)`](#apidccmayaget_region_size_from_joints) -> `maya_tools.Rigging.create_rig_core.get_region_size_from_joints` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:2571](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:2571)
   - same_module: [`api.dcc.maya.create_joints_along_curve(...)`](#apidccmayacreate_joints_along_curve) -> `maya_tools.Rigging.create_rig_core.create_joints_along_curve` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:764](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:764)
@@ -4370,7 +4407,7 @@ No public functions discovered.
 - API names: `get_skin_joints`
 - Args:
   - `root_joint` (str), required
-  - `include_ignored` (bool), default `False`
+  - `include_ignored` (bool), required
 - Related functions:
   - same_module: [`api.dcc.maya.apply_shoulder_profile_to_skin(...)`](#apidccmayaapply_shoulder_profile_to_skin) -> `maya_tools.Rigging.auto_skinner.apply_shoulder_profile_to_skin` - Shares module and name terms; may be useful in the same workflow.; source [auto_skinner.py:329](C:/depot/tools/maya_tools/Rigging/auto_skinner.py:329)
   - same_module: [`api.dcc.maya.auto_skin_mesh(...)`](#apidccmayaauto_skin_mesh) -> `maya_tools.Rigging.auto_skinner.auto_skin_mesh` - Shares module and name terms; may be useful in the same workflow.; source [auto_skinner.py:588](C:/depot/tools/maya_tools/Rigging/auto_skinner.py:588)
@@ -4399,7 +4436,7 @@ No public functions discovered.
 - API names: `guess_joint_map_from_root`
 - Args:
   - `root_joint`, required
-  - `base_joint_map`, default `None`
+  - `base_joint_map`, required
 - Related functions:
   - same_module: [`api.dcc.maya.populate_default_face_map_from_scene(...)`](#apidccmayapopulate_default_face_map_from_scene) -> `maya_tools.Rigging.mocap.setup_hik.populate_default_face_map_from_scene` - Shares module and name terms; may be useful in the same workflow.; source [setup_hik.py:2021](C:/depot/tools/maya_tools/Rigging/mocap/setup_hik.py:2021)
   - same_module: [`api.dcc.maya.aim_joint_x_axis_to_world_x(...)`](#apidccmayaaim_joint_x_axis_to_world_x) -> `maya_tools.Rigging.mocap.setup_hik.aim_joint_x_axis_to_world_x` - Shares module and name terms; may be useful in the same workflow.; source [setup_hik.py:404](C:/depot/tools/maya_tools/Rigging/mocap/setup_hik.py:404)
@@ -4462,8 +4499,8 @@ No public functions discovered.
 - API names: `import_fbx`
 - Args:
   - `filepath` (str), required
-  - `namespace` (str), default `''`
-- Source: [bridge_import.py:9](C:/depot/tools/maya_tools/Animation/bridge_import.py:9)
+  - `namespace` (str), required
+- Source: [bridge_import.py:10](C:/depot/tools/maya_tools/Animation/bridge_import.py:10)
 
 ### `api.dcc.maya.import_matching_skin_weights(...)`
 
@@ -4474,7 +4511,7 @@ No public functions discovered.
   - `mesh` (str), required
   - `export_dir` (str), default `DEFAULT_SKIN_WEIGHT_DIR`
 - Description: Import exported weights when both files exactly match the mesh name.
-- Source: [joint_placer.py:5105](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5105)
+- Source: [joint_placer.py:5220](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5220)
 
 ### `api.dcc.maya.import_reference_and_strip_namespace_test(...)`
 
@@ -4496,8 +4533,8 @@ No public functions discovered.
 - API names: `import_skin_weights`
 - Args:
   - `meshes`, required
-  - `export_dir`, default `'C:/temp/weights'`
-  - `missing_influence_resolver`, default `None`
+  - `export_dir`, default `C:/temp/weights`
+  - `missing_influence_resolver`, required
 - Related functions:
   - same_module: [`api.dcc.maya.export_skin_weights(...)`](#apidccmayaexport_skin_weights) -> `maya_tools.Rigging.skinning_utils.export_skin_weights` - Shares module and name terms; may be useful in the same workflow.; source [skinning_utils.py:1389](C:/depot/tools/maya_tools/Rigging/skinning_utils.py:1389)
   - same_module: [`api.dcc.maya.smooth_skin_weights_spatial(...)`](#apidccmayasmooth_skin_weights_spatial) -> `maya_tools.Rigging.skinning_utils.smooth_skin_weights_spatial` - Shares module and name terms; may be useful in the same workflow.; source [skinning_utils.py:271](C:/depot/tools/maya_tools/Rigging/skinning_utils.py:271)
@@ -4528,7 +4565,7 @@ No public functions discovered.
 - Signature: `inspect_animation_range(objects: Iterable[str] | None = None) -> dict[str, Any]`
 - API names: `inspect_animation_range`
 - Args:
-  - `objects` (Iterable[str] | None), default `None`
+  - `objects` (Iterable[str] | None), required
 - Source: [bridge_timeline.py:7](C:/depot/tools/maya_tools/Animation/bridge_timeline.py:7)
 
 ### `api.dcc.maya.inspect_dynamic_rig_module(...)`
@@ -4554,7 +4591,7 @@ No public functions discovered.
 - API names: `inspect_external_rig_system`
 - Args:
   - `root`, required
-  - `manifest`, default `None`
+  - `manifest`, required
 - Related functions:
   - same_module: [`api.dcc.maya.set_external_rig_system_active(...)`](#apidccmayaset_external_rig_system_active) -> `maya_tools.Rigging.create_rig.set_external_rig_system_active` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2068](C:/depot/tools/maya_tools/Rigging/create_rig.py:2068)
   - same_module: [`api.dcc.maya.get_external_rig_systems(...)`](#apidccmayaget_external_rig_systems) -> `maya_tools.Rigging.create_rig.get_external_rig_systems` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1765](C:/depot/tools/maya_tools/Rigging/create_rig.py:1765)
@@ -4570,7 +4607,7 @@ No public functions discovered.
 - Signature: `inspect_rigged_proxy(`
 - API names: `inspect_rigged_proxy`
 - Args:
-  - `name_prefix` (str), default `'AIStudio_Proxy'`
+  - `name_prefix` (str), default `AIStudio_Proxy`
   - `start_frame` (int), default `1`
   - `end_frame` (int), default `24`
 - Related functions:
@@ -4596,7 +4633,7 @@ No public functions discovered.
 - Signature: `install_ground_callback(rig_root: Optional[str] = None) -> list[int]`
 - API names: `install_ground_callback`
 - Args:
-  - `rig_root` (Optional[str]), default `None`
+  - `rig_root` (Optional[str]), required
 - Related functions:
   - same_module: [`api.dcc.maya.install_ground_callbacks(...)`](#apidccmayainstall_ground_callbacks) -> `maya_tools.Rigging.vehicle_rig.install_ground_callbacks` - Shares module and name terms; may be useful in the same workflow.; source [vehicle_rig.py:1248](C:/depot/tools/maya_tools/Rigging/vehicle_rig.py:1248)
   - same_module: [`api.dcc.maya.remove_ground_callback(...)`](#apidccmayaremove_ground_callback) -> `maya_tools.Rigging.vehicle_rig.remove_ground_callback` - Shares module and name terms; may be useful in the same workflow.; source [vehicle_rig.py:1129](C:/depot/tools/maya_tools/Rigging/vehicle_rig.py:1129)
@@ -4642,7 +4679,7 @@ No public functions discovered.
 - API names: `is_animator_control_identity`
 - Args:
   - `node` (str), required
-  - `object_sets` (Iterable[str]), default `()`
+  - `object_sets` (Iterable[str]), required
 - Description: Use a naming contract or an explicit Maya control set membership.
 - Source: [control_identity.py:8](C:/depot/tools/maya_tools/Rigging/mocap/control_identity.py:8)
 
@@ -4669,14 +4706,14 @@ No public functions discovered.
 - API names: `is_studio_template_skeleton`
 - Args:
   - `root_joint` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13733](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13733)
-  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9487](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9487)
-  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1449](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1449)
-  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
-  - same_module: [`api.dcc.maya.mapped_studio_template_namespace(...)`](#apidccmayamapped_studio_template_namespace) -> `maya_tools.Rigging.joint_placer.mapped_studio_template_namespace` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4256](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4256)
-- Source: [joint_placer.py:4113](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4113)
+  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14247](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14247)
+  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9770](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9770)
+  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1478)
+  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
+  - same_module: [`api.dcc.maya.mapped_studio_template_namespace(...)`](#apidccmayamapped_studio_template_namespace) -> `maya_tools.Rigging.joint_placer.mapped_studio_template_namespace` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4371](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4371)
+- Source: [joint_placer.py:4228](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4228)
 
 ### `api.dcc.maya.launch_hik_ui(...)`
 
@@ -4684,12 +4721,12 @@ No public functions discovered.
 - Signature: `launch_hik_ui(`
 - API names: `launch_hik_ui`
 - Args:
-  - `parent`, default `None`
-  - `graph`, default `None`
-  - `selection_provider`, default `None`
-  - `undo_callback`, default `None`
-  - `refresh_callback`, default `None`
-- Source: [hik_ui.py:6346](C:/depot/tools/maya_tools/Rigging/mocap/hik_ui.py:6346)
+  - `parent`, required
+  - `graph`, required
+  - `selection_provider`, required
+  - `undo_callback`, required
+  - `refresh_callback`, required
+- Source: [hik_ui.py:6426](C:/depot/tools/maya_tools/Rigging/mocap/hik_ui.py:6426)
 
 ### `api.dcc.maya.learn_shoulder_profile_from_selected(...)`
 
@@ -4697,8 +4734,8 @@ No public functions discovered.
 - Signature: `learn_shoulder_profile_from_selected(`
 - API names: `learn_shoulder_profile_from_selected`
 - Args:
-  - `root_joint` (str), default `'origin'`
-  - `output_path` (Optional[str]), default `None`
+  - `root_joint` (str), default `origin`
+  - `output_path` (Optional[str]), required
   - `radius_scale` (float), default `0.45`
 - Related functions:
   - same_module: [`api.dcc.maya.learn_shoulder_profile_from_skin(...)`](#apidccmayalearn_shoulder_profile_from_skin) -> `maya_tools.Rigging.auto_skinner.learn_shoulder_profile_from_skin` - Shares module and name terms; may be useful in the same workflow.; source [auto_skinner.py:228](C:/depot/tools/maya_tools/Rigging/auto_skinner.py:228)
@@ -4715,7 +4752,7 @@ No public functions discovered.
 - API names: `learn_shoulder_profile_from_skin`
 - Args:
   - `mesh` (str), required
-  - `root_joint` (str), default `'origin'`
+  - `root_joint` (str), default `origin`
   - `radius_scale` (float), default `0.45`
   - `min_vertices` (int), default `6`
 - Related functions:
@@ -4746,7 +4783,7 @@ No public functions discovered.
   - same_module: [`api.dcc.maya.capture_anchor_baseline(...)`](#apidccmayacapture_anchor_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_anchor_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:239](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:239)
   - same_module: [`api.dcc.maya.capture_baseline(...)`](#apidccmayacapture_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:126](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:126)
   - same_module: [`api.dcc.maya.capture_mapped_baseline(...)`](#apidccmayacapture_mapped_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_mapped_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:184](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:184)
-  - same_module: [`api.dcc.maya.capture_selected_baseline(...)`](#apidccmayacapture_selected_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_selected_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:761](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:761)
+  - same_module: [`api.dcc.maya.capture_selected_baseline(...)`](#apidccmayacapture_selected_baseline) -> `maya_tools.Rigging.joint_placement_regression.capture_selected_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:738](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:738)
   - same_module: [`api.dcc.maya.evaluate_mesh_against_baseline(...)`](#apidccmayaevaluate_mesh_against_baseline) -> `maya_tools.Rigging.joint_placement_regression.evaluate_mesh_against_baseline` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_regression.py:438](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:438)
 - Source: [joint_placement_regression.py:296](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:296)
 
@@ -4757,9 +4794,9 @@ No public functions discovered.
 - API names: `load_biped_rig_template`
 - Args:
   - `template_path` (str), default `DEFAULT_BIPED_RIG_TEMPLATE`
-  - `namespace` (str), default `''`
-  - `reference` (bool), default `False`
-  - `merge_namespaces_on_clash` (bool), default `False`
+  - `namespace` (str), required
+  - `reference` (bool), required
+  - `merge_namespaces_on_clash` (bool), required
 - Related functions:
   - same_module: [`api.dcc.maya.load_default_biped_rig_template(...)`](#apidccmayaload_default_biped_rig_template) -> `maya_tools.Rigging.rig_template.load_default_biped_rig_template` - Shares module and name terms; may be useful in the same workflow.; source [rig_template.py:264](C:/depot/tools/maya_tools/Rigging/rig_template.py:264)
   - same_module: [`api.dcc.maya.load_default_vehicle_rig_template(...)`](#apidccmayaload_default_vehicle_rig_template) -> `maya_tools.Rigging.rig_template.load_default_vehicle_rig_template` - Shares module and name terms; may be useful in the same workflow.; source [rig_template.py:359](C:/depot/tools/maya_tools/Rigging/rig_template.py:359)
@@ -4773,8 +4810,8 @@ No public functions discovered.
 - Signature: `load_default_biped_rig_template(reference: bool = False, namespace: str = "") -> dict`
 - API names: `load_default_biped_rig_template`
 - Args:
-  - `reference` (bool), default `False`
-  - `namespace` (str), default `''`
+  - `reference` (bool), required
+  - `namespace` (str), required
 - Related functions:
   - same_module: [`api.dcc.maya.load_biped_rig_template(...)`](#apidccmayaload_biped_rig_template) -> `maya_tools.Rigging.rig_template.load_biped_rig_template` - Shares module and name terms; may be useful in the same workflow.; source [rig_template.py:168](C:/depot/tools/maya_tools/Rigging/rig_template.py:168)
   - same_module: [`api.dcc.maya.load_default_vehicle_rig_template(...)`](#apidccmayaload_default_vehicle_rig_template) -> `maya_tools.Rigging.rig_template.load_default_vehicle_rig_template` - Shares module and name terms; may be useful in the same workflow.; source [rig_template.py:359](C:/depot/tools/maya_tools/Rigging/rig_template.py:359)
@@ -4787,8 +4824,8 @@ No public functions discovered.
 - Signature: `load_default_vehicle_rig_template(reference: bool = False, namespace: str = "") -> dict`
 - API names: `load_default_vehicle_rig_template`
 - Args:
-  - `reference` (bool), default `False`
-  - `namespace` (str), default `''`
+  - `reference` (bool), required
+  - `namespace` (str), required
 - Related functions:
   - same_module: [`api.dcc.maya.load_default_biped_rig_template(...)`](#apidccmayaload_default_biped_rig_template) -> `maya_tools.Rigging.rig_template.load_default_biped_rig_template` - Shares module and name terms; may be useful in the same workflow.; source [rig_template.py:264](C:/depot/tools/maya_tools/Rigging/rig_template.py:264)
   - same_module: [`api.dcc.maya.load_vehicle_rig_template(...)`](#apidccmayaload_vehicle_rig_template) -> `maya_tools.Rigging.rig_template.load_vehicle_rig_template` - Shares module and name terms; may be useful in the same workflow.; source [rig_template.py:282](C:/depot/tools/maya_tools/Rigging/rig_template.py:282)
@@ -4833,7 +4870,7 @@ No public functions discovered.
 - API names: `load_profile`
 - Args:
   - `json_path`, required
-  - `base_joint_map`, default `None`
+  - `base_joint_map`, required
 - Description: Load a serialized HumanIK map without modifying the shared default.
 - Source: [hik_mapping.py:41](C:/depot/tools/maya_tools/Rigging/mocap/hik_mapping.py:41)
 
@@ -4859,9 +4896,9 @@ No public functions discovered.
 - API names: `load_vehicle_rig_template`
 - Args:
   - `template_path` (str), default `DEFAULT_VEHICLE_RIG_TEMPLATE`
-  - `namespace` (str), default `''`
-  - `reference` (bool), default `False`
-  - `merge_namespaces_on_clash` (bool), default `False`
+  - `namespace` (str), required
+  - `reference` (bool), required
+  - `merge_namespaces_on_clash` (bool), required
 - Related functions:
   - same_module: [`api.dcc.maya.load_default_vehicle_rig_template(...)`](#apidccmayaload_default_vehicle_rig_template) -> `maya_tools.Rigging.rig_template.load_default_vehicle_rig_template` - Shares module and name terms; may be useful in the same workflow.; source [rig_template.py:359](C:/depot/tools/maya_tools/Rigging/rig_template.py:359)
   - same_module: [`api.dcc.maya.load_biped_rig_template(...)`](#apidccmayaload_biped_rig_template) -> `maya_tools.Rigging.rig_template.load_biped_rig_template` - Shares module and name terms; may be useful in the same workflow.; source [rig_template.py:168](C:/depot/tools/maya_tools/Rigging/rig_template.py:168)
@@ -4897,7 +4934,7 @@ No public functions discovered.
 - Signature: `main(argv=None) -> int`
 - API names: `main`
 - Args:
-  - `argv`, default `None`
+  - `argv`, required
 - Source: [joint_placement_regression_runner.py:326](C:/depot/tools/maya_tools/Rigging/joint_placement_regression_runner.py:326)
 
 ### `api.dcc.maya.make_hik_maps_from_root(...)`
@@ -4908,12 +4945,12 @@ No public functions discovered.
 - Args:
   - `root_joint` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3929)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4004)
-  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9675](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9675)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-- Source: [joint_placer.py:3961](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3961)
+  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4044)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4119](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4119)
+  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9958](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9958)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+- Source: [joint_placer.py:4076](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4076)
 
 ### `api.dcc.maya.mapped_anatomical_joints(...)`
 
@@ -4923,13 +4960,13 @@ No public functions discovered.
 - Args:
   - `joint_map` (Optional[dict]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.place_mapped_detail_joints(...)`](#apidccmayaplace_mapped_detail_joints) -> `maya_tools.Rigging.joint_placer.place_mapped_detail_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13235](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13235)
-  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10149](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10149)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15431)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15481](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15481)
-  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13512](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13512)
+  - same_module: [`api.dcc.maya.fit_selected_mapped_joints(...)`](#apidccmayafit_selected_mapped_joints) -> `maya_tools.Rigging.joint_placer.fit_selected_mapped_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14016](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14016)
+  - same_module: [`api.dcc.maya.place_mapped_detail_joints(...)`](#apidccmayaplace_mapped_detail_joints) -> `maya_tools.Rigging.joint_placer.place_mapped_detail_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13520](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13520)
+  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10432](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10432)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16015](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16015)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16067](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16067)
 - Description: Resolve the active HIK mapping into placement roles. Spine roles are distributed across the available HIK spine slots, allowing a user hierarchy to contain one through four mapped spine joints.
-- Source: [joint_placer.py:4191](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4191)
+- Source: [joint_placer.py:4306](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4306)
 
 ### `api.dcc.maya.mapped_detail_editability_issues(...)`
 
@@ -4939,13 +4976,13 @@ No public functions discovered.
 - Args:
   - `root` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.place_mapped_detail_joints(...)`](#apidccmayaplace_mapped_detail_joints) -> `maya_tools.Rigging.joint_placer.place_mapped_detail_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13235](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13235)
-  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10149](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10149)
-  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13512](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13512)
-  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7684](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7684)
-  - same_module: [`api.dcc.maya.mapped_anatomical_joints(...)`](#apidccmayamapped_anatomical_joints) -> `maya_tools.Rigging.joint_placer.mapped_anatomical_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4191](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4191)
+  - same_module: [`api.dcc.maya.place_mapped_detail_joints(...)`](#apidccmayaplace_mapped_detail_joints) -> `maya_tools.Rigging.joint_placer.place_mapped_detail_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13520](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13520)
+  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10432](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10432)
+  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13797](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13797)
+  - same_module: [`api.dcc.maya.fit_selected_mapped_joints(...)`](#apidccmayafit_selected_mapped_joints) -> `maya_tools.Rigging.joint_placer.fit_selected_mapped_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14016](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14016)
+  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7925)
 - Description: Return driven/locked body detail joints that make a fit unsafe. MetaHuman body helpers must be editable in neutral-pose editing mode before their core skeleton is repositioned. Detect this before any scale or joint move so a live RigLogic/RBF graph cannot leave a partially fitted skeleton.
-- Source: [joint_placer.py:13195](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13195)
+- Source: [joint_placer.py:13480](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13480)
 
 ### `api.dcc.maya.mapped_hierarchy_missing_slots(...)`
 
@@ -4955,12 +4992,12 @@ No public functions discovered.
 - Args:
   - `joint_map` (Optional[dict]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.mapped_hierarchy_requested(...)`](#apidccmayamapped_hierarchy_requested) -> `maya_tools.Rigging.joint_placer.mapped_hierarchy_requested` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4223](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4223)
-  - same_module: [`api.dcc.maya.solve_mapped_hierarchy_points(...)`](#apidccmayasolve_mapped_hierarchy_points) -> `maya_tools.Rigging.joint_placer.solve_mapped_hierarchy_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3009)
-  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10149](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10149)
-  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13512](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13512)
-  - same_module: [`api.dcc.maya.mapped_anatomical_joints(...)`](#apidccmayamapped_anatomical_joints) -> `maya_tools.Rigging.joint_placer.mapped_anatomical_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4191](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4191)
-- Source: [joint_placer.py:4219](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4219)
+  - same_module: [`api.dcc.maya.mapped_hierarchy_requested(...)`](#apidccmayamapped_hierarchy_requested) -> `maya_tools.Rigging.joint_placer.mapped_hierarchy_requested` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4338](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4338)
+  - same_module: [`api.dcc.maya.solve_mapped_hierarchy_points(...)`](#apidccmayasolve_mapped_hierarchy_points) -> `maya_tools.Rigging.joint_placer.solve_mapped_hierarchy_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3076](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3076)
+  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10432](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10432)
+  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13797](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13797)
+  - same_module: [`api.dcc.maya.fit_selected_mapped_joints(...)`](#apidccmayafit_selected_mapped_joints) -> `maya_tools.Rigging.joint_placer.fit_selected_mapped_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14016](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14016)
+- Source: [joint_placer.py:4334](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4334)
 
 ### `api.dcc.maya.mapped_hierarchy_requested(...)`
 
@@ -4970,12 +5007,12 @@ No public functions discovered.
 - Args:
   - `joint_map` (Optional[dict]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.mapped_hierarchy_missing_slots(...)`](#apidccmayamapped_hierarchy_missing_slots) -> `maya_tools.Rigging.joint_placer.mapped_hierarchy_missing_slots` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4219](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4219)
-  - same_module: [`api.dcc.maya.solve_mapped_hierarchy_points(...)`](#apidccmayasolve_mapped_hierarchy_points) -> `maya_tools.Rigging.joint_placer.solve_mapped_hierarchy_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3009)
-  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10149](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10149)
-  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13512](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13512)
-  - same_module: [`api.dcc.maya.mapped_anatomical_joints(...)`](#apidccmayamapped_anatomical_joints) -> `maya_tools.Rigging.joint_placer.mapped_anatomical_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4191](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4191)
-- Source: [joint_placer.py:4223](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4223)
+  - same_module: [`api.dcc.maya.mapped_hierarchy_missing_slots(...)`](#apidccmayamapped_hierarchy_missing_slots) -> `maya_tools.Rigging.joint_placer.mapped_hierarchy_missing_slots` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4334](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4334)
+  - same_module: [`api.dcc.maya.solve_mapped_hierarchy_points(...)`](#apidccmayasolve_mapped_hierarchy_points) -> `maya_tools.Rigging.joint_placer.solve_mapped_hierarchy_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3076](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3076)
+  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10432](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10432)
+  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13797](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13797)
+  - same_module: [`api.dcc.maya.fit_selected_mapped_joints(...)`](#apidccmayafit_selected_mapped_joints) -> `maya_tools.Rigging.joint_placer.fit_selected_mapped_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14016](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14016)
+- Source: [joint_placer.py:4338](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4338)
 
 ### `api.dcc.maya.mapped_studio_template_namespace(...)`
 
@@ -4985,13 +5022,13 @@ No public functions discovered.
 - Args:
   - `joint_map` (Optional[dict]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9487](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9487)
-  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1449](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1449)
-  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
-  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13733](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13733)
-  - same_module: [`api.dcc.maya.is_studio_template_skeleton(...)`](#apidccmayais_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.is_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4113](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4113)
+  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9770](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9770)
+  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1478)
+  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
+  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14247](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14247)
+  - same_module: [`api.dcc.maya.is_studio_template_skeleton(...)`](#apidccmayais_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.is_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4228](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4228)
 - Description: Return the namespace when a mapping points at the studio template. The UI auto-populates its HIK mapping from any skeleton in the scene. A loaded studio template must still use the specialized studio fitting pass; treating it as an arbitrary mapped hierarchy skips its digit, twist, foot, and orientation contracts.
-- Source: [joint_placer.py:4256](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4256)
+- Source: [joint_placer.py:4371](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4371)
 
 ### `api.dcc.maya.maya_execute_and_capture(...)`
 
@@ -5000,7 +5037,7 @@ No public functions discovered.
 - API names: `maya_execute_and_capture`
 - Args:
   - `encoded_code`, required
-  - `bridge_session`, default `''`
+  - `bridge_session`, required
 - Related functions:
   - same_module: [`api.dcc.maya.create_maya_menu(...)`](#apidccmayacreate_maya_menu) -> `maya_tools.maya_menu.create_maya_menu` - Shares module and name terms; may be useful in the same workflow.; source [maya_menu.py:557](C:/depot/tools/maya_tools/maya_menu.py:557)
 - Source: [maya_menu.py:54](C:/depot/tools/maya_tools/maya_menu.py:54)
@@ -5012,8 +5049,23 @@ No public functions discovered.
 - API names: `measure_planar_deviation`
 - Args:
   - `points` (Dict[str, Vector3]), required
-  - `frame` (Optional[PlacementFrame]), default `None`
-- Source: [joint_placer.py:1045](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1045)
+  - `frame` (Optional[PlacementFrame]), required
+- Source: [joint_placer.py:1046](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1046)
+
+### `api.dcc.maya.mesh_landmark_features(...)`
+
+- Target: `maya_tools.Rigging.joint_placement_ml.mesh_landmark_features`
+- Signature: `mesh_landmark_features(mesh, vertex_ids)`
+- API names: `mesh_landmark_features`
+- Args:
+  - `mesh`, required
+  - `vertex_ids`, required
+- Related functions:
+  - same_module: [`api.dcc.maya.mesh_profile_features(...)`](#apidccmayamesh_profile_features) -> `maya_tools.Rigging.joint_placement_ml.mesh_profile_features` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:78](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:78)
+  - same_module: [`api.dcc.maya.mesh_topology_signature(...)`](#apidccmayamesh_topology_signature) -> `maya_tools.Rigging.joint_placement_ml.mesh_topology_signature` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:124](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:124)
+  - same_module: [`api.dcc.maya.predict_mesh(...)`](#apidccmayapredict_mesh) -> `maya_tools.Rigging.joint_placement_ml.predict_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:676](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:676)
+- Description: Read normalized positions of corresponding mesh vertex landmarks.
+- Source: [joint_placement_ml.py:136](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:136)
 
 ### `api.dcc.maya.mesh_profile_features(...)`
 
@@ -5023,9 +5075,35 @@ No public functions discovered.
 - Args:
   - `mesh`, required
 - Related functions:
-  - same_module: [`api.dcc.maya.predict_mesh(...)`](#apidccmayapredict_mesh) -> `maya_tools.Rigging.joint_placement_ml.predict_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:456](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:456)
-- Description: Return a normalized 32-slice silhouette profile for a Maya mesh.
-- Source: [joint_placement_ml.py:67](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:67)
+  - same_module: [`api.dcc.maya.mesh_landmark_features(...)`](#apidccmayamesh_landmark_features) -> `maya_tools.Rigging.joint_placement_ml.mesh_landmark_features` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:136](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:136)
+  - same_module: [`api.dcc.maya.mesh_topology_signature(...)`](#apidccmayamesh_topology_signature) -> `maya_tools.Rigging.joint_placement_ml.mesh_topology_signature` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:124](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:124)
+  - same_module: [`api.dcc.maya.predict_mesh(...)`](#apidccmayapredict_mesh) -> `maya_tools.Rigging.joint_placement_ml.predict_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:676](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:676)
+- Description: Return a normalized 32-slice silhouette for one or more mesh shapes.
+- Source: [joint_placement_ml.py:78](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:78)
+
+### `api.dcc.maya.mesh_topology_fingerprint(...)`
+
+- Target: `maya_tools.Rigging.joint_placement_topology.mesh_topology_fingerprint`
+- Signature: `mesh_topology_fingerprint(mesh)`
+- API names: `mesh_topology_fingerprint`
+- Args:
+  - `mesh`, required
+- Description: Return counts plus a stable connectivity hash for vertex-index transfer. The hash deliberately uses polygon vertex indices, not point positions, so deformations and proportion changes preserve identity while meshes with coincident counts but different connectivity are rejected.
+- Source: [joint_placement_topology.py:20](C:/depot/tools/maya_tools/Rigging/joint_placement_topology.py:20)
+
+### `api.dcc.maya.mesh_topology_signature(...)`
+
+- Target: `maya_tools.Rigging.joint_placement_ml.mesh_topology_signature`
+- Signature: `mesh_topology_signature(mesh)`
+- API names: `mesh_topology_signature`
+- Args:
+  - `mesh`, required
+- Related functions:
+  - same_module: [`api.dcc.maya.mesh_landmark_features(...)`](#apidccmayamesh_landmark_features) -> `maya_tools.Rigging.joint_placement_ml.mesh_landmark_features` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:136](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:136)
+  - same_module: [`api.dcc.maya.mesh_profile_features(...)`](#apidccmayamesh_profile_features) -> `maya_tools.Rigging.joint_placement_ml.mesh_profile_features` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:78](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:78)
+  - same_module: [`api.dcc.maya.predict_mesh(...)`](#apidccmayapredict_mesh) -> `maya_tools.Rigging.joint_placement_ml.predict_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:676](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:676)
+- Description: Return exact connectivity identity for vertex-index landmark transfer.
+- Source: [joint_placement_ml.py:124](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:124)
 
 ### `api.dcc.maya.mirror_face_joints(...)`
 
@@ -5035,7 +5113,7 @@ No public functions discovered.
 - Args:
   - `joints`, required
   - `search_replace`, default `('l_', 'r_')`
-  - `mirror_axis`, default `'YZ'`
+  - `mirror_axis`, default `YZ`
   - `rotate_z_180`, default `True`
 - Related functions:
   - same_module: [`api.dcc.maya.create_joints_along_curve(...)`](#apidccmayacreate_joints_along_curve) -> `maya_tools.Rigging.create_rig_core.create_joints_along_curve` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:764](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:764)
@@ -5052,7 +5130,7 @@ No public functions discovered.
 - Signature: `mirror_joint_yz_behavior_with_label_flip(root_joint=None, rename_first_char=True)`
 - API names: `mirror_joint_yz_behavior_with_label_flip`
 - Args:
-  - `root_joint`, default `None`
+  - `root_joint`, required
   - `rename_first_char`, default `True`
 - Related functions:
   - same_module: [`api.dcc.maya.bake_joint_orient_to_rotate(...)`](#apidccmayabake_joint_orient_to_rotate) -> `maya_tools.Rigging.create_rig_core.bake_joint_orient_to_rotate` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:3966](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:3966)
@@ -5069,15 +5147,15 @@ No public functions discovered.
 - Signature: `mirror_studio_right_leg_from_left(`
 - API names: `mirror_studio_right_leg_from_left`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_brows_from_left_profile(...)`](#apidccmayafit_studio_brows_from_left_profile) -> `maya_tools.Rigging.joint_placer.fit_studio_brows_from_left_profile` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7876](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7876)
-  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9552](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9552)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9675](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9675)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
+  - same_module: [`api.dcc.maya.fit_studio_brows_from_left_profile(...)`](#apidccmayafit_studio_brows_from_left_profile) -> `maya_tools.Rigging.joint_placer.fit_studio_brows_from_left_profile` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8122](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8122)
+  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9835](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9835)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9958](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9958)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
 - Description: Make the right leg an exact world-X reflection of the authored left leg.
-- Source: [joint_placer.py:6868](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6868)
+- Source: [joint_placer.py:7114](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7114)
 
 ### `api.dcc.maya.move_all_studio_joint_orientation_to_rotate(...)`
 
@@ -5086,15 +5164,15 @@ No public functions discovered.
 - API names: `move_all_studio_joint_orientation_to_rotate`
 - Args:
   - `root` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
-  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
-  - same_module: [`api.dcc.maya.unlock_studio_joint_channels(...)`](#apidccmayaunlock_studio_joint_channels) -> `maya_tools.Rigging.joint_placer.unlock_studio_joint_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13116](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13116)
-  - same_module: [`api.dcc.maya.validate_studio_final_joint_placement(...)`](#apidccmayavalidate_studio_final_joint_placement) -> `maya_tools.Rigging.joint_placer.validate_studio_final_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10721](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10721)
-  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10063](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10063)
+  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
+  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
+  - same_module: [`api.dcc.maya.unlock_studio_joint_channels(...)`](#apidccmayaunlock_studio_joint_channels) -> `maya_tools.Rigging.joint_placer.unlock_studio_joint_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13401](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13401)
+  - same_module: [`api.dcc.maya.validate_studio_final_joint_placement(...)`](#apidccmayavalidate_studio_final_joint_placement) -> `maya_tools.Rigging.joint_placer.validate_studio_final_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11004)
+  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10346](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10346)
 - Description: Zero jointOrient/rotateAxis everywhere without changing world poses.
-- Source: [joint_placer.py:10592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10592)
+- Source: [joint_placer.py:10875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10875)
 
 ### `api.dcc.maya.normalize(...)`
 
@@ -5130,8 +5208,8 @@ No public functions discovered.
 - Signature: `normalize_rfl_joint_suffixes(side=None, namespace=None)`
 - API names: `normalize_rfl_joint_suffixes`
 - Args:
-  - `side`, default `None`
-  - `namespace`, default `None`
+  - `side`, required
+  - `namespace`, required
 - Related functions:
   - same_module: [`api.dcc.maya.bake_joint_orient_to_rotate(...)`](#apidccmayabake_joint_orient_to_rotate) -> `maya_tools.Rigging.create_rig_core.bake_joint_orient_to_rotate` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:3966](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:3966)
   - same_module: [`api.dcc.maya.build_rfl_ik_and_constraints(...)`](#apidccmayabuild_rfl_ik_and_constraints) -> `maya_tools.Rigging.create_rig_core.build_rfl_ik_and_constraints` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:2011](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:2011)
@@ -5206,12 +5284,12 @@ No public functions discovered.
 - Args:
   - `root_joint` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15146](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15146)
-  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3929)
-  - same_module: [`api.dcc.maya.delete_existing_generated_skeleton(...)`](#apidccmayadelete_existing_generated_skeleton) -> `maya_tools.Rigging.joint_placer.delete_existing_generated_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3832](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3832)
-  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13512](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13512)
-  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13733](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13733)
-- Source: [joint_placer.py:3861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3861)
+  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15727](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15727)
+  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4044)
+  - same_module: [`api.dcc.maya.delete_existing_generated_skeleton(...)`](#apidccmayadelete_existing_generated_skeleton) -> `maya_tools.Rigging.joint_placer.delete_existing_generated_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3947](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3947)
+  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13797](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13797)
+  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14247](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14247)
+- Source: [joint_placer.py:3976](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3976)
 
 ### `api.dcc.maya.orient_studio_arm_chains(...)`
 
@@ -5219,17 +5297,17 @@ No public functions discovered.
 - Signature: `orient_studio_arm_chains(`
 - API names: `orient_studio_arm_chains`
 - Args:
-  - `mesh` (str), default `''`
-  - `namespace` (str), default `''`
-  - `only_joints` (Optional[Sequence[str]]), default `None`
+  - `mesh` (str), required
+  - `namespace` (str), required
+  - `only_joints` (Optional[Sequence[str]]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8696](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8696)
-  - same_module: [`api.dcc.maya.orient_studio_eyelid_chains_to_tips(...)`](#apidccmayaorient_studio_eyelid_chains_to_tips) -> `maya_tools.Rigging.joint_placer.orient_studio_eyelid_chains_to_tips` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8635](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8635)
-  - same_module: [`api.dcc.maya.orient_studio_head_chains(...)`](#apidccmayaorient_studio_head_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_head_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12037](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12037)
-  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12787](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12787)
-  - same_module: [`api.dcc.maya.orient_studio_single_child_chains(...)`](#apidccmayaorient_studio_single_child_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_single_child_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8592)
+  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8942](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8942)
+  - same_module: [`api.dcc.maya.orient_studio_eyelid_chains_to_tips(...)`](#apidccmayaorient_studio_eyelid_chains_to_tips) -> `maya_tools.Rigging.joint_placer.orient_studio_eyelid_chains_to_tips` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8881](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8881)
+  - same_module: [`api.dcc.maya.orient_studio_head_chains(...)`](#apidccmayaorient_studio_head_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_head_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12327](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12327)
+  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13077](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13077)
+  - same_module: [`api.dcc.maya.orient_studio_single_child_chains(...)`](#apidccmayaorient_studio_single_child_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_single_child_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8838](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8838)
 - Description: Aim arm X axes at placed children and transfer approved template roll. Joint placement owns every pivot. The atlas owns only the relative frame: left +X runs down the arm and right -X runs down it, while Y/Z retain the same roll used by approved production rigs. This avoids deriving roll from an almost-flat arm triangle, which was unstable and broke pose matching.
-- Source: [joint_placer.py:11537](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11537)
+- Source: [joint_placer.py:11834](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11834)
 
 ### `api.dcc.maya.orient_studio_brow_joints(...)`
 
@@ -5237,16 +5315,16 @@ No public functions discovered.
 - Signature: `orient_studio_brow_joints(`
 - API names: `orient_studio_brow_joints`
 - Args:
-  - `mesh` (str), default `''`
-  - `namespace` (str), default `''`
+  - `mesh` (str), required
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7768](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7768)
-  - same_module: [`api.dcc.maya.orient_studio_surface_face_joints(...)`](#apidccmayaorient_studio_surface_face_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_surface_face_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12561](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12561)
-  - same_module: [`api.dcc.maya.orient_studio_twist_joints_like_parents(...)`](#apidccmayaorient_studio_twist_joints_like_parents) -> `maya_tools.Rigging.joint_placer.orient_studio_twist_joints_like_parents` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13006](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13006)
-  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7929)
-  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7684](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7684)
+  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8009)
+  - same_module: [`api.dcc.maya.orient_studio_surface_face_joints(...)`](#apidccmayaorient_studio_surface_face_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_surface_face_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12851](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12851)
+  - same_module: [`api.dcc.maya.orient_studio_twist_joints_like_parents(...)`](#apidccmayaorient_studio_twist_joints_like_parents) -> `maya_tools.Rigging.joint_placer.orient_studio_twist_joints_like_parents` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13291](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13291)
+  - same_module: [`api.dcc.maya.fit_studio_brow_arcs_to_surface(...)`](#apidccmayafit_studio_brow_arcs_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_arcs_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8175](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8175)
+  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7925)
 - Description: Aim X at the next brow and keep Y tangent to the facial surface.
-- Source: [joint_placer.py:12442](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12442)
+- Source: [joint_placer.py:12732](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12732)
 
 ### `api.dcc.maya.orient_studio_center_face_grid_axes(...)`
 
@@ -5254,15 +5332,15 @@ No public functions discovered.
 - Signature: `orient_studio_center_face_grid_axes(`
 - API names: `orient_studio_center_face_grid_axes`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10063](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10063)
-  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10106](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10106)
-  - same_module: [`api.dcc.maya.orient_studio_face_local_y_up(...)`](#apidccmayaorient_studio_face_local_y_up) -> `maya_tools.Rigging.joint_placer.orient_studio_face_local_y_up` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12663](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12663)
-  - same_module: [`api.dcc.maya.orient_studio_neck1_grid_standard(...)`](#apidccmayaorient_studio_neck1_grid_standard) -> `maya_tools.Rigging.joint_placer.orient_studio_neck1_grid_standard` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12113](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12113)
-  - same_module: [`api.dcc.maya.orient_studio_surface_face_joints(...)`](#apidccmayaorient_studio_surface_face_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_surface_face_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12561](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12561)
+  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10346](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10346)
+  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10389)
+  - same_module: [`api.dcc.maya.orient_studio_face_local_y_up(...)`](#apidccmayaorient_studio_face_local_y_up) -> `maya_tools.Rigging.joint_placer.orient_studio_face_local_y_up` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12953](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12953)
+  - same_module: [`api.dcc.maya.orient_studio_neck1_grid_standard(...)`](#apidccmayaorient_studio_neck1_grid_standard) -> `maya_tools.Rigging.joint_placer.orient_studio_neck1_grid_standard` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12403](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12403)
+  - same_module: [`api.dcc.maya.orient_studio_surface_face_joints(...)`](#apidccmayaorient_studio_surface_face_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_surface_face_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12851](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12851)
 - Description: World-align center facial anchors to the scene grid axes exactly.
-- Source: [joint_placer.py:12154](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12154)
+- Source: [joint_placer.py:12444](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12444)
 
 ### `api.dcc.maya.orient_studio_digit_chains(...)`
 
@@ -5270,18 +5348,18 @@ No public functions discovered.
 - Signature: `orient_studio_digit_chains(`
 - API names: `orient_studio_digit_chains`
 - Args:
-  - `mesh` (str), default `''`
-  - `namespace` (str), default `''`
-  - `preserve_positions` (bool), default `False`
-  - `preserve_knuckle_positions` (bool), default `False`
+  - `mesh` (str), required
+  - `namespace` (str), required
+  - `preserve_positions` (bool), required
+  - `preserve_knuckle_positions` (bool), required
 - Related functions:
-  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11537](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11537)
-  - same_module: [`api.dcc.maya.orient_studio_eyelid_chains_to_tips(...)`](#apidccmayaorient_studio_eyelid_chains_to_tips) -> `maya_tools.Rigging.joint_placer.orient_studio_eyelid_chains_to_tips` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8635](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8635)
-  - same_module: [`api.dcc.maya.orient_studio_head_chains(...)`](#apidccmayaorient_studio_head_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_head_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12037](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12037)
-  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12787](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12787)
-  - same_module: [`api.dcc.maya.orient_studio_single_child_chains(...)`](#apidccmayaorient_studio_single_child_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_single_child_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8592)
+  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11834](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11834)
+  - same_module: [`api.dcc.maya.orient_studio_eyelid_chains_to_tips(...)`](#apidccmayaorient_studio_eyelid_chains_to_tips) -> `maya_tools.Rigging.joint_placer.orient_studio_eyelid_chains_to_tips` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8881](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8881)
+  - same_module: [`api.dcc.maya.orient_studio_head_chains(...)`](#apidccmayaorient_studio_head_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_head_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12327](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12327)
+  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13077](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13077)
+  - same_module: [`api.dcc.maya.orient_studio_single_child_chains(...)`](#apidccmayaorient_studio_single_child_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_single_child_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8838](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8838)
 - Description: Center fingertips and author straight, animator-facing digit channels. Joint 01 aims at joint 02. Every joint from 02 onward uses signed Translate X only (+X left, -X right), and the articulated chain shares one bend plane. From joint 02 onward, every digit uses signed local Translate X and local Z as its curl axis. The non-thumb local Y basis points toward the dorsal side, so positive/negative Z flexes the digit into the dorsal plane. Channels remain editable and unlocked.
-- Source: [joint_placer.py:8696](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8696)
+- Source: [joint_placer.py:8942](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8942)
 
 ### `api.dcc.maya.orient_studio_elbow_z_hinge_frames(...)`
 
@@ -5289,15 +5367,15 @@ No public functions discovered.
 - Signature: `orient_studio_elbow_z_hinge_frames(`
 - API names: `orient_studio_elbow_z_hinge_frames`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.orient_studio_leg_reference_frames(...)`](#apidccmayaorient_studio_leg_reference_frames) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_reference_frames` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11634](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11634)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11700](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11700)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6690](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6690)
-  - same_module: [`api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`](#apidccmayafit_studio_elbow_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_elbow_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6647](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6647)
+  - same_module: [`api.dcc.maya.orient_studio_leg_reference_frames(...)`](#apidccmayaorient_studio_leg_reference_frames) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_reference_frames` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11931](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11931)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11997](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11997)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hinge_plane_to_mesh(...)`](#apidccmayafit_studio_arm_hinge_plane_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hinge_plane_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6936)
+  - same_module: [`api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`](#apidccmayafit_studio_elbow_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_elbow_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6893](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6893)
 - Description: Align upperarm/lowerarm frames to their bend plane for rotateZ curl. The two segment X axes are aimed at their placed children. Their shared Z axis is the shoulder-elbow-wrist plane normal, so the lowerarm's fitted rest bend is representable by rotateZ alone with jointOrient and rotateAxis both zero. Joint positions and child world matrices are kept.
-- Source: [joint_placer.py:11733](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11733)
+- Source: [joint_placer.py:12030](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12030)
 
 ### `api.dcc.maya.orient_studio_eyelid_chains_to_tips(...)`
 
@@ -5307,13 +5385,13 @@ No public functions discovered.
 - Args:
   - `root` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11537](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11537)
-  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8696](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8696)
-  - same_module: [`api.dcc.maya.orient_studio_head_chains(...)`](#apidccmayaorient_studio_head_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_head_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12037](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12037)
-  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12787](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12787)
-  - same_module: [`api.dcc.maya.orient_studio_single_child_chains(...)`](#apidccmayaorient_studio_single_child_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_single_child_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8592)
+  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11834](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11834)
+  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8942](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8942)
+  - same_module: [`api.dcc.maya.orient_studio_head_chains(...)`](#apidccmayaorient_studio_head_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_head_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12327](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12327)
+  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13077](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13077)
+  - same_module: [`api.dcc.maya.orient_studio_single_child_chains(...)`](#apidccmayaorient_studio_single_child_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_single_child_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8838](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8838)
 - Description: Aim each eyelid segment's local +X toward its mesh-fitted tip child. The saved Lost Soul Kid rig authors every eyelid tip at positive local X. Preserve that convention for both template and mapped fits, after their mesh-dependent tip locations are final. Reorientation preserves each tip's evaluated world matrix and restores the joint's existing DoF policy.
-- Source: [joint_placer.py:8635](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8635)
+- Source: [joint_placer.py:8881](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8881)
 
 ### `api.dcc.maya.orient_studio_face_local_y_up(...)`
 
@@ -5323,13 +5401,13 @@ No public functions discovered.
 - Args:
   - `root` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10106](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10106)
-  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12154](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12154)
-  - same_module: [`api.dcc.maya.orient_studio_surface_face_joints(...)`](#apidccmayaorient_studio_surface_face_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_surface_face_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12561](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12561)
-  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10063](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10063)
-  - same_module: [`api.dcc.maya.enforce_studio_neck2_head1_local_x_plane(...)`](#apidccmayaenforce_studio_neck2_head1_local_x_plane) -> `maya_tools.Rigging.joint_placer.enforce_studio_neck2_head1_local_x_plane` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10019](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10019)
+  - same_module: [`api.dcc.maya.enforce_studio_center_face_local_zeroes(...)`](#apidccmayaenforce_studio_center_face_local_zeroes) -> `maya_tools.Rigging.joint_placer.enforce_studio_center_face_local_zeroes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10389)
+  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12444](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12444)
+  - same_module: [`api.dcc.maya.orient_studio_surface_face_joints(...)`](#apidccmayaorient_studio_surface_face_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_surface_face_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12851](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12851)
+  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10346](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10346)
+  - same_module: [`api.dcc.maya.enforce_studio_neck2_head1_local_x_plane(...)`](#apidccmayaenforce_studio_neck2_head1_local_x_plane) -> `maya_tools.Rigging.joint_placer.enforce_studio_neck2_head1_local_x_plane` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10302](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10302)
 - Description: Orient side facial joints to the studio's mirrored X/Y/Z convention. The lateral axis is derived from the eye landmarks so this remains aligned to the character when the mesh is rotated in the scene. Left-side joints use outward lateral X, world-up Y, and forward Z; right-side joints use the mirrored X and Z directions with Y still up. Centerline face joints retain their X aim and roll Y toward projected world-up. Joint positions and child world matrices are preserved.
-- Source: [joint_placer.py:12663](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12663)
+- Source: [joint_placer.py:12953](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12953)
 
 ### `api.dcc.maya.orient_studio_head_chains(...)`
 
@@ -5337,16 +5415,16 @@ No public functions discovered.
 - Signature: `orient_studio_head_chains(`
 - API names: `orient_studio_head_chains`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
   - `include_oral` (bool), default `True`
 - Related functions:
-  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11537](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11537)
-  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8696](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8696)
-  - same_module: [`api.dcc.maya.orient_studio_eyelid_chains_to_tips(...)`](#apidccmayaorient_studio_eyelid_chains_to_tips) -> `maya_tools.Rigging.joint_placer.orient_studio_eyelid_chains_to_tips` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8635](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8635)
-  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12787](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12787)
-  - same_module: [`api.dcc.maya.orient_studio_single_child_chains(...)`](#apidccmayaorient_studio_single_child_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_single_child_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8592)
+  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11834](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11834)
+  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8942](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8942)
+  - same_module: [`api.dcc.maya.orient_studio_eyelid_chains_to_tips(...)`](#apidccmayaorient_studio_eyelid_chains_to_tips) -> `maya_tools.Rigging.joint_placer.orient_studio_eyelid_chains_to_tips` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8881](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8881)
+  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13077](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13077)
+  - same_module: [`api.dcc.maya.orient_studio_single_child_chains(...)`](#apidccmayaorient_studio_single_child_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_single_child_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8838](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8838)
 - Description: Aim the central neck, skull, jaw, and tongue joints down-bone. These joints own facial and oral branches, so the generic one-child pass deliberately skips several of them. Explicit primary-child pairs keep local X anatomical while preserving every secondary branch in world space.
-- Source: [joint_placer.py:12037](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12037)
+- Source: [joint_placer.py:12327](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12327)
 
 ### `api.dcc.maya.orient_studio_leg_chains(...)`
 
@@ -5354,16 +5432,16 @@ No public functions discovered.
 - Signature: `orient_studio_leg_chains(`
 - API names: `orient_studio_leg_chains`
 - Args:
-  - `namespace` (str), default `''`
-  - `only_joints` (Optional[Sequence[str]]), default `None`
+  - `namespace` (str), required
+  - `only_joints` (Optional[Sequence[str]]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11537](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11537)
-  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8696](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8696)
-  - same_module: [`api.dcc.maya.orient_studio_eyelid_chains_to_tips(...)`](#apidccmayaorient_studio_eyelid_chains_to_tips) -> `maya_tools.Rigging.joint_placer.orient_studio_eyelid_chains_to_tips` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8635](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8635)
-  - same_module: [`api.dcc.maya.orient_studio_head_chains(...)`](#apidccmayaorient_studio_head_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_head_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12037](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12037)
-  - same_module: [`api.dcc.maya.orient_studio_leg_reference_frames(...)`](#apidccmayaorient_studio_leg_reference_frames) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_reference_frames` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11634](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11634)
+  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11834](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11834)
+  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8942](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8942)
+  - same_module: [`api.dcc.maya.orient_studio_eyelid_chains_to_tips(...)`](#apidccmayaorient_studio_eyelid_chains_to_tips) -> `maya_tools.Rigging.joint_placer.orient_studio_eyelid_chains_to_tips` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8881](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8881)
+  - same_module: [`api.dcc.maya.orient_studio_head_chains(...)`](#apidccmayaorient_studio_head_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_head_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12327](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12327)
+  - same_module: [`api.dcc.maya.orient_studio_leg_reference_frames(...)`](#apidccmayaorient_studio_leg_reference_frames) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_reference_frames` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11931](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11931)
 - Description: Author studio-mirrored signed-X frames for both leg chains.
-- Source: [joint_placer.py:12787](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12787)
+- Source: [joint_placer.py:13077](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13077)
 
 ### `api.dcc.maya.orient_studio_leg_reference_frames(...)`
 
@@ -5371,16 +5449,16 @@ No public functions discovered.
 - Signature: `orient_studio_leg_reference_frames(`
 - API names: `orient_studio_leg_reference_frames`
 - Args:
-  - `mesh` (str), default `''`
-  - `namespace` (str), default `''`
+  - `mesh` (str), required
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.orient_studio_elbow_z_hinge_frames(...)`](#apidccmayaorient_studio_elbow_z_hinge_frames) -> `maya_tools.Rigging.joint_placer.orient_studio_elbow_z_hinge_frames` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11733](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11733)
-  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12787](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12787)
-  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9552](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9552)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-  - same_module: [`api.dcc.maya.mirror_studio_right_leg_from_left(...)`](#apidccmayamirror_studio_right_leg_from_left) -> `maya_tools.Rigging.joint_placer.mirror_studio_right_leg_from_left` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6868](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6868)
+  - same_module: [`api.dcc.maya.orient_studio_elbow_z_hinge_frames(...)`](#apidccmayaorient_studio_elbow_z_hinge_frames) -> `maya_tools.Rigging.joint_placer.orient_studio_elbow_z_hinge_frames` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12030](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12030)
+  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13077](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13077)
+  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9835](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9835)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+  - same_module: [`api.dcc.maya.mirror_studio_right_leg_from_left(...)`](#apidccmayamirror_studio_right_leg_from_left) -> `maya_tools.Rigging.joint_placer.mirror_studio_right_leg_from_left` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7114](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7114)
 - Description: Transfer approved leg roll without changing fitted leg/foot pivots.
-- Source: [joint_placer.py:11634](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11634)
+- Source: [joint_placer.py:11931](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11931)
 
 ### `api.dcc.maya.orient_studio_neck1_grid_standard(...)`
 
@@ -5388,15 +5466,15 @@ No public functions discovered.
 - Signature: `orient_studio_neck1_grid_standard(`
 - API names: `orient_studio_neck1_grid_standard`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12154](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12154)
-  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11537](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11537)
-  - same_module: [`api.dcc.maya.orient_studio_brow_joints(...)`](#apidccmayaorient_studio_brow_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_brow_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12442](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12442)
-  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8696](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8696)
-  - same_module: [`api.dcc.maya.orient_studio_elbow_z_hinge_frames(...)`](#apidccmayaorient_studio_elbow_z_hinge_frames) -> `maya_tools.Rigging.joint_placer.orient_studio_elbow_z_hinge_frames` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11733](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11733)
+  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12444](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12444)
+  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11834](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11834)
+  - same_module: [`api.dcc.maya.orient_studio_brow_joints(...)`](#apidccmayaorient_studio_brow_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_brow_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12732](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12732)
+  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8942](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8942)
+  - same_module: [`api.dcc.maya.orient_studio_elbow_z_hinge_frames(...)`](#apidccmayaorient_studio_elbow_z_hinge_frames) -> `maya_tools.Rigging.joint_placer.orient_studio_elbow_z_hinge_frames` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12030](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12030)
 - Description: Keep neck1 aimed at neck2 with the same forward-Y axis as the spine.
-- Source: [joint_placer.py:12113](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12113)
+- Source: [joint_placer.py:12403](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12403)
 
 ### `api.dcc.maya.orient_studio_root_pelvis_hipswing_y_up(...)`
 
@@ -5404,15 +5482,15 @@ No public functions discovered.
 - Signature: `orient_studio_root_pelvis_hipswing_y_up(`
 - API names: `orient_studio_root_pelvis_hipswing_y_up`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7523](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7523)
-  - same_module: [`api.dcc.maya.fit_studio_pelvis_ridge(...)`](#apidccmayafit_studio_pelvis_ridge) -> `maya_tools.Rigging.joint_placer.fit_studio_pelvis_ridge` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7586](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7586)
-  - same_module: [`api.dcc.maya.fit_studio_thumb_root_depth(...)`](#apidccmayafit_studio_thumb_root_depth) -> `maya_tools.Rigging.joint_placer.fit_studio_thumb_root_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6393](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6393)
-  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11537](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11537)
-  - same_module: [`api.dcc.maya.orient_studio_brow_joints(...)`](#apidccmayaorient_studio_brow_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_brow_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12442](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12442)
+  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7769](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7769)
+  - same_module: [`api.dcc.maya.fit_studio_pelvis_ridge(...)`](#apidccmayafit_studio_pelvis_ridge) -> `maya_tools.Rigging.joint_placer.fit_studio_pelvis_ridge` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7827](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7827)
+  - same_module: [`api.dcc.maya.fit_studio_thumb_root_depth(...)`](#apidccmayafit_studio_thumb_root_depth) -> `maya_tools.Rigging.joint_placer.fit_studio_thumb_root_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6639](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6639)
+  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11834](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11834)
+  - same_module: [`api.dcc.maya.orient_studio_brow_joints(...)`](#apidccmayaorient_studio_brow_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_brow_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12732](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12732)
 - Description: Give origin, pelvis, and hipswing a shared world-Y-up basis.
-- Source: [joint_placer.py:11981](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11981)
+- Source: [joint_placer.py:12271](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12271)
 
 ### `api.dcc.maya.orient_studio_single_child_chains(...)`
 
@@ -5421,15 +5499,15 @@ No public functions discovered.
 - API names: `orient_studio_single_child_chains`
 - Args:
   - `root` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11537](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11537)
-  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8696](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8696)
-  - same_module: [`api.dcc.maya.orient_studio_eyelid_chains_to_tips(...)`](#apidccmayaorient_studio_eyelid_chains_to_tips) -> `maya_tools.Rigging.joint_placer.orient_studio_eyelid_chains_to_tips` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8635](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8635)
-  - same_module: [`api.dcc.maya.orient_studio_head_chains(...)`](#apidccmayaorient_studio_head_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_head_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12037](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12037)
-  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12787](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12787)
+  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11834](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11834)
+  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8942](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8942)
+  - same_module: [`api.dcc.maya.orient_studio_eyelid_chains_to_tips(...)`](#apidccmayaorient_studio_eyelid_chains_to_tips) -> `maya_tools.Rigging.joint_placer.orient_studio_eyelid_chains_to_tips` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8881](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8881)
+  - same_module: [`api.dcc.maya.orient_studio_head_chains(...)`](#apidccmayaorient_studio_head_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_head_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12327](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12327)
+  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13077](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13077)
 - Description: Aim local X down every unambiguous one-child studio bone. Branch joints retain their authored basis because no single child defines a unique aim direction. The origin is also preserved as a world-space reference. Every oriented joint is measured after freezing so callers can audit the actual evaluated result rather than trusting the command.
-- Source: [joint_placer.py:8592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8592)
+- Source: [joint_placer.py:8838](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8838)
 
 ### `api.dcc.maya.orient_studio_spine_vertical(...)`
 
@@ -5437,15 +5515,15 @@ No public functions discovered.
 - Signature: `orient_studio_spine_vertical(namespace: str = "") -> Dict[str, float]`
 - API names: `orient_studio_spine_vertical`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.finalize_studio_spine_neck_head(...)`](#apidccmayafinalize_studio_spine_neck_head) -> `maya_tools.Rigging.joint_placer.finalize_studio_spine_neck_head` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9956](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9956)
-  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11537](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11537)
-  - same_module: [`api.dcc.maya.orient_studio_brow_joints(...)`](#apidccmayaorient_studio_brow_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_brow_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12442](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12442)
-  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12154](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12154)
-  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8696](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8696)
+  - same_module: [`api.dcc.maya.finalize_studio_spine_neck_head(...)`](#apidccmayafinalize_studio_spine_neck_head) -> `maya_tools.Rigging.joint_placer.finalize_studio_spine_neck_head` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10239](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10239)
+  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11834](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11834)
+  - same_module: [`api.dcc.maya.orient_studio_brow_joints(...)`](#apidccmayaorient_studio_brow_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_brow_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12732](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12732)
+  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12444](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12444)
+  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8942](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8942)
 - Description: Give every spine pivot one identical scene-vertical world basis.
-- Source: [joint_placer.py:11937](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11937)
+- Source: [joint_placer.py:12227](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12227)
 
 ### `api.dcc.maya.orient_studio_surface_face_joints(...)`
 
@@ -5456,13 +5534,13 @@ No public functions discovered.
   - `mesh` (str), required
   - `root` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7768](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7768)
-  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8465)
-  - same_module: [`api.dcc.maya.fit_studio_lip_joints_to_surface(...)`](#apidccmayafit_studio_lip_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_lip_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8260](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8260)
-  - same_module: [`api.dcc.maya.orient_studio_brow_joints(...)`](#apidccmayaorient_studio_brow_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_brow_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12442](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12442)
-  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12154](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12154)
+  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8009)
+  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8711](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8711)
+  - same_module: [`api.dcc.maya.fit_studio_lip_joints_to_surface(...)`](#apidccmayafit_studio_lip_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_lip_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8506](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8506)
+  - same_module: [`api.dcc.maya.orient_studio_brow_joints(...)`](#apidccmayaorient_studio_brow_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_brow_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12732](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12732)
+  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12444](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12444)
 - Description: Keep cheek and under-eye X axes tangent to the facial surface.
-- Source: [joint_placer.py:12561](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12561)
+- Source: [joint_placer.py:12851](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12851)
 
 ### `api.dcc.maya.orient_studio_teeth_scene_y_up(...)`
 
@@ -5470,15 +5548,15 @@ No public functions discovered.
 - Signature: `orient_studio_teeth_scene_y_up(`
 - API names: `orient_studio_teeth_scene_y_up`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_scene_feature_joints(...)`](#apidccmayafit_studio_scene_feature_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_scene_feature_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2524](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2524)
-  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11537](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11537)
-  - same_module: [`api.dcc.maya.orient_studio_brow_joints(...)`](#apidccmayaorient_studio_brow_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_brow_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12442](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12442)
-  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12154](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12154)
-  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8696](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8696)
+  - same_module: [`api.dcc.maya.fit_studio_scene_feature_joints(...)`](#apidccmayafit_studio_scene_feature_joints) -> `maya_tools.Rigging.joint_placer.fit_studio_scene_feature_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2579](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2579)
+  - same_module: [`api.dcc.maya.orient_studio_arm_chains(...)`](#apidccmayaorient_studio_arm_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_arm_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11834](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11834)
+  - same_module: [`api.dcc.maya.orient_studio_brow_joints(...)`](#apidccmayaorient_studio_brow_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_brow_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12732](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12732)
+  - same_module: [`api.dcc.maya.orient_studio_center_face_grid_axes(...)`](#apidccmayaorient_studio_center_face_grid_axes) -> `maya_tools.Rigging.joint_placer.orient_studio_center_face_grid_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12444](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12444)
+  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8942](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8942)
 - Description: World-align teeth joints with scene Y up and zero jointOrient. Teeth are rigid oral anchors rather than down-bone chain joints. Keeping their basis scene-aligned makes dental controls predictable even when the head and jaw parents carry character-specific roll.
-- Source: [joint_placer.py:12389](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12389)
+- Source: [joint_placer.py:12679](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12679)
 
 ### `api.dcc.maya.orient_studio_twist_joints_like_parents(...)`
 
@@ -5487,15 +5565,15 @@ No public functions discovered.
 - API names: `orient_studio_twist_joints_like_parents`
 - Args:
   - `root` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.orient_studio_brow_joints(...)`](#apidccmayaorient_studio_brow_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_brow_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12442](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12442)
-  - same_module: [`api.dcc.maya.orient_studio_surface_face_joints(...)`](#apidccmayaorient_studio_surface_face_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_surface_face_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12561](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12561)
-  - same_module: [`api.dcc.maya.enforce_studio_twist_translate_x(...)`](#apidccmayaenforce_studio_twist_translate_x) -> `maya_tools.Rigging.joint_placer.enforce_studio_twist_translate_x` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13057](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13057)
-  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7768](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7768)
-  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7684](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7684)
+  - same_module: [`api.dcc.maya.orient_studio_brow_joints(...)`](#apidccmayaorient_studio_brow_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_brow_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12732](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12732)
+  - same_module: [`api.dcc.maya.orient_studio_surface_face_joints(...)`](#apidccmayaorient_studio_surface_face_joints) -> `maya_tools.Rigging.joint_placer.orient_studio_surface_face_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12851](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12851)
+  - same_module: [`api.dcc.maya.enforce_studio_twist_translate_x(...)`](#apidccmayaenforce_studio_twist_translate_x) -> `maya_tools.Rigging.joint_placer.enforce_studio_twist_translate_x` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13342](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13342)
+  - same_module: [`api.dcc.maya.fit_studio_brow_end_joints_to_surface(...)`](#apidccmayafit_studio_brow_end_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_brow_end_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8009)
+  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7925)
 - Description: Match every studio twist joint's world basis exactly to its parent bone.
-- Source: [joint_placer.py:13006](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13006)
+- Source: [joint_placer.py:13291](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13291)
 
 ### `api.dcc.maya.place_mapped_detail_joints(...)`
 
@@ -5506,15 +5584,15 @@ No public functions discovered.
   - `mesh` (str), required
   - `root` (str), required
   - `joint_map` (dict), required
-  - `twist_fractions` (Optional[Dict[str, Tuple[str, str, float]]]), default `None`
+  - `twist_fractions` (Optional[Dict[str, Tuple[str, str, float]]]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7684](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7684)
-  - same_module: [`api.dcc.maya.mapped_anatomical_joints(...)`](#apidccmayamapped_anatomical_joints) -> `maya_tools.Rigging.joint_placer.mapped_anatomical_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4191](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4191)
-  - same_module: [`api.dcc.maya.mapped_detail_editability_issues(...)`](#apidccmayamapped_detail_editability_issues) -> `maya_tools.Rigging.joint_placer.mapped_detail_editability_issues` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13195](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13195)
-  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10149](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10149)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15431)
+  - same_module: [`api.dcc.maya.fit_selected_mapped_joints(...)`](#apidccmayafit_selected_mapped_joints) -> `maya_tools.Rigging.joint_placer.fit_selected_mapped_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14016](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14016)
+  - same_module: [`api.dcc.maya.fit_studio_detail_joints_to_volume(...)`](#apidccmayafit_studio_detail_joints_to_volume) -> `maya_tools.Rigging.joint_placer.fit_studio_detail_joints_to_volume` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7925)
+  - same_module: [`api.dcc.maya.mapped_anatomical_joints(...)`](#apidccmayamapped_anatomical_joints) -> `maya_tools.Rigging.joint_placer.mapped_anatomical_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4306](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4306)
+  - same_module: [`api.dcc.maya.mapped_detail_editability_issues(...)`](#apidccmayamapped_detail_editability_issues) -> `maya_tools.Rigging.joint_placer.mapped_detail_editability_issues` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13480](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13480)
+  - same_module: [`api.dcc.maya.configure_mapped_bend_axes(...)`](#apidccmayaconfigure_mapped_bend_axes) -> `maya_tools.Rigging.joint_placer.configure_mapped_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10432](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10432)
 - Description: Place and verify MetaHuman-style twist and corrective joints. Facial DNA joints and driver duplicates are deliberately untouched. Their neutral transforms belong to RigLogic/DNA and require the face mesh/DNA update workflow rather than a body-volume projection.
-- Source: [joint_placer.py:13235](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13235)
+- Source: [joint_placer.py:13520](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13520)
 
 ### `api.dcc.maya.placement_frame_from_mapping(...)`
 
@@ -5524,13 +5602,13 @@ No public functions discovered.
 - Args:
   - `joint_map` (Optional[dict]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
-  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3929)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4004)
-  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9675](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9675)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
+  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4044)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4119](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4119)
+  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9958](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9958)
 - Description: Infer character axes from mapped hips/head and left/right limbs.
-- Source: [joint_placer.py:4140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4140)
+- Source: [joint_placer.py:4255](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4255)
 
 ### `api.dcc.maya.point_from_normalized_bounds(...)`
 
@@ -5541,12 +5619,12 @@ No public functions discovered.
   - `bounds` (Dict[str, object]), required
   - `xyz` (Vector3), required
 - Related functions:
-  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3929)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4004)
-  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9675](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9675)
-  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6533)
-- Source: [joint_placer.py:1438](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1438)
+  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4044)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4119](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4119)
+  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9958](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9958)
+  - same_module: [`api.dcc.maya.fit_studio_arm_hand_from_reference(...)`](#apidccmayafit_studio_arm_hand_from_reference) -> `maya_tools.Rigging.joint_placer.fit_studio_arm_hand_from_reference` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6779](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6779)
+- Source: [joint_placer.py:1467](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1467)
 
 ### `api.dcc.maya.populate_default_face_map_from_scene(...)`
 
@@ -5554,7 +5632,7 @@ No public functions discovered.
 - Signature: `populate_default_face_map_from_scene(base_face_map=None)`
 - API names: `populate_default_face_map_from_scene`
 - Args:
-  - `base_face_map`, default `None`
+  - `base_face_map`, required
 - Related functions:
   - same_module: [`api.dcc.maya.guess_joint_map_from_root(...)`](#apidccmayaguess_joint_map_from_root) -> `maya_tools.Rigging.mocap.setup_hik.guess_joint_map_from_root` - Shares module and name terms; may be useful in the same workflow.; source [setup_hik.py:2105](C:/depot/tools/maya_tools/Rigging/mocap/setup_hik.py:2105)
   - same_module: [`api.dcc.maya.find_face_joints(...)`](#apidccmayafind_face_joints) -> `maya_tools.Rigging.mocap.setup_hik.find_face_joints` - Shares module and name terms; may be useful in the same workflow.; source [setup_hik.py:205](C:/depot/tools/maya_tools/Rigging/mocap/setup_hik.py:205)
@@ -5582,11 +5660,13 @@ No public functions discovered.
 - API names: `predict_mesh`
 - Args:
   - `mesh`, required
-  - `model_path`, default `''`
+  - `model_path`, required
 - Related functions:
-  - same_module: [`api.dcc.maya.mesh_profile_features(...)`](#apidccmayamesh_profile_features) -> `maya_tools.Rigging.joint_placement_ml.mesh_profile_features` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:67](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:67)
+  - same_module: [`api.dcc.maya.mesh_landmark_features(...)`](#apidccmayamesh_landmark_features) -> `maya_tools.Rigging.joint_placement_ml.mesh_landmark_features` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:136](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:136)
+  - same_module: [`api.dcc.maya.mesh_profile_features(...)`](#apidccmayamesh_profile_features) -> `maya_tools.Rigging.joint_placement_ml.mesh_profile_features` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:78](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:78)
+  - same_module: [`api.dcc.maya.mesh_topology_signature(...)`](#apidccmayamesh_topology_signature) -> `maya_tools.Rigging.joint_placement_ml.mesh_topology_signature` - Shares module and name terms; may be useful in the same workflow.; source [joint_placement_ml.py:124](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:124)
 - Description: Return supported normalized landmarks for independently active regions.
-- Source: [joint_placement_ml.py:456](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:456)
+- Source: [joint_placement_ml.py:676](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:676)
 
 ### `api.dcc.maya.preserve_post_build_extensions(...)`
 
@@ -5607,7 +5687,7 @@ No public functions discovered.
 - Signature: `preserve_rfl_pivot_joints(side=None)`
 - API names: `preserve_rfl_pivot_joints`
 - Args:
-  - `side`, default `None`
+  - `side`, required
 - Related functions:
   - same_module: [`api.dcc.maya.create_rfl_joints_template(...)`](#apidccmayacreate_rfl_joints_template) -> `maya_tools.Rigging.create_rig.create_rfl_joints_template` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:4745](C:/depot/tools/maya_tools/Rigging/create_rig.py:4745)
   - same_module: [`api.dcc.maya.resolve_rfl_joints(...)`](#apidccmayaresolve_rfl_joints) -> `maya_tools.Rigging.create_rig.resolve_rfl_joints` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:4680](C:/depot/tools/maya_tools/Rigging/create_rig.py:4680)
@@ -5622,19 +5702,20 @@ No public functions discovered.
 - API names: `preview_biped_joint_placement`
 - Args:
   - `mesh` (str), required
-  - `solver` (str), default `'production'`
-  - `landmark_points` (Optional[Dict[str, Vector3]]), default `None`
+  - `solver` (str), default `production`
+  - `landmark_points` (Optional[Dict[str, Vector3]]), required
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
   - `create_guides` (bool), default `True`
-  - `joint_map` (Optional[dict]), default `None`
+  - `joint_map` (Optional[dict]), required
+  - `use_topology_reference` (bool), required
 - Related functions:
-  - same_module: [`api.dcc.maya.preview_selected_mesh_joint_placement(...)`](#apidccmayapreview_selected_mesh_joint_placement) -> `maya_tools.Rigging.joint_placer.preview_selected_mesh_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15460](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15460)
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
-  - same_module: [`api.dcc.maya.validate_studio_final_joint_placement(...)`](#apidccmayavalidate_studio_final_joint_placement) -> `maya_tools.Rigging.joint_placer.validate_studio_final_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10721](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10721)
-  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15146](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15146)
-  - same_module: [`api.dcc.maya.create_joint(...)`](#apidccmayacreate_joint) -> `maya_tools.Rigging.joint_placer.create_joint` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3842](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3842)
+  - same_module: [`api.dcc.maya.preview_selected_mesh_joint_placement(...)`](#apidccmayapreview_selected_mesh_joint_placement) -> `maya_tools.Rigging.joint_placer.preview_selected_mesh_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16044)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
+  - same_module: [`api.dcc.maya.validate_studio_final_joint_placement(...)`](#apidccmayavalidate_studio_final_joint_placement) -> `maya_tools.Rigging.joint_placer.validate_studio_final_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11004)
+  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15727](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15727)
+  - same_module: [`api.dcc.maya.create_joint(...)`](#apidccmayacreate_joint) -> `maya_tools.Rigging.joint_placer.create_joint` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3957](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3957)
 - Description: Solve and validate placement without creating or replacing a skeleton.
-- Source: [joint_placer.py:15072](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15072)
+- Source: [joint_placer.py:15651](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15651)
 
 ### `api.dcc.maya.preview_selected_mesh_joint_placement(...)`
 
@@ -5642,19 +5723,20 @@ No public functions discovered.
 - Signature: `preview_selected_mesh_joint_placement(`
 - API names: `preview_selected_mesh_joint_placement`
 - Args:
-  - `solver` (str), default `'production'`
-  - `landmark_points` (Optional[Dict[str, Vector3]]), default `None`
+  - `solver` (str), default `production`
+  - `landmark_points` (Optional[Dict[str, Vector3]]), required
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
   - `create_guides` (bool), default `True`
-  - `joint_map` (Optional[dict]), default `None`
+  - `joint_map` (Optional[dict]), required
+  - `use_topology_reference` (bool), required
 - Related functions:
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
-  - same_module: [`api.dcc.maya.preview_biped_joint_placement(...)`](#apidccmayapreview_biped_joint_placement) -> `maya_tools.Rigging.joint_placer.preview_biped_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15072](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15072)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15481](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15481)
-  - same_module: [`api.dcc.maya.validate_studio_final_joint_placement(...)`](#apidccmayavalidate_studio_final_joint_placement) -> `maya_tools.Rigging.joint_placer.validate_studio_final_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10721](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10721)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
+  - same_module: [`api.dcc.maya.preview_biped_joint_placement(...)`](#apidccmayapreview_biped_joint_placement) -> `maya_tools.Rigging.joint_placer.preview_biped_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15651](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15651)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16067](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16067)
+  - same_module: [`api.dcc.maya.validate_studio_final_joint_placement(...)`](#apidccmayavalidate_studio_final_joint_placement) -> `maya_tools.Rigging.joint_placer.validate_studio_final_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11004)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
 - Description: Preview the selected mesh without creating or replacing rig joints.
-- Source: [joint_placer.py:15460](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15460)
+- Source: [joint_placer.py:16044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16044)
 
 ### `api.dcc.maya.publish_referenced_animation_source(...)`
 
@@ -5737,8 +5819,8 @@ No public functions discovered.
   - `attr`, required
   - `new_labels`, required
   - `preserve_value_by_label`, default `True`
-  - `stored_label`, default `None`
-  - `stored_value`, default `None`
+  - `stored_label`, required
+  - `stored_value`, required
   - `verbose`, default `True`
 - Related functions:
   - same_module: [`api.dcc.maya.apply_enum_data(...)`](#apidccmayaapply_enum_data) -> `maya_tools.Rigging.enum_attrs.apply_enum_data` - Shares module and name terms; may be useful in the same workflow.; source [enum_attrs.py:348](C:/depot/tools/maya_tools/Rigging/enum_attrs.py:348)
@@ -5772,9 +5854,9 @@ No public functions discovered.
 - Args:
   - `case_id`, required
   - `family`, required
-  - `atlas_directory`, default `''`
+  - `atlas_directory`, required
 - Description: Add an artist-approved live Maya placement and train with regional gates. The active model is replaced only if grouped holdout improves over the shape-neighbor baseline and no previously active region regresses. Every attempt is recorded in training_history.json so improvement is auditable.
-- Source: [joint_placement_ml.py:490](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:490)
+- Source: [joint_placement_ml.py:739](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:739)
 
 ### `api.dcc.maya.record_rig_owned_nodes(...)`
 
@@ -5812,15 +5894,15 @@ No public functions discovered.
 - Args:
   - `points` (Dict[str, Vector3]), required
   - `query` ('MeshInteriorQuery'), required
-  - `frame` (Optional[PlacementFrame]), default `None`
+  - `frame` (Optional[PlacementFrame]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.refine_leg_landmarks(...)`](#apidccmayarefine_leg_landmarks) -> `maya_tools.Rigging.joint_placer.refine_leg_landmarks` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:837](C:/depot/tools/maya_tools/Rigging/joint_placer.py:837)
-  - same_module: [`api.dcc.maya.refine_shoulder_landmarks(...)`](#apidccmayarefine_shoulder_landmarks) -> `maya_tools.Rigging.joint_placer.refine_shoulder_landmarks` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:735](C:/depot/tools/maya_tools/Rigging/joint_placer.py:735)
-  - same_module: [`api.dcc.maya.fit_studio_foot_front_flare(...)`](#apidccmayafit_studio_foot_front_flare) -> `maya_tools.Rigging.joint_placer.fit_studio_foot_front_flare` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7287](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7287)
-  - same_module: [`api.dcc.maya.refine_studio_core_targets_for_mesh(...)`](#apidccmayarefine_studio_core_targets_for_mesh) -> `maya_tools.Rigging.joint_placer.refine_studio_core_targets_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6925)
-  - same_module: [`api.dcc.maya.snap_all_reverse_foot_helpers_after_t_pose(...)`](#apidccmayasnap_all_reverse_foot_helpers_after_t_pose) -> `maya_tools.Rigging.joint_placer.snap_all_reverse_foot_helpers_after_t_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4829](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4829)
+  - same_module: [`api.dcc.maya.refine_leg_landmarks(...)`](#apidccmayarefine_leg_landmarks) -> `maya_tools.Rigging.joint_placer.refine_leg_landmarks` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:838](C:/depot/tools/maya_tools/Rigging/joint_placer.py:838)
+  - same_module: [`api.dcc.maya.refine_shoulder_landmarks(...)`](#apidccmayarefine_shoulder_landmarks) -> `maya_tools.Rigging.joint_placer.refine_shoulder_landmarks` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:736](C:/depot/tools/maya_tools/Rigging/joint_placer.py:736)
+  - same_module: [`api.dcc.maya.fit_studio_foot_front_flare(...)`](#apidccmayafit_studio_foot_front_flare) -> `maya_tools.Rigging.joint_placer.fit_studio_foot_front_flare` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7533)
+  - same_module: [`api.dcc.maya.refine_studio_core_targets_for_mesh(...)`](#apidccmayarefine_studio_core_targets_for_mesh) -> `maya_tools.Rigging.joint_placer.refine_studio_core_targets_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7171](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7171)
+  - same_module: [`api.dcc.maya.snap_all_reverse_foot_helpers_after_t_pose(...)`](#apidccmayasnap_all_reverse_foot_helpers_after_t_pose) -> `maya_tools.Rigging.joint_placer.snap_all_reverse_foot_helpers_after_t_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4944](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4944)
 - Description: Place toe base and tip in the local foot volume after ankle solving.
-- Source: [joint_placer.py:936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:936)
+- Source: [joint_placer.py:937](C:/depot/tools/maya_tools/Rigging/joint_placer.py:937)
 
 ### `api.dcc.maya.refine_leg_landmarks(...)`
 
@@ -5830,15 +5912,15 @@ No public functions discovered.
 - Args:
   - `points` (Dict[str, Vector3]), required
   - `query` ('MeshInteriorQuery'), required
-  - `frame` (Optional[PlacementFrame]), default `None`
+  - `frame` (Optional[PlacementFrame]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.refine_foot_landmarks(...)`](#apidccmayarefine_foot_landmarks) -> `maya_tools.Rigging.joint_placer.refine_foot_landmarks` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:936)
-  - same_module: [`api.dcc.maya.refine_shoulder_landmarks(...)`](#apidccmayarefine_shoulder_landmarks) -> `maya_tools.Rigging.joint_placer.refine_shoulder_landmarks` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:735](C:/depot/tools/maya_tools/Rigging/joint_placer.py:735)
-  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9552](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9552)
-  - same_module: [`api.dcc.maya.mirror_studio_right_leg_from_left(...)`](#apidccmayamirror_studio_right_leg_from_left) -> `maya_tools.Rigging.joint_placer.mirror_studio_right_leg_from_left` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6868](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6868)
-  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12787](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12787)
+  - same_module: [`api.dcc.maya.refine_foot_landmarks(...)`](#apidccmayarefine_foot_landmarks) -> `maya_tools.Rigging.joint_placer.refine_foot_landmarks` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:937](C:/depot/tools/maya_tools/Rigging/joint_placer.py:937)
+  - same_module: [`api.dcc.maya.refine_shoulder_landmarks(...)`](#apidccmayarefine_shoulder_landmarks) -> `maya_tools.Rigging.joint_placer.refine_shoulder_landmarks` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:736](C:/depot/tools/maya_tools/Rigging/joint_placer.py:736)
+  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9835](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9835)
+  - same_module: [`api.dcc.maya.mirror_studio_right_leg_from_left(...)`](#apidccmayamirror_studio_right_leg_from_left) -> `maya_tools.Rigging.joint_placer.mirror_studio_right_leg_from_left` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7114](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7114)
+  - same_module: [`api.dcc.maya.orient_studio_leg_chains(...)`](#apidccmayaorient_studio_leg_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_leg_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13077](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13077)
 - Description: Solve hip height, knee line, and ankle line from limb morphology. Template ratios put the sample character's knees too high and its ankles down in the foot. The knee is the compact section between the thigh and calf, while the ankle is the narrow section above the foot flare. Search bounded height bands so a ray cannot jump into the pelvis or foot.
-- Source: [joint_placer.py:837](C:/depot/tools/maya_tools/Rigging/joint_placer.py:837)
+- Source: [joint_placer.py:838](C:/depot/tools/maya_tools/Rigging/joint_placer.py:838)
 
 ### `api.dcc.maya.refine_shoulder_landmarks(...)`
 
@@ -5848,13 +5930,13 @@ No public functions discovered.
 - Args:
   - `points` (Dict[str, Vector3]), required
   - `query` ('MeshInteriorQuery'), required
-  - `frame` (Optional[PlacementFrame]), default `None`
+  - `frame` (Optional[PlacementFrame]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.refine_foot_landmarks(...)`](#apidccmayarefine_foot_landmarks) -> `maya_tools.Rigging.joint_placer.refine_foot_landmarks` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:936](C:/depot/tools/maya_tools/Rigging/joint_placer.py:936)
-  - same_module: [`api.dcc.maya.refine_leg_landmarks(...)`](#apidccmayarefine_leg_landmarks) -> `maya_tools.Rigging.joint_placer.refine_leg_landmarks` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:837](C:/depot/tools/maya_tools/Rigging/joint_placer.py:837)
-  - same_module: [`api.dcc.maya.refine_studio_core_targets_for_mesh(...)`](#apidccmayarefine_studio_core_targets_for_mesh) -> `maya_tools.Rigging.joint_placer.refine_studio_core_targets_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6925)
+  - same_module: [`api.dcc.maya.refine_foot_landmarks(...)`](#apidccmayarefine_foot_landmarks) -> `maya_tools.Rigging.joint_placer.refine_foot_landmarks` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:937](C:/depot/tools/maya_tools/Rigging/joint_placer.py:937)
+  - same_module: [`api.dcc.maya.refine_leg_landmarks(...)`](#apidccmayarefine_leg_landmarks) -> `maya_tools.Rigging.joint_placer.refine_leg_landmarks` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:838](C:/depot/tools/maya_tools/Rigging/joint_placer.py:838)
+  - same_module: [`api.dcc.maya.refine_studio_core_targets_for_mesh(...)`](#apidccmayarefine_studio_core_targets_for_mesh) -> `maya_tools.Rigging.joint_placer.refine_studio_core_targets_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7171](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7171)
 - Description: Move each arm root from the torso seed to the humeral-head section. A globally scaled template commonly leaves the upper-arm pivot inside the chest. In a T/A pose, the torso-to-arm transition is measurable: the very tall torso section collapses into a compact, nearly round deltoid/humeral section. Search only the proximal third of the upper arm and take the first local section matching that morphology. This is a 3D volume test, not a front-view silhouette estimate.
-- Source: [joint_placer.py:735](C:/depot/tools/maya_tools/Rigging/joint_placer.py:735)
+- Source: [joint_placer.py:736](C:/depot/tools/maya_tools/Rigging/joint_placer.py:736)
 
 ### `api.dcc.maya.refine_studio_core_targets_for_mesh(...)`
 
@@ -5865,13 +5947,13 @@ No public functions discovered.
   - `targets` (Dict[str, Vector3]), required
   - `mesh` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9675](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9675)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15431)
-  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15481](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15481)
+  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9958](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9958)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_mesh(...)`](#apidccmayacreate_auto_joints_for_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16015](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16015)
+  - same_module: [`api.dcc.maya.create_auto_joints_for_selected_mesh(...)`](#apidccmayacreate_auto_joints_for_selected_mesh) -> `maya_tools.Rigging.joint_placer.create_auto_joints_for_selected_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:16067](C:/depot/tools/maya_tools/Rigging/joint_placer.py:16067)
 - Description: Refine torso, A-stance legs, feet, and neck from local mesh sections. Unlike a whole-mesh inside test, every leg point must use the interval on its own side. This prevents the opposite leg or pelvis shell from falsely validating a joint in empty space.
-- Source: [joint_placer.py:6925](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6925)
+- Source: [joint_placer.py:7171](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7171)
 
 ### `api.dcc.maya.refresh_skin_bind_matrices_for_current_pose(...)`
 
@@ -5911,7 +5993,7 @@ No public functions discovered.
 - API names: `reload_dependencies`
 - Args: none
 - Description: Refresh the complete Maya rig stack for bridge-driven operations.
-- Source: [rigging_host_adapter.py:30](C:/depot/tools/maya_tools/Rigging/rigging_host_adapter.py:30)
+- Source: [rigging_host_adapter.py:31](C:/depot/tools/maya_tools/Rigging/rigging_host_adapter.py:31)
 
 ### `api.dcc.maya.reload_rig_function_stack(...)`
 
@@ -5919,7 +6001,7 @@ No public functions discovered.
 - Signature: `reload_rig_function_stack(force=False)`
 - API names: `reload_rig_function_stack`
 - Args:
-  - `force`, default `False`
+  - `force`, required
 - Description: Reload changed Maya rig modules; skip the expensive no-change path.
 - Source: [hik_ui.py:93](C:/depot/tools/maya_tools/Rigging/mocap/hik_ui.py:93)
 
@@ -6055,7 +6137,7 @@ No public functions discovered.
 - API names: `remove_full_rig`
 - Args:
   - `body_joint_map`, required
-  - `face_joint_map`, default `None`
+  - `face_joint_map`, required
 - Related functions:
   - same_module: [`api.dcc.maya.create_full_rig(...)`](#apidccmayacreate_full_rig) -> `maya_tools.Rigging.create_rig.create_full_rig` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:688](C:/depot/tools/maya_tools/Rigging/create_rig.py:688)
   - same_module: [`api.dcc.maya.remove_dynamic_rig_modules_for_rebuild(...)`](#apidccmayaremove_dynamic_rig_modules_for_rebuild) -> `maya_tools.Rigging.create_rig.remove_dynamic_rig_modules_for_rebuild` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1196](C:/depot/tools/maya_tools/Rigging/create_rig.py:1196)
@@ -6071,7 +6153,7 @@ No public functions discovered.
 - Signature: `remove_ground_callback(rig_root: Optional[str] = None) -> None`
 - API names: `remove_ground_callback`
 - Args:
-  - `rig_root` (Optional[str]), default `None`
+  - `rig_root` (Optional[str]), required
 - Related functions:
   - same_module: [`api.dcc.maya.install_ground_callback(...)`](#apidccmayainstall_ground_callback) -> `maya_tools.Rigging.vehicle_rig.install_ground_callback` - Shares module and name terms; may be useful in the same workflow.; source [vehicle_rig.py:1199](C:/depot/tools/maya_tools/Rigging/vehicle_rig.py:1199)
   - same_module: [`api.dcc.maya.remove_all_ground_callbacks(...)`](#apidccmayaremove_all_ground_callbacks) -> `maya_tools.Rigging.vehicle_rig.remove_all_ground_callbacks` - Shares module and name terms; may be useful in the same workflow.; source [vehicle_rig.py:1143](C:/depot/tools/maya_tools/Rigging/vehicle_rig.py:1143)
@@ -6188,8 +6270,8 @@ No public functions discovered.
   - `face_joint_map` (dict[str, Any] | None), required
   - `rig_name` (str), required
   - `output_directory` (str), required
-  - `meshes` (list[str] | tuple[str, ...] | None), default `None`
-  - `skeletal_mesh_name` (str), default `''`
+  - `meshes` (list[str] | tuple[str, ...] | None), required
+  - `skeletal_mesh_name` (str), required
 - Related functions:
   - same_module: [`api.dcc.maya.restore_skin_bind_pose(...)`](#apidccmayarestore_skin_bind_pose) -> `maya_tools.Rigging.unreal_skeletal_export.restore_skin_bind_pose` - Shares module and name terms; may be useful in the same workflow.; source [unreal_skeletal_export.py:94](C:/depot/tools/maya_tools/Rigging/unreal_skeletal_export.py:94)
   - same_module: [`api.dcc.maya.export_skeletal_fbx(...)`](#apidccmayaexport_skeletal_fbx) -> `maya_tools.Rigging.unreal_skeletal_export.export_skeletal_fbx` - Shares module and name terms; may be useful in the same workflow.; source [unreal_skeletal_export.py:118](C:/depot/tools/maya_tools/Rigging/unreal_skeletal_export.py:118)
@@ -6311,8 +6393,8 @@ No public functions discovered.
 - Signature: `reset_wheel_roll(rig_root: Optional[str] = None, *, preserve_rotation: bool = False) -> dict[str, Any]`
 - API names: `reset_wheel_roll`
 - Args:
-  - `rig_root` (Optional[str]), default `None`
-  - `preserve_rotation` (bool), default `False`
+  - `rig_root` (Optional[str]), required
+  - `preserve_rotation` (bool), required
 - Source: [vehicle_rig.py:924](C:/depot/tools/maya_tools/Rigging/vehicle_rig.py:924)
 
 ### `api.dcc.maya.resolve_rfl_joints(...)`
@@ -6351,8 +6433,8 @@ No public functions discovered.
 - API names: `resolve_space_target`
 - Args:
   - `label`, required
-  - `node`, default `None`
-  - `side`, default `None`
+  - `node`, required
+  - `side`, required
 - Related functions:
   - same_module: [`api.dcc.maya.resolve_space_targets_from_labels(...)`](#apidccmayaresolve_space_targets_from_labels) -> `maya_tools.Rigging.enum_attrs.resolve_space_targets_from_labels` - Shares module and name terms; may be useful in the same workflow.; source [enum_attrs.py:46](C:/depot/tools/maya_tools/Rigging/enum_attrs.py:46)
 - Source: [enum_attrs.py:32](C:/depot/tools/maya_tools/Rigging/enum_attrs.py:32)
@@ -6364,8 +6446,8 @@ No public functions discovered.
 - API names: `resolve_space_targets_from_labels`
 - Args:
   - `labels`, required
-  - `node`, default `None`
-  - `side`, default `None`
+  - `node`, required
+  - `side`, required
   - `require_existing`, default `True`
 - Related functions:
   - same_module: [`api.dcc.maya.resolve_space_target(...)`](#apidccmayaresolve_space_target) -> `maya_tools.Rigging.enum_attrs.resolve_space_target` - Shares module and name terms; may be useful in the same workflow.; source [enum_attrs.py:32](C:/depot/tools/maya_tools/Rigging/enum_attrs.py:32)
@@ -6451,7 +6533,7 @@ No public functions discovered.
 - Signature: `restore_skin_bind_pose(meshes: list[str] | tuple[str, ...] | None = None) -> dict[str, Any]`
 - API names: `restore_skin_bind_pose`
 - Args:
-  - `meshes` (list[str] | tuple[str, ...] | None), default `None`
+  - `meshes` (list[str] | tuple[str, ...] | None), required
 - Related functions:
   - same_module: [`api.dcc.maya.remove_rig_restore_bind_pose_and_export(...)`](#apidccmayaremove_rig_restore_bind_pose_and_export) -> `maya_tools.Rigging.unreal_skeletal_export.remove_rig_restore_bind_pose_and_export` - Shares module and name terms; may be useful in the same workflow.; source [unreal_skeletal_export.py:170](C:/depot/tools/maya_tools/Rigging/unreal_skeletal_export.py:170)
 - Source: [unreal_skeletal_export.py:94](C:/depot/tools/maya_tools/Rigging/unreal_skeletal_export.py:94)
@@ -6465,14 +6547,14 @@ No public functions discovered.
   - `target_rig` (str), required
   - `source_fbx` (str), required
   - `output_fbx` (str), required
-  - `source_mapping` (dict[str, dict[str, Any]] | None), default `None`
-  - `target_character` (str | None), default `'Character1'`
-  - `source_character` (str), default `'AIStudioSourceCharacter'`
-  - `source_namespace` (str), default `'AIStudioSource'`
-  - `target_namespace` (str), default `'MannyRig_v01_retarget'`
+  - `source_mapping` (dict[str, dict[str, Any]] | None), required
+  - `target_character` (str | None), default `Character1`
+  - `source_character` (str), default `AIStudioSourceCharacter`
+  - `source_namespace` (str), default `AIStudioSource`
+  - `target_namespace` (str), default `MannyRig_v01_retarget`
   - `reset_scene` (bool), default `True`
-  - `source_tpose_frame` (float | None), default `None`
-  - `source_hik_fbx` (str | None), default `None`
+  - `source_tpose_frame` (float | None), required
+  - `source_hik_fbx` (str | None), required
 - Description: Retarget from an imported HIK character or an explicit slot/bone map. An animation-only FBX can use ``source_hik_fbx`` when it has the same skeleton as a separately characterized sister FBX. Otherwise a mapped, uncharacterized FBX needs ``source_tpose_frame`` so locking the definition records a deliberate reference pose rather than an arbitrary animation frame. Already-characterized FBX files retain their authored HumanIK stance and do not need an external map.
 - Source: [hik_retarget.py:156](C:/depot/tools/maya_tools/Rigging/mocap/hik_retarget.py:156)
 
@@ -6484,7 +6566,7 @@ No public functions discovered.
 - Args:
   - `side`, required
   - `body_joint_map`, required
-  - `parent_ctrl`, default `None`
+  - `parent_ctrl`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
   - same_module: [`api.dcc.maya.register_dynamic_rig_module(...)`](#apidccmayaregister_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.register_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1160](C:/depot/tools/maya_tools/Rigging/create_rig.py:1160)
@@ -6502,7 +6584,7 @@ No public functions discovered.
 - Args:
   - `side`, required
   - `face_joint_map`, required
-  - `parent_ctrl`, default `None`
+  - `parent_ctrl`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
   - same_module: [`api.dcc.maya.register_dynamic_rig_module(...)`](#apidccmayaregister_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.register_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1160](C:/depot/tools/maya_tools/Rigging/create_rig.py:1160)
@@ -6520,7 +6602,7 @@ No public functions discovered.
 - Args:
   - `side`, required
   - `body_joint_map`, required
-  - `parent_ctrl`, default `None`
+  - `parent_ctrl`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
   - same_module: [`api.dcc.maya.register_dynamic_rig_module(...)`](#apidccmayaregister_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.register_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1160](C:/depot/tools/maya_tools/Rigging/create_rig.py:1160)
@@ -6538,7 +6620,7 @@ No public functions discovered.
 - Args:
   - `side`, required
   - `face_joint_map`, required
-  - `parent_ctrl`, default `None`
+  - `parent_ctrl`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
   - same_module: [`api.dcc.maya.register_dynamic_rig_module(...)`](#apidccmayaregister_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.register_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1160](C:/depot/tools/maya_tools/Rigging/create_rig.py:1160)
@@ -6555,7 +6637,7 @@ No public functions discovered.
 - API names: `rig_eyes_module`
 - Args:
   - `face_joint_map`, required
-  - `parent_ctrl`, default `None`
+  - `parent_ctrl`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
   - same_module: [`api.dcc.maya.register_dynamic_rig_module(...)`](#apidccmayaregister_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.register_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1160](C:/depot/tools/maya_tools/Rigging/create_rig.py:1160)
@@ -6572,8 +6654,8 @@ No public functions discovered.
 - API names: `rig_head_module`
 - Args:
   - `body_joint_map`, required
-  - `face_joint_map`, default `None`
-  - `parent_ctrl`, default `None`
+  - `face_joint_map`, required
+  - `parent_ctrl`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
   - same_module: [`api.dcc.maya.register_dynamic_rig_module(...)`](#apidccmayaregister_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.register_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1160](C:/depot/tools/maya_tools/Rigging/create_rig.py:1160)
@@ -6591,9 +6673,9 @@ No public functions discovered.
 - Args:
   - `side`, required
   - `body_joint_map`, required
-  - `parent_ctrl`, default `None`
+  - `parent_ctrl`, required
   - `snap_rfl`, default `True`
-  - `shoe_meshes`, default `None`
+  - `shoe_meshes`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
   - same_module: [`api.dcc.maya.register_dynamic_rig_module(...)`](#apidccmayaregister_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.register_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1160](C:/depot/tools/maya_tools/Rigging/create_rig.py:1160)
@@ -6610,8 +6692,8 @@ No public functions discovered.
 - API names: `rig_mouth_module`
 - Args:
   - `face_joint_map`, required
-  - `parent_ctrl`, default `None`
-  - `jaw_ctrl`, default `None`
+  - `parent_ctrl`, required
+  - `jaw_ctrl`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
   - same_module: [`api.dcc.maya.register_dynamic_rig_module(...)`](#apidccmayaregister_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.register_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1160](C:/depot/tools/maya_tools/Rigging/create_rig.py:1160)
@@ -6628,7 +6710,7 @@ No public functions discovered.
 - API names: `rig_neck_module`
 - Args:
   - `body_joint_map`, required
-  - `parent_ctrl`, default `None`
+  - `parent_ctrl`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
   - same_module: [`api.dcc.maya.register_dynamic_rig_module(...)`](#apidccmayaregister_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.register_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1160](C:/depot/tools/maya_tools/Rigging/create_rig.py:1160)
@@ -6645,9 +6727,9 @@ No public functions discovered.
 - API names: `rig_other_face_module`
 - Args:
   - `face_joint_map`, required
-  - `parent_ctrl`, default `None`
-  - `jaw_ctrl`, default `None`
-  - `jaw_joint`, default `None`
+  - `parent_ctrl`, required
+  - `jaw_ctrl`, required
+  - `jaw_joint`, required
 - Related functions:
   - same_module: [`api.dcc.maya.remove_other_face_module(...)`](#apidccmayaremove_other_face_module) -> `maya_tools.Rigging.create_rig.remove_other_face_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:3337](C:/depot/tools/maya_tools/Rigging/create_rig.py:3337)
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
@@ -6664,7 +6746,7 @@ No public functions discovered.
 - API names: `rig_pelvis_module`
 - Args:
   - `body_joint_map`, required
-  - `parent_ctrl`, default `None`
+  - `parent_ctrl`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
   - same_module: [`api.dcc.maya.register_dynamic_rig_module(...)`](#apidccmayaregister_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.register_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1160](C:/depot/tools/maya_tools/Rigging/create_rig.py:1160)
@@ -6697,7 +6779,7 @@ No public functions discovered.
 - API names: `rig_spine_module`
 - Args:
   - `body_joint_map`, required
-  - `parent_ctrl`, default `None`
+  - `parent_ctrl`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
   - same_module: [`api.dcc.maya.register_dynamic_rig_module(...)`](#apidccmayaregister_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.register_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1160](C:/depot/tools/maya_tools/Rigging/create_rig.py:1160)
@@ -6714,8 +6796,8 @@ No public functions discovered.
 - API names: `rig_teeth_module`
 - Args:
   - `face_joint_map`, required
-  - `parent_ctrl`, default `None`
-  - `jaw_ctrl`, default `None`
+  - `parent_ctrl`, required
+  - `jaw_ctrl`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
   - same_module: [`api.dcc.maya.register_dynamic_rig_module(...)`](#apidccmayaregister_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.register_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1160](C:/depot/tools/maya_tools/Rigging/create_rig.py:1160)
@@ -6732,7 +6814,7 @@ No public functions discovered.
 - API names: `rig_tongue_module`
 - Args:
   - `face_joint_map`, required
-  - `parent_ctrl`, default `None`
+  - `parent_ctrl`, required
 - Related functions:
   - same_module: [`api.dcc.maya.inspect_dynamic_rig_module(...)`](#apidccmayainspect_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.inspect_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:2039](C:/depot/tools/maya_tools/Rigging/create_rig.py:2039)
   - same_module: [`api.dcc.maya.register_dynamic_rig_module(...)`](#apidccmayaregister_dynamic_rig_module) -> `maya_tools.Rigging.create_rig.register_dynamic_rig_module` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1160](C:/depot/tools/maya_tools/Rigging/create_rig.py:1160)
@@ -6816,7 +6898,7 @@ No public functions discovered.
 - Args:
   - `skin_cluster` (str), required
   - `max_influences` (int), default `DEFAULT_MAX_INFLUENCES`
-  - `falloff` (float), default `0.0`
+  - `falloff` (float), required
   - `voxel_resolution` (int), default `256`
   - `validate_voxels` (bool), default `True`
 - Related functions:
@@ -6852,8 +6934,8 @@ No public functions discovered.
 - API names: `save_enum_data_to_json`
 - Args:
   - `filepath`, required
-  - `nodes`, default `None`
-  - `attr_filter`, default `None`
+  - `nodes`, required
+  - `attr_filter`, required
   - `strip_namespaces`, default `True`
 - Related functions:
   - same_module: [`api.dcc.maya.load_enum_data_from_json(...)`](#apidccmayaload_enum_data_from_json) -> `maya_tools.Rigging.enum_attrs.load_enum_data_from_json` - Shares module and name terms; may be useful in the same workflow.; source [enum_attrs.py:168](C:/depot/tools/maya_tools/Rigging/enum_attrs.py:168)
@@ -6978,7 +7060,7 @@ No public functions discovered.
 - Signature: `scene_joints() -> dict[str, Any]`
 - API names: `scene_joints`
 - Args: none
-- Source: [rigging_host_adapter.py:84](C:/depot/tools/maya_tools/Rigging/rigging_host_adapter.py:84)
+- Source: [rigging_host_adapter.py:86](C:/depot/tools/maya_tools/Rigging/rigging_host_adapter.py:86)
 
 ### `api.dcc.maya.selection(...)`
 
@@ -6986,7 +7068,7 @@ No public functions discovered.
 - Signature: `selection() -> dict[str, Any]`
 - API names: `selection`
 - Args: none
-- Source: [rigging_host_adapter.py:101](C:/depot/tools/maya_tools/Rigging/rigging_host_adapter.py:101)
+- Source: [rigging_host_adapter.py:103](C:/depot/tools/maya_tools/Rigging/rigging_host_adapter.py:103)
 
 ### `api.dcc.maya.send_command(...)`
 
@@ -7099,18 +7181,18 @@ No public functions discovered.
 - Signature: `set_t_pose(`
 - API names: `set_t_pose`
 - Args:
-  - `l_upperarm`, default `None`
-  - `r_upperarm`, default `None`
-  - `l_clav`, default `None`
-  - `r_clav`, default `None`
-  - `l_elbow`, default `None`
-  - `r_elbow`, default `None`
-  - `l_hand`, default `None`
-  - `r_hand`, default `None`
-  - `joint_map`, default `None`
-  - `pelvis`, default `None`
+  - `l_upperarm`, required
+  - `r_upperarm`, required
+  - `l_clav`, required
+  - `r_clav`, required
+  - `l_elbow`, required
+  - `r_elbow`, required
+  - `l_hand`, required
+  - `r_hand`, required
+  - `joint_map`, required
+  - `pelvis`, required
   - `snap_rfl`, default `True`
-  - `shoe_meshes`, default `None`
+  - `shoe_meshes`, required
 - Related functions:
   - same_module: [`api.dcc.maya.validate_t_pose_channels(...)`](#apidccmayavalidate_t_pose_channels) -> `maya_tools.Rigging.mocap.setup_hik.validate_t_pose_channels` - Shares module and name terms; may be useful in the same workflow.; source [setup_hik.py:1582](C:/depot/tools/maya_tools/Rigging/mocap/setup_hik.py:1582)
 - Description: T-pose the arms and legs before snapping reverse-foot helpers. Arm and thigh rotate channels are changed on the deformation skeleton. The pelvis translation and all jointOrient values remain untouched. Arms extend along world X while each fitted leg becomes vertical in front view without removing its side-view knee prebend.
@@ -7138,8 +7220,8 @@ No public functions discovered.
   - `ik_joints`, required
   - `ik_ctrl`, required
   - `switch_ctrl`, required
-  - `scale_reference`, default `None`
-  - `setup_positions`, default `None`
+  - `scale_reference`, required
+  - `setup_positions`, required
 - Related functions:
   - same_module: [`api.dcc.maya.setup_spine_segment_stretch(...)`](#apidccmayasetup_spine_segment_stretch) -> `maya_tools.Rigging.create_rig_core.setup_spine_segment_stretch` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:860](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:860)
   - same_module: [`api.dcc.maya.create_eye_aim_setup(...)`](#apidccmayacreate_eye_aim_setup) -> `maya_tools.Rigging.create_rig_core.create_eye_aim_setup` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5812](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5812)
@@ -7158,7 +7240,7 @@ No public functions discovered.
   - `jaw_ctrl`, required
   - `lip_driver_ctrls`, required
   - `lip_ctrl_dict`, required
-  - `head_ctrl`, default `'head1_ctrl'`
+  - `head_ctrl`, default `head1_ctrl`
 - Related functions:
   - same_module: [`api.dcc.maya.create_eye_aim_setup(...)`](#apidccmayacreate_eye_aim_setup) -> `maya_tools.Rigging.create_rig_core.create_eye_aim_setup` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5812](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5812)
   - same_module: [`api.dcc.maya.create_twist_driver(...)`](#apidccmayacreate_twist_driver) -> `maya_tools.Rigging.create_rig_core.create_twist_driver` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:6137](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:6137)
@@ -7190,7 +7272,7 @@ No public functions discovered.
 - Args:
   - `ik_leg_ctrl`, required
   - `rfl_joints`, required
-  - `rfl_control_map`, default `None`
+  - `rfl_control_map`, required
 - Related functions:
   - same_module: [`api.dcc.maya.build_rfl_ik_and_constraints(...)`](#apidccmayabuild_rfl_ik_and_constraints) -> `maya_tools.Rigging.create_rig_core.build_rfl_ik_and_constraints` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:2011](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:2011)
   - same_module: [`api.dcc.maya.create_eye_aim_setup(...)`](#apidccmayacreate_eye_aim_setup) -> `maya_tools.Rigging.create_rig_core.create_eye_aim_setup` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5812](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5812)
@@ -7206,8 +7288,8 @@ No public functions discovered.
 - Signature: `setup_secondary_face_constraints(face_joint_map=None, head_ctrl=None)`
 - API names: `setup_secondary_face_constraints`
 - Args:
-  - `face_joint_map`, default `None`
-  - `head_ctrl`, default `None`
+  - `face_joint_map`, required
+  - `head_ctrl`, required
 - Related functions:
   - same_module: [`api.dcc.maya.create_brow_main_setup(...)`](#apidccmayacreate_brow_main_setup) -> `maya_tools.Rigging.create_rig.create_brow_main_setup` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:319](C:/depot/tools/maya_tools/Rigging/create_rig.py:319)
   - same_module: [`api.dcc.maya.get_embedded_secondary_arm_systems(...)`](#apidccmayaget_embedded_secondary_arm_systems) -> `maya_tools.Rigging.create_rig.get_embedded_secondary_arm_systems` - Shares module and name terms; may be useful in the same workflow.; source [create_rig.py:1832](C:/depot/tools/maya_tools/Rigging/create_rig.py:1832)
@@ -7225,8 +7307,8 @@ No public functions discovered.
 - Args:
   - `side`, required
   - `limb`, required
-  - `twist_joints`, default `None`
-  - `attr_nice_name`, default `'Show Twist Ctrls'`
+  - `twist_joints`, required
+  - `attr_nice_name`, default `Show Twist Ctrls`
 - Related functions:
   - same_module: [`api.dcc.maya.create_eye_aim_setup(...)`](#apidccmayacreate_eye_aim_setup) -> `maya_tools.Rigging.create_rig_core.create_eye_aim_setup` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5812](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5812)
   - same_module: [`api.dcc.maya.create_twist_driver(...)`](#apidccmayacreate_twist_driver) -> `maya_tools.Rigging.create_rig_core.create_twist_driver` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:6137](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:6137)
@@ -7245,7 +7327,7 @@ No public functions discovered.
   - `spine_joints`, required
   - `control_data`, required
   - `pelvis_ctrl`, required
-  - `scale_reference`, default `None`
+  - `scale_reference`, required
 - Related functions:
   - same_module: [`api.dcc.maya.setup_ik_limb_stretch(...)`](#apidccmayasetup_ik_limb_stretch) -> `maya_tools.Rigging.create_rig_core.setup_ik_limb_stretch` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:990](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:990)
   - same_module: [`api.dcc.maya.create_eye_aim_setup(...)`](#apidccmayacreate_eye_aim_setup) -> `maya_tools.Rigging.create_rig_core.create_eye_aim_setup` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5812](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5812)
@@ -7262,10 +7344,10 @@ No public functions discovered.
 - API names: `setup_surface_rig`
 - Args:
   - `joint_chain`, required
-  - `loft_name`, default `'eyelid'`
+  - `loft_name`, default `eyelid`
   - `offset`, default `0.5`
-  - `region`, default `'eyelid'`
-  - `root_parent`, default `None`
+  - `region`, default `eyelid`
+  - `root_parent`, required
   - `create_controls`, default `True`
 - Related functions:
   - same_module: [`api.dcc.maya.setup_surface_rig_with_drivers(...)`](#apidccmayasetup_surface_rig_with_drivers) -> `maya_tools.Rigging.create_rig_core.setup_surface_rig_with_drivers` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:3483](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:3483)
@@ -7283,13 +7365,13 @@ No public functions discovered.
 - API names: `setup_surface_rig_with_drivers`
 - Args:
   - `joint_list`, required
-  - `loft_name`, default `'eyelid'`
+  - `loft_name`, default `eyelid`
   - `offset`, default `0.5`
-  - `driver_follicle_indices`, default `None`
-  - `side`, default `'r'`
-  - `region`, default `'eyelid'`
-  - `root_parent`, default `None`
-  - `face_joint_map`, default `None`
+  - `driver_follicle_indices`, required
+  - `side`, default `r`
+  - `region`, default `eyelid`
+  - `root_parent`, required
+  - `face_joint_map`, required
 - Related functions:
   - same_module: [`api.dcc.maya.setup_surface_rig(...)`](#apidccmayasetup_surface_rig) -> `maya_tools.Rigging.create_rig_core.setup_surface_rig` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:2946](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:2946)
   - same_module: [`api.dcc.maya.create_loft_surface_with_follicle_joints(...)`](#apidccmayacreate_loft_surface_with_follicle_joints) -> `maya_tools.Rigging.create_rig_core.create_loft_surface_with_follicle_joints` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:2828](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:2828)
@@ -7318,13 +7400,13 @@ No public functions discovered.
   - `iterations` (int), default `4`
   - `strength` (float), default `0.4`
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2163](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2163)
-  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
-  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2806](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2806)
-  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2904](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2904)
-  - same_module: [`api.dcc.maya.solve_reference_toe_points(...)`](#apidccmayasolve_reference_toe_points) -> `maya_tools.Rigging.joint_placer.solve_reference_toe_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2926](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2926)
+  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2213](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2213)
+  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
+  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2861)
+  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2968](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2968)
+  - same_module: [`api.dcc.maya.solve_reference_toe_points(...)`](#apidccmayasolve_reference_toe_points) -> `maya_tools.Rigging.joint_placer.solve_reference_toe_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2990](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2990)
 - Description: Regularize each authored eyelid arc while preserving both corners. Upper and lower lids are smoothed independently so the inner and outer canthi remain exact. The caller projects the resulting proposals back to the mesh, making this a curve-quality pass rather than a free-space edit.
-- Source: [joint_placer.py:2734](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2734)
+- Source: [joint_placer.py:2789](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2789)
 
 ### `api.dcc.maya.smooth_skin_weights(...)`
 
@@ -7349,19 +7431,19 @@ No public functions discovered.
 - API names: `smooth_skin_weights_spatial`
 - Args:
   - `mesh`, required
-  - `vertex_indices`, default `None`
+  - `vertex_indices`, required
   - `radius`, default `1.0`
   - `iterations`, default `4`
   - `strength`, default `0.5`
   - `max_influences`, default `4`
   - `normal_angle`, default `75.0`
   - `max_neighbors`, default `48`
-  - `sample_weights`, default `None`
-  - `adaptive_radius`, default `False`
+  - `sample_weights`, required
+  - `adaptive_radius`, required
   - `cross_region_share`, default `0.45`
-  - `automatic_radius`, default `False`
-  - `topology_share`, default `0.0`
-  - `artifact_only`, default `False`
+  - `automatic_radius`, required
+  - `topology_share`, required
+  - `artifact_only`, required
   - `outlier_threshold`, default `0.06`
 - Related functions:
   - same_module: [`api.dcc.maya.smooth_skin_weights_spatial_from_selection(...)`](#apidccmayasmooth_skin_weights_spatial_from_selection) -> `maya_tools.Rigging.skinning_utils.smooth_skin_weights_spatial_from_selection` - Shares module and name terms; may be useful in the same workflow.; source [skinning_utils.py:243](C:/depot/tools/maya_tools/Rigging/skinning_utils.py:243)
@@ -7385,9 +7467,9 @@ No public functions discovered.
   - `normal_angle`, default `75.0`
   - `max_neighbors`, default `48`
   - `cross_region_share`, default `0.1`
-  - `entire_mesh`, default `False`
-  - `automatic_radius`, default `False`
-  - `artifact_only`, default `False`
+  - `entire_mesh`, required
+  - `automatic_radius`, required
+  - `artifact_only`, required
 - Related functions:
   - same_module: [`api.dcc.maya.smooth_skin_weights_spatial(...)`](#apidccmayasmooth_skin_weights_spatial) -> `maya_tools.Rigging.skinning_utils.smooth_skin_weights_spatial` - Shares module and name terms; may be useful in the same workflow.; source [skinning_utils.py:271](C:/depot/tools/maya_tools/Rigging/skinning_utils.py:271)
   - same_module: [`api.dcc.maya.transfer_skin_weights_from_selection(...)`](#apidccmayatransfer_skin_weights_from_selection) -> `maya_tools.Rigging.skinning_utils.transfer_skin_weights_from_selection` - Shares module and name terms; may be useful in the same workflow.; source [skinning_utils.py:80](C:/depot/tools/maya_tools/Rigging/skinning_utils.py:80)
@@ -7403,15 +7485,15 @@ No public functions discovered.
 - Signature: `snap_all_reverse_foot_helpers_after_t_pose(`
 - API names: `snap_all_reverse_foot_helpers_after_t_pose`
 - Args:
-  - `shoe_meshes` (Optional[Iterable[str]]), default `None`
+  - `shoe_meshes` (Optional[Iterable[str]]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.snap_reverse_foot_helpers_to_deformation_skeleton(...)`](#apidccmayasnap_reverse_foot_helpers_to_deformation_skeleton) -> `maya_tools.Rigging.joint_placer.snap_reverse_foot_helpers_to_deformation_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4703](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4703)
-  - same_module: [`api.dcc.maya.capture_current_pose_as_preferred_angles(...)`](#apidccmayacapture_current_pose_as_preferred_angles) -> `maya_tools.Rigging.joint_placer.capture_current_pose_as_preferred_angles` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5072](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5072)
-  - same_module: [`api.dcc.maya.classify_arm_pose(...)`](#apidccmayaclassify_arm_pose) -> `maya_tools.Rigging.joint_placer.classify_arm_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:464](C:/depot/tools/maya_tools/Rigging/joint_placer.py:464)
-  - same_module: [`api.dcc.maya.fit_studio_foot_front_flare(...)`](#apidccmayafit_studio_foot_front_flare) -> `maya_tools.Rigging.joint_placer.fit_studio_foot_front_flare` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7287](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7287)
-  - same_module: [`api.dcc.maya.move_all_studio_joint_orientation_to_rotate(...)`](#apidccmayamove_all_studio_joint_orientation_to_rotate) -> `maya_tools.Rigging.joint_placer.move_all_studio_joint_orientation_to_rotate` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10592)
+  - same_module: [`api.dcc.maya.snap_reverse_foot_helpers_to_deformation_skeleton(...)`](#apidccmayasnap_reverse_foot_helpers_to_deformation_skeleton) -> `maya_tools.Rigging.joint_placer.snap_reverse_foot_helpers_to_deformation_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4818](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4818)
+  - same_module: [`api.dcc.maya.capture_current_pose_as_preferred_angles(...)`](#apidccmayacapture_current_pose_as_preferred_angles) -> `maya_tools.Rigging.joint_placer.capture_current_pose_as_preferred_angles` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5187](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5187)
+  - same_module: [`api.dcc.maya.classify_arm_pose(...)`](#apidccmayaclassify_arm_pose) -> `maya_tools.Rigging.joint_placer.classify_arm_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:465)
+  - same_module: [`api.dcc.maya.fit_studio_foot_front_flare(...)`](#apidccmayafit_studio_foot_front_flare) -> `maya_tools.Rigging.joint_placer.fit_studio_foot_front_flare` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7533](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7533)
+  - same_module: [`api.dcc.maya.move_all_studio_joint_orientation_to_rotate(...)`](#apidccmayamove_all_studio_joint_orientation_to_rotate) -> `maya_tools.Rigging.joint_placer.move_all_studio_joint_orientation_to_rotate` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10875)
 - Description: Run post-T-pose RFL fitting, optionally using selected footwear meshes.
-- Source: [joint_placer.py:4829](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4829)
+- Source: [joint_placer.py:4944](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4944)
 
 ### `api.dcc.maya.snap_ctrl_cvs_to_child(...)`
 
@@ -7421,8 +7503,8 @@ No public functions discovered.
 - Args:
   - `ctrl`, required
   - `child_joint`, required
-  - `axis`, default `'x'`
-  - `flip_direction`, default `False`
+  - `axis`, default `x`
+  - `flip_direction`, required
 - Related functions:
   - same_module: [`api.dcc.maya.get_ctrl_shape_cvs(...)`](#apidccmayaget_ctrl_shape_cvs) -> `maya_tools.Rigging.create_rig_core.get_ctrl_shape_cvs` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:5202](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:5202)
   - same_module: [`api.dcc.maya.rotate_ctrl_cvs_object_x(...)`](#apidccmayarotate_ctrl_cvs_object_x) -> `maya_tools.Rigging.create_rig_core.rotate_ctrl_cvs_object_x` - Shares module and name terms; may be useful in the same workflow.; source [create_rig_core.py:2424](C:/depot/tools/maya_tools/Rigging/create_rig_core.py:2424)
@@ -7438,17 +7520,17 @@ No public functions discovered.
 - Signature: `snap_reverse_foot_helpers_to_deformation_skeleton(`
 - API names: `snap_reverse_foot_helpers_to_deformation_skeleton`
 - Args:
-  - `namespace` (str), default `''`
-  - `sides` (Optional[Iterable[str]]), default `None`
-  - `shoe_meshes` (Optional[Iterable[str]]), default `None`
+  - `namespace` (str), required
+  - `sides` (Optional[Iterable[str]]), required
+  - `shoe_meshes` (Optional[Iterable[str]]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.snap_all_reverse_foot_helpers_after_t_pose(...)`](#apidccmayasnap_all_reverse_foot_helpers_after_t_pose) -> `maya_tools.Rigging.joint_placer.snap_all_reverse_foot_helpers_after_t_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4829](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4829)
-  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15146](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15146)
-  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3929)
-  - same_module: [`api.dcc.maya.delete_existing_generated_skeleton(...)`](#apidccmayadelete_existing_generated_skeleton) -> `maya_tools.Rigging.joint_placer.delete_existing_generated_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3832](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3832)
-  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13512](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13512)
+  - same_module: [`api.dcc.maya.snap_all_reverse_foot_helpers_after_t_pose(...)`](#apidccmayasnap_all_reverse_foot_helpers_after_t_pose) -> `maya_tools.Rigging.joint_placer.snap_all_reverse_foot_helpers_after_t_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4944](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4944)
+  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15727](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15727)
+  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4044)
+  - same_module: [`api.dcc.maya.delete_existing_generated_skeleton(...)`](#apidccmayadelete_existing_generated_skeleton) -> `maya_tools.Rigging.joint_placer.delete_existing_generated_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3947](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3947)
+  - same_module: [`api.dcc.maya.fit_mapped_skeleton(...)`](#apidccmayafit_mapped_skeleton) -> `maya_tools.Rigging.joint_placer.fit_mapped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13797](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13797)
 - Description: Snap RFL helpers to the finalized deformation-leg T-pose. Initial anatomical placement and skin import deliberately leave the detached reverse-foot helpers untouched. The T-pose pass first straightens the legs in front view and grounds the toe tips, then calls this function.
-- Source: [joint_placer.py:4703](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4703)
+- Source: [joint_placer.py:4818](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4818)
 
 ### `api.dcc.maya.snap_to_joint_matrix(...)`
 
@@ -7475,13 +7557,13 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_production_biped_points(...)`](#apidccmayasolve_production_biped_points) -> `maya_tools.Rigging.joint_placer.solve_production_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3359](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3359)
-  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15146](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15146)
-  - same_module: [`api.dcc.maya.solve_mapped_hierarchy_points(...)`](#apidccmayasolve_mapped_hierarchy_points) -> `maya_tools.Rigging.joint_placer.solve_mapped_hierarchy_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3009)
-  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
-  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2806](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2806)
+  - same_module: [`api.dcc.maya.solve_production_biped_points(...)`](#apidccmayasolve_production_biped_points) -> `maya_tools.Rigging.joint_placer.solve_production_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3468](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3468)
+  - same_module: [`api.dcc.maya.build_basic_biped_skeleton(...)`](#apidccmayabuild_basic_biped_skeleton) -> `maya_tools.Rigging.joint_placer.build_basic_biped_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:15727](C:/depot/tools/maya_tools/Rigging/joint_placer.py:15727)
+  - same_module: [`api.dcc.maya.solve_mapped_hierarchy_points(...)`](#apidccmayasolve_mapped_hierarchy_points) -> `maya_tools.Rigging.joint_placer.solve_mapped_hierarchy_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3076](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3076)
+  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
+  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2861)
 - Description: Return first-pass biped joint positions. The current implementation is proportional, with confidence set low/medium. This gives a stable baseline that can later be refined by landmark or mesh cross-section solvers without changing the downstream rigging code.
-- Source: [joint_placer.py:3121](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3121)
+- Source: [joint_placer.py:3188](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3188)
 
 ### `api.dcc.maya.solve_mapped_hierarchy_points(...)`
 
@@ -7493,13 +7575,13 @@ No public functions discovered.
   - `joint_map` (dict), required
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
 - Related functions:
-  - same_module: [`api.dcc.maya.mapped_hierarchy_missing_slots(...)`](#apidccmayamapped_hierarchy_missing_slots) -> `maya_tools.Rigging.joint_placer.mapped_hierarchy_missing_slots` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4219](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4219)
-  - same_module: [`api.dcc.maya.mapped_hierarchy_requested(...)`](#apidccmayamapped_hierarchy_requested) -> `maya_tools.Rigging.joint_placer.mapped_hierarchy_requested` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4223](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4223)
-  - same_module: [`api.dcc.maya.solve_basic_biped_points(...)`](#apidccmayasolve_basic_biped_points) -> `maya_tools.Rigging.joint_placer.solve_basic_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3121](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3121)
-  - same_module: [`api.dcc.maya.solve_production_biped_points(...)`](#apidccmayasolve_production_biped_points) -> `maya_tools.Rigging.joint_placer.solve_production_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3359](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3359)
-  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
+  - same_module: [`api.dcc.maya.mapped_hierarchy_missing_slots(...)`](#apidccmayamapped_hierarchy_missing_slots) -> `maya_tools.Rigging.joint_placer.mapped_hierarchy_missing_slots` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4334](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4334)
+  - same_module: [`api.dcc.maya.mapped_hierarchy_requested(...)`](#apidccmayamapped_hierarchy_requested) -> `maya_tools.Rigging.joint_placer.mapped_hierarchy_requested` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4338](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4338)
+  - same_module: [`api.dcc.maya.solve_basic_biped_points(...)`](#apidccmayasolve_basic_biped_points) -> `maya_tools.Rigging.joint_placer.solve_basic_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3188](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3188)
+  - same_module: [`api.dcc.maya.solve_production_biped_points(...)`](#apidccmayasolve_production_biped_points) -> `maya_tools.Rigging.joint_placer.solve_production_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3468](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3468)
+  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
 - Description: Use the active rig mapping as the proportion and hierarchy proposal.
-- Source: [joint_placer.py:3009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3009)
+- Source: [joint_placer.py:3076](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3076)
 
 ### `api.dcc.maya.solve_production_biped_points(...)`
 
@@ -7508,17 +7590,18 @@ No public functions discovered.
 - API names: `solve_production_biped_points`
 - Args:
   - `mesh` (str), required
-  - `landmark_points` (Optional[Dict[str, Vector3]]), default `None`
+  - `landmark_points` (Optional[Dict[str, Vector3]]), required
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
-  - `joint_map` (Optional[dict]), default `None`
+  - `joint_map` (Optional[dict]), required
+  - `use_topology_reference` (bool), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_basic_biped_points(...)`](#apidccmayasolve_basic_biped_points) -> `maya_tools.Rigging.joint_placer.solve_basic_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3121](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3121)
-  - same_module: [`api.dcc.maya.solve_mapped_hierarchy_points(...)`](#apidccmayasolve_mapped_hierarchy_points) -> `maya_tools.Rigging.joint_placer.solve_mapped_hierarchy_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3009)
-  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
-  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2806](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2806)
-  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2163](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2163)
+  - same_module: [`api.dcc.maya.solve_basic_biped_points(...)`](#apidccmayasolve_basic_biped_points) -> `maya_tools.Rigging.joint_placer.solve_basic_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3188](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3188)
+  - same_module: [`api.dcc.maya.solve_mapped_hierarchy_points(...)`](#apidccmayasolve_mapped_hierarchy_points) -> `maya_tools.Rigging.joint_placer.solve_mapped_hierarchy_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3076](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3076)
+  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
+  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2861)
+  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2213](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2213)
 - Description: Place a biped template using proposals plus mesh-volume verification. ``landmark_points`` is the integration seam for an ML or vision provider. Known joint names override the proportional proposal, but every override is still recentered and validated against the Maya mesh. Unknown landmarks are ignored so a provider cannot accidentally alter the output contract.
-- Source: [joint_placer.py:3359](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3359)
+- Source: [joint_placer.py:3468](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3468)
 
 ### `api.dcc.maya.solve_reference_corpus_points(...)`
 
@@ -7528,14 +7611,15 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
+  - `use_topology_reference` (bool), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2806](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2806)
-  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2163](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2163)
-  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2904](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2904)
-  - same_module: [`api.dcc.maya.solve_reference_toe_points(...)`](#apidccmayasolve_reference_toe_points) -> `maya_tools.Rigging.joint_placer.solve_reference_toe_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2926](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2926)
-  - same_module: [`api.dcc.maya.solve_topology_reference_points(...)`](#apidccmayasolve_topology_reference_points) -> `maya_tools.Rigging.joint_placer.solve_topology_reference_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1786](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1786)
+  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2861)
+  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2213](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2213)
+  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2968](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2968)
+  - same_module: [`api.dcc.maya.solve_reference_toe_points(...)`](#apidccmayasolve_reference_toe_points) -> `maya_tools.Rigging.joint_placer.solve_reference_toe_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2990](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2990)
+  - same_module: [`api.dcc.maya.solve_topology_reference_points(...)`](#apidccmayasolve_topology_reference_points) -> `maya_tools.Rigging.joint_placer.solve_topology_reference_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1815](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1815)
 - Description: Seed placement from the closest approved normalized character.
-- Source: [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
+- Source: [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
 
 ### `api.dcc.maya.solve_reference_detail_points(...)`
 
@@ -7545,14 +7629,15 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
   - `reference_count` (int), default `3`
+  - `use_topology_reference` (bool), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
-  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2163](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2163)
-  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2904](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2904)
-  - same_module: [`api.dcc.maya.solve_reference_toe_points(...)`](#apidccmayasolve_reference_toe_points) -> `maya_tools.Rigging.joint_placer.solve_reference_toe_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2926](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2926)
-  - same_module: [`api.dcc.maya.solve_topology_reference_points(...)`](#apidccmayasolve_topology_reference_points) -> `maya_tools.Rigging.joint_placer.solve_topology_reference_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1786](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1786)
+  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
+  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2213](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2213)
+  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2968](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2968)
+  - same_module: [`api.dcc.maya.solve_reference_toe_points(...)`](#apidccmayasolve_reference_toe_points) -> `maya_tools.Rigging.joint_placer.solve_reference_toe_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2990](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2990)
+  - same_module: [`api.dcc.maya.solve_topology_reference_points(...)`](#apidccmayasolve_topology_reference_points) -> `maya_tools.Rigging.joint_placer.solve_topology_reference_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1815](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1815)
 - Description: Blend the closest approved full skeletons into target mesh space. The atlas supplies anatomical proportions for fingers, thumbs, feet, correctives, and facial branches. Mesh-volume fitting is intentionally a secondary local correction so it cannot rebuild those branches from an ambiguous front-view section.
-- Source: [joint_placer.py:2806](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2806)
+- Source: [joint_placer.py:2861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2861)
 
 ### `api.dcc.maya.solve_reference_eye_centers(...)`
 
@@ -7561,15 +7646,15 @@ No public functions discovered.
 - API names: `solve_reference_eye_centers`
 - Args:
   - `mesh` (str), required
-  - `eyelid_tip_points` (Optional[Dict[str, Vector3]]), default `None`
+  - `eyelid_tip_points` (Optional[Dict[str, Vector3]]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_scene_eye_mesh_centers(...)`](#apidccmayasolve_scene_eye_mesh_centers) -> `maya_tools.Rigging.joint_placer.solve_scene_eye_mesh_centers` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2410](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2410)
-  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
-  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2806](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2806)
-  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2163](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2163)
-  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2904](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2904)
+  - same_module: [`api.dcc.maya.solve_scene_eye_mesh_centers(...)`](#apidccmayasolve_scene_eye_mesh_centers) -> `maya_tools.Rigging.joint_placer.solve_scene_eye_mesh_centers` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2465)
+  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
+  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2861)
+  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2213](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2213)
+  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2968](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2968)
 - Description: Infer eye pivots from the eyelid ring when no eyeball mesh exists. The approved rigs encode a stable relationship between each eye pivot and its visible eyelid loop. Reconstructing that relationship in lid-local units is more reliable than transferring an invisible interior landmark directly, especially on characters whose scene has no separate eye mesh.
-- Source: [joint_placer.py:2250](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2250)
+- Source: [joint_placer.py:2300](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2300)
 
 ### `api.dcc.maya.solve_reference_eyelid_tip_points(...)`
 
@@ -7579,13 +7664,13 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.smooth_reference_eyelid_tip_points(...)`](#apidccmayasmooth_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.smooth_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2734](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2734)
-  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
-  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2806](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2806)
-  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2904](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2904)
-  - same_module: [`api.dcc.maya.solve_reference_toe_points(...)`](#apidccmayasolve_reference_toe_points) -> `maya_tools.Rigging.joint_placer.solve_reference_toe_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2926](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2926)
+  - same_module: [`api.dcc.maya.smooth_reference_eyelid_tip_points(...)`](#apidccmayasmooth_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.smooth_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2789](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2789)
+  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
+  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2861)
+  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2968](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2968)
+  - same_module: [`api.dcc.maya.solve_reference_toe_points(...)`](#apidccmayasolve_reference_toe_points) -> `maya_tools.Rigging.joint_placer.solve_reference_toe_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2990](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2990)
 - Description: Transfer eyelid tips by weighted exact-topology vertex correspondence. Eyelid surface patches are nearly planar, so a free affine fit can produce a valid mathematical transform with a wildly incorrect ray direction. Inverse-distance interpolation of the authored neighboring vertices keeps every result on the corresponding eyelid loop.
-- Source: [joint_placer.py:2163](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2163)
+- Source: [joint_placer.py:2213](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2213)
 
 ### `api.dcc.maya.solve_reference_internal_head_points(...)`
 
@@ -7595,15 +7680,15 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
   - `reference_count` (int), default `5`
-  - `excluded_case_ids` (Iterable[str]), default `()`
+  - `excluded_case_ids` (Iterable[str]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
-  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2806](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2806)
-  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2163](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2163)
-  - same_module: [`api.dcc.maya.solve_reference_toe_points(...)`](#apidccmayasolve_reference_toe_points) -> `maya_tools.Rigging.joint_placer.solve_reference_toe_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2926](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2926)
-  - same_module: [`api.dcc.maya.solve_topology_reference_points(...)`](#apidccmayasolve_topology_reference_points) -> `maya_tools.Rigging.joint_placer.solve_topology_reference_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1786](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1786)
+  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
+  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2861)
+  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2213](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2213)
+  - same_module: [`api.dcc.maya.solve_reference_toe_points(...)`](#apidccmayasolve_reference_toe_points) -> `maya_tools.Rigging.joint_placer.solve_reference_toe_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2990](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2990)
+  - same_module: [`api.dcc.maya.solve_topology_reference_points(...)`](#apidccmayasolve_topology_reference_points) -> `maya_tools.Rigging.joint_placer.solve_topology_reference_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1815](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1815)
 - Description: Fit neck, skull, jaw, teeth, and tongue without surface extrapolation. These pivots sit inside the skull or oral cavity, where nearest-surface patches are frequently close to planar. A local affine solve can then become ill-conditioned and throw the joint toward the face. Blend the normalized authored pivots from the closest topology-compatible rigs instead; this keeps the centerline stable while retaining age/proportion differences from the reference corpus.
-- Source: [joint_placer.py:2904](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2904)
+- Source: [joint_placer.py:2968](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2968)
 
 ### `api.dcc.maya.solve_reference_joint_roll_vectors(...)`
 
@@ -7614,13 +7699,13 @@ No public functions discovered.
   - `mesh` (str), required
   - `desired_x_by_name` (Dict[str, om.MVector]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_template_joint_roll_vectors(...)`](#apidccmayasolve_template_joint_roll_vectors) -> `maya_tools.Rigging.joint_placer.solve_template_joint_roll_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4988](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4988)
-  - same_module: [`api.dcc.maya.solve_reference_thumb_dorsal_vectors(...)`](#apidccmayasolve_reference_thumb_dorsal_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_thumb_dorsal_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1950](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1950)
-  - same_module: [`api.dcc.maya.solve_reference_thumb_knuckle_z_vectors(...)`](#apidccmayasolve_reference_thumb_knuckle_z_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_thumb_knuckle_z_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2052](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2052)
-  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
-  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2806](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2806)
+  - same_module: [`api.dcc.maya.solve_template_joint_roll_vectors(...)`](#apidccmayasolve_template_joint_roll_vectors) -> `maya_tools.Rigging.joint_placer.solve_template_joint_roll_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5103](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5103)
+  - same_module: [`api.dcc.maya.solve_reference_thumb_dorsal_vectors(...)`](#apidccmayasolve_reference_thumb_dorsal_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_thumb_dorsal_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2002](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2002)
+  - same_module: [`api.dcc.maya.solve_reference_thumb_knuckle_z_vectors(...)`](#apidccmayasolve_reference_thumb_knuckle_z_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_thumb_knuckle_z_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2104](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2104)
+  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
+  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2861)
 - Description: Transfer approved local-Y roll while retaining target positions/X aims. The production rigs agree on a relative arm and digit frame. Positions may differ substantially between characters, so copying Euler values is not a valid comparison. Instead, rotate each approved reference frame by the shortest arc from its signed local X to the target bone's signed local X, then average the transported local-Y vectors. This changes roll only; target pivots and the target bone direction remain authoritative
-- Source: [joint_placer.py:4894](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4894)
+- Source: [joint_placer.py:5009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5009)
 
 ### `api.dcc.maya.solve_reference_thumb_dorsal_vectors(...)`
 
@@ -7630,13 +7715,13 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_reference_thumb_knuckle_z_vectors(...)`](#apidccmayasolve_reference_thumb_knuckle_z_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_thumb_knuckle_z_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2052](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2052)
-  - same_module: [`api.dcc.maya.solve_reference_joint_roll_vectors(...)`](#apidccmayasolve_reference_joint_roll_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_joint_roll_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4894](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4894)
-  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
-  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2806](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2806)
-  - same_module: [`api.dcc.maya.solve_reference_eye_centers(...)`](#apidccmayasolve_reference_eye_centers) -> `maya_tools.Rigging.joint_placer.solve_reference_eye_centers` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2250](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2250)
+  - same_module: [`api.dcc.maya.solve_reference_thumb_knuckle_z_vectors(...)`](#apidccmayasolve_reference_thumb_knuckle_z_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_thumb_knuckle_z_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2104](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2104)
+  - same_module: [`api.dcc.maya.solve_reference_joint_roll_vectors(...)`](#apidccmayasolve_reference_joint_roll_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_joint_roll_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5009)
+  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
+  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2861)
+  - same_module: [`api.dcc.maya.solve_reference_eye_centers(...)`](#apidccmayasolve_reference_eye_centers) -> `maya_tools.Rigging.joint_placer.solve_reference_eye_centers` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2300](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2300)
 - Description: Transfer approved thumb roll vectors through matching mesh topology.
-- Source: [joint_placer.py:1950](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1950)
+- Source: [joint_placer.py:2002](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2002)
 
 ### `api.dcc.maya.solve_reference_thumb_knuckle_z_vectors(...)`
 
@@ -7646,13 +7731,13 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_reference_thumb_dorsal_vectors(...)`](#apidccmayasolve_reference_thumb_dorsal_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_thumb_dorsal_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1950](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1950)
-  - same_module: [`api.dcc.maya.solve_reference_joint_roll_vectors(...)`](#apidccmayasolve_reference_joint_roll_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_joint_roll_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4894](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4894)
-  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
-  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2806](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2806)
-  - same_module: [`api.dcc.maya.solve_reference_eye_centers(...)`](#apidccmayasolve_reference_eye_centers) -> `maya_tools.Rigging.joint_placer.solve_reference_eye_centers` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2250](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2250)
+  - same_module: [`api.dcc.maya.solve_reference_thumb_dorsal_vectors(...)`](#apidccmayasolve_reference_thumb_dorsal_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_thumb_dorsal_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2002](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2002)
+  - same_module: [`api.dcc.maya.solve_reference_joint_roll_vectors(...)`](#apidccmayasolve_reference_joint_roll_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_joint_roll_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5009)
+  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
+  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2861)
+  - same_module: [`api.dcc.maya.solve_reference_eye_centers(...)`](#apidccmayasolve_reference_eye_centers) -> `maya_tools.Rigging.joint_placer.solve_reference_eye_centers` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2300](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2300)
 - Description: Transfer the approved local-Z thumb direction through mesh topology. A shortest-arc bone aim preserves the reference roll approximately, but it cannot account for character-specific deformation around the thumb mound. Exact-topology affine transfer makes local Z follow the visible knuckle surface while leaving the joint positions and local-X aims authoritative.
-- Source: [joint_placer.py:2052](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2052)
+- Source: [joint_placer.py:2104](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2104)
 
 ### `api.dcc.maya.solve_reference_toe_points(...)`
 
@@ -7662,15 +7747,15 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
   - `reference_count` (int), default `5`
-  - `excluded_case_ids` (Iterable[str]), default `()`
+  - `excluded_case_ids` (Iterable[str]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
-  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2806](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2806)
-  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2163](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2163)
-  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2904](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2904)
-  - same_module: [`api.dcc.maya.solve_topology_reference_points(...)`](#apidccmayasolve_topology_reference_points) -> `maya_tools.Rigging.joint_placer.solve_topology_reference_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1786](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1786)
+  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
+  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2861)
+  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2213](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2213)
+  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2968](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2968)
+  - same_module: [`api.dcc.maya.solve_topology_reference_points(...)`](#apidccmayasolve_topology_reference_points) -> `maya_tools.Rigging.joint_placer.solve_topology_reference_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1815](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1815)
 - Description: Fit toe bases at the authored ball pivots and tips inside the mesh end.
-- Source: [joint_placer.py:2926](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2926)
+- Source: [joint_placer.py:2990](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2990)
 
 ### `api.dcc.maya.solve_scene_brow_mesh_points(...)`
 
@@ -7680,13 +7765,13 @@ No public functions discovered.
 - Args:
   - `body_mesh` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_scene_oral_mesh_points(...)`](#apidccmayasolve_scene_oral_mesh_points) -> `maya_tools.Rigging.joint_placer.solve_scene_oral_mesh_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2431)
-  - same_module: [`api.dcc.maya.solve_scene_eye_mesh_centers(...)`](#apidccmayasolve_scene_eye_mesh_centers) -> `maya_tools.Rigging.joint_placer.solve_scene_eye_mesh_centers` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2410](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2410)
-  - same_module: [`api.dcc.maya.solve_basic_biped_points(...)`](#apidccmayasolve_basic_biped_points) -> `maya_tools.Rigging.joint_placer.solve_basic_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3121](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3121)
-  - same_module: [`api.dcc.maya.solve_mapped_hierarchy_points(...)`](#apidccmayasolve_mapped_hierarchy_points) -> `maya_tools.Rigging.joint_placer.solve_mapped_hierarchy_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3009)
-  - same_module: [`api.dcc.maya.solve_production_biped_points(...)`](#apidccmayasolve_production_biped_points) -> `maya_tools.Rigging.joint_placer.solve_production_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3359](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3359)
+  - same_module: [`api.dcc.maya.solve_scene_oral_mesh_points(...)`](#apidccmayasolve_scene_oral_mesh_points) -> `maya_tools.Rigging.joint_placer.solve_scene_oral_mesh_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2486](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2486)
+  - same_module: [`api.dcc.maya.solve_scene_eye_mesh_centers(...)`](#apidccmayasolve_scene_eye_mesh_centers) -> `maya_tools.Rigging.joint_placer.solve_scene_eye_mesh_centers` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2465)
+  - same_module: [`api.dcc.maya.solve_basic_biped_points(...)`](#apidccmayasolve_basic_biped_points) -> `maya_tools.Rigging.joint_placer.solve_basic_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3188](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3188)
+  - same_module: [`api.dcc.maya.solve_mapped_hierarchy_points(...)`](#apidccmayasolve_mapped_hierarchy_points) -> `maya_tools.Rigging.joint_placer.solve_mapped_hierarchy_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3076](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3076)
+  - same_module: [`api.dcc.maya.solve_production_biped_points(...)`](#apidccmayasolve_production_biped_points) -> `maya_tools.Rigging.joint_placer.solve_production_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3468](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3468)
 - Description: Sample separate eyebrow meshes into smooth medial-to-lateral joint arcs.
-- Source: [joint_placer.py:2474](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2474)
+- Source: [joint_placer.py:2529](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2529)
 
 ### `api.dcc.maya.solve_scene_eye_mesh_centers(...)`
 
@@ -7696,13 +7781,13 @@ No public functions discovered.
 - Args:
   - `body_mesh` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_reference_eye_centers(...)`](#apidccmayasolve_reference_eye_centers) -> `maya_tools.Rigging.joint_placer.solve_reference_eye_centers` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2250](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2250)
-  - same_module: [`api.dcc.maya.solve_scene_brow_mesh_points(...)`](#apidccmayasolve_scene_brow_mesh_points) -> `maya_tools.Rigging.joint_placer.solve_scene_brow_mesh_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2474](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2474)
-  - same_module: [`api.dcc.maya.solve_scene_oral_mesh_points(...)`](#apidccmayasolve_scene_oral_mesh_points) -> `maya_tools.Rigging.joint_placer.solve_scene_oral_mesh_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2431)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
+  - same_module: [`api.dcc.maya.solve_reference_eye_centers(...)`](#apidccmayasolve_reference_eye_centers) -> `maya_tools.Rigging.joint_placer.solve_reference_eye_centers` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2300](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2300)
+  - same_module: [`api.dcc.maya.solve_scene_brow_mesh_points(...)`](#apidccmayasolve_scene_brow_mesh_points) -> `maya_tools.Rigging.joint_placer.solve_scene_brow_mesh_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2529](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2529)
+  - same_module: [`api.dcc.maya.solve_scene_oral_mesh_points(...)`](#apidccmayasolve_scene_oral_mesh_points) -> `maya_tools.Rigging.joint_placer.solve_scene_oral_mesh_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2486](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2486)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
 - Description: Use actual eyeball geometry, including a single combined two-eye mesh.
-- Source: [joint_placer.py:2410](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2410)
+- Source: [joint_placer.py:2465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2465)
 
 ### `api.dcc.maya.solve_scene_oral_mesh_points(...)`
 
@@ -7712,13 +7797,13 @@ No public functions discovered.
 - Args:
   - `body_mesh` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_scene_brow_mesh_points(...)`](#apidccmayasolve_scene_brow_mesh_points) -> `maya_tools.Rigging.joint_placer.solve_scene_brow_mesh_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2474](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2474)
-  - same_module: [`api.dcc.maya.solve_scene_eye_mesh_centers(...)`](#apidccmayasolve_scene_eye_mesh_centers) -> `maya_tools.Rigging.joint_placer.solve_scene_eye_mesh_centers` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2410](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2410)
-  - same_module: [`api.dcc.maya.solve_basic_biped_points(...)`](#apidccmayasolve_basic_biped_points) -> `maya_tools.Rigging.joint_placer.solve_basic_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3121](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3121)
-  - same_module: [`api.dcc.maya.solve_mapped_hierarchy_points(...)`](#apidccmayasolve_mapped_hierarchy_points) -> `maya_tools.Rigging.joint_placer.solve_mapped_hierarchy_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3009)
-  - same_module: [`api.dcc.maya.solve_production_biped_points(...)`](#apidccmayasolve_production_biped_points) -> `maya_tools.Rigging.joint_placer.solve_production_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3359](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3359)
+  - same_module: [`api.dcc.maya.solve_scene_brow_mesh_points(...)`](#apidccmayasolve_scene_brow_mesh_points) -> `maya_tools.Rigging.joint_placer.solve_scene_brow_mesh_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2529](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2529)
+  - same_module: [`api.dcc.maya.solve_scene_eye_mesh_centers(...)`](#apidccmayasolve_scene_eye_mesh_centers) -> `maya_tools.Rigging.joint_placer.solve_scene_eye_mesh_centers` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2465)
+  - same_module: [`api.dcc.maya.solve_basic_biped_points(...)`](#apidccmayasolve_basic_biped_points) -> `maya_tools.Rigging.joint_placer.solve_basic_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3188](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3188)
+  - same_module: [`api.dcc.maya.solve_mapped_hierarchy_points(...)`](#apidccmayasolve_mapped_hierarchy_points) -> `maya_tools.Rigging.joint_placer.solve_mapped_hierarchy_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3076](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3076)
+  - same_module: [`api.dcc.maya.solve_production_biped_points(...)`](#apidccmayasolve_production_biped_points) -> `maya_tools.Rigging.joint_placer.solve_production_biped_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3468](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3468)
 - Description: Place teeth and tongue joints from separate feature meshes when present.
-- Source: [joint_placer.py:2431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2431)
+- Source: [joint_placer.py:2486](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2486)
 
 ### `api.dcc.maya.solve_studio_template_points(...)`
 
@@ -7729,13 +7814,13 @@ No public functions discovered.
   - `mesh` (str), required
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
 - Related functions:
-  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1449](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1449)
-  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9487](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9487)
-  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
-  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:13733](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13733)
-  - same_module: [`api.dcc.maya.is_studio_template_skeleton(...)`](#apidccmayais_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.is_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4113](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4113)
+  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1478)
+  - same_module: [`api.dcc.maya.capture_studio_template_knee_bend_axes(...)`](#apidccmayacapture_studio_template_knee_bend_axes) -> `maya_tools.Rigging.joint_placer.capture_studio_template_knee_bend_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9770](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9770)
+  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
+  - same_module: [`api.dcc.maya.fit_studio_template_skeleton(...)`](#apidccmayafit_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.fit_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:14247](C:/depot/tools/maya_tools/Rigging/joint_placer.py:14247)
+  - same_module: [`api.dcc.maya.is_studio_template_skeleton(...)`](#apidccmayais_studio_template_skeleton) -> `maya_tools.Rigging.joint_placer.is_studio_template_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4228](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4228)
 - Description: Scale the authored studio skeleton into the target mesh as the proposal.
-- Source: [joint_placer.py:1577](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1577)
+- Source: [joint_placer.py:1606](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1606)
 
 ### `api.dcc.maya.solve_template_joint_roll_vectors(...)`
 
@@ -7746,13 +7831,13 @@ No public functions discovered.
   - `desired_x_by_name` (Dict[str, om.MVector]), required
   - `template_path` (str), default `DEFAULT_PLACEMENT_TEMPLATE`
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_reference_joint_roll_vectors(...)`](#apidccmayasolve_reference_joint_roll_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_joint_roll_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4894](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4894)
-  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
-  - same_module: [`api.dcc.maya.solve_reference_thumb_dorsal_vectors(...)`](#apidccmayasolve_reference_thumb_dorsal_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_thumb_dorsal_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1950](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1950)
-  - same_module: [`api.dcc.maya.solve_reference_thumb_knuckle_z_vectors(...)`](#apidccmayasolve_reference_thumb_knuckle_z_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_thumb_knuckle_z_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2052](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2052)
-  - same_module: [`api.dcc.maya.solve_studio_template_points(...)`](#apidccmayasolve_studio_template_points) -> `maya_tools.Rigging.joint_placer.solve_studio_template_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1577](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1577)
+  - same_module: [`api.dcc.maya.solve_reference_joint_roll_vectors(...)`](#apidccmayasolve_reference_joint_roll_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_joint_roll_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5009](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5009)
+  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
+  - same_module: [`api.dcc.maya.solve_reference_thumb_dorsal_vectors(...)`](#apidccmayasolve_reference_thumb_dorsal_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_thumb_dorsal_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2002](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2002)
+  - same_module: [`api.dcc.maya.solve_reference_thumb_knuckle_z_vectors(...)`](#apidccmayasolve_reference_thumb_knuckle_z_vectors) -> `maya_tools.Rigging.joint_placer.solve_reference_thumb_knuckle_z_vectors` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2104](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2104)
+  - same_module: [`api.dcc.maya.solve_studio_template_points(...)`](#apidccmayasolve_studio_template_points) -> `maya_tools.Rigging.joint_placer.solve_studio_template_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1606](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1606)
 - Description: Transport each named joint's authored rig-template roll to its fitted X.
-- Source: [joint_placer.py:4988](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4988)
+- Source: [joint_placer.py:5103](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5103)
 
 ### `api.dcc.maya.solve_topology_reference_points(...)`
 
@@ -7762,13 +7847,13 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2940](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2940)
-  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2806](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2806)
-  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2163](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2163)
-  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2904](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2904)
-  - same_module: [`api.dcc.maya.solve_reference_toe_points(...)`](#apidccmayasolve_reference_toe_points) -> `maya_tools.Rigging.joint_placer.solve_reference_toe_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2926](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2926)
+  - same_module: [`api.dcc.maya.solve_reference_corpus_points(...)`](#apidccmayasolve_reference_corpus_points) -> `maya_tools.Rigging.joint_placer.solve_reference_corpus_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3004)
+  - same_module: [`api.dcc.maya.solve_reference_detail_points(...)`](#apidccmayasolve_reference_detail_points) -> `maya_tools.Rigging.joint_placer.solve_reference_detail_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2861](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2861)
+  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2213](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2213)
+  - same_module: [`api.dcc.maya.solve_reference_internal_head_points(...)`](#apidccmayasolve_reference_internal_head_points) -> `maya_tools.Rigging.joint_placer.solve_reference_internal_head_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2968](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2968)
+  - same_module: [`api.dcc.maya.solve_reference_toe_points(...)`](#apidccmayasolve_reference_toe_points) -> `maya_tools.Rigging.joint_placer.solve_reference_toe_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2990](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2990)
 - Description: Transfer an approved skeleton through identical production topology.
-- Source: [joint_placer.py:1786](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1786)
+- Source: [joint_placer.py:1815](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1815)
 
 ### `api.dcc.maya.solve_vertex_weights(...)`
 
@@ -7865,15 +7950,15 @@ No public functions discovered.
 - API names: `straighten_core_spine_points`
 - Args:
   - `points` (Dict[str, Vector3]), required
-  - `query` (Optional['MeshInteriorQuery']), default `None`
+  - `query` (Optional['MeshInteriorQuery']), required
 - Related functions:
-  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1449](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1449)
-  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3929)
-  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4004)
-  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9675](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9675)
-  - same_module: [`api.dcc.maya.finalize_studio_spine_neck_head(...)`](#apidccmayafinalize_studio_spine_neck_head) -> `maya_tools.Rigging.joint_placer.finalize_studio_spine_neck_head` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9956](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9956)
+  - same_module: [`api.dcc.maya.extract_studio_template_core_points(...)`](#apidccmayaextract_studio_template_core_points) -> `maya_tools.Rigging.joint_placer.extract_studio_template_core_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1478](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1478)
+  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4044)
+  - same_module: [`api.dcc.maya.create_guides_from_points(...)`](#apidccmayacreate_guides_from_points) -> `maya_tools.Rigging.joint_placer.create_guides_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4119](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4119)
+  - same_module: [`api.dcc.maya.finalize_studio_core_positions_from_mesh(...)`](#apidccmayafinalize_studio_core_positions_from_mesh) -> `maya_tools.Rigging.joint_placer.finalize_studio_core_positions_from_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9958](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9958)
+  - same_module: [`api.dcc.maya.finalize_studio_spine_neck_head(...)`](#apidccmayafinalize_studio_spine_neck_head) -> `maya_tools.Rigging.joint_placer.finalize_studio_spine_neck_head` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10239](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10239)
 - Description: Keep the fitted spine on one straight pelvis-to-neck centerline. Preserve the target mesh's fitted vertebral heights and end pivots; remove independent depth/lateral recentering from intermediate vertebrae, which otherwise produces a visibly kinked chain.
-- Source: [joint_placer.py:3177](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3177)
+- Source: [joint_placer.py:3244](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3244)
 
 ### `api.dcc.maya.strip_ctrl_shape_and_rename(...)`
 
@@ -7901,10 +7986,10 @@ No public functions discovered.
   - `pose_type` (str), required
   - `pose_angle_degrees` (float), required
 - Related functions:
-  - same_module: [`api.dcc.maya.capture_current_pose_as_preferred_angles(...)`](#apidccmayacapture_current_pose_as_preferred_angles) -> `maya_tools.Rigging.joint_placer.capture_current_pose_as_preferred_angles` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5072](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5072)
-  - same_module: [`api.dcc.maya.classify_arm_pose(...)`](#apidccmayaclassify_arm_pose) -> `maya_tools.Rigging.joint_placer.classify_arm_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:464](C:/depot/tools/maya_tools/Rigging/joint_placer.py:464)
-  - same_module: [`api.dcc.maya.snap_all_reverse_foot_helpers_after_t_pose(...)`](#apidccmayasnap_all_reverse_foot_helpers_after_t_pose) -> `maya_tools.Rigging.joint_placer.snap_all_reverse_foot_helpers_after_t_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4829](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4829)
-- Source: [joint_placer.py:3827](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3827)
+  - same_module: [`api.dcc.maya.capture_current_pose_as_preferred_angles(...)`](#apidccmayacapture_current_pose_as_preferred_angles) -> `maya_tools.Rigging.joint_placer.capture_current_pose_as_preferred_angles` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:5187](C:/depot/tools/maya_tools/Rigging/joint_placer.py:5187)
+  - same_module: [`api.dcc.maya.classify_arm_pose(...)`](#apidccmayaclassify_arm_pose) -> `maya_tools.Rigging.joint_placer.classify_arm_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:465)
+  - same_module: [`api.dcc.maya.snap_all_reverse_foot_helpers_after_t_pose(...)`](#apidccmayasnap_all_reverse_foot_helpers_after_t_pose) -> `maya_tools.Rigging.joint_placer.snap_all_reverse_foot_helpers_after_t_pose` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4944](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4944)
+- Source: [joint_placer.py:3942](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3942)
 
 ### `api.dcc.maya.train_model(...)`
 
@@ -7916,7 +8001,7 @@ No public functions discovered.
   - `registry_path`, required
   - `output_path`, required
 - Description: Train and save a model; activate it only when grouped holdout passes.
-- Source: [joint_placement_ml.py:271](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:271)
+- Source: [joint_placement_ml.py:340](C:/depot/tools/maya_tools/Rigging/joint_placement_ml.py:340)
 
 ### `api.dcc.maya.transfer_fbx_animation_dialog(...)`
 
@@ -7940,16 +8025,16 @@ No public functions discovered.
   - `rig_scene` (str | Path), required
   - `target_hik_fbx` (str | Path), required
   - `output_scene` (str | Path), required
-  - `mapping_profile` (str | Path | None), default `None`
-  - `solved_fbx` (str | Path | None), default `None`
-  - `source_mapping` (dict[str, dict[str, Any]] | None), default `None`
-  - `source_hik_fbx` (str | Path | None), default `None`
-  - `source_tpose_frame` (float | None), default `None`
-  - `target_character` (str | None), default `None`
-  - `rig_namespace` (str), default `'CharacterRig'`
-  - `solved_namespace` (str), default `'RetargetSolved'`
-  - `overwrite` (bool), default `False`
-  - `force_discard_scene` (bool), default `False`
+  - `mapping_profile` (str | Path | None), required
+  - `solved_fbx` (str | Path | None), required
+  - `source_mapping` (dict[str, dict[str, Any]] | None), required
+  - `source_hik_fbx` (str | Path | None), required
+  - `source_tpose_frame` (float | None), required
+  - `target_character` (str | None), required
+  - `rig_namespace` (str), default `CharacterRig`
+  - `solved_namespace` (str), default `RetargetSolved`
+  - `overwrite` (bool), required
+  - `force_discard_scene` (bool), required
 - Related functions:
   - same_module: [`api.dcc.maya.transfer_fbx_animation_dialog(...)`](#apidccmayatransfer_fbx_animation_dialog) -> `maya_tools.Rigging.mocap.fbx_to_control_rig.transfer_fbx_animation_dialog` - Shares module and name terms; may be useful in the same workflow.; source [fbx_to_control_rig.py:195](C:/depot/tools/maya_tools/Rigging/mocap/fbx_to_control_rig.py:195)
 - Description: Transfer a selected animation FBX onto a selected Maya control rig. The animation FBX's embedded locked HIK character is preferred. An uncharacterized source uses a selected sister ``source_hik_fbx`` or, when omitted, tries the selected target's companion HIK skeleton. Their HIK slots and full joint lineages must match; unrelated skeletons fail closed. An explicit ``source_mapping`` instead needs a known T-pose frame. ``mapping_profile`` optionally overrides the target slot map. Otherwise the se
@@ -7966,13 +8051,13 @@ No public functions discovered.
   - `target_hik_fbx` (str | Path), required
   - `output_scene` (str | Path), required
   - `output_fbx` (str | Path), required
-  - `source_hik_fbx` (str | Path | None), default `None`
-  - `source_mapping` (dict[str, dict[str, Any]] | None), default `None`
-  - `source_tpose_frame` (float | None), default `None`
-  - `mapping_profile` (str | Path | None), default `None`
-  - `target_character` (str | None), default `None`
-  - `overwrite` (bool), default `False`
-  - `force_discard_scene` (bool), default `False`
+  - `source_hik_fbx` (str | Path | None), required
+  - `source_mapping` (dict[str, dict[str, Any]] | None), required
+  - `source_tpose_frame` (float | None), required
+  - `mapping_profile` (str | Path | None), required
+  - `target_character` (str | None), required
+  - `overwrite` (bool), required
+  - `force_discard_scene` (bool), required
 - Description: Retarget, bake animator controls, then export only target deform joints. All inputs and both user-facing outputs are preflighted before Maya changes scenes. The companion/slot checks and clean-FBX reopen audit are delegated to their validated stages; no source or rig file is overwritten.
 - Source: [fbx_to_engine.py:9](C:/depot/tools/maya_tools/Rigging/mocap/fbx_to_engine.py:9)
 
@@ -8019,7 +8104,7 @@ No public functions discovered.
   - `translation` (list[float]), required
   - `relative` (bool), default `True`
 - Description: Move only visible meshes supplied by the preceding Maya import stage.
-- Source: [bridge_import.py:55](C:/depot/tools/maya_tools/Animation/bridge_import.py:55)
+- Source: [bridge_import.py:78](C:/depot/tools/maya_tools/Animation/bridge_import.py:78)
 
 ### `api.dcc.maya.undo_chunk(...)`
 
@@ -8048,15 +8133,15 @@ No public functions discovered.
 - API names: `unlock_studio_joint_channels`
 - Args:
   - `root` (str), required
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
-  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
-  - same_module: [`api.dcc.maya.move_all_studio_joint_orientation_to_rotate(...)`](#apidccmayamove_all_studio_joint_orientation_to_rotate) -> `maya_tools.Rigging.joint_placer.move_all_studio_joint_orientation_to_rotate` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10592)
-  - same_module: [`api.dcc.maya.validate_studio_final_joint_placement(...)`](#apidccmayavalidate_studio_final_joint_placement) -> `maya_tools.Rigging.joint_placer.validate_studio_final_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10721](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10721)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
+  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
+  - same_module: [`api.dcc.maya.move_all_studio_joint_orientation_to_rotate(...)`](#apidccmayamove_all_studio_joint_orientation_to_rotate) -> `maya_tools.Rigging.joint_placer.move_all_studio_joint_orientation_to_rotate` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10875)
+  - same_module: [`api.dcc.maya.validate_studio_final_joint_placement(...)`](#apidccmayavalidate_studio_final_joint_placement) -> `maya_tools.Rigging.joint_placer.validate_studio_final_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11004)
 - Description: Leave every studio joint transform channel unlocked and keyable.
-- Source: [joint_placer.py:13116](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13116)
+- Source: [joint_placer.py:13401](C:/depot/tools/maya_tools/Rigging/joint_placer.py:13401)
 
 ### `api.dcc.maya.unqualified_name(...)`
 
@@ -8076,7 +8161,7 @@ No public functions discovered.
 - Signature: `update_ground(rig_root: Optional[str] = None) -> dict[str, Any]`
 - API names: `update_ground`
 - Args:
-  - `rig_root` (Optional[str]), default `None`
+  - `rig_root` (Optional[str]), required
 - Related functions:
   - same_module: [`api.dcc.maya.attach_ground(...)`](#apidccmayaattach_ground) -> `maya_tools.Rigging.vehicle_rig.attach_ground` - Shares module and name terms; may be useful in the same workflow.; source [vehicle_rig.py:390](C:/depot/tools/maya_tools/Rigging/vehicle_rig.py:390)
   - same_module: [`api.dcc.maya.attach_selected_ground(...)`](#apidccmayaattach_selected_ground) -> `maya_tools.Rigging.vehicle_rig.attach_selected_ground` - Shares module and name terms; may be useful in the same workflow.; source [vehicle_rig.py:405](C:/depot/tools/maya_tools/Rigging/vehicle_rig.py:405)
@@ -8131,14 +8216,14 @@ No public functions discovered.
 - Args:
   - `points` (Dict[str, Vector3]), required
   - `bounds` (Dict[str, object]), required
-  - `frame` (Optional[PlacementFrame]), default `None`
+  - `frame` (Optional[PlacementFrame]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.mapped_anatomical_joints(...)`](#apidccmayamapped_anatomical_joints) -> `maya_tools.Rigging.joint_placer.mapped_anatomical_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4191](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4191)
-  - same_module: [`api.dcc.maya.validate_body_joint_map(...)`](#apidccmayavalidate_body_joint_map) -> `maya_tools.Rigging.joint_placer.validate_body_joint_map` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3995](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3995)
-  - same_module: [`api.dcc.maya.validate_points_inside_mesh(...)`](#apidccmayavalidate_points_inside_mesh) -> `maya_tools.Rigging.joint_placer.validate_points_inside_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3145](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3145)
-  - same_module: [`api.dcc.maya.validate_studio_final_joint_placement(...)`](#apidccmayavalidate_studio_final_joint_placement) -> `maya_tools.Rigging.joint_placer.validate_studio_final_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10721](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10721)
+  - same_module: [`api.dcc.maya.mapped_anatomical_joints(...)`](#apidccmayamapped_anatomical_joints) -> `maya_tools.Rigging.joint_placer.mapped_anatomical_joints` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4306](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4306)
+  - same_module: [`api.dcc.maya.validate_body_joint_map(...)`](#apidccmayavalidate_body_joint_map) -> `maya_tools.Rigging.joint_placer.validate_body_joint_map` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4110](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4110)
+  - same_module: [`api.dcc.maya.validate_points_inside_mesh(...)`](#apidccmayavalidate_points_inside_mesh) -> `maya_tools.Rigging.joint_placer.validate_points_inside_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3212](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3212)
+  - same_module: [`api.dcc.maya.validate_studio_final_joint_placement(...)`](#apidccmayavalidate_studio_final_joint_placement) -> `maya_tools.Rigging.joint_placer.validate_studio_final_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11004)
 - Description: Return actionable hierarchy/order problems in an otherwise valid volume solution.
-- Source: [joint_placer.py:3207](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3207)
+- Source: [joint_placer.py:3316](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3316)
 
 ### `api.dcc.maya.validate_body_joint_map(...)`
 
@@ -8149,12 +8234,12 @@ No public functions discovered.
   - `body_joint_map` (dict), required
   - `required_slots` (Iterable[str]), default `CORE_HIK_SLOTS`
 - Related functions:
-  - same_module: [`api.dcc.maya.validate_studio_final_joint_placement(...)`](#apidccmayavalidate_studio_final_joint_placement) -> `maya_tools.Rigging.joint_placer.validate_studio_final_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10721](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10721)
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
-  - same_module: [`api.dcc.maya.create_joint(...)`](#apidccmayacreate_joint) -> `maya_tools.Rigging.joint_placer.create_joint` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3842](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3842)
-  - same_module: [`api.dcc.maya.delete_auto_joint_guides(...)`](#apidccmayadelete_auto_joint_guides) -> `maya_tools.Rigging.joint_placer.delete_auto_joint_guides` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4090](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4090)
-  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
-- Source: [joint_placer.py:3995](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3995)
+  - same_module: [`api.dcc.maya.validate_studio_final_joint_placement(...)`](#apidccmayavalidate_studio_final_joint_placement) -> `maya_tools.Rigging.joint_placer.validate_studio_final_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11004)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
+  - same_module: [`api.dcc.maya.create_joint(...)`](#apidccmayacreate_joint) -> `maya_tools.Rigging.joint_placer.create_joint` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3957](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3957)
+  - same_module: [`api.dcc.maya.delete_auto_joint_guides(...)`](#apidccmayadelete_auto_joint_guides) -> `maya_tools.Rigging.joint_placer.delete_auto_joint_guides` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4205](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4205)
+  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
+- Source: [joint_placer.py:4110](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4110)
 
 ### `api.dcc.maya.validate_points_inside_mesh(...)`
 
@@ -8164,15 +8249,15 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
   - `points` (Dict[str, Vector3]), required
-  - `query` (Optional[MeshInteriorQuery]), default `None`
+  - `query` (Optional[MeshInteriorQuery]), required
 - Related functions:
-  - same_module: [`api.dcc.maya.solve_scene_brow_mesh_points(...)`](#apidccmayasolve_scene_brow_mesh_points) -> `maya_tools.Rigging.joint_placer.solve_scene_brow_mesh_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2474](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2474)
-  - same_module: [`api.dcc.maya.solve_scene_oral_mesh_points(...)`](#apidccmayasolve_scene_oral_mesh_points) -> `maya_tools.Rigging.joint_placer.solve_scene_oral_mesh_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2431](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2431)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
-  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3929](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3929)
+  - same_module: [`api.dcc.maya.solve_scene_brow_mesh_points(...)`](#apidccmayasolve_scene_brow_mesh_points) -> `maya_tools.Rigging.joint_placer.solve_scene_brow_mesh_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2529](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2529)
+  - same_module: [`api.dcc.maya.solve_scene_oral_mesh_points(...)`](#apidccmayasolve_scene_oral_mesh_points) -> `maya_tools.Rigging.joint_placer.solve_scene_oral_mesh_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2486](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2486)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
+  - same_module: [`api.dcc.maya.build_skeleton_from_points(...)`](#apidccmayabuild_skeleton_from_points) -> `maya_tools.Rigging.joint_placer.build_skeleton_from_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4044](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4044)
 - Description: Return deform landmarks whose positions cannot be verified in the mesh.
-- Source: [joint_placer.py:3145](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3145)
+- Source: [joint_placer.py:3212](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3212)
 
 ### `api.dcc.maya.validate_studio_final_joint_placement(...)`
 
@@ -8182,21 +8267,21 @@ No public functions discovered.
 - Args:
   - `mesh` (str), required
   - `root` (str), required
-  - `fitted_positions` (Optional[Dict[str, Vector3]]), default `None`
-  - `stage` (str), default `'final'`
-  - `validate_orientations` (bool), default `False`
+  - `fitted_positions` (Optional[Dict[str, Vector3]]), required
+  - `stage` (str), default `final`
+  - `validate_orientations` (bool), required
   - `validate_center_face_alignment` (bool), default `True`
   - `validate_fingertip_centering` (bool), default `True`
   - `validate_neck2_midpoint` (bool), default `True`
   - `validate_nose_root_local_zero` (bool), default `True`
 - Related functions:
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
-  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1140](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1140)
-  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9369](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9369)
-  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1510](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1510)
-  - same_module: [`api.dcc.maya.move_all_studio_joint_orientation_to_rotate(...)`](#apidccmayamove_all_studio_joint_orientation_to_rotate) -> `maya_tools.Rigging.joint_placer.move_all_studio_joint_orientation_to_rotate` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10592)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
+  - same_module: [`api.dcc.maya.analyze_mesh_for_joint_placement(...)`](#apidccmayaanalyze_mesh_for_joint_placement) -> `maya_tools.Rigging.joint_placer.analyze_mesh_for_joint_placement` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1157](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1157)
+  - same_module: [`api.dcc.maya.enforce_studio_joint_dof_policy(...)`](#apidccmayaenforce_studio_joint_dof_policy) -> `maya_tools.Rigging.joint_placer.enforce_studio_joint_dof_policy` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9652](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9652)
+  - same_module: [`api.dcc.maya.extract_studio_template_joint_axes(...)`](#apidccmayaextract_studio_template_joint_axes) -> `maya_tools.Rigging.joint_placer.extract_studio_template_joint_axes` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:1539](C:/depot/tools/maya_tools/Rigging/joint_placer.py:1539)
+  - same_module: [`api.dcc.maya.move_all_studio_joint_orientation_to_rotate(...)`](#apidccmayamove_all_studio_joint_orientation_to_rotate) -> `maya_tools.Rigging.joint_placer.move_all_studio_joint_orientation_to_rotate` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10875)
 - Description: Reject post-fit hierarchy drift and grossly displaced joint pivots.
-- Source: [joint_placer.py:10721](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10721)
+- Source: [joint_placer.py:11004](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11004)
 
 ### `api.dcc.maya.validate_t_pose_channels(...)`
 
@@ -8218,12 +8303,12 @@ No public functions discovered.
 - Args:
   - `root_joint` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7523](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7523)
-  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10063](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10063)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
-  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9552](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9552)
-  - same_module: [`api.dcc.maya.fit_studio_pelvis_ridge(...)`](#apidccmayafit_studio_pelvis_ridge) -> `maya_tools.Rigging.joint_placer.fit_studio_pelvis_ridge` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7586](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7586)
-- Source: [joint_placer.py:3906](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3906)
+  - same_module: [`api.dcc.maya.align_studio_thigh_roots_to_pelvis_depth(...)`](#apidccmayaalign_studio_thigh_roots_to_pelvis_depth) -> `maya_tools.Rigging.joint_placer.align_studio_thigh_roots_to_pelvis_depth` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7769](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7769)
+  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10346](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10346)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
+  - same_module: [`api.dcc.maya.align_studio_leg_front_projection(...)`](#apidccmayaalign_studio_leg_front_projection) -> `maya_tools.Rigging.joint_placer.align_studio_leg_front_projection` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9835](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9835)
+  - same_module: [`api.dcc.maya.fit_studio_pelvis_ridge(...)`](#apidccmayafit_studio_pelvis_ridge) -> `maya_tools.Rigging.joint_placer.fit_studio_pelvis_ridge` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:7827](C:/depot/tools/maya_tools/Rigging/joint_placer.py:7827)
+- Source: [joint_placer.py:4021](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4021)
 
 ### `api.dcc.maya.write_report(...)`
 
@@ -8233,7 +8318,7 @@ No public functions discovered.
 - Args:
   - `report` (Dict[str, object]), required
   - `path` (str), required
-- Source: [joint_placement_regression.py:754](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:754)
+- Source: [joint_placement_regression.py:731](C:/depot/tools/maya_tools/Rigging/joint_placement_regression.py:731)
 
 ### `api.dcc.maya.zero_origin_translation_preserving_children(...)`
 
@@ -8243,12 +8328,12 @@ No public functions discovered.
 - Args:
   - `root_joint` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.world_align_origin_and_pelvis(...)`](#apidccmayaworld_align_origin_and_pelvis) -> `maya_tools.Rigging.joint_placer.world_align_origin_and_pelvis` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:3906](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3906)
-  - same_module: [`api.dcc.maya.zero_studio_digit_non_curl_rotations(...)`](#apidccmayazero_studio_digit_non_curl_rotations) -> `maya_tools.Rigging.joint_placer.zero_studio_digit_non_curl_rotations` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9403](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9403)
-  - same_module: [`api.dcc.maya.zero_studio_elbow_bind_rotations(...)`](#apidccmayazero_studio_elbow_bind_rotations) -> `maya_tools.Rigging.joint_placer.zero_studio_elbow_bind_rotations` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9345](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9345)
-  - same_module: [`api.dcc.maya.zero_studio_eyelid_tip_rotates(...)`](#apidccmayazero_studio_eyelid_tip_rotates) -> `maya_tools.Rigging.joint_placer.zero_studio_eyelid_tip_rotates` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12529](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12529)
+  - same_module: [`api.dcc.maya.world_align_origin_and_pelvis(...)`](#apidccmayaworld_align_origin_and_pelvis) -> `maya_tools.Rigging.joint_placer.world_align_origin_and_pelvis` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:4021](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4021)
+  - same_module: [`api.dcc.maya.zero_studio_digit_non_curl_rotations(...)`](#apidccmayazero_studio_digit_non_curl_rotations) -> `maya_tools.Rigging.joint_placer.zero_studio_digit_non_curl_rotations` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9686](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9686)
+  - same_module: [`api.dcc.maya.zero_studio_elbow_bind_rotations(...)`](#apidccmayazero_studio_elbow_bind_rotations) -> `maya_tools.Rigging.joint_placer.zero_studio_elbow_bind_rotations` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9628](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9628)
+  - same_module: [`api.dcc.maya.zero_studio_eyelid_tip_rotates(...)`](#apidccmayazero_studio_eyelid_tip_rotates) -> `maya_tools.Rigging.joint_placer.zero_studio_eyelid_tip_rotates` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12819](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12819)
 - Description: Put the rig-space origin at world zero without moving the skeleton.
-- Source: [joint_placer.py:3915](C:/depot/tools/maya_tools/Rigging/joint_placer.py:3915)
+- Source: [joint_placer.py:4030](C:/depot/tools/maya_tools/Rigging/joint_placer.py:4030)
 
 ### `api.dcc.maya.zero_studio_digit_non_curl_rotations(...)`
 
@@ -8256,15 +8341,15 @@ No public functions discovered.
 - Signature: `zero_studio_digit_non_curl_rotations(`
 - API names: `zero_studio_digit_non_curl_rotations`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.zero_studio_elbow_bind_rotations(...)`](#apidccmayazero_studio_elbow_bind_rotations) -> `maya_tools.Rigging.joint_placer.zero_studio_elbow_bind_rotations` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9345](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9345)
-  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8696](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8696)
-  - same_module: [`api.dcc.maya.zero_studio_eyelid_tip_rotates(...)`](#apidccmayazero_studio_eyelid_tip_rotates) -> `maya_tools.Rigging.joint_placer.zero_studio_eyelid_tip_rotates` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12529](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12529)
-  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10063](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10063)
-  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9592](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9592)
+  - same_module: [`api.dcc.maya.zero_studio_elbow_bind_rotations(...)`](#apidccmayazero_studio_elbow_bind_rotations) -> `maya_tools.Rigging.joint_placer.zero_studio_elbow_bind_rotations` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9628](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9628)
+  - same_module: [`api.dcc.maya.orient_studio_digit_chains(...)`](#apidccmayaorient_studio_digit_chains) -> `maya_tools.Rigging.joint_placer.orient_studio_digit_chains` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8942](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8942)
+  - same_module: [`api.dcc.maya.zero_studio_eyelid_tip_rotates(...)`](#apidccmayazero_studio_eyelid_tip_rotates) -> `maya_tools.Rigging.joint_placer.zero_studio_eyelid_tip_rotates` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12819](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12819)
+  - same_module: [`api.dcc.maya.align_studio_center_face_positions(...)`](#apidccmayaalign_studio_center_face_positions) -> `maya_tools.Rigging.joint_placer.align_studio_center_face_positions` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:10346](C:/depot/tools/maya_tools/Rigging/joint_placer.py:10346)
+  - same_module: [`api.dcc.maya.align_studio_knees_to_final_mesh_line(...)`](#apidccmayaalign_studio_knees_to_final_mesh_line) -> `maya_tools.Rigging.joint_placer.align_studio_knees_to_final_mesh_line` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9875](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9875)
 - Description: Bake digit rest frames into jointOrient so only curl is in rotateZ.
-- Source: [joint_placer.py:9403](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9403)
+- Source: [joint_placer.py:9686](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9686)
 
 ### `api.dcc.maya.zero_studio_elbow_bind_rotations(...)`
 
@@ -8272,15 +8357,15 @@ No public functions discovered.
 - Signature: `zero_studio_elbow_bind_rotations(`
 - API names: `zero_studio_elbow_bind_rotations`
 - Args:
-  - `namespace` (str), default `''`
+  - `namespace` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.zero_studio_digit_non_curl_rotations(...)`](#apidccmayazero_studio_digit_non_curl_rotations) -> `maya_tools.Rigging.joint_placer.zero_studio_digit_non_curl_rotations` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9403](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9403)
-  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9314](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9314)
-  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11700](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11700)
-  - same_module: [`api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`](#apidccmayafit_studio_elbow_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_elbow_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6647](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6647)
-  - same_module: [`api.dcc.maya.orient_studio_elbow_z_hinge_frames(...)`](#apidccmayaorient_studio_elbow_z_hinge_frames) -> `maya_tools.Rigging.joint_placer.orient_studio_elbow_z_hinge_frames` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11733](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11733)
+  - same_module: [`api.dcc.maya.zero_studio_digit_non_curl_rotations(...)`](#apidccmayazero_studio_digit_non_curl_rotations) -> `maya_tools.Rigging.joint_placer.zero_studio_digit_non_curl_rotations` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9686](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9686)
+  - same_module: [`api.dcc.maya.configure_studio_elbow_bend_axes_from_channels(...)`](#apidccmayaconfigure_studio_elbow_bend_axes_from_channels) -> `maya_tools.Rigging.joint_placer.configure_studio_elbow_bend_axes_from_channels` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9597](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9597)
+  - same_module: [`api.dcc.maya.enforce_studio_elbow_z_hinges(...)`](#apidccmayaenforce_studio_elbow_z_hinges) -> `maya_tools.Rigging.joint_placer.enforce_studio_elbow_z_hinges` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:11997](C:/depot/tools/maya_tools/Rigging/joint_placer.py:11997)
+  - same_module: [`api.dcc.maya.fit_studio_elbow_pivots_to_mesh(...)`](#apidccmayafit_studio_elbow_pivots_to_mesh) -> `maya_tools.Rigging.joint_placer.fit_studio_elbow_pivots_to_mesh` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:6893](C:/depot/tools/maya_tools/Rigging/joint_placer.py:6893)
+  - same_module: [`api.dcc.maya.orient_studio_elbow_z_hinge_frames(...)`](#apidccmayaorient_studio_elbow_z_hinge_frames) -> `maya_tools.Rigging.joint_placer.orient_studio_elbow_z_hinge_frames` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:12030](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12030)
 - Description: Keep fitted lowerarm bind orientation on rotate, never jointOrient. The fitted world frame is preserved exactly while its Euler values are stored in the animator-facing rotate channels. Joint Orient and Rotate Axis remain zero, and every channel stays editable.
-- Source: [joint_placer.py:9345](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9345)
+- Source: [joint_placer.py:9628](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9628)
 
 ### `api.dcc.maya.zero_studio_eyelid_tip_rotates(...)`
 
@@ -8290,13 +8375,13 @@ No public functions discovered.
 - Args:
   - `root` (str), required
 - Related functions:
-  - same_module: [`api.dcc.maya.enforce_studio_thumb_z_only_rotates(...)`](#apidccmayaenforce_studio_thumb_z_only_rotates) -> `maya_tools.Rigging.joint_placer.enforce_studio_thumb_z_only_rotates` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9437](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9437)
-  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8465](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8465)
-  - same_module: [`api.dcc.maya.orient_studio_eyelid_chains_to_tips(...)`](#apidccmayaorient_studio_eyelid_chains_to_tips) -> `maya_tools.Rigging.joint_placer.orient_studio_eyelid_chains_to_tips` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8635](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8635)
-  - same_module: [`api.dcc.maya.smooth_reference_eyelid_tip_points(...)`](#apidccmayasmooth_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.smooth_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2734](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2734)
-  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2163](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2163)
+  - same_module: [`api.dcc.maya.enforce_studio_thumb_z_only_rotates(...)`](#apidccmayaenforce_studio_thumb_z_only_rotates) -> `maya_tools.Rigging.joint_placer.enforce_studio_thumb_z_only_rotates` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:9720](C:/depot/tools/maya_tools/Rigging/joint_placer.py:9720)
+  - same_module: [`api.dcc.maya.fit_studio_eyelid_joints_to_surface(...)`](#apidccmayafit_studio_eyelid_joints_to_surface) -> `maya_tools.Rigging.joint_placer.fit_studio_eyelid_joints_to_surface` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8711](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8711)
+  - same_module: [`api.dcc.maya.orient_studio_eyelid_chains_to_tips(...)`](#apidccmayaorient_studio_eyelid_chains_to_tips) -> `maya_tools.Rigging.joint_placer.orient_studio_eyelid_chains_to_tips` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:8881](C:/depot/tools/maya_tools/Rigging/joint_placer.py:8881)
+  - same_module: [`api.dcc.maya.smooth_reference_eyelid_tip_points(...)`](#apidccmayasmooth_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.smooth_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2789](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2789)
+  - same_module: [`api.dcc.maya.solve_reference_eyelid_tip_points(...)`](#apidccmayasolve_reference_eyelid_tip_points) -> `maya_tools.Rigging.joint_placer.solve_reference_eyelid_tip_points` - Shares module and name terms; may be useful in the same workflow.; source [joint_placer.py:2213](C:/depot/tools/maya_tools/Rigging/joint_placer.py:2213)
 - Description: Zero terminal eyelid rotate channels after all orientation passes.
-- Source: [joint_placer.py:12529](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12529)
+- Source: [joint_placer.py:12819](C:/depot/tools/maya_tools/Rigging/joint_placer.py:12819)
 
 ### `api.dcc.maya.call('maya_tools.Cinematics.SequenceUI.sequence_utils.get_main_window_pointer', ...)`
 
@@ -8364,7 +8449,7 @@ No public functions discovered.
 - API names: `create_character`
 - Args:
   - `character_name` (str), required
-  - `definition_file` (str), default `''`
+  - `definition_file` (str), required
 - Source: [character.py:103](C:/depot/tools/motionbuilder_tools/character.py:103)
 
 ### `api.dcc.motionbuilder.create_motionbuilder_menu(...)`
@@ -8440,7 +8525,7 @@ No public functions discovered.
   - `namespace`, required
   - `start_frame`, required
   - `end_frame`, required
-  - `nodes`, default `None`
+  - `nodes`, required
 - Description: Opens MotionBuilder scene and exports animation to FBX. :param motionbuilder_file: (str): Path to the Maya scene file (if you need it). :param export_path: (str): Path where the FBX should be saved. :param namespace: (str): Namespace of the skeleton. :param start_frame: (int): Start frame of the animation. :param end_frame: (int): End frame of the animation. :param nodes: (list, optional): Specific nodes to export instead. :return:
 - Source: [anim_export.py:10](C:/depot/tools/motionbuilder_tools/Animation/anim_export/anim_export.py:10)
 
@@ -8451,7 +8536,7 @@ No public functions discovered.
 - API names: `export_fbx`
 - Args:
   - `filepath` (str), required
-  - `selected_only` (bool), default `False`
+  - `selected_only` (bool), required
 - Related functions:
   - same_module: [`api.dcc.motionbuilder.import_fbx(...)`](#apidccmotionbuilderimport_fbx) -> `motionbuilder_tools.io.import_fbx` - Shares module and name terms; may be useful in the same workflow.; source [io.py:15](C:/depot/tools/motionbuilder_tools/io.py:15)
   - same_module: [`api.dcc.motionbuilder.save_fbx_checked(...)`](#apidccmotionbuildersave_fbx_checked) -> `motionbuilder_tools.io.save_fbx_checked` - Shares module and name terms; may be useful in the same workflow.; source [io.py:27](C:/depot/tools/motionbuilder_tools/io.py:27)
@@ -8806,7 +8891,7 @@ No public functions discovered.
 - Args:
   - `filepath` (str), required
   - `options` (Any), required
-  - `sdk_module`, default `None`
+  - `sdk_module`, required
 - Related functions:
   - same_module: [`api.dcc.motionbuilder.export_fbx(...)`](#apidccmotionbuilderexport_fbx) -> `motionbuilder_tools.io.export_fbx` - Shares module and name terms; may be useful in the same workflow.; source [io.py:39](C:/depot/tools/motionbuilder_tools/io.py:39)
   - same_module: [`api.dcc.motionbuilder.import_fbx(...)`](#apidccmotionbuilderimport_fbx) -> `motionbuilder_tools.io.import_fbx` - Shares module and name terms; may be useful in the same workflow.; source [io.py:15](C:/depot/tools/motionbuilder_tools/io.py:15)
@@ -8892,7 +8977,7 @@ No public functions discovered.
 - API names: `apply_material`
 - Args:
   - `material_name` (str), required
-  - `texture_set` (str), default `''`
+  - `texture_set` (str), required
 - Source: [material.py:8](C:/depot/tools/substance_painter_tools/material.py:8)
 
 ### `api.dcc.substance_painter.create_project(...)`
@@ -8902,8 +8987,8 @@ No public functions discovered.
 - API names: `create_project`
 - Args:
   - `mesh_path` (str), required
-  - `template_name` (str), default `'PBR - Metallic Roughness'`
-  - `directory` (str), default `''`
+  - `template_name` (str), default `PBR - Metallic Roughness`
+  - `directory` (str), required
 - Source: [project.py:9](C:/depot/tools/substance_painter_tools/project.py:9)
 
 ### `api.dcc.substance_painter.export_textures(...)`
@@ -8913,7 +8998,7 @@ No public functions discovered.
 - API names: `export_textures`
 - Args:
   - `output_path` (str), required
-  - `preset_name` (str), default `'PBR Metallic Roughness'`
+  - `preset_name` (str), default `PBR Metallic Roughness`
   - `resolution` (int), default `2048`
 - Source: [textures.py:9](C:/depot/tools/substance_painter_tools/textures.py:9)
 
@@ -8931,9 +9016,9 @@ No public functions discovered.
 - Args:
   - `sequence_path`, required
   - `asset_path`, required
-  - `actor`, default `None`
-  - `possessable`, default `None`
-  - `namespace`, default `None`
+  - `actor`, required
+  - `possessable`, required
+  - `namespace`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.add_camera_actor_to_level_sequence(...)`](#apidccunrealadd_camera_actor_to_level_sequence) -> `unreal_tools.sequence_importer.add_camera_actor_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:125](C:/depot/tools/unreal_tools/sequence_importer.py:125)
   - same_module: [`api.dcc.unreal.add_anim_to_level_sequence(...)`](#apidccunrealadd_anim_to_level_sequence) -> `unreal_tools.sequence_importer.add_anim_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:201](C:/depot/tools/unreal_tools/sequence_importer.py:201)
@@ -8951,8 +9036,8 @@ No public functions discovered.
 - Args:
   - `animation_path`, required
   - `notify_name`, required
-  - `notify_class`, default `''`
-  - `time_ratio`, default `0.0`
+  - `notify_class`, required
+  - `time_ratio`, required
   - `save`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.add_state(...)`](#apidccunrealadd_state) -> `unreal_tools.animation.add_state` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:590](C:/depot/tools/unreal_tools/animation.py:590)
@@ -8969,9 +9054,9 @@ No public functions discovered.
 - Args:
   - `animation_path`, required
   - `anim_track`, required
-  - `anim_section`, default `None`
-  - `start_frame`, default `0`
-  - `root_motion`, default `None`
+  - `anim_section`, required
+  - `start_frame`, required
+  - `root_motion`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.add_camera_anim_to_level_sequence(...)`](#apidccunrealadd_camera_anim_to_level_sequence) -> `unreal_tools.sequence_importer.add_camera_anim_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:381](C:/depot/tools/unreal_tools/sequence_importer.py:381)
   - same_module: [`api.dcc.unreal.add_actor_to_level_sequence(...)`](#apidccunrealadd_actor_to_level_sequence) -> `unreal_tools.sequence_importer.add_actor_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:16](C:/depot/tools/unreal_tools/sequence_importer.py:16)
@@ -8988,8 +9073,8 @@ No public functions discovered.
 - API names: `add_anim_track_to_possessable`
 - Args:
   - `possessable`, required
-  - `animation_asset_path`, default `None`
-  - `root_motion`, default `None`
+  - `animation_asset_path`, required
+  - `root_motion`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.add_anim_to_level_sequence(...)`](#apidccunrealadd_anim_to_level_sequence) -> `unreal_tools.sequence_importer.add_anim_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:201](C:/depot/tools/unreal_tools/sequence_importer.py:201)
   - same_module: [`api.dcc.unreal.add_camera_anim_to_level_sequence(...)`](#apidccunrealadd_camera_anim_to_level_sequence) -> `unreal_tools.sequence_importer.add_camera_anim_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:381](C:/depot/tools/unreal_tools/sequence_importer.py:381)
@@ -9040,7 +9125,7 @@ No public functions discovered.
 - Args:
   - `physics_asset_path` (str), required
   - `bone_name` (str), required
-  - `shape_type` (str), default `'capsule'`
+  - `shape_type` (str), default `capsule`
 - Related functions:
   - same_module: [`api.dcc.unreal.add_constraint(...)`](#apidccunrealadd_constraint) -> `unreal_tools.physics.add_constraint` - Shares module and name terms; may be useful in the same workflow.; source [physics.py:140](C:/depot/tools/unreal_tools/physics.py:140)
   - same_module: [`api.dcc.unreal.add_profile(...)`](#apidccunrealadd_profile) -> `unreal_tools.physics.add_profile` - Shares module and name terms; may be useful in the same workflow.; source [physics.py:98](C:/depot/tools/unreal_tools/physics.py:98)
@@ -9054,8 +9139,8 @@ No public functions discovered.
 - API names: `add_camera_actor_to_level_sequence`
 - Args:
   - `sequence`, required
-  - `camera_actor`, default `None`
-  - `camera_name`, default `None`
+  - `camera_actor`, required
+  - `camera_name`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.add_actor_to_level_sequence(...)`](#apidccunrealadd_actor_to_level_sequence) -> `unreal_tools.sequence_importer.add_actor_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:16](C:/depot/tools/unreal_tools/sequence_importer.py:16)
   - same_module: [`api.dcc.unreal.add_camera_anim_to_level_sequence(...)`](#apidccunrealadd_camera_anim_to_level_sequence) -> `unreal_tools.sequence_importer.add_camera_anim_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:381](C:/depot/tools/unreal_tools/sequence_importer.py:381)
@@ -9094,9 +9179,9 @@ No public functions discovered.
   - `blueprint_path`, required
   - `component_class`, required
   - `component_name`, required
-  - `asset_path`, default `''`
-  - `attach_bone`, default `''`
-  - `socket_name`, default `''`
+  - `asset_path`, required
+  - `attach_bone`, required
+  - `socket_name`, required
   - `save`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.add_function(...)`](#apidccunrealadd_function) -> `unreal_tools.blueprint.add_function` - Shares module and name terms; may be useful in the same workflow.; source [blueprint.py:504](C:/depot/tools/unreal_tools/blueprint.py:504)
@@ -9141,8 +9226,8 @@ No public functions discovered.
 - Args:
   - `blueprint_path`, required
   - `function_name`, required
-  - `inputs`, default `None`
-  - `outputs`, default `None`
+  - `inputs`, required
+  - `outputs`, required
   - `save`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.add_component(...)`](#apidccunrealadd_component) -> `unreal_tools.blueprint.add_component` - Shares module and name terms; may be useful in the same workflow.; source [blueprint.py:160](C:/depot/tools/unreal_tools/blueprint.py:160)
@@ -9169,8 +9254,8 @@ No public functions discovered.
 - Signature: `add_nav_mesh_bounds(location=None, extent=None, save=True)`
 - API names: `add_nav_mesh_bounds`
 - Args:
-  - `location`, default `None`
-  - `extent`, default `None`
+  - `location`, required
+  - `extent`, required
   - `save`, default `True`
 - Source: [navigation.py:52](C:/depot/tools/unreal_tools/navigation.py:52)
 
@@ -9183,10 +9268,10 @@ No public functions discovered.
   - `blueprint_path`, required
   - `graph_name`, required
   - `node_class`, required
-  - `node_name`, default `''`
-  - `x`, default `0.0`
-  - `y`, default `0.0`
-  - `context_node_names`, default `None`
+  - `node_name`, required
+  - `x`, required
+  - `y`, required
+  - `context_node_names`, required
   - `save`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.add_component(...)`](#apidccunrealadd_component) -> `unreal_tools.blueprint.add_component` - Shares module and name terms; may be useful in the same workflow.; source [blueprint.py:160](C:/depot/tools/unreal_tools/blueprint.py:160)
@@ -9212,10 +9297,10 @@ No public functions discovered.
   - `weight`, default `1.0`
   - `translation`, default `True`
   - `rotation`, default `True`
-  - `scale`, default `False`
+  - `scale`, required
   - `node_position`, default `unreal.Vector2D(0.0, 0.0)`
-  - `node_name`, default `'ParentConstraintNode'`
-  - `input_node`, default `None`
+  - `node_name`, default `ParentConstraintNode`
+  - `input_node`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.add_rig_element(...)`](#apidccunrealadd_rig_element) -> `unreal_tools.control_rig.add_rig_element` - Shares module and name terms; may be useful in the same workflow.; source [control_rig.py:1002](C:/depot/tools/unreal_tools/control_rig.py:1002)
 - Source: [control_rig.py:31](C:/depot/tools/unreal_tools/control_rig.py:31)
@@ -9228,7 +9313,7 @@ No public functions discovered.
 - Args:
   - `asset_path` (str), required
   - `profile_name` (str), required
-  - `profile_type` (str), default `'constraint'`
+  - `profile_type` (str), default `constraint`
   - `assign_all` (bool), default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.add_body(...)`](#apidccunrealadd_body) -> `unreal_tools.physics.add_body` - Shares module and name terms; may be useful in the same workflow.; source [physics.py:134](C:/depot/tools/unreal_tools/physics.py:134)
@@ -9247,7 +9332,7 @@ No public functions discovered.
   - `rig_path`, required
   - `element_name`, required
   - `element_type`, required
-  - `parent_name`, default `''`
+  - `parent_name`, required
   - `save`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.add_parent_constraint_node(...)`](#apidccunrealadd_parent_constraint_node) -> `unreal_tools.control_rig.add_parent_constraint_node` - Shares module and name terms; may be useful in the same workflow.; source [control_rig.py:31](C:/depot/tools/unreal_tools/control_rig.py:31)
@@ -9265,7 +9350,7 @@ No public functions discovered.
   - `schema_path` (str), required
   - `channel_name` (str), required
   - `channel_type` (str), required
-  - `settings` (dict | None), default `None`
+  - `settings` (dict | None), required
 - Related functions:
   - same_module: [`api.dcc.unreal.add_animation(...)`](#apidccunrealadd_animation) -> `unreal_tools.motion_matching.add_animation` - Shares module and name terms; may be useful in the same workflow.; source [motion_matching.py:92](C:/depot/tools/unreal_tools/motion_matching.py:92)
   - same_module: [`api.dcc.unreal.add_state_animations(...)`](#apidccunrealadd_state_animations) -> `unreal_tools.motion_matching.add_state_animations` - Shares module and name terms; may be useful in the same workflow.; source [motion_matching.py:161](C:/depot/tools/unreal_tools/motion_matching.py:161)
@@ -9333,7 +9418,7 @@ No public functions discovered.
   - `anim_bp_path`, required
   - `state_machine_name`, required
   - `state_name`, required
-  - `animation_asset_path`, default `''`
+  - `animation_asset_path`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.add_state_machine(...)`](#apidccunrealadd_state_machine) -> `unreal_tools.animation.add_state_machine` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:580](C:/depot/tools/unreal_tools/animation.py:580)
   - same_module: [`api.dcc.unreal.add_anim_notify(...)`](#apidccunrealadd_anim_notify) -> `unreal_tools.animation.add_anim_notify` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:676](C:/depot/tools/unreal_tools/animation.py:676)
@@ -9379,8 +9464,8 @@ No public functions discovered.
 - API names: `add_to_level`
 - Args:
   - `asset_path`, required
-  - `location`, default `None`
-  - `attach_to_selected_actor`, default `False`
+  - `location`, required
+  - `attach_to_selected_actor`, required
 - Source: [niagara.py:337](C:/depot/tools/unreal_tools/niagara.py:337)
 
 ### `api.dcc.unreal.add_transition_rule(...)`
@@ -9505,14 +9590,14 @@ No public functions discovered.
 - API names: `attach_editable_character_fx`
 - Args:
   - `blueprint_path`, required
-  - `source_system_path`, default `'/Game/Variant_Platforming/VFX/NS_Jump_Trail'`
-  - `system_path`, default `'/Game/AIStudio/Prototypes/Niagara/NS_AIStudio_CharacterAura'`
-  - `component_name`, default `'AIStudio_AuraFX'`
-  - `socket_name`, default `'spine_03'`
-  - `parameters`, default `None`
-  - `extra_components`, default `None`
+  - `source_system_path`, default `/Game/Variant_Platforming/VFX/NS_Jump_Trail`
+  - `system_path`, default `/Game/AIStudio/Prototypes/Niagara/NS_AIStudio_CharacterAura`
+  - `component_name`, default `AIStudio_AuraFX`
+  - `socket_name`, default `spine_03`
+  - `parameters`, required
+  - `extra_components`, required
   - `native_binding_chunk_size`, default `2`
-  - `disable_native_graph_binding`, default `False`
+  - `disable_native_graph_binding`, required
   - `save`, default `True`
 - Source: [niagara.py:357](C:/depot/tools/unreal_tools/niagara.py:357)
 
@@ -9523,7 +9608,7 @@ No public functions discovered.
 - API names: `author_baseline`
 - Args:
   - `behavior_tree_path`, required
-  - `blackboard_path`, default `''`
+  - `blackboard_path`, required
   - `wait_seconds`, default `1.0`
   - `save`, default `True`
 - Related functions:
@@ -9541,7 +9626,7 @@ No public functions discovered.
   - `sequence_path`, required
   - `cameras`, required
   - `display_rate`, default `30`
-  - `replace_existing`, default `False`
+  - `replace_existing`, required
   - `save`, default `True`
 - Description: Authors spawnable cinematic cameras, transform keys, and camera cuts. :param sequence_path: Unreal Level Sequence content path :param cameras: ordered camera specifications with names, ranges, and transform keys :param display_rate: display frames per second :param replace_existing: whether to replace existing camera cuts and same-named bindings :param save: whether to save the sequence package :return: JSON authoring and structural readback receipt
 - Source: [sequencer.py:224](C:/depot/tools/unreal_tools/sequencer.py:224)
@@ -9553,9 +9638,9 @@ No public functions discovered.
 - API names: `author_canvas_text`
 - Args:
   - `widget_blueprint_path`, required
-  - `root_name`, default `'RootCanvas'`
-  - `text_name`, default `'TitleText'`
-  - `text`, default `'Tech Connector'`
+  - `root_name`, default `RootCanvas`
+  - `text_name`, default `TitleText`
+  - `text`, default `Tech Connector`
   - `save`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.author_from_spec(...)`](#apidccunrealauthor_from_spec) -> `unreal_tools.widget.author_from_spec` - Shares module and name terms; may be useful in the same workflow.; source [widget.py:43](C:/depot/tools/unreal_tools/widget.py:43)
@@ -9585,7 +9670,7 @@ No public functions discovered.
   - `behavior_tree_path`, required
   - `blackboard_path`, required
   - `tasks`, required
-  - `composite_type`, default `'sequence'`
+  - `composite_type`, default `sequence`
   - `save`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.author_wait_graph(...)`](#apidccunrealauthor_wait_graph) -> `unreal_tools.behavior_tree.author_wait_graph` - Shares module and name terms; may be useful in the same workflow.; source [behavior_tree.py:40](C:/depot/tools/unreal_tools/behavior_tree.py:40)
@@ -9600,8 +9685,8 @@ No public functions discovered.
 - API names: `author_wait_graph`
 - Args:
   - `behavior_tree_path`, required
-  - `blackboard_path`, default `''`
-  - `composite_type`, default `'selector'`
+  - `blackboard_path`, required
+  - `composite_type`, default `selector`
   - `wait_seconds`, default `(1.0,)`
   - `save`, default `True`
 - Related functions:
@@ -9616,7 +9701,7 @@ No public functions discovered.
 - Signature: `begin_pie(simulate=False)`
 - API names: `begin_pie`
 - Args:
-  - `simulate`, default `False`
+  - `simulate`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.end_pie(...)`](#apidccunrealend_pie) -> `unreal_tools.runtime.end_pie` - Shares module and name terms; may be useful in the same workflow.; source [runtime.py:102](C:/depot/tools/unreal_tools/runtime.py:102)
   - same_module: [`api.dcc.unreal.multiplayer_pie_validate(...)`](#apidccunrealmultiplayer_pie_validate) -> `unreal_tools.runtime.multiplayer_pie_validate` - Shares module and name terms; may be useful in the same workflow.; source [runtime.py:245](C:/depot/tools/unreal_tools/runtime.py:245)
@@ -9631,8 +9716,8 @@ No public functions discovered.
 - API names: `build_ai_studio_bridge_plugin`
 - Args:
   - `uproject_path`, required
-  - `source_plugin_root`, default `None`
-  - `progress_callback`, default `None`
+  - `source_plugin_root`, required
+  - `progress_callback`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.install_ai_studio_bridge_plugin(...)`](#apidccunrealinstall_ai_studio_bridge_plugin) -> `unreal_tools.unreal_project_data.install_ai_studio_bridge_plugin` - Shares module and name terms; may be useful in the same workflow.; source [unreal_project_data.py:227](C:/depot/tools/unreal_tools/unreal_project_data.py:227)
   - same_module: [`api.dcc.unreal.ensure_unreal_python_plugin_enabled(...)`](#apidccunrealensure_unreal_python_plugin_enabled) -> `unreal_tools.unreal_project_data.ensure_unreal_python_plugin_enabled` - Shares module and name terms; may be useful in the same workflow.; source [unreal_project_data.py:121](C:/depot/tools/unreal_tools/unreal_project_data.py:121)
@@ -9874,9 +9959,9 @@ No public functions discovered.
 - API names: `configure_blueprint_replication`
 - Args:
   - `blueprint_path`, required
-  - `replicated_variables`, default `None`
-  - `rep_notify_variables`, default `None`
-  - `server_rpc_functions`, default `None`
+  - `replicated_variables`, required
+  - `rep_notify_variables`, required
+  - `server_rpc_functions`, required
   - `reliable`, default `True`
   - `save`, default `True`
 - Description: Configure replication metadata through the reflected first-party bridge.
@@ -9930,7 +10015,7 @@ No public functions discovered.
   - `controller`, required
   - `graph`, required
   - `unit_node`, required
-  - `forward_entry_node`, default `None`
+  - `forward_entry_node`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.connect_rig_nodes(...)`](#apidccunrealconnect_rig_nodes) -> `unreal_tools.control_rig.connect_rig_nodes` - Shares module and name terms; may be useful in the same workflow.; source [control_rig.py:1016](C:/depot/tools/unreal_tools/control_rig.py:1016)
 - Description: :param controller: :param graph: :param unit_node: :param forward_entry_node: :return:
@@ -9944,11 +10029,11 @@ No public functions discovered.
 - Args:
   - `asset_path`, required
   - `skeleton_path`, required
-  - `samples`, default `None`
-  - `animation_paths`, default `None`
-  - `sample_layout`, default `'speed_line'`
-  - `axis_x`, default `None`
-  - `axis_y`, default `None`
+  - `samples`, required
+  - `animation_paths`, required
+  - `sample_layout`, default `speed_line`
+  - `axis_x`, required
+  - `axis_y`, required
   - `save`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.create_or_update_animation_blueprint(...)`](#apidccunrealcreate_or_update_animation_blueprint) -> `unreal_tools.animation.create_or_update_animation_blueprint` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:495](C:/depot/tools/unreal_tools/animation.py:495)
@@ -9963,7 +10048,7 @@ No public functions discovered.
 - Args:
   - `asset_path`, required
   - `class_path`, required
-  - `initial_properties`, default `None`
+  - `initial_properties`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.find_asset_path_by_name(...)`](#apidccunrealfind_asset_path_by_name) -> `unreal_tools.assets.find_asset_path_by_name` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:124](C:/depot/tools/unreal_tools/assets.py:124)
   - same_module: [`api.dcc.unreal.load_blueprint_class(...)`](#apidccunrealload_blueprint_class) -> `unreal_tools.assets.load_blueprint_class` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:37](C:/depot/tools/unreal_tools/assets.py:37)
@@ -9978,8 +10063,8 @@ No public functions discovered.
 - Args:
   - `anim_dict`, required
   - `sequence_name`, required
-  - `destination_path`, default `'/Game/Cinematics'`
-  - `source_control_policy`, default `'auto'`
+  - `destination_path`, default `/Game/Cinematics`
+  - `source_control_policy`, default `auto`
 - Related functions:
   - same_module: [`api.dcc.unreal.call('unreal_tools.sequence_importer.create_cinematic_sequence_from_json', ...)`](#apidccunrealcallunreal_toolssequence_importercreate_cinematic_sequence_from_json) -> `unreal_tools.sequence_importer.create_cinematic_sequence_from_json` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:1627](C:/depot/tools/unreal_tools/sequence_importer.py:1627)
   - same_module: [`api.dcc.unreal.create_level_sequence(...)`](#apidccunrealcreate_level_sequence) -> `unreal_tools.sequence_importer.create_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:1601](C:/depot/tools/unreal_tools/sequence_importer.py:1601)
@@ -10012,8 +10097,8 @@ No public functions discovered.
 - Args:
   - `asset_type`, required
   - `asset_path`, required
-  - `overwrite`, default `False`
-  - `dry_run`, default `False`
+  - `overwrite`, required
+  - `dry_run`, required
   - `cleanup_on_failure`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.inspect_domain_asset(...)`](#apidccunrealinspect_domain_asset) -> `unreal_tools.domain_assets.inspect_domain_asset` - Shares module and name terms; may be useful in the same workflow.; source [domain_assets.py:88](C:/depot/tools/unreal_tools/domain_assets.py:88)
@@ -10027,8 +10112,8 @@ No public functions discovered.
 - API names: `create_emitter`
 - Args:
   - `asset_path`, required
-  - `template`, default `'empty'`
-  - `parameters`, default `None`
+  - `template`, default `empty`
+  - `parameters`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.delete_emitter(...)`](#apidccunrealdelete_emitter) -> `unreal_tools.niagara.delete_emitter` - Shares module and name terms; may be useful in the same workflow.; source [niagara.py:386](C:/depot/tools/unreal_tools/niagara.py:386)
   - same_module: [`api.dcc.unreal.set_emitter_property(...)`](#apidccunrealset_emitter_property) -> `unreal_tools.niagara.set_emitter_property` - Shares module and name terms; may be useful in the same workflow.; source [niagara.py:392](C:/depot/tools/unreal_tools/niagara.py:392)
@@ -10060,8 +10145,8 @@ No public functions discovered.
   - `asset_path`, required
   - `row_struct_path`, required
   - `rows`, required
-  - `overwrite`, default `False`
-  - `dry_run`, default `False`
+  - `overwrite`, required
+  - `dry_run`, required
   - `cleanup_on_failure`, default `True`
 - Description: Creates, fills, saves, and verifies a Data Table from JSON-compatible rows. :param asset_path: destination Unreal Data Table content path :param row_struct_path: native or asset-backed row ScriptStruct path :param rows: row dictionaries containing unique Name values :param overwrite: whether to replace the exact existing asset :param dry_run: whether to validate inputs without mutation :param cleanup_on_failure: whether to delete a newly created failed asset :return: JSON creation, fill, save, a
 - Source: [data_tables.py:92](C:/depot/tools/unreal_tools/data_tables.py:92)
@@ -10074,8 +10159,8 @@ No public functions discovered.
 - Args:
   - `template`, required
   - `asset_path`, required
-  - `parent_class`, default `''`
-  - `parameters`, default `None`
+  - `parent_class`, required
+  - `parameters`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.create_variable(...)`](#apidccunrealcreate_variable) -> `unreal_tools.blueprint.create_variable` - Shares module and name terms; may be useful in the same workflow.; source [blueprint.py:266](C:/depot/tools/unreal_tools/blueprint.py:266)
 - Description: Creates or loads a Blueprint and reports only operations actually performed. :param template: parent selection hint such as actor or character :param asset_path: destination Unreal content path :param parent_class: optional explicit Unreal parent class path :param parameters: reserved template parameters :return: JSON creation and postcondition receipt
@@ -10089,11 +10174,11 @@ No public functions discovered.
 - Args:
   - `asset_path`, required
   - `sound_wave_path`, required
-  - `looping`, default `False`
+  - `looping`, required
   - `volume_multiplier`, default `1.0`
   - `pitch_multiplier`, default `1.0`
-  - `overwrite`, default `False`
-  - `dry_run`, default `False`
+  - `overwrite`, required
+  - `dry_run`, required
   - `cleanup_on_failure`, default `True`
 - Description: Creates a playable Sound Cue from a Sound Wave and verifies its root node. :param asset_path: destination Unreal Sound Cue content path :param sound_wave_path: source Unreal Sound Wave content path :param looping: whether the generated Wave Player loops :param volume_multiplier: Sound Cue base volume multiplier :param pitch_multiplier: Sound Cue base pitch multiplier :param overwrite: whether to replace the exact existing asset :param dry_run: whether to validate inputs without mutation :param c
 - Source: [sound_cue.py:104](C:/depot/tools/unreal_tools/sound_cue.py:104)
@@ -10105,7 +10190,7 @@ No public functions discovered.
 - API names: `create_gameplay_ability`
 - Args:
   - `ability_name`, required
-  - `save_path`, default `''`
+  - `save_path`, required
 - Description: Creates a Gameplay Ability Blueprint asset. :param ability_name: asset name for the new Gameplay Ability Blueprint. :param save_path: optional content folder or full package path. :return: JSON creation and readback result.
 - Source: [gameplay.py:188](C:/depot/tools/unreal_tools/gameplay.py:188)
 
@@ -10134,7 +10219,7 @@ No public functions discovered.
 - Args:
   - `source_ik_rig_path`, required
   - `target_ik_rig_path`, required
-  - `save_path`, default `''`
+  - `save_path`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.call('unreal_tools.retarget.create_ik_rig', ...)`](#apidccunrealcallunreal_toolsretargetcreate_ik_rig) -> `unreal_tools.retarget.create_ik_rig` - Shares module and name terms; may be useful in the same workflow.; source [retarget.py:56](C:/depot/tools/unreal_tools/retarget.py:56)
 - Source: [retarget.py:127](C:/depot/tools/unreal_tools/retarget.py:127)
@@ -10150,8 +10235,8 @@ No public functions discovered.
   - `asset_name` (str), required
   - `source_ik_rig_path` (str), required
   - `target_ik_rig_path` (str), required
-  - `mapping_mode` (str), default `'exact'`
-  - `replace_existing` (bool), default `False`
+  - `mapping_mode` (str), default `exact`
+  - `replace_existing` (bool), required
   - `save` (bool), default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.call('unreal_tools.retargeting.create_ik_rig', ...)`](#apidccunrealcallunreal_toolsretargetingcreate_ik_rig) -> `unreal_tools.retargeting.create_ik_rig` - Shares module and name terms; may be useful in the same workflow.; source [retargeting.py:49](C:/depot/tools/unreal_tools/retargeting.py:49)
@@ -10166,7 +10251,7 @@ No public functions discovered.
 - API names: `create_level_sequence`
 - Args:
   - `sequence_name`, required
-  - `destination_path`, default `'/Game/Cinematics/'`
+  - `destination_path`, default `/Game/Cinematics/`
 - Related functions:
   - same_module: [`api.dcc.unreal.add_actor_to_level_sequence(...)`](#apidccunrealadd_actor_to_level_sequence) -> `unreal_tools.sequence_importer.add_actor_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:16](C:/depot/tools/unreal_tools/sequence_importer.py:16)
   - same_module: [`api.dcc.unreal.add_anim_to_level_sequence(...)`](#apidccunrealadd_anim_to_level_sequence) -> `unreal_tools.sequence_importer.add_anim_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:201](C:/depot/tools/unreal_tools/sequence_importer.py:201)
@@ -10183,8 +10268,8 @@ No public functions discovered.
 - API names: `create_material`
 - Args:
   - `asset_path`, required
-  - `overwrite`, default `False`
-  - `dry_run`, default `False`
+  - `overwrite`, required
+  - `dry_run`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.create_material_from_spec(...)`](#apidccunrealcreate_material_from_spec) -> `unreal_tools.materials.create_material_from_spec` - Shares module and name terms; may be useful in the same workflow.; source [materials.py:315](C:/depot/tools/unreal_tools/materials.py:315)
   - same_module: [`api.dcc.unreal.create_parameterized_pbr_material(...)`](#apidccunrealcreate_parameterized_pbr_material) -> `unreal_tools.materials.create_parameterized_pbr_material` - Shares module and name terms; may be useful in the same workflow.; source [materials.py:213](C:/depot/tools/unreal_tools/materials.py:213)
@@ -10200,12 +10285,12 @@ No public functions discovered.
 - Args:
   - `asset_path`, required
   - `nodes`, required
-  - `connections`, default `None`
-  - `outputs`, default `None`
-  - `material_domain`, default `'MD_SURFACE'`
-  - `material_properties`, default `None`
-  - `overwrite`, default `False`
-  - `dry_run`, default `False`
+  - `connections`, required
+  - `outputs`, required
+  - `material_domain`, default `MD_SURFACE`
+  - `material_properties`, required
+  - `overwrite`, required
+  - `dry_run`, required
   - `cleanup_on_failure`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.create_material(...)`](#apidccunrealcreate_material) -> `unreal_tools.materials.create_material` - Shares module and name terms; may be useful in the same workflow.; source [materials.py:161](C:/depot/tools/unreal_tools/materials.py:161)
@@ -10222,7 +10307,7 @@ No public functions discovered.
 - Args:
   - `skeleton_path`, required
   - `asset_path`, required
-  - `template`, default `'locomotion'`
+  - `template`, default `locomotion`
 - Related functions:
   - same_module: [`api.dcc.unreal.compile_and_save_anim_blueprint(...)`](#apidccunrealcompile_and_save_anim_blueprint) -> `unreal_tools.animation.compile_and_save_anim_blueprint` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:643](C:/depot/tools/unreal_tools/animation.py:643)
   - same_module: [`api.dcc.unreal.create_blendspace(...)`](#apidccunrealcreate_blendspace) -> `unreal_tools.animation.create_blendspace` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:831](C:/depot/tools/unreal_tools/animation.py:831)
@@ -10241,9 +10326,9 @@ No public functions discovered.
   - `asset_path`, required
   - `base_color`, default `(0.18, 0.35, 0.8, 1.0)`
   - `roughness`, default `0.5`
-  - `metallic`, default `0.0`
-  - `overwrite`, default `False`
-  - `dry_run`, default `False`
+  - `metallic`, required
+  - `overwrite`, required
+  - `dry_run`, required
   - `cleanup_on_failure`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.create_material(...)`](#apidccunrealcreate_material) -> `unreal_tools.materials.create_material` - Shares module and name terms; may be useful in the same workflow.; source [materials.py:161](C:/depot/tools/unreal_tools/materials.py:161)
@@ -10259,7 +10344,7 @@ No public functions discovered.
 - API names: `create_physics_asset`
 - Args:
   - `skeletal_mesh_path` (str), required
-  - `save_path` (str), default `''`
+  - `save_path` (str), required
   - `assign_to_mesh` (bool), default `True`
 - Source: [physics.py:124](C:/depot/tools/unreal_tools/physics.py:124)
 
@@ -10272,7 +10357,7 @@ No public functions discovered.
   - `skeleton_path` (str), required
   - `animation_paths` (list[str]), required
   - `asset_path` (str), required
-  - `schema_path` (str), default `''`
+  - `schema_path` (str), required
   - `sample_rate` (int), default `30`
 - Related functions:
   - same_module: [`api.dcc.unreal.create_schema(...)`](#apidccunrealcreate_schema) -> `unreal_tools.motion_matching.create_schema` - Shares module and name terms; may be useful in the same workflow.; source [motion_matching.py:120](C:/depot/tools/unreal_tools/motion_matching.py:120)
@@ -10288,7 +10373,7 @@ No public functions discovered.
 - Args:
   - `skeleton_path` (str), required
   - `asset_path` (str), required
-  - `channels` (list[dict] | None), default `None`
+  - `channels` (list[dict] | None), required
   - `sample_rate` (int), default `30`
 - Related functions:
   - same_module: [`api.dcc.unreal.add_schema_channel(...)`](#apidccunrealadd_schema_channel) -> `unreal_tools.motion_matching.add_schema_channel` - Shares module and name terms; may be useful in the same workflow.; source [motion_matching.py:146](C:/depot/tools/unreal_tools/motion_matching.py:146)
@@ -10303,9 +10388,9 @@ No public functions discovered.
 - Args:
   - `asset_path`, required
   - `frequency`, default `440.0`
-  - `author`, default `'Tech Connector'`
-  - `overwrite`, default `False`
-  - `dry_run`, default `False`
+  - `author`, default `Tech Connector`
+  - `overwrite`, required
+  - `dry_run`, required
   - `cleanup_on_failure`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.create_source_from_spec(...)`](#apidccunrealcreate_source_from_spec) -> `unreal_tools.metasound.create_source_from_spec` - Shares module and name terms; may be useful in the same workflow.; source [metasound.py:185](C:/depot/tools/unreal_tools/metasound.py:185)
@@ -10321,9 +10406,9 @@ No public functions discovered.
   - `asset_path`, required
   - `nodes`, required
   - `connections`, required
-  - `author`, default `'Tech Connector'`
-  - `overwrite`, default `False`
-  - `dry_run`, default `False`
+  - `author`, default `Tech Connector`
+  - `overwrite`, required
+  - `dry_run`, required
   - `cleanup_on_failure`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.create_sine_tone_source(...)`](#apidccunrealcreate_sine_tone_source) -> `unreal_tools.metasound.create_sine_tone_source` - Shares module and name terms; may be useful in the same workflow.; source [metasound.py:61](C:/depot/tools/unreal_tools/metasound.py:61)
@@ -10336,9 +10421,9 @@ No public functions discovered.
 - Signature: `create_validation_map(map_path="/Game/Developers/AI_Validation/Disposable_TestMap", spawn_actors=None, test_steps=None, save=True)`
 - API names: `create_validation_map`
 - Args:
-  - `map_path`, default `'/Game/Developers/AI_Validation/Disposable_TestMap'`
-  - `spawn_actors`, default `None`
-  - `test_steps`, default `None`
+  - `map_path`, default `/Game/Developers/AI_Validation/Disposable_TestMap`
+  - `spawn_actors`, required
+  - `test_steps`, required
   - `save`, default `True`
 - Description: Create/open a disposable validation map and return editor readback evidence.
 - Source: [level.py:261](C:/depot/tools/unreal_tools/level.py:261)
@@ -10352,8 +10437,8 @@ No public functions discovered.
   - `blueprint_path`, required
   - `variable_name`, required
   - `variable_type`, required
-  - `is_array`, default `False`
-  - `default_value`, default `None`
+  - `is_array`, required
+  - `default_value`, required
   - `save`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.create_from_template(...)`](#apidccunrealcreate_from_template) -> `unreal_tools.blueprint.create_from_template` - Shares module and name terms; may be useful in the same workflow.; source [blueprint.py:894](C:/depot/tools/unreal_tools/blueprint.py:894)
@@ -10367,7 +10452,7 @@ No public functions discovered.
 - API names: `delete_actor`
 - Args:
   - `actor_query`, required
-  - `dry_run`, default `False`
+  - `dry_run`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.resolve_actor(...)`](#apidccunrealresolve_actor) -> `unreal_tools.level.resolve_actor` - Shares module and name terms; may be useful in the same workflow.; source [level.py:117](C:/depot/tools/unreal_tools/level.py:117)
 - Source: [level.py:331](C:/depot/tools/unreal_tools/level.py:331)
@@ -10379,7 +10464,7 @@ No public functions discovered.
 - API names: `delete_assets`
 - Args:
   - `asset_paths`, required
-  - `dry_run`, default `False`
+  - `dry_run`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.save_assets(...)`](#apidccunrealsave_assets) -> `unreal_tools.assets.save_assets` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:285](C:/depot/tools/unreal_tools/assets.py:285)
 - Description: Deletes exact Unreal assets idempotently. :param asset_paths: asset path or paths to delete :param dry_run: whether to inspect without mutation :return: JSON deletion receipt
@@ -10494,7 +10579,7 @@ No public functions discovered.
 - Args:
   - `source_asset_path`, required
   - `target_asset_path`, required
-  - `dry_run`, default `False`
+  - `dry_run`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.find_asset_path_by_name(...)`](#apidccunrealfind_asset_path_by_name) -> `unreal_tools.assets.find_asset_path_by_name` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:124](C:/depot/tools/unreal_tools/assets.py:124)
   - same_module: [`api.dcc.unreal.inspect_asset(...)`](#apidccunrealinspect_asset) -> `unreal_tools.assets.inspect_asset` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:87](C:/depot/tools/unreal_tools/assets.py:87)
@@ -10539,7 +10624,7 @@ No public functions discovered.
 - API names: `export_animation_assets`
 - Args:
   - `asset_paths` (Iterable[str]), required
-  - `destination` (str), default `''`
+  - `destination` (str), required
 - Related functions:
   - same_module: [`api.dcc.unreal.export_selected_animation_assets(...)`](#apidccunrealexport_selected_animation_assets) -> `unreal_tools.animation_interchange_exporter.export_selected_animation_assets` - Shares module and name terms; may be useful in the same workflow.; source [animation_interchange_exporter.py:53](C:/depot/tools/unreal_tools/animation_interchange_exporter.py:53)
 - Source: [animation_interchange_exporter.py:14](C:/depot/tools/unreal_tools/animation_interchange_exporter.py:14)
@@ -10550,7 +10635,7 @@ No public functions discovered.
 - Signature: `export_selected_animation_assets(destination: str = "") -> dict[str, Any]`
 - API names: `export_selected_animation_assets`
 - Args:
-  - `destination` (str), default `''`
+  - `destination` (str), required
 - Related functions:
   - same_module: [`api.dcc.unreal.export_animation_assets(...)`](#apidccunrealexport_animation_assets) -> `unreal_tools.animation_interchange_exporter.export_animation_assets` - Shares module and name terms; may be useful in the same workflow.; source [animation_interchange_exporter.py:14](C:/depot/tools/unreal_tools/animation_interchange_exporter.py:14)
 - Source: [animation_interchange_exporter.py:53](C:/depot/tools/unreal_tools/animation_interchange_exporter.py:53)
@@ -10577,10 +10662,10 @@ No public functions discovered.
 - Signature: `find_actor_by_blueprint_or_skeletal_mesh(blueprint_path=None, skeletal_mesh_path=None, shot_sequence=None, namespace=None)`
 - API names: `find_actor_by_blueprint_or_skeletal_mesh`
 - Args:
-  - `blueprint_path`, default `None`
-  - `skeletal_mesh_path`, default `None`
-  - `shot_sequence`, default `None`
-  - `namespace`, default `None`
+  - `blueprint_path`, required
+  - `skeletal_mesh_path`, required
+  - `shot_sequence`, required
+  - `namespace`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.add_blueprint_mesh_components_to_level_sequence(...)`](#apidccunrealadd_blueprint_mesh_components_to_level_sequence) -> `unreal_tools.sequence_importer.add_blueprint_mesh_components_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:262](C:/depot/tools/unreal_tools/sequence_importer.py:262)
   - same_module: [`api.dcc.unreal.add_skeletal_mesh_components_to_level_sequence(...)`](#apidccunrealadd_skeletal_mesh_components_to_level_sequence) -> `unreal_tools.sequence_importer.add_skeletal_mesh_components_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:94](C:/depot/tools/unreal_tools/sequence_importer.py:94)
@@ -10597,9 +10682,9 @@ No public functions discovered.
 - API names: `find_asset_path_by_name`, `find_assets`
 - Args:
   - `file_name`, required
-  - `expected_class`, default `''`
-  - `directory`, default `'/Game'`
-  - `allow_engine`, default `False`
+  - `expected_class`, required
+  - `directory`, default `/Game`
+  - `allow_engine`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.create_by_class_path(...)`](#apidccunrealcreate_by_class_path) -> `unreal_tools.assets.create_by_class_path` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:299](C:/depot/tools/unreal_tools/assets.py:299)
   - same_module: [`api.dcc.unreal.duplicate_asset(...)`](#apidccunrealduplicate_asset) -> `unreal_tools.assets.duplicate_asset` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:268](C:/depot/tools/unreal_tools/assets.py:268)
@@ -10648,7 +10733,7 @@ No public functions discovered.
 - API names: `find_compatible_animations`
 - Args:
   - `skeleton_path`, required
-  - `directory`, default `'/Game/'`
+  - `directory`, default `/Game/`
 - Related functions:
   - same_module: [`api.dcc.unreal.retarget_imported_animations_if_needed(...)`](#apidccunrealretarget_imported_animations_if_needed) -> `unreal_tools.animation.retarget_imported_animations_if_needed` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:348](C:/depot/tools/unreal_tools/animation.py:348)
 - Source: [animation.py:476](C:/depot/tools/unreal_tools/animation.py:476)
@@ -10677,7 +10762,7 @@ No public functions discovered.
 - API names: `find_references`
 - Args:
   - `target_name`, required
-  - `folder_path`, default `'/Game/'`
+  - `folder_path`, default `/Game/`
 - Source: [project.py:105](C:/depot/tools/unreal_tools/project.py:105)
 
 ### `api.dcc.unreal.find_skeletal_meshes_using_skeleton(...)`
@@ -10747,8 +10832,8 @@ No public functions discovered.
 - Signature: `get_all_assets_of_type(type='Skeleton', directory="/Game/")`
 - API names: `get_all_assets_of_type`
 - Args:
-  - `type`, default `'Skeleton'`
-  - `directory`, default `'/Game/'`
+  - `type`, default `Skeleton`
+  - `directory`, default `/Game/`
 - Description: Return stable Asset Registry identities for one Unreal asset class.
 - Source: [get_skeletons.py:4](C:/depot/tools/unreal_tools/get_skeletons.py:4)
 
@@ -10804,8 +10889,8 @@ No public functions discovered.
 - API names: `get_blueprints_using_skeleton`
 - Args:
   - `skeleton_path`, required
-  - `asset_registry`, default `None`
-  - `mesh_string`, default `None`
+  - `asset_registry`, required
+  - `mesh_string`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.get_blueprints_using_skeleton_cmd(...)`](#apidccunrealget_blueprints_using_skeleton_cmd) -> `unreal_tools.sequence_importer.get_blueprints_using_skeleton_cmd` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:591](C:/depot/tools/unreal_tools/sequence_importer.py:591)
   - same_module: [`api.dcc.unreal.get_skeleton_from_skeletal_mesh_using_metadata(...)`](#apidccunrealget_skeleton_from_skeletal_mesh_using_metadata) -> `unreal_tools.sequence_importer.get_skeleton_from_skeletal_mesh_using_metadata` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:535](C:/depot/tools/unreal_tools/sequence_importer.py:535)
@@ -10822,7 +10907,7 @@ No public functions discovered.
 - API names: `get_blueprints_using_skeleton_cmd`
 - Args:
   - `skeleton_path`, required
-  - `asset_registry`, default `None`
+  - `asset_registry`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.get_blueprints_using_skeleton(...)`](#apidccunrealget_blueprints_using_skeleton) -> `unreal_tools.sequence_importer.get_blueprints_using_skeleton` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:671](C:/depot/tools/unreal_tools/sequence_importer.py:671)
   - same_module: [`api.dcc.unreal.get_skeleton_from_skeletal_mesh_using_metadata(...)`](#apidccunrealget_skeleton_from_skeletal_mesh_using_metadata) -> `unreal_tools.sequence_importer.get_skeleton_from_skeletal_mesh_using_metadata` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:535](C:/depot/tools/unreal_tools/sequence_importer.py:535)
@@ -10862,7 +10947,7 @@ No public functions discovered.
 - Signature: `get_control_rig_class(control_rig_path = "Face_ControlBoard_CtrlRig")`
 - API names: `get_control_rig_class`
 - Args:
-  - `control_rig_path`, default `'Face_ControlBoard_CtrlRig'`
+  - `control_rig_path`, default `Face_ControlBoard_CtrlRig`
 - Related functions:
   - same_module: [`api.dcc.unreal.get_blueprint_class_from_binding(...)`](#apidccunrealget_blueprint_class_from_binding) -> `unreal_tools.sequence_importer.get_blueprint_class_from_binding` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:1271](C:/depot/tools/unreal_tools/sequence_importer.py:1271)
   - same_module: [`api.dcc.unreal.get_actor_from_binding(...)`](#apidccunrealget_actor_from_binding) -> `unreal_tools.sequence_importer.get_actor_from_binding` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:1240](C:/depot/tools/unreal_tools/sequence_importer.py:1240)
@@ -10904,7 +10989,7 @@ No public functions discovered.
 - Args:
   - `blueprint`, required
   - `sequence_path`, required
-  - `actor`, default `None`
+  - `actor`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.add_blueprint_mesh_components_to_level_sequence(...)`](#apidccunrealadd_blueprint_mesh_components_to_level_sequence) -> `unreal_tools.sequence_importer.add_blueprint_mesh_components_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:262](C:/depot/tools/unreal_tools/sequence_importer.py:262)
   - same_module: [`api.dcc.unreal.add_skeletal_mesh_components_to_level_sequence(...)`](#apidccunrealadd_skeletal_mesh_components_to_level_sequence) -> `unreal_tools.sequence_importer.add_skeletal_mesh_components_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:94](C:/depot/tools/unreal_tools/sequence_importer.py:94)
@@ -10922,7 +11007,7 @@ No public functions discovered.
 - Args:
   - `joint_map`, required
   - `finger_name`, required
-  - `side`, default `'Left'`
+  - `side`, default `Left`
 - Related functions:
   - same_module: [`api.dcc.unreal.build_finger_modules(...)`](#apidccunrealbuild_finger_modules) -> `unreal_tools.control_rig.build_finger_modules` - Shares module and name terms; may be useful in the same workflow.; source [control_rig.py:317](C:/depot/tools/unreal_tools/control_rig.py:317)
   - same_module: [`api.dcc.unreal.get_bone_hierarchy(...)`](#apidccunrealget_bone_hierarchy) -> `unreal_tools.control_rig.get_bone_hierarchy` - Shares module and name terms; may be useful in the same workflow.; source [control_rig.py:124](C:/depot/tools/unreal_tools/control_rig.py:124)
@@ -11165,7 +11250,7 @@ No public functions discovered.
   - `source_path` (str), required
   - `destination_path` (str), required
   - `destination_name` (str), required
-  - `replace_existing` (bool), default `False`
+  - `replace_existing` (bool), required
   - `save` (bool), default `True`
 - Description: Import an FBX's own mesh, Skeleton, and animations for editor retargeting. A motion-only FBX may create a Skeleton/AnimSequence but no SkeletalMesh. The report keeps that distinction explicit because IK Retargeter baking needs a source SkeletalMesh, not merely a Skeleton asset.
 - Source: [animation_source_import.py:12](C:/depot/tools/unreal_tools/animation_source_import.py:12)
@@ -11179,7 +11264,7 @@ No public functions discovered.
   - `anim_path`, required
   - `skeleton_path`, required
   - `destination_path`, required
-  - `destination_name`, default `''`
+  - `destination_name`, required
   - `replace_existing`, default `True`
 - Description: Import animation-only FBX data and verify the final Asset Registry path.
 - Source: [animation_import_adapter.py:6](C:/depot/tools/unreal_tools/animation_import_adapter.py:6)
@@ -11201,12 +11286,12 @@ No public functions discovered.
 - API names: `import_fbx_verified`
 - Args:
   - `source_file` (str), required
-  - `destination_path` (str), default `'/Game/AIStudio/Imports'`
-  - `subject` (str), default `'asset'`
-  - `skeleton_path` (str), default `''`
-  - `replace_existing` (bool), default `False`
+  - `destination_path` (str), default `/Game/AIStudio/Imports`
+  - `subject` (str), default `asset`
+  - `skeleton_path` (str), required
+  - `replace_existing` (bool), required
   - `save` (bool), default `True`
-  - `assemble_lods` (bool), default `False`
+  - `assemble_lods` (bool), required
 - Related functions:
   - same_module: [`api.dcc.unreal.resolve_import_destination(...)`](#apidccunrealresolve_import_destination) -> `unreal_tools.asset_transfer_adapter.resolve_import_destination` - Shares module and name terms; may be useful in the same workflow.; source [asset_transfer_adapter.py:11](C:/depot/tools/unreal_tools/asset_transfer_adapter.py:11)
 - Description: Import an FBX and verify its assets, including skeletal mesh to Skeleton links.
@@ -11246,10 +11331,10 @@ No public functions discovered.
 - Args:
   - `source_file` (str), required
   - `rig_name` (str), required
-  - `destination_path` (str), default `'/Game/Characters'`
-  - `existing_skeletal_mesh_path` (str), default `''`
-  - `skeleton_mode` (str), default `'create_new'`
-  - `existing_skeleton_path` (str), default `''`
+  - `destination_path` (str), default `/Game/Characters`
+  - `existing_skeletal_mesh_path` (str), required
+  - `skeleton_mode` (str), default `create_new`
+  - `existing_skeleton_path` (str), required
   - `create_physics_asset` (bool), default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.list_skeletal_import_targets(...)`](#apidccunreallist_skeletal_import_targets) -> `unreal_tools.skeletal_mesh_import.list_skeletal_import_targets` - Shares module and name terms; may be useful in the same workflow.; source [skeletal_mesh_import.py:25](C:/depot/tools/unreal_tools/skeletal_mesh_import.py:25)
@@ -11297,9 +11382,9 @@ No public functions discovered.
 - API names: `inspect_authority_flow`
 - Args:
   - `blueprint_path`, required
-  - `required_variables`, default `None`
-  - `required_server_rpcs`, default `None`
-  - `required_onrep_functions`, default `None`
+  - `required_variables`, required
+  - `required_server_rpcs`, required
+  - `required_onrep_functions`, required
 - Description: Read back graph and generated-class evidence for an authoritative Blueprint flow.
 - Source: [networking.py:53](C:/depot/tools/unreal_tools/networking.py:53)
 
@@ -11337,8 +11422,8 @@ No public functions discovered.
 - API names: `inspect_character`
 - Args:
   - `character_blueprint_path`, required
-  - `expected_anim_class_contains`, default `''`
-  - `property_names`, default `None`
+  - `expected_anim_class_contains`, required
+  - `property_names`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.validate_character_montages(...)`](#apidccunrealvalidate_character_montages) -> `unreal_tools.runtime.validate_character_montages` - Shares module and name terms; may be useful in the same workflow.; source [runtime.py:157](C:/depot/tools/unreal_tools/runtime.py:157)
 - Source: [runtime.py:132](C:/depot/tools/unreal_tools/runtime.py:132)
@@ -11350,7 +11435,7 @@ No public functions discovered.
 - API names: `inspect_data_table`
 - Args:
   - `asset_path`, required
-  - `include_rows`, default `False`
+  - `include_rows`, required
   - `max_rows`, default `200`
 - Description: Inspects a Data Table's row struct, columns, rows, and JSON export. :param asset_path: Unreal Data Table content path :param include_rows: whether to include exported row payloads :param max_rows: maximum exported rows returned in the receipt :return: JSON Data Table readback receipt
 - Source: [data_tables.py:44](C:/depot/tools/unreal_tools/data_tables.py:44)
@@ -11374,7 +11459,7 @@ No public functions discovered.
 - API names: `inspect_domain_asset`
 - Args:
   - `asset_path`, required
-  - `expected_type`, default `''`
+  - `expected_type`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.create_domain_asset(...)`](#apidccunrealcreate_domain_asset) -> `unreal_tools.domain_assets.create_domain_asset` - Shares module and name terms; may be useful in the same workflow.; source [domain_assets.py:128](C:/depot/tools/unreal_tools/domain_assets.py:128)
 - Description: Inspects a supported domain asset through registry and reflected readback. :param asset_path: Unreal content path :param expected_type: optional supported Tech Connector domain asset type :return: JSON inspection receipt
@@ -11428,8 +11513,8 @@ No public functions discovered.
 - API names: `inspect_imported_animation_pipeline`
 - Args:
   - `imported_paths`, required
-  - `target_skeleton_path`, default `''`
-  - `target_skeletal_mesh_path`, default `''`
+  - `target_skeleton_path`, required
+  - `target_skeletal_mesh_path`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.report_animation_pipeline_assets(...)`](#apidccunrealreport_animation_pipeline_assets) -> `unreal_tools.animation.report_animation_pipeline_assets` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:444](C:/depot/tools/unreal_tools/animation.py:444)
   - same_module: [`api.dcc.unreal.create_or_update_animation_blueprint(...)`](#apidccunrealcreate_or_update_animation_blueprint) -> `unreal_tools.animation.create_or_update_animation_blueprint` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:495](C:/depot/tools/unreal_tools/animation.py:495)
@@ -11460,7 +11545,7 @@ No public functions discovered.
 - API names: `inspect_reflected`
 - Args:
   - `asset_path`, required
-  - `property_names`, default `None`
+  - `property_names`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.inspect_asset(...)`](#apidccunrealinspect_asset) -> `unreal_tools.assets.inspect_asset` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:87](C:/depot/tools/unreal_tools/assets.py:87)
   - same_module: [`api.dcc.unreal.set_reflected_property(...)`](#apidccunrealset_reflected_property) -> `unreal_tools.assets.set_reflected_property` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:319](C:/depot/tools/unreal_tools/assets.py:319)
@@ -11516,7 +11601,7 @@ No public functions discovered.
 - API names: `install_ai_studio_bridge_plugin`
 - Args:
   - `uproject_path`, required
-  - `source_plugin_root`, default `None`
+  - `source_plugin_root`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.build_ai_studio_bridge_plugin(...)`](#apidccunrealbuild_ai_studio_bridge_plugin) -> `unreal_tools.unreal_project_data.build_ai_studio_bridge_plugin` - Shares module and name terms; may be useful in the same workflow.; source [unreal_project_data.py:333](C:/depot/tools/unreal_tools/unreal_project_data.py:333)
   - same_module: [`api.dcc.unreal.ensure_unreal_python_plugin_enabled(...)`](#apidccunrealensure_unreal_python_plugin_enabled) -> `unreal_tools.unreal_project_data.ensure_unreal_python_plugin_enabled` - Shares module and name terms; may be useful in the same workflow.; source [unreal_project_data.py:121](C:/depot/tools/unreal_tools/unreal_project_data.py:121)
@@ -11532,7 +11617,7 @@ No public functions discovered.
 - Args:
   - `blueprint`, required
   - `joint_map`, required
-  - `pivot_overrides`, default `None`
+  - `pivot_overrides`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.verify_reverse_feet(...)`](#apidccunrealverify_reverse_feet) -> `unreal_tools.reverse_foot.verify_reverse_feet` - Shares module and name terms; may be useful in the same workflow.; source [reverse_foot.py:270](C:/depot/tools/unreal_tools/reverse_foot.py:270)
 - Description: Install on existing rigs and fresh builds using mapped reference bones. Assets are local to each rig, so different characters cannot overwrite one another's pivot placement. Engine-provided modules are never modified. Optional pivot_overrides maps Left/Right to named reference-pose positions in Unreal rig space, allowing authored Maya pivots to be transferred.
@@ -11621,8 +11706,8 @@ No public functions discovered.
 - API names: `list_module_inputs`
 - Args:
   - `asset_path` (str), required
-  - `emitter_name` (str), default `''`
-  - `include_topology` (bool), default `False`
+  - `emitter_name` (str), required
+  - `include_topology` (bool), required
 - Related functions:
   - same_module: [`api.dcc.unreal.set_module_input(...)`](#apidccunrealset_module_input) -> `unreal_tools.niagara.set_module_input` - Shares module and name terms; may be useful in the same workflow.; source [niagara.py:314](C:/depot/tools/unreal_tools/niagara.py:314)
 - Source: [niagara.py:141](C:/depot/tools/unreal_tools/niagara.py:141)
@@ -11645,7 +11730,7 @@ No public functions discovered.
 - Signature: `list_skeletal_import_targets(directory: str = "/Game") -> dict[str, Any]`
 - API names: `list_skeletal_import_targets`
 - Args:
-  - `directory` (str), default `'/Game'`
+  - `directory` (str), default `/Game`
 - Related functions:
   - same_module: [`api.dcc.unreal.import_skeletal_mesh_fbx(...)`](#apidccunrealimport_skeletal_mesh_fbx) -> `unreal_tools.skeletal_mesh_import.import_skeletal_mesh_fbx` - Shares module and name terms; may be useful in the same workflow.; source [skeletal_mesh_import.py:64](C:/depot/tools/unreal_tools/skeletal_mesh_import.py:64)
 - Source: [skeletal_mesh_import.py:25](C:/depot/tools/unreal_tools/skeletal_mesh_import.py:25)
@@ -11696,7 +11781,7 @@ No public functions discovered.
 - Signature: `load_level_sequence(sequence_path="/Game/Cinematics/Test_Anim/Test_Anim_shot1/Test_Anim_shot1")`
 - API names: `load_level_sequence`
 - Args:
-  - `sequence_path`, default `'/Game/Cinematics/Test_Anim/Test_Anim_shot1/Test_Anim_shot1'`
+  - `sequence_path`, default `/Game/Cinematics/Test_Anim/Test_Anim_shot1/Test_Anim_shot1`
 - Related functions:
   - same_module: [`api.dcc.unreal.add_actor_to_level_sequence(...)`](#apidccunrealadd_actor_to_level_sequence) -> `unreal_tools.sequence_importer.add_actor_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:16](C:/depot/tools/unreal_tools/sequence_importer.py:16)
   - same_module: [`api.dcc.unreal.add_anim_to_level_sequence(...)`](#apidccunrealadd_anim_to_level_sequence) -> `unreal_tools.sequence_importer.add_anim_to_level_sequence` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:201](C:/depot/tools/unreal_tools/sequence_importer.py:201)
@@ -11721,10 +11806,10 @@ No public functions discovered.
 - API names: `manifest_from_workspace`
 - Args:
   - `document` (Mapping[str, Any]), required
-  - `mode` (str), default `'gameplay'`
-  - `destination_path` (str), default `'/Game/Animations'`
-  - `conflict_policy` (str), default `'update'`
-  - `source_control_policy` (str), default `'auto'`
+  - `mode` (str), default `gameplay`
+  - `destination_path` (str), default `/Game/Animations`
+  - `conflict_policy` (str), default `update`
+  - `source_control_policy` (str), default `auto`
 - Related functions:
   - same_module: [`api.dcc.unreal.preflight_sequence_workspace(...)`](#apidccunrealpreflight_sequence_workspace) -> `unreal_tools.sequence_publish_adapter.preflight_sequence_workspace` - Shares module and name terms; may be useful in the same workflow.; source [sequence_publish_adapter.py:142](C:/depot/tools/unreal_tools/sequence_publish_adapter.py:142)
   - same_module: [`api.dcc.unreal.publish_sequence_workspace(...)`](#apidccunrealpublish_sequence_workspace) -> `unreal_tools.sequence_publish_adapter.publish_sequence_workspace` - Shares module and name terms; may be useful in the same workflow.; source [sequence_publish_adapter.py:66](C:/depot/tools/unreal_tools/sequence_publish_adapter.py:66)
@@ -11736,8 +11821,8 @@ No public functions discovered.
 - Signature: `multiplayer_pie_validate(`
 - API names: `multiplayer_pie_validate`
 - Args:
-  - `target_assets`, default `None`
-  - `expected`, default `None`
+  - `target_assets`, required
+  - `expected`, required
   - `client_count`, default `2`
   - `start_pie`, default `True`
 - Related functions:
@@ -11767,8 +11852,8 @@ No public functions discovered.
 - API names: `normalize_sequence_manifest`
 - Args:
   - `value` (Mapping[str, Any] | None), required
-  - `mode` (str), default `'gameplay'`
-  - `destination_path` (str), default `'/Game/Animations'`
+  - `mode` (str), default `gameplay`
+  - `destination_path` (str), default `/Game/Animations`
 - Related functions:
   - same_module: [`api.dcc.unreal.validate_sequence_manifest(...)`](#apidccunrealvalidate_sequence_manifest) -> `unreal_tools.sequence_import_contract.validate_sequence_manifest` - Shares module and name terms; may be useful in the same workflow.; source [sequence_import_contract.py:95](C:/depot/tools/unreal_tools/sequence_import_contract.py:95)
   - same_module: [`api.dcc.unreal.cinematic_payload_from_manifest(...)`](#apidccunrealcinematic_payload_from_manifest) -> `unreal_tools.sequence_import_contract.cinematic_payload_from_manifest` - Shares module and name terms; may be useful in the same workflow.; source [sequence_import_contract.py:153](C:/depot/tools/unreal_tools/sequence_import_contract.py:153)
@@ -11859,8 +11944,8 @@ No public functions discovered.
 - Signature: `open_content_browser(folder_path="/Game/", new_browser=False)`
 - API names: `open_content_browser`
 - Args:
-  - `folder_path`, default `'/Game/'`
-  - `new_browser`, default `False`
+  - `folder_path`, default `/Game/`
+  - `new_browser`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.open_asset(...)`](#apidccunrealopen_asset) -> `unreal_tools.navigation.open_asset` - Shares module and name terms; may be useful in the same workflow.; source [navigation.py:22](C:/depot/tools/unreal_tools/navigation.py:22)
   - same_module: [`api.dcc.unreal.open_window(...)`](#apidccunrealopen_window) -> `unreal_tools.navigation.open_window` - Shares module and name terms; may be useful in the same workflow.; source [navigation.py:33](C:/depot/tools/unreal_tools/navigation.py:33)
@@ -11911,9 +11996,9 @@ No public functions discovered.
 - Signature: `pie_validate(target_assets=None, expected=None, start_pie=False)`
 - API names: `pie_validate`
 - Args:
-  - `target_assets`, default `None`
-  - `expected`, default `None`
-  - `start_pie`, default `False`
+  - `target_assets`, required
+  - `expected`, required
+  - `start_pie`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.multiplayer_pie_validate(...)`](#apidccunrealmultiplayer_pie_validate) -> `unreal_tools.runtime.multiplayer_pie_validate` - Shares module and name terms; may be useful in the same workflow.; source [runtime.py:245](C:/depot/tools/unreal_tools/runtime.py:245)
   - same_module: [`api.dcc.unreal.begin_pie(...)`](#apidccunrealbegin_pie) -> `unreal_tools.runtime.begin_pie` - Shares module and name terms; may be useful in the same workflow.; source [runtime.py:58](C:/depot/tools/unreal_tools/runtime.py:58)
@@ -11930,8 +12015,8 @@ No public functions discovered.
 - API names: `preflight_sequence_import_from_json`
 - Args:
   - `anim_dict_path`, required
-  - `mode`, default `'gameplay'`
-  - `destination_path`, default `'/Game/Animations'`
+  - `mode`, default `gameplay`
+  - `destination_path`, default `/Game/Animations`
 - Related functions:
   - same_module: [`api.dcc.unreal.call('unreal_tools.sequence_importer.create_cinematic_sequence_from_json', ...)`](#apidccunrealcallunreal_toolssequence_importercreate_cinematic_sequence_from_json) -> `unreal_tools.sequence_importer.create_cinematic_sequence_from_json` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:1627](C:/depot/tools/unreal_tools/sequence_importer.py:1627)
   - same_module: [`api.dcc.unreal.import_gameplay_animations_from_json(...)`](#apidccunrealimport_gameplay_animations_from_json) -> `unreal_tools.sequence_importer.import_gameplay_animations_from_json` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:852](C:/depot/tools/unreal_tools/sequence_importer.py:852)
@@ -11948,13 +12033,13 @@ No public functions discovered.
 - API names: `preflight_sequence_workspace`
 - Args:
   - `document` (Mapping[str, Any]), required
-  - `mode` (str), default `'gameplay'`
-  - `destination_path` (str), default `'/Game/Animations'`
-  - `conflict_policy` (str), default `'update'`
-  - `source_control_policy` (str), default `'auto'`
-  - `unreal_project_path` (str), default `''`
-  - `unreal_command_path` (str), default `''`
-  - `log_file_path` (str), default `''`
+  - `mode` (str), default `gameplay`
+  - `destination_path` (str), default `/Game/Animations`
+  - `conflict_policy` (str), default `update`
+  - `source_control_policy` (str), default `auto`
+  - `unreal_project_path` (str), required
+  - `unreal_command_path` (str), required
+  - `log_file_path` (str), required
 - Related functions:
   - same_module: [`api.dcc.unreal.publish_sequence_workspace(...)`](#apidccunrealpublish_sequence_workspace) -> `unreal_tools.sequence_publish_adapter.publish_sequence_workspace` - Shares module and name terms; may be useful in the same workflow.; source [sequence_publish_adapter.py:66](C:/depot/tools/unreal_tools/sequence_publish_adapter.py:66)
   - same_module: [`api.dcc.unreal.manifest_from_workspace(...)`](#apidccunrealmanifest_from_workspace) -> `unreal_tools.sequence_publish_adapter.manifest_from_workspace` - Shares module and name terms; may be useful in the same workflow.; source [sequence_publish_adapter.py:15](C:/depot/tools/unreal_tools/sequence_publish_adapter.py:15)
@@ -11970,7 +12055,7 @@ No public functions discovered.
   - `blueprint_path`, required
   - `graph_name`, required
   - `palette_action`, required
-  - `temp_folder`, default `'/Game/AIStudio/Temp/NodeProbes'`
+  - `temp_folder`, default `/Game/AIStudio/Temp/NodeProbes`
 - Related functions:
   - same_module: [`api.dcc.unreal.describe_node_action(...)`](#apidccunrealdescribe_node_action) -> `unreal_tools.blueprint.describe_node_action` - Shares module and name terms; may be useful in the same workflow.; source [blueprint.py:673](C:/depot/tools/unreal_tools/blueprint.py:673)
   - same_module: [`api.dcc.unreal.add_node_to_graph(...)`](#apidccunrealadd_node_to_graph) -> `unreal_tools.blueprint.add_node_to_graph` - Shares module and name terms; may be useful in the same workflow.; source [blueprint.py:559](C:/depot/tools/unreal_tools/blueprint.py:559)
@@ -11985,10 +12070,10 @@ No public functions discovered.
 - Signature: `project_debug(directory="/Game/", paths=None, compile_blueprints=True, save=False)`
 - API names: `project_debug`
 - Args:
-  - `directory`, default `'/Game/'`
-  - `paths`, default `None`
+  - `directory`, default `/Game/`
+  - `paths`, required
   - `compile_blueprints`, default `True`
-  - `save`, default `False`
+  - `save`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.project_snapshot(...)`](#apidccunrealproject_snapshot) -> `unreal_tools.project.project_snapshot` - Shares module and name terms; may be useful in the same workflow.; source [project.py:12](C:/depot/tools/unreal_tools/project.py:12)
 - Source: [project.py:51](C:/depot/tools/unreal_tools/project.py:51)
@@ -11999,8 +12084,8 @@ No public functions discovered.
 - Signature: `project_snapshot(directory="/Game/", mode="standard", limit=1000)`
 - API names: `project_snapshot`
 - Args:
-  - `directory`, default `'/Game/'`
-  - `mode`, default `'standard'`
+  - `directory`, default `/Game/`
+  - `mode`, default `standard`
   - `limit`, default `1000`
 - Related functions:
   - same_module: [`api.dcc.unreal.project_debug(...)`](#apidccunrealproject_debug) -> `unreal_tools.project.project_debug` - Shares module and name terms; may be useful in the same workflow.; source [project.py:51](C:/depot/tools/unreal_tools/project.py:51)
@@ -12014,7 +12099,7 @@ No public functions discovered.
 - Args:
   - `template`, required
   - `target_path`, required
-  - `parameters`, default `None`
+  - `parameters`, required
 - Description: Create a scan-backed prototype plan from a controlled template.
 - Source: [gameplay.py:125](C:/depot/tools/unreal_tools/gameplay.py:125)
 
@@ -12025,13 +12110,13 @@ No public functions discovered.
 - API names: `publish_sequence_workspace`
 - Args:
   - `document` (Mapping[str, Any]), required
-  - `mode` (str), default `'gameplay'`
-  - `destination_path` (str), default `'/Game/Animations'`
-  - `conflict_policy` (str), default `'update'`
-  - `source_control_policy` (str), default `'auto'`
-  - `unreal_project_path` (str), default `''`
-  - `unreal_command_path` (str), default `''`
-  - `log_file_path` (str), default `''`
+  - `mode` (str), default `gameplay`
+  - `destination_path` (str), default `/Game/Animations`
+  - `conflict_policy` (str), default `update`
+  - `source_control_policy` (str), default `auto`
+  - `unreal_project_path` (str), required
+  - `unreal_command_path` (str), required
+  - `log_file_path` (str), required
 - Related functions:
   - same_module: [`api.dcc.unreal.preflight_sequence_workspace(...)`](#apidccunrealpreflight_sequence_workspace) -> `unreal_tools.sequence_publish_adapter.preflight_sequence_workspace` - Shares module and name terms; may be useful in the same workflow.; source [sequence_publish_adapter.py:142](C:/depot/tools/unreal_tools/sequence_publish_adapter.py:142)
   - same_module: [`api.dcc.unreal.manifest_from_workspace(...)`](#apidccunrealmanifest_from_workspace) -> `unreal_tools.sequence_publish_adapter.manifest_from_workspace` - Shares module and name terms; may be useful in the same workflow.; source [sequence_publish_adapter.py:15](C:/depot/tools/unreal_tools/sequence_publish_adapter.py:15)
@@ -12061,9 +12146,9 @@ No public functions discovered.
 - API names: `record_asset_snapshot`
 - Args:
   - `asset_path`, required
-  - `reason`, default `''`
-  - `operation`, default `''`
-  - `metadata`, default `None`
+  - `reason`, required
+  - `operation`, required
+  - `metadata`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.restore_asset_snapshot(...)`](#apidccunrealrestore_asset_snapshot) -> `unreal_tools.rollback.restore_asset_snapshot` - Shares module and name terms; may be useful in the same workflow.; source [rollback.py:109](C:/depot/tools/unreal_tools/rollback.py:109)
 - Source: [rollback.py:71](C:/depot/tools/unreal_tools/rollback.py:71)
@@ -12074,9 +12159,9 @@ No public functions discovered.
 - Signature: `references(paths=None, compile_blueprints=True, save=False)`
 - API names: `references`
 - Args:
-  - `paths`, default `None`
+  - `paths`, required
   - `compile_blueprints`, default `True`
-  - `save`, default `False`
+  - `save`, required
 - Description: Validate paths and optionally compile Blueprints without saving by default.
 - Source: [validate.py:15](C:/depot/tools/unreal_tools/validate.py:15)
 
@@ -12086,8 +12171,8 @@ No public functions discovered.
 - Signature: `registry_readback(`
 - API names: `registry_readback`
 - Args:
-  - `imported_paths` (list[str] | tuple[str, ...] | None), default `None`
-  - `destination_path` (str), default `''`
+  - `imported_paths` (list[str] | tuple[str, ...] | None), required
+  - `destination_path` (str), required
 - Description: Prove imported packages resolve through the Asset Registry.
 - Source: [asset_transfer_adapter.py:210](C:/depot/tools/unreal_tools/asset_transfer_adapter.py:210)
 
@@ -12111,7 +12196,7 @@ No public functions discovered.
 - Args:
   - `asset_path` (str), required
   - `profile_name` (str), required
-  - `profile_type` (str), default `'constraint'`
+  - `profile_type` (str), default `constraint`
 - Related functions:
   - same_module: [`api.dcc.unreal.add_profile(...)`](#apidccunrealadd_profile) -> `unreal_tools.physics.add_profile` - Shares module and name terms; may be useful in the same workflow.; source [physics.py:98](C:/depot/tools/unreal_tools/physics.py:98)
   - same_module: [`api.dcc.unreal.set_collision_profile(...)`](#apidccunrealset_collision_profile) -> `unreal_tools.physics.set_collision_profile` - Shares module and name terms; may be useful in the same workflow.; source [physics.py:150](C:/depot/tools/unreal_tools/physics.py:150)
@@ -12126,7 +12211,7 @@ No public functions discovered.
 - Args:
   - `asset_path`, required
   - `new_asset_path`, required
-  - `dry_run`, default `False`
+  - `dry_run`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.duplicate_asset(...)`](#apidccunrealduplicate_asset) -> `unreal_tools.assets.duplicate_asset` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:268](C:/depot/tools/unreal_tools/assets.py:268)
   - same_module: [`api.dcc.unreal.find_asset_path_by_name(...)`](#apidccunrealfind_asset_path_by_name) -> `unreal_tools.assets.find_asset_path_by_name` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:124](C:/depot/tools/unreal_tools/assets.py:124)
@@ -12179,7 +12264,7 @@ No public functions discovered.
 - Args:
   - `old_name`, required
   - `new_name`, required
-  - `folder_path`, default `''`
+  - `folder_path`, required
 - Source: [project.py:124](C:/depot/tools/unreal_tools/project.py:124)
 
 ### `api.dcc.unreal.render_level_sequence(...)`
@@ -12208,8 +12293,8 @@ No public functions discovered.
 - Args:
   - `imported_paths`, required
   - `animation_paths`, required
-  - `target_skeleton_path`, default `''`
-  - `target_anim_blueprint_path`, default `''`
+  - `target_skeleton_path`, required
+  - `target_anim_blueprint_path`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.inspect_imported_animation_pipeline(...)`](#apidccunrealinspect_imported_animation_pipeline) -> `unreal_tools.animation.inspect_imported_animation_pipeline` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:253](C:/depot/tools/unreal_tools/animation.py:253)
   - same_module: [`api.dcc.unreal.create_or_update_animation_blueprint(...)`](#apidccunrealcreate_or_update_animation_blueprint) -> `unreal_tools.animation.create_or_update_animation_blueprint` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:495](C:/depot/tools/unreal_tools/animation.py:495)
@@ -12225,7 +12310,7 @@ No public functions discovered.
 - Signature: `resolve_actor(query="selected", allow_asset_lookup=True)`
 - API names: `resolve_actor`
 - Args:
-  - `query`, default `'selected'`
+  - `query`, default `selected`
   - `allow_asset_lookup`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.delete_actor(...)`](#apidccunrealdelete_actor) -> `unreal_tools.level.delete_actor` - Shares module and name terms; may be useful in the same workflow.; source [level.py:331](C:/depot/tools/unreal_tools/level.py:331)
@@ -12238,8 +12323,8 @@ No public functions discovered.
 - Signature: `resolve_animation_target(target_hint="", directory="/Game/")`
 - API names: `resolve_animation_target`
 - Args:
-  - `target_hint`, default `''`
-  - `directory`, default `'/Game/'`
+  - `target_hint`, required
+  - `directory`, default `/Game/`
 - Related functions:
   - same_module: [`api.dcc.unreal.create_or_update_animation_blueprint(...)`](#apidccunrealcreate_or_update_animation_blueprint) -> `unreal_tools.animation.create_or_update_animation_blueprint` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:495](C:/depot/tools/unreal_tools/animation.py:495)
   - same_module: [`api.dcc.unreal.inspect_imported_animation_pipeline(...)`](#apidccunrealinspect_imported_animation_pipeline) -> `unreal_tools.animation.inspect_imported_animation_pipeline` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:253](C:/depot/tools/unreal_tools/animation.py:253)
@@ -12256,8 +12341,8 @@ No public functions discovered.
 - API names: `resolve_asset`
 - Args:
   - `file_name`, required
-  - `expected_class`, default `''`
-  - `directory`, default `'/Game'`
+  - `expected_class`, required
+  - `directory`, default `/Game`
 - Related functions:
   - same_module: [`api.dcc.unreal.duplicate_asset(...)`](#apidccunrealduplicate_asset) -> `unreal_tools.assets.duplicate_asset` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:268](C:/depot/tools/unreal_tools/assets.py:268)
   - same_module: [`api.dcc.unreal.find_asset_path_by_name(...)`](#apidccunrealfind_asset_path_by_name) -> `unreal_tools.assets.find_asset_path_by_name` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:124](C:/depot/tools/unreal_tools/assets.py:124)
@@ -12301,7 +12386,7 @@ No public functions discovered.
 - Signature: `restore_asset_snapshot(token="")`
 - API names: `restore_asset_snapshot`
 - Args:
-  - `token`, default `''`
+  - `token`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.record_asset_snapshot(...)`](#apidccunrealrecord_asset_snapshot) -> `unreal_tools.rollback.record_asset_snapshot` - Shares module and name terms; may be useful in the same workflow.; source [rollback.py:71](C:/depot/tools/unreal_tools/rollback.py:71)
 - Source: [rollback.py:109](C:/depot/tools/unreal_tools/rollback.py:109)
@@ -12316,7 +12401,7 @@ No public functions discovered.
   - `source_skeletal_mesh_path` (str), required
   - `target_skeletal_mesh_path` (str), required
   - `destination_path` (str), required
-  - `destination_suffix` (str), default `'_Retargeted'`
+  - `destination_suffix` (str), default `_Retargeted`
   - `save` (bool), default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.call('unreal_tools.retargeting.retarget_animation', ...)`](#apidccunrealcallunreal_toolsretargetingretarget_animation) -> `unreal_tools.retargeting.retarget_animation` - Shares module and name terms; may be useful in the same workflow.; source [retargeting.py:388](C:/depot/tools/unreal_tools/retargeting.py:388)
@@ -12331,10 +12416,10 @@ No public functions discovered.
 - API names: `retarget_imported_animations_if_needed`
 - Args:
   - `compatibility_report`, required
-  - `source_skeletal_mesh_path`, default `''`
-  - `target_skeletal_mesh_path`, default `''`
-  - `output_path`, default `'/Game/Animations/Retargeted'`
-  - `retargeter_path`, default `''`
+  - `source_skeletal_mesh_path`, required
+  - `target_skeletal_mesh_path`, required
+  - `output_path`, default `/Game/Animations/Retargeted`
+  - `retargeter_path`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.find_compatible_animations(...)`](#apidccunrealfind_compatible_animations) -> `unreal_tools.animation.find_compatible_animations` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:476](C:/depot/tools/unreal_tools/animation.py:476)
   - same_module: [`api.dcc.unreal.inspect_imported_animation_pipeline(...)`](#apidccunrealinspect_imported_animation_pipeline) -> `unreal_tools.animation.inspect_imported_animation_pipeline` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:253](C:/depot/tools/unreal_tools/animation.py:253)
@@ -12350,8 +12435,8 @@ No public functions discovered.
 - Args:
   - `anim_dict_path`, required
   - `previous_result`, required
-  - `destination_path`, default `'/Game/Cinematics/'`
-  - `from_cmd`, default `False`
+  - `destination_path`, default `/Game/Cinematics/`
+  - `from_cmd`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.call('unreal_tools.sequence_importer.create_cinematic_sequence_from_json', ...)`](#apidccunrealcallunreal_toolssequence_importercreate_cinematic_sequence_from_json) -> `unreal_tools.sequence_importer.create_cinematic_sequence_from_json` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:1627](C:/depot/tools/unreal_tools/sequence_importer.py:1627)
   - same_module: [`api.dcc.unreal.preflight_sequence_import_from_json(...)`](#apidccunrealpreflight_sequence_import_from_json) -> `unreal_tools.sequence_importer.preflight_sequence_import_from_json` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:929](C:/depot/tools/unreal_tools/sequence_importer.py:929)
@@ -12381,7 +12466,7 @@ No public functions discovered.
   - `destination_path`, required
   - `unreal_project_path`, required
   - `log_file_path`, required
-  - `unreal_command_path`, default `'C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'`
+  - `unreal_command_path`, default `C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe`
 - Related functions:
   - same_module: [`api.dcc.unreal.run_retry_failed_cinematic_sequence(...)`](#apidccunrealrun_retry_failed_cinematic_sequence) -> `unreal_tools.unreal_subprocess.run_retry_failed_cinematic_sequence` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:178](C:/depot/tools/unreal_tools/unreal_subprocess.py:178)
   - same_module: [`api.dcc.unreal.run_create_modular_control_rig(...)`](#apidccunrealrun_create_modular_control_rig) -> `unreal_tools.unreal_subprocess.run_create_modular_control_rig` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:249](C:/depot/tools/unreal_tools/unreal_subprocess.py:249)
@@ -12402,7 +12487,7 @@ No public functions discovered.
   - `joint_map`, required
   - `unreal_project_path`, required
   - `log_file_path`, required
-  - `unreal_command_path`, default `'C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'`
+  - `unreal_command_path`, default `C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe`
 - Related functions:
   - same_module: [`api.dcc.unreal.run_create_cinematic_sequence(...)`](#apidccunrealrun_create_cinematic_sequence) -> `unreal_tools.unreal_subprocess.run_create_cinematic_sequence` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:149](C:/depot/tools/unreal_tools/unreal_subprocess.py:149)
   - same_module: [`api.dcc.unreal.run_get_skeletons(...)`](#apidccunrealrun_get_skeletons) -> `unreal_tools.unreal_subprocess.run_get_skeletons` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:107](C:/depot/tools/unreal_tools/unreal_subprocess.py:107)
@@ -12420,8 +12505,8 @@ No public functions discovered.
 - Args:
   - `unreal_project_path`, required
   - `log_file_path`, required
-  - `unreal_command_path`, default `'C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'`
-  - `asset_type`, default `'Skeleton'`
+  - `unreal_command_path`, default `C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe`
+  - `asset_type`, default `Skeleton`
 - Related functions:
   - same_module: [`api.dcc.unreal.run_create_cinematic_sequence(...)`](#apidccunrealrun_create_cinematic_sequence) -> `unreal_tools.unreal_subprocess.run_create_cinematic_sequence` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:149](C:/depot/tools/unreal_tools/unreal_subprocess.py:149)
   - same_module: [`api.dcc.unreal.run_create_modular_control_rig(...)`](#apidccunrealrun_create_modular_control_rig) -> `unreal_tools.unreal_subprocess.run_create_modular_control_rig` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:249](C:/depot/tools/unreal_tools/unreal_subprocess.py:249)
@@ -12440,7 +12525,7 @@ No public functions discovered.
   - `anim_dict_path`, required
   - `unreal_project_path`, required
   - `log_file_path`, required
-  - `unreal_command_path`, default `'C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'`
+  - `unreal_command_path`, default `C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe`
 - Related functions:
   - same_module: [`api.dcc.unreal.run_import_skeletal_mesh_fbx(...)`](#apidccunrealrun_import_skeletal_mesh_fbx) -> `unreal_tools.unreal_subprocess.run_import_skeletal_mesh_fbx` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:85](C:/depot/tools/unreal_tools/unreal_subprocess.py:85)
   - same_module: [`api.dcc.unreal.run_list_skeletal_import_targets(...)`](#apidccunrealrun_list_skeletal_import_targets) -> `unreal_tools.unreal_subprocess.run_list_skeletal_import_targets` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:77](C:/depot/tools/unreal_tools/unreal_subprocess.py:77)
@@ -12458,10 +12543,10 @@ No public functions discovered.
 - Args:
   - `source_file`, required
   - `rig_name`, required
-  - `destination_path`, default `'/Game/Characters'`
-  - `existing_skeletal_mesh_path`, default `''`
-  - `skeleton_mode`, default `'create_new'`
-  - `existing_skeleton_path`, default `''`
+  - `destination_path`, default `/Game/Characters`
+  - `existing_skeletal_mesh_path`, required
+  - `skeleton_mode`, default `create_new`
+  - `existing_skeleton_path`, required
   - `create_physics_asset`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.run_list_skeletal_import_targets(...)`](#apidccunrealrun_list_skeletal_import_targets) -> `unreal_tools.unreal_subprocess.run_list_skeletal_import_targets` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:77](C:/depot/tools/unreal_tools/unreal_subprocess.py:77)
@@ -12478,7 +12563,7 @@ No public functions discovered.
 - Signature: `run_list_skeletal_import_targets(directory="/Game")`
 - API names: `run_list_skeletal_import_targets`
 - Args:
-  - `directory`, default `'/Game'`
+  - `directory`, default `/Game`
 - Related functions:
   - same_module: [`api.dcc.unreal.run_import_skeletal_mesh_fbx(...)`](#apidccunrealrun_import_skeletal_mesh_fbx) -> `unreal_tools.unreal_subprocess.run_import_skeletal_mesh_fbx` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:85](C:/depot/tools/unreal_tools/unreal_subprocess.py:85)
   - same_module: [`api.dcc.unreal.run_import_gameplay_animations(...)`](#apidccunrealrun_import_gameplay_animations) -> `unreal_tools.unreal_subprocess.run_import_gameplay_animations` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:201](C:/depot/tools/unreal_tools/unreal_subprocess.py:201)
@@ -12495,11 +12580,11 @@ No public functions discovered.
 - API names: `run_preflight_sequence_import`
 - Args:
   - `anim_dict_path`, required
-  - `unreal_project_path`, default `''`
-  - `log_file_path`, default `''`
-  - `unreal_command_path`, default `'C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'`
-  - `mode`, default `'gameplay'`
-  - `destination_path`, default `'/Game/Animations'`
+  - `unreal_project_path`, required
+  - `log_file_path`, required
+  - `unreal_command_path`, default `C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe`
+  - `mode`, default `gameplay`
+  - `destination_path`, default `/Game/Animations`
 - Related functions:
   - same_module: [`api.dcc.unreal.run_create_cinematic_sequence(...)`](#apidccunrealrun_create_cinematic_sequence) -> `unreal_tools.unreal_subprocess.run_create_cinematic_sequence` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:149](C:/depot/tools/unreal_tools/unreal_subprocess.py:149)
   - same_module: [`api.dcc.unreal.run_import_gameplay_animations(...)`](#apidccunrealrun_import_gameplay_animations) -> `unreal_tools.unreal_subprocess.run_import_gameplay_animations` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:201](C:/depot/tools/unreal_tools/unreal_subprocess.py:201)
@@ -12520,7 +12605,7 @@ No public functions discovered.
   - `destination_path`, required
   - `unreal_project_path`, required
   - `log_file_path`, required
-  - `unreal_command_path`, default `'C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe'`
+  - `unreal_command_path`, default `C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe`
 - Related functions:
   - same_module: [`api.dcc.unreal.run_create_cinematic_sequence(...)`](#apidccunrealrun_create_cinematic_sequence) -> `unreal_tools.unreal_subprocess.run_create_cinematic_sequence` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:149](C:/depot/tools/unreal_tools/unreal_subprocess.py:149)
   - same_module: [`api.dcc.unreal.run_preflight_sequence_import(...)`](#apidccunrealrun_preflight_sequence_import) -> `unreal_tools.unreal_subprocess.run_preflight_sequence_import` - Shares module and name terms; may be useful in the same workflow.; source [unreal_subprocess.py:225](C:/depot/tools/unreal_tools/unreal_subprocess.py:225)
@@ -12548,7 +12633,7 @@ No public functions discovered.
 - API names: `save_assets`
 - Args:
   - `asset_paths`, required
-  - `only_if_is_dirty`, default `False`
+  - `only_if_is_dirty`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.delete_assets(...)`](#apidccunrealdelete_assets) -> `unreal_tools.assets.delete_assets` - Shares module and name terms; may be useful in the same workflow.; source [assets.py:213](C:/depot/tools/unreal_tools/assets.py:213)
 - Source: [assets.py:285](C:/depot/tools/unreal_tools/assets.py:285)
@@ -12632,7 +12717,7 @@ No public functions discovered.
   - `property_name`, required
   - `value`, required
   - `save`, default `True`
-  - `value_type`, default `'auto'`
+  - `value_type`, default `auto`
 - Related functions:
   - same_module: [`api.dcc.unreal.set_constraint_property(...)`](#apidccunrealset_constraint_property) -> `unreal_tools.physics.set_constraint_property` - Shares module and name terms; may be useful in the same workflow.; source [physics.py:63](C:/depot/tools/unreal_tools/physics.py:63)
   - same_module: [`api.dcc.unreal.call('unreal_tools.physics.set_profile_property', ...)`](#apidccunrealcallunreal_toolsphysicsset_profile_property) -> `unreal_tools.physics.set_profile_property` - Shares module and name terms; may be useful in the same workflow.; source [physics.py:74](C:/depot/tools/unreal_tools/physics.py:74)
@@ -12663,7 +12748,7 @@ No public functions discovered.
 - Args:
   - `actor_query` (str), required
   - `profile_name` (str), required
-  - `component_name` (str), default `''`
+  - `component_name` (str), required
 - Related functions:
   - same_module: [`api.dcc.unreal.call('unreal_tools.physics.set_profile_property', ...)`](#apidccunrealcallunreal_toolsphysicsset_profile_property) -> `unreal_tools.physics.set_profile_property` - Shares module and name terms; may be useful in the same workflow.; source [physics.py:74](C:/depot/tools/unreal_tools/physics.py:74)
   - same_module: [`api.dcc.unreal.add_profile(...)`](#apidccunrealadd_profile) -> `unreal_tools.physics.add_profile` - Shares module and name terms; may be useful in the same workflow.; source [physics.py:98](C:/depot/tools/unreal_tools/physics.py:98)
@@ -12683,7 +12768,7 @@ No public functions discovered.
   - `property_name`, required
   - `value`, required
   - `save`, default `True`
-  - `value_type`, default `'auto'`
+  - `value_type`, default `auto`
 - Related functions:
   - same_module: [`api.dcc.unreal.set_body_property(...)`](#apidccunrealset_body_property) -> `unreal_tools.physics.set_body_property` - Shares module and name terms; may be useful in the same workflow.; source [physics.py:52](C:/depot/tools/unreal_tools/physics.py:52)
   - same_module: [`api.dcc.unreal.call('unreal_tools.physics.set_profile_property', ...)`](#apidccunrealcallunreal_toolsphysicsset_profile_property) -> `unreal_tools.physics.set_profile_property` - Shares module and name terms; may be useful in the same workflow.; source [physics.py:74](C:/depot/tools/unreal_tools/physics.py:74)
@@ -12768,8 +12853,8 @@ No public functions discovered.
 - Args:
   - `sequence`, required
   - `fps`, required
-  - `numerator`, default `None`
-  - `denominator`, default `None`
+  - `numerator`, required
+  - `denominator`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.set_section_range(...)`](#apidccunrealset_section_range) -> `unreal_tools.sequence_importer.set_section_range` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:1536](C:/depot/tools/unreal_tools/sequence_importer.py:1536)
   - same_module: [`api.dcc.unreal.set_sequence_range(...)`](#apidccunrealset_sequence_range) -> `unreal_tools.sequence_importer.set_sequence_range` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:1560](C:/depot/tools/unreal_tools/sequence_importer.py:1560)
@@ -12786,9 +12871,9 @@ No public functions discovered.
   - `module_name` (str), required
   - `input_name` (str), required
   - `value`, required
-  - `emitter_name` (str), default `''`
-  - `script_usage` (str), default `''`
-  - `value_type` (str), default `'auto'`
+  - `emitter_name` (str), required
+  - `script_usage` (str), required
+  - `value_type` (str), default `auto`
 - Related functions:
   - same_module: [`api.dcc.unreal.list_module_inputs(...)`](#apidccunreallist_module_inputs) -> `unreal_tools.niagara.list_module_inputs` - Shares module and name terms; may be useful in the same workflow.; source [niagara.py:141](C:/depot/tools/unreal_tools/niagara.py:141)
   - same_module: [`api.dcc.unreal.set_emitter_property(...)`](#apidccunrealset_emitter_property) -> `unreal_tools.niagara.set_emitter_property` - Shares module and name terms; may be useful in the same workflow.; source [niagara.py:392](C:/depot/tools/unreal_tools/niagara.py:392)
@@ -12818,9 +12903,9 @@ No public functions discovered.
   - `asset_path` (str), required
   - `property_name` (str), required
   - `value`, required
-  - `emitter_name` (str), default `''`
-  - `renderer_index` (int), default `0`
-  - `value_type` (str), default `'auto'`
+  - `emitter_name` (str), required
+  - `renderer_index` (int), required
+  - `value_type` (str), default `auto`
 - Related functions:
   - same_module: [`api.dcc.unreal.set_emitter_property(...)`](#apidccunrealset_emitter_property) -> `unreal_tools.niagara.set_emitter_property` - Shares module and name terms; may be useful in the same workflow.; source [niagara.py:392](C:/depot/tools/unreal_tools/niagara.py:392)
   - same_module: [`api.dcc.unreal.set_module_input(...)`](#apidccunrealset_module_input) -> `unreal_tools.niagara.set_module_input` - Shares module and name terms; may be useful in the same workflow.; source [niagara.py:314](C:/depot/tools/unreal_tools/niagara.py:314)
@@ -12937,7 +13022,7 @@ No public functions discovered.
   - `asset_path` (str), required
   - `parameter_name` (str), required
   - `value`, required
-  - `value_type` (str), default `'auto'`
+  - `value_type` (str), default `auto`
 - Related functions:
   - same_module: [`api.dcc.unreal.set_emitter_property(...)`](#apidccunrealset_emitter_property) -> `unreal_tools.niagara.set_emitter_property` - Shares module and name terms; may be useful in the same workflow.; source [niagara.py:392](C:/depot/tools/unreal_tools/niagara.py:392)
   - same_module: [`api.dcc.unreal.set_module_input(...)`](#apidccunrealset_module_input) -> `unreal_tools.niagara.set_module_input` - Shares module and name terms; may be useful in the same workflow.; source [niagara.py:314](C:/depot/tools/unreal_tools/niagara.py:314)
@@ -13001,7 +13086,7 @@ No public functions discovered.
 - Args:
   - `character_blueprint_path`, required
   - `montage_paths`, required
-  - `expected_anim_class_contains`, default `''`
+  - `expected_anim_class_contains`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.inspect_character(...)`](#apidccunrealinspect_character) -> `unreal_tools.runtime.inspect_character` - Shares module and name terms; may be useful in the same workflow.; source [runtime.py:132](C:/depot/tools/unreal_tools/runtime.py:132)
   - same_module: [`api.dcc.unreal.multiplayer_pie_validate(...)`](#apidccunrealmultiplayer_pie_validate) -> `unreal_tools.runtime.multiplayer_pie_validate` - Shares module and name terms; may be useful in the same workflow.; source [runtime.py:245](C:/depot/tools/unreal_tools/runtime.py:245)
@@ -13014,9 +13099,9 @@ No public functions discovered.
 - Signature: `validate_playback(sequence_path="", expected_assets=None, open_sequence=False)`
 - API names: `validate_playback`
 - Args:
-  - `sequence_path`, default `''`
-  - `expected_assets`, default `None`
-  - `open_sequence`, default `False`
+  - `sequence_path`, required
+  - `expected_assets`, required
+  - `open_sequence`, required
 - Description: Read back a Level Sequence enough to prove it can be validated.
 - Source: [sequencer.py:57](C:/depot/tools/unreal_tools/sequencer.py:57)
 
@@ -13061,7 +13146,7 @@ No public functions discovered.
 - API names: `verify_reverse_feet`
 - Args:
   - `blueprint`, required
-  - `joint_map`, default `None`
+  - `joint_map`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.install_reverse_feet(...)`](#apidccunrealinstall_reverse_feet) -> `unreal_tools.reverse_foot.install_reverse_feet` - Shares module and name terms; may be useful in the same workflow.; source [reverse_foot.py:200](C:/depot/tools/unreal_tools/reverse_foot.py:200)
   - same_module: [`api.dcc.unreal.verify_toe_ik(...)`](#apidccunrealverify_toe_ik) -> `unreal_tools.reverse_foot.verify_toe_ik` - Shares module and name terms; may be useful in the same workflow.; source [reverse_foot.py:348](C:/depot/tools/unreal_tools/reverse_foot.py:348)
@@ -13149,7 +13234,7 @@ No public functions discovered.
 - Name status: ambiguous; use the full target path.
 - Args:
   - `anim_dict_path`, required
-  - `destination_path`, default `'/Game/Cinematics'`
+  - `destination_path`, default `/Game/Cinematics`
 - Description: :param anim_dict_path: path to json with sequence_data :param destination_path: path to where Cinematics are stored in project :return:
 - Source: [sequence_func.py:7](C:/depot/tools/unreal_tools/sequence_func.py:7)
 
@@ -13160,7 +13245,7 @@ No public functions discovered.
 - Name status: ambiguous; use the full target path.
 - Args:
   - `anim_dict_path`, required
-  - `destination_path`, default `'/Game/Cinematics/'`
+  - `destination_path`, default `/Game/Cinematics/`
   - `from_cmd`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.retry_failed_cinematic_sequence_from_json(...)`](#apidccunrealretry_failed_cinematic_sequence_from_json) -> `unreal_tools.sequence_importer.retry_failed_cinematic_sequence_from_json` - Shares module and name terms; may be useful in the same workflow.; source [sequence_importer.py:1694](C:/depot/tools/unreal_tools/sequence_importer.py:1694)
@@ -13178,7 +13263,7 @@ No public functions discovered.
 - Name status: ambiguous; use the full target path.
 - Args:
   - `skeletal_mesh_path`, required
-  - `save_path`, default `''`
+  - `save_path`, required
 - Related functions:
   - same_module: [`api.dcc.unreal.create_ik_retargeter(...)`](#apidccunrealcreate_ik_retargeter) -> `unreal_tools.retarget.create_ik_retargeter` - Shares module and name terms; may be useful in the same workflow.; source [retarget.py:127](C:/depot/tools/unreal_tools/retarget.py:127)
 - Source: [retarget.py:56](C:/depot/tools/unreal_tools/retarget.py:56)
@@ -13194,7 +13279,7 @@ No public functions discovered.
   - `asset_name` (str), required
   - `retarget_root` (str), required
   - `chains` (list[dict]), required
-  - `replace_existing` (bool), default `False`
+  - `replace_existing` (bool), required
   - `save` (bool), default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.create_ik_retargeter_from_template(...)`](#apidccunrealcreate_ik_retargeter_from_template) -> `unreal_tools.retargeting.create_ik_retargeter_from_template` - Shares module and name terms; may be useful in the same workflow.; source [retargeting.py:142](C:/depot/tools/unreal_tools/retargeting.py:142)
@@ -13235,11 +13320,11 @@ No public functions discovered.
 - Name status: ambiguous; use the full target path.
 - Args:
   - `source_animation`, required
-  - `source_skeletal_mesh_path`, default `''`
-  - `target_skeletal_mesh_path`, default `''`
-  - `output_path`, default `'/Game/Animations/Retargeted'`
-  - `retargeter_path`, default `''`
-  - `destination_suffix`, default `'_Retargeted'`
+  - `source_skeletal_mesh_path`, required
+  - `target_skeletal_mesh_path`, required
+  - `output_path`, default `/Game/Animations/Retargeted`
+  - `retargeter_path`, required
+  - `destination_suffix`, default `_Retargeted`
   - `save`, default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.create_or_update_animation_blueprint(...)`](#apidccunrealcreate_or_update_animation_blueprint) -> `unreal_tools.animation.create_or_update_animation_blueprint` - Shares module and name terms; may be useful in the same workflow.; source [animation.py:495](C:/depot/tools/unreal_tools/animation.py:495)
@@ -13261,7 +13346,7 @@ No public functions discovered.
   - `target_skeletal_mesh_path` (str), required
   - `retargeter_path` (str), required
   - `destination_path` (str), required
-  - `destination_suffix` (str), default `'_Retargeted'`
+  - `destination_suffix` (str), default `_Retargeted`
   - `save` (bool), default `True`
 - Related functions:
   - same_module: [`api.dcc.unreal.retarget_animation_with_matching_project_asset(...)`](#apidccunrealretarget_animation_with_matching_project_asset) -> `unreal_tools.retargeting.retarget_animation_with_matching_project_asset` - Shares module and name terms; may be useful in the same workflow.; source [retargeting.py:340](C:/depot/tools/unreal_tools/retargeting.py:340)
@@ -13279,7 +13364,7 @@ No public functions discovered.
   - `property_name` (str), required
   - `value`, required
   - `save` (bool), default `True`
-  - `value_type` (str), default `'auto'`
+  - `value_type` (str), default `auto`
 - Related functions:
   - same_module: [`api.dcc.unreal.set_body_property(...)`](#apidccunrealset_body_property) -> `unreal_tools.physics.set_body_property` - Shares module and name terms; may be useful in the same workflow.; source [physics.py:52](C:/depot/tools/unreal_tools/physics.py:52)
   - same_module: [`api.dcc.unreal.set_collision_profile(...)`](#apidccunrealset_collision_profile) -> `unreal_tools.physics.set_collision_profile` - Shares module and name terms; may be useful in the same workflow.; source [physics.py:150](C:/depot/tools/unreal_tools/physics.py:150)

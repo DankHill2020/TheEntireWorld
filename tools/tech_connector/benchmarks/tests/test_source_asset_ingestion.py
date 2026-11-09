@@ -16,13 +16,33 @@ from tech_connector.game_engine.assets import (
 class SourceAssetIngestionTests(unittest.TestCase):
     def test_registry_adds_source_assets_without_stealing_ambiguous_mesh_formats(self) -> None:
         registry = builtin_asset_type_registry()
-        self.assertEqual(len(registry.all()), 90)
+        self.assertEqual(len(registry.all()), 265)
         self.assertEqual(registry.require("tc.dcc_scene").family, "Source")
         self.assertEqual(registry.infer("character.ma").type_id, "tc.dcc_scene")
         self.assertEqual(registry.infer("character.fbx").type_id, "tc.static_mesh")
         self.assertEqual(infer_source_type("simulation.abc"), "tc.geometry_cache")
         self.assertEqual(infer_source_type("explosion.vdb"), "tc.volume_cache")
         self.assertEqual(infer_source_provider("character.blend"), "blender")
+        self.assertEqual(infer_source_type("lookdev.mtlx"), "tc.material_exchange_package")
+
+    def test_variant_and_publish_packages_preserve_dependency_intent(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            scene = root / "Hero.ma"
+            scene.write_text("// Maya source\n", encoding="utf-8")
+            database = AssetDatabase(root / ".tech_connector" / "assets.sqlite3")
+            service = SourceAssetService(root, database)
+            source = service.ingest(scene)
+            variant = service.create_variant_set(
+                "HeroLooks", source.asset_id,
+                [{"name": "default", "asset_id": source.asset_id}, {"name": "night", "overrides": {"exposure": -1}}],
+            )
+            publish = service.create_publish_package("HeroPublish", [variant.asset_id])
+            self.assertFalse(service.validate(variant.asset_id))
+            self.assertFalse(service.validate(publish.asset_id))
+            self.assertIn((source.asset_id, "variant_source"), database.dependency_edges(variant.asset_id))
+            self.assertIn((variant.asset_id, "publish_root"), database.dependency_edges(publish.asset_id))
+            self.assertEqual(service.cook_manifest(publish.asset_id).path.suffix, ".tcsource")
 
     def test_dcc_scene_ingest_reference_refresh_and_manifest_are_deterministic(self) -> None:
         with TemporaryDirectory() as directory:

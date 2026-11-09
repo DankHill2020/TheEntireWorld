@@ -26,7 +26,7 @@ try:
 except ImportError:  # The painter keeps a slower compatibility path for minimal installs.
     np = None
 
-from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, Signal, Slot
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, QUrl, Signal, Slot
 from PySide6.QtCore import QTimer
 from PySide6.QtGui import QActionGroup, QBrush, QColor, QCursor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QVector3D
 from PySide6.QtGui import QKeySequence, QShortcut
@@ -416,7 +416,9 @@ class ThreeDMeshPainterViewportMixin01:
         self._last_geometry_apply_ms = 0.0
         self._last_viewport_paint_ms = 0.0
         self._last_frame_total_ms = 0.0
+        self.max_interactive_frame_sample_ms = 5_000.0
         self._frame_render_request_started_s = 0.0
+        self._frame_render_request_visible = False
         self.auto_start_timeline_cache = False
         self._dcc_scene_refresh_busy = False
         self._last_dcc_scene_refresh_at = 0.0
@@ -481,9 +483,15 @@ class ThreeDMeshPainterViewportMixin01:
         self.game_experience_profile = None
         self.simulation_initial_world = None
         self.simulation_cache = None
+        # Live preview must remain transient. Capturing every frame is an explicit
+        # authoring action because full simulation snapshots are comparatively
+        # expensive in both CPU time and memory.
+        self.simulation_cache_recording = False
         self.simulation_frame = 1
         self.simulation_playing = False
         self.simulation_frame_rate = 30.0
+        self.simulation_time_scale = 1.0
+        self.simulation_fixed_step = True
         self._effect_renderer_budget = {
             "target_upload_ms": 4.0,
             "particle_budget_per_stream": 20000,
@@ -507,6 +515,7 @@ class ThreeDMeshPainterViewportMixin01:
         self.live_refresh_timer = QTimer(self)
         self.live_refresh_timer.setInterval(self.live_refresh_interval_ms)
         self.live_refresh_timer.timeout.connect(self.refresh_loaded_dcc_scenes)
+        self._dcc_idle_live_samples = 0
         self.timeline_refresh_timer = QTimer(self)
         self.timeline_refresh_timer.setSingleShot(True)
         self.timeline_refresh_timer.setInterval(self.timeline_refresh_interval_ms)
@@ -2412,20 +2421,8 @@ class ThreeDMeshPainterViewportMixin01:
         viewport_stack_layout.setStackingMode(QStackedLayout.StackingMode.StackAll)
         self.gpu_viewport = None
         self.gpu_viewport_enabled = os.environ.get("TECH_CONNECTOR_GPU_VIEWPORT", "1").strip().lower() not in {"0", "false", "off"}
-        if self.gpu_viewport_enabled:
-            try:
-                from tech_connector.ui.three_d_gpu_viewport import ThreeDGpuViewport
-
-                self.gpu_viewport = ThreeDGpuViewport(self.viewport_stack)
-                self.gpu_viewport.backend_failed.connect(self.on_gpu_viewport_failed)
-                self.gpu_viewport.editor_selection_requested.connect(self.select_gpu_editor_actor)
-                self.gpu_viewport.editor_multi_selection_requested.connect(self.select_gpu_editor_actors)
-                self.gpu_viewport.editor_transform_requested.connect(self.apply_gpu_editor_transform)
-                self.gpu_viewport.editor_action_requested.connect(self.handle_gpu_editor_action)
-                viewport_stack_layout.addWidget(self.gpu_viewport)
-            except Exception as exc:
-                self.gpu_viewport_enabled = False
-                self._gpu_viewport_error = str(exc)
+        self._gpu_viewport_recreate_after_reparent = False
+        self._install_gpu_viewport()
         self.dcc_viewport_stream = None
         self._dcc_stream_frame = QImage()
         self._dcc_stream_provider = ""
@@ -2538,6 +2535,82 @@ class ThreeDMeshPainterViewportMixin01:
         self.refresh_palette_swatches()
         # Let the containing Garden tab paint before preparing restored scene buffers.
         QTimer.singleShot(75, lambda: self.sync_gpu_viewport(full=True))
+
+    def _install_gpu_viewport(self) -> bool:
+        """Create a fresh Quick 3D surface under the current top-level window."""
+        if not getattr(self, "gpu_viewport_enabled", False):
+            return False
+        if getattr(self, "gpu_viewport", None) is not None:
+            return True
+        viewport_stack = getattr(self, "viewport_stack", None)
+        if viewport_stack is None:
+            return False
+        try:
+            from tech_connector.ui.three_d_gpu_viewport import ThreeDGpuViewport
+
+            gpu = ThreeDGpuViewport(viewport_stack)
+            gpu.backend_failed.connect(self.on_gpu_viewport_failed)
+            gpu.editor_selection_requested.connect(self.select_gpu_editor_actor)
+            gpu.editor_multi_selection_requested.connect(self.select_gpu_editor_actors)
+            gpu.editor_transform_requested.connect(self.apply_gpu_editor_transform)
+            gpu.editor_action_requested.connect(self.handle_gpu_editor_action)
+            layout = viewport_stack.layout()
+            canvas = getattr(self, "canvas", None)
+            if canvas is not None and hasattr(layout, "insertWidget"):
+                layout.insertWidget(0, gpu)
+                layout.setCurrentWidget(canvas)
+                canvas.raise_()
+            else:
+                layout.addWidget(gpu)
+            self.gpu_viewport = gpu
+            return True
+        except Exception as exc:
+            self.gpu_viewport_enabled = False
+            self._gpu_viewport_error = str(exc)
+            self.gpu_viewport = None
+            return False
+
+    def prepare_gpu_viewport_for_reparent(self) -> None:
+        """Destroy Quick 3D before its QWidget ancestry changes windows."""
+        gpu = getattr(self, "gpu_viewport", None)
+        self._gpu_viewport_recreate_after_reparent = bool(
+            gpu is not None and getattr(self, "gpu_viewport_enabled", False)
+        )
+        if gpu is None:
+            return
+        fly_timer = getattr(gpu, "_fly_timer", None)
+        if fly_timer is not None:
+            fly_timer.stop()
+        gpu.setUpdatesEnabled(False)
+        gpu.hide()
+        try:
+            quick_window = gpu.quickWindow()
+            if quick_window is not None:
+                quick_window.setPersistentGraphics(False)
+                quick_window.setPersistentSceneGraph(False)
+                quick_window.releaseResources()
+        except (AttributeError, RuntimeError):
+            pass
+        try:
+            gpu.setSource(QUrl())
+        except RuntimeError:
+            pass
+        layout = getattr(self, "viewport_stack", None)
+        layout = layout.layout() if layout is not None else None
+        if layout is not None:
+            layout.removeWidget(gpu)
+        self.gpu_viewport = None
+        gpu.deleteLater()
+        # A live QQuickWidget cannot safely cross top-level windows. Complete
+        # native scene-graph destruction before the parent hierarchy moves.
+        QApplication.sendPostedEvents(gpu, QEvent.DeferredDelete)
+
+    def restore_gpu_viewport_after_reparent(self) -> None:
+        recreate = bool(getattr(self, "_gpu_viewport_recreate_after_reparent", False))
+        self._gpu_viewport_recreate_after_reparent = False
+        if not recreate or not self._install_gpu_viewport():
+            return
+        QTimer.singleShot(0, lambda: self.sync_gpu_viewport(full=True))
 
     def _apply_accessibility_metadata(self) -> None:
         """Give keyboard and assistive-technology users stable control names."""

@@ -35,6 +35,53 @@ class MotionDecision:
     blend_seconds: float
 
 
+@dataclass(frozen=True)
+class PoseSearchDecision:
+    """A canonical feature-vector decision shared with external runtimes."""
+
+    pose_index: int
+    cost: float
+
+
+def select_pose_search_vector(
+    pose_values: list[list[float]], query_values: list[float],
+    weights_sqrt: list[float] | None = None,
+) -> PoseSearchDecision:
+    """Choose the lowest weighted squared-distance pose.
+
+    Pose Search databases store normalized feature vectors and square-root
+    weights. Keeping this small canonical selector separate from the semantic
+    clip-role helper lets TC consume the exact same database corpus as Unreal,
+    while preserving deterministic lowest-index tie breaking.
+    """
+    if not pose_values:
+        raise ValueError("Pose Search corpus is empty")
+    cardinality = len(query_values)
+    if cardinality <= 0:
+        raise ValueError("Pose Search query is empty")
+    weights = weights_sqrt if weights_sqrt is not None else [1.0] * cardinality
+    if len(weights) != cardinality:
+        raise ValueError("Pose Search weights do not match query cardinality")
+    if not all(math.isfinite(float(value)) for value in (*query_values, *weights)):
+        raise ValueError("Pose Search query and weights must be finite")
+
+    best_index = -1
+    best_cost = math.inf
+    for pose_index, pose in enumerate(pose_values):
+        if len(pose) != cardinality:
+            raise ValueError(f"Pose {pose_index} does not match query cardinality")
+        if not all(math.isfinite(float(value)) for value in pose):
+            raise ValueError(f"Pose {pose_index} contains a non-finite value")
+        cost = math.fsum(
+            ((float(pose_value) - float(query_value)) * float(weight)) ** 2
+            for pose_value, query_value, weight in zip(pose, query_values, weights)
+        )
+        if (cost, pose_index) < (best_cost, best_index):
+            best_index = pose_index
+            best_cost = cost
+    return PoseSearchDecision(pose_index=best_index, cost=best_cost)
+
+
 def load_motion_library(path: str | Path) -> dict[str, Any]:
     library = json.loads(Path(path).read_text(encoding="utf-8"))
     if library.get("schema") != SCHEMA:

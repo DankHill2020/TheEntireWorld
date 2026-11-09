@@ -782,6 +782,7 @@ print(json.dumps({
         binary_path: str,
         frame: float | None = None,
         include_cameras: bool = True,
+        include_geometry: bool = True,
         max_vertices_per_object: int = 1000000,
     ) -> str:
         targets_json = json.dumps([str(item) for item in target_native_ids if str(item)])
@@ -796,6 +797,7 @@ targets = json.loads({targets_json!r})
 binary_path = {str(binary_path)!r}
 frame = {frame!r}
 include_cameras = {bool(include_cameras)!r}
+include_geometry = {bool(include_geometry)!r}
 max_vertices_per_object = int({int(max_vertices_per_object)!r})
 scene = bpy.context.scene
 if frame is not None:
@@ -819,12 +821,16 @@ for native_id in targets:
     if source_obj is None:
         continue
     eval_obj = source_obj.evaluated_get(depsgraph)
+    _tc_location, _tc_rotation, _tc_scale = eval_obj.matrix_world.decompose()
     item = {{
         "native_id": source_obj.name_full,
         "name": source_obj.name,
         "type": str(source_obj.type).lower(),
         "visible": not source_obj.hide_get() and not source_obj.hide_viewport,
-        "translation": [float(value) for value in eval_obj.matrix_world.translation],
+        "parent_native_id": source_obj.parent.name_full if source_obj.parent else "",
+        "translation": [float(value) for value in _tc_location],
+        "rotation": [float(value) for value in _tc_rotation.to_euler()],
+        "scale": [float(value) for value in _tc_scale],
         "world_matrix": _matrix_row_vector_values(eval_obj.matrix_world),
     }}
     try:
@@ -833,7 +839,7 @@ for native_id in targets:
         pass
     mesh = None
     try:
-        if source_obj.type == "MESH":
+        if include_geometry and source_obj.type == "MESH":
             mesh = eval_obj.to_mesh(preserve_all_data_layers=False, depsgraph=depsgraph)
             vertex_count = len(mesh.vertices)
             if 0 < vertex_count <= max_vertices_per_object:
@@ -892,7 +898,7 @@ payload = {{
     "cameras": cameras,
     "active_camera": scene.camera.name_full if scene.camera else "",
     "isolation": {{
-        "include_geometry": True,
+        "include_geometry": include_geometry,
         "include_cameras": include_cameras,
         "include_materials": False,
         "target_native_ids": targets,
@@ -907,6 +913,7 @@ print(json.dumps(payload, separators=(",", ":")))
         target_native_ids: list[str] | tuple[str, ...],
         frame: float | None = None,
         include_cameras: bool = True,
+        include_geometry: bool = True,
         max_vertices_per_object: int = 1000000,
         timeout: float = 10.0,
         port: int | None = None,
@@ -923,6 +930,7 @@ print(json.dumps(payload, separators=(",", ":")))
                 binary_path=binary_path,
                 frame=frame,
                 include_cameras=include_cameras,
+                include_geometry=include_geometry,
                 max_vertices_per_object=max_vertices_per_object,
             )
             if port is None:

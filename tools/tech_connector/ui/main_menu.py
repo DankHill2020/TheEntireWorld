@@ -725,6 +725,7 @@ def build_main_menu_bar(window) -> QMenuBar:
     window_menu.addAction("Prompt Assistant...", lambda: _open_prompt_assistant(window))
     window_menu.addSeparator()
     _add_if_present(window_menu, "Show / Hide System Status", window, "toggle_system_status_panel")
+    _add_if_present(window_menu, "Show / Hide Chat and Status Panel", window, "toggle_bottom_controls_panel")
     window_menu.addSeparator()
     visible_tabs_menu = window_menu.addMenu("Visible Workspace Tabs")
     visible_tabs_menu.setToolTip("Choose which workspace tabs are visible. Hidden tabs keep their state and can be restored here.")

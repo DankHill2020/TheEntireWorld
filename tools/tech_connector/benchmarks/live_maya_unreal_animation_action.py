@@ -13,13 +13,14 @@ import time
 from tech_connector.bridges.session_authorization import bridge_session_token
 from tech_connector.services.action_execution_engine import ActionExecutionEngine, ExecutionContext
 from tech_connector.services.action_planner_service import plan_prompt_to_action_graph
+from tech_connector.game_engine.scene.offline_scene_conversion_service import find_unreal_command_executable
 
 
 ROOT = Path(__file__).resolve().parents[2]
 PROOF = Path(os.environ["TC_ANIMATION_ACTION_ROOT"]).resolve()
 PROJECT = Path(os.environ["TC_ANIMATION_ACTION_PROJECT"]).resolve()
 MAYAPY = Path(r"C:\Program Files\Autodesk\Maya2023\bin\mayapy.exe")
-UNREAL = Path(r"C:\Program Files\Epic Games\UE_5.7\Engine\Binaries\Win64\UnrealEditor-Cmd.exe")
+UNREAL = find_unreal_command_executable() or Path("UnrealEditor-Cmd.exe")
 CLIP = os.environ.get("TC_ANIMATION_ACTION_CLIP", "TesBoi")
 if CLIP not in {"TesBoi", "FakeGameplay"}:
     raise ValueError("This live benchmark supports TesBoi or FakeGameplay")

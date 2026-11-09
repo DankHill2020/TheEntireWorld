@@ -246,3 +246,4 @@ class ThreeDMeshPainterViewport(ThreeDMeshPainterViewportMixin01, ThreeDMeshPain
     """Interactive 3D mesh paint viewport with toolbar and 360-degree orbit canvas."""
     color_hovered = Signal(int, int, QColor)
     scene_load_finished = Signal(bool, str, str, float)
+    fx_profile_updated = Signal(dict)

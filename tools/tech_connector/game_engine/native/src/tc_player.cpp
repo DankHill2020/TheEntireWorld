@@ -22,6 +22,8 @@
 #include <vector>
 
 #if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
 #include <windows.h>
 #include <Xinput.h>
 #include <mmsystem.h>
@@ -81,6 +83,7 @@ struct Options {
     bool trace_graph{false};
     bool scripted_mode{false};
     bool scripted_input{false};
+    bool scripted_ragdoll{false};
     bool scripted_dpi_change{false};
     bool scripted_motion_demo{false};
     bool scripted_animation_baseline{false};
@@ -113,6 +116,9 @@ struct Options {
     bool benchmark_unsynced{false};
     bool cpu_skinning_diagnostic{false};
     bool borderless{false};
+    int root_motion_server_target_port{0};
+    int root_motion_client_port{0};
+    int network_frame_pacing_ms{0};
     tc::runtime::RenderBackend renderer{tc::runtime::RenderBackend::automatic};
     std::string option_error;
 };
@@ -152,6 +158,12 @@ Options parse_options(const std::vector<std::string>& args) {
         else if (value == "--window-width" && index + 1 < args.size()) options.window_width = std::clamp(std::stoi(args[++index]), 320, 7680);
         else if (value == "--window-height" && index + 1 < args.size()) options.window_height = std::clamp(std::stoi(args[++index]), 240, 4320);
         else if (value == "--borderless") options.borderless = true;
+        else if (value == "--root-motion-server-target-port" && index + 1 < args.size())
+            options.root_motion_server_target_port = std::stoi(args[++index]);
+        else if (value == "--root-motion-client-port" && index + 1 < args.size())
+            options.root_motion_client_port = std::stoi(args[++index]);
+        else if (value == "--network-frame-pacing-ms" && index + 1 < args.size())
+            options.network_frame_pacing_ms = std::clamp(std::stoi(args[++index]), 0, 1000);
         else if (value == "--ui-scale" && index + 1 < args.size()) {
             try {
                 const auto scale = std::stof(args[++index]);
@@ -173,6 +185,7 @@ Options parse_options(const std::vector<std::string>& args) {
         else if (value == "--save-dir" && index + 1 < args.size()) options.save_dir = argument_path(args[++index]);
         else if (value == "--headless") options.headless = true;
         else if (value == "--scripted-input") options.scripted_input = true;
+        else if (value == "--scripted-ragdoll") options.scripted_ragdoll = true;
         else if (value == "--scripted-dpi-change") options.scripted_dpi_change = true;
         else if (value == "--scripted-motion-demo") options.scripted_motion_demo = true;
         else if (value == "--scripted-animation-baseline") options.scripted_animation_baseline = true;
@@ -235,6 +248,8 @@ Options parse_options(const std::vector<std::string>& args) {
         options.option_error = "--scripted-audio-restart requires a windowed --frames run of at least 3 frames and --log.";
     if (options.scripted_dpi_change && (!options.scripted_input || options.headless || options.frames < 8))
         options.option_error = "--scripted-dpi-change requires a windowed --scripted-input run of at least 8 frames.";
+    if (options.scripted_ragdoll && options.frames < 150)
+        options.option_error = "--scripted-ragdoll requires a run of at least 150 frames.";
     if (options.scripted_load_then_save && (options.headless || options.frames < 8))
         options.option_error = "--scripted-load-then-save requires a windowed run of at least 8 frames.";
     if (options.scripted_keyboard_ui && (options.headless || options.frames < 8))
@@ -243,6 +258,13 @@ Options parse_options(const std::vector<std::string>& args) {
         options.option_error = "--scripted-focus-loss-rebind requires a windowed run of at least 10 frames.";
     if (options.scripted_minimize_restore && (options.headless || options.frames < 8))
         options.option_error = "--scripted-minimize-restore requires a windowed run of at least 8 frames.";
+    if ((options.root_motion_server_target_port < 0 || options.root_motion_server_target_port > 65535) ||
+        (options.root_motion_client_port < 0 || options.root_motion_client_port > 65535))
+        options.option_error = "Root-motion network ports must be between 1 and 65535.";
+    if (options.root_motion_server_target_port > 0 && options.root_motion_client_port > 0)
+        options.option_error = "A packaged player process must be either a root-motion server or client.";
+    if ((options.root_motion_server_target_port > 0 || options.root_motion_client_port > 0) && !options.headless)
+        options.option_error = "Root-motion multiplayer qualification currently requires --headless.";
     return options;
 }
 
@@ -263,6 +285,7 @@ void print_usage() {
         << "  --debug-snapshot <path>       Write an F9 world-inspection JSON snapshot.\n"
         << "  --debug-paused-screenshot <path> Capture the paused in-app inspector.\n"
         << "  --scripted-input               Drive the windowed Player for acceptance testing.\n"
+        << "  --scripted-ragdoll            Exercise ragdoll entry, recovery warp, get-up, and handoff.\n"
         << "  --scripted-dpi-change          Simulate a DPI change during scripted input.\n"
         << "  --scripted-load-then-save      Load an existing save, then save the restored state.\n"
         << "  --scripted-animation-baseline  Exercise all default locomotion directions and jump phases.\n"
@@ -295,8 +318,106 @@ void print_usage() {
         << "  --require-renderer             Fail instead of using the software fallback.\n"
         << "  --benchmark-unsynced          Fixed-frame GPU-work probe; disables vsync, not a gameplay pacing test.\n"
         << "  --cpu-skinning-diagnostic      Force CPU skin fallback for graphical correctness testing.\n"
+        << "  --root-motion-server-target-port N Send authoritative Player roots over UDP.\n"
+        << "  --root-motion-client-port N   Receive, reconcile, and replay packaged Player roots.\n"
+        << "  --network-frame-pacing-ms N   Pace multiplayer qualification frames.\n"
         << "  --help                         Show this help.\n";
 }
+
+#if defined(_WIN32)
+struct RootMotionNetworkProbe {
+    SOCKET socket{INVALID_SOCKET};
+    sockaddr_in target{};
+    bool server{false};
+    int packets{0};
+    int corrections{0};
+    int latest_frame{-1};
+    double worst_error{0.0};
+    int latest_ragdoll_phase{-1};
+    int ragdoll_phase_changes{0};
+
+    bool initialize(const Options& options, std::string& error) {
+        server = options.root_motion_server_target_port > 0;
+        const int port = server ? options.root_motion_server_target_port : options.root_motion_client_port;
+        if (port <= 0) return true;
+        WSADATA data{};
+        if (WSAStartup(MAKEWORD(2, 2), &data) != 0) {
+            error = "WSAStartup failed for root-motion transport.";
+            return false;
+        }
+        socket = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        if (socket == INVALID_SOCKET) {
+            error = "Could not create root-motion UDP socket.";
+            return false;
+        }
+        u_long nonblocking = 1;
+        ioctlsocket(socket, FIONBIO, &nonblocking);
+        target.sin_family = AF_INET;
+        target.sin_port = htons(static_cast<u_short>(port));
+        inet_pton(AF_INET, "127.0.0.1", &target.sin_addr);
+        if (!server && bind(socket, reinterpret_cast<const sockaddr*>(&target), sizeof(target)) == SOCKET_ERROR) {
+            error = "Could not bind root-motion UDP client port.";
+            return false;
+        }
+        return true;
+    }
+
+    void send_authoritative(int frame, const tc::runtime::Transform& transform,
+                            const tc::runtime::RagdollDiagnostic* ragdoll = nullptr) {
+        if (!server || socket == INVALID_SOCKET) return;
+        const int phase = ragdoll == nullptr ? -1 : static_cast<int>(ragdoll->phase);
+        if (phase != latest_ragdoll_phase) {
+            latest_ragdoll_phase = phase;
+            ++ragdoll_phase_changes;
+        }
+        std::ostringstream payload;
+        payload << std::setprecision(17) << "TCRM2 " << frame << ' '
+                << transform.position.x << ' ' << transform.position.y << ' ' << transform.position.z
+                << ' ' << phase;
+        const auto text = payload.str();
+        if (sendto(socket, text.data(), static_cast<int>(text.size()), 0,
+                   reinterpret_cast<const sockaddr*>(&target), sizeof(target)) != SOCKET_ERROR) ++packets;
+    }
+
+    void reconcile(tc::runtime::Transform& transform) {
+        if (server || socket == INVALID_SOCKET) return;
+        std::array<char, 512> buffer{};
+        while (true) {
+            const int received = recvfrom(socket, buffer.data(), static_cast<int>(buffer.size() - 1), 0, nullptr, nullptr);
+            if (received == SOCKET_ERROR) {
+                if (WSAGetLastError() == WSAEWOULDBLOCK) break;
+                break;
+            }
+            buffer[static_cast<std::size_t>(received)] = '\0';
+            std::istringstream packet(std::string(buffer.data(), static_cast<std::size_t>(received)));
+            std::string schema;
+            int frame = -1;
+            double x = 0.0, y = 0.0, z = 0.0;
+            int ragdoll_phase = -1;
+            if (!(packet >> schema >> frame >> x >> y >> z >> ragdoll_phase) || schema != "TCRM2" || frame <= latest_frame ||
+                !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) continue;
+            const double dx = transform.position.x - x;
+            const double dy = transform.position.y - y;
+            const double dz = transform.position.z - z;
+            const double error = std::sqrt(dx * dx + dy * dy + dz * dz);
+            worst_error = std::max(worst_error, error);
+            if (error > 1.0e-6) ++corrections;
+            transform.position = {x, y, z};
+            if (ragdoll_phase != latest_ragdoll_phase) {
+                latest_ragdoll_phase = ragdoll_phase;
+                ++ragdoll_phase_changes;
+            }
+            latest_frame = frame;
+            ++packets;
+        }
+    }
+
+    ~RootMotionNetworkProbe() {
+        if (socket != INVALID_SOCKET) closesocket(socket);
+        if (socket != INVALID_SOCKET) WSACleanup();
+    }
+};
+#endif
 
 void append_json_string(std::ostream& stream, const std::string& value) {
     constexpr char hex[] = "0123456789abcdef";
@@ -549,15 +670,71 @@ int run_headless(const Options& options) {
         return 2;
     }
     runtime.begin_play();
+#if defined(_WIN32)
+    RootMotionNetworkProbe root_motion_network;
+    if (!root_motion_network.initialize(options, error)) {
+        std::cerr << "error: " << error << '\n';
+        return 6;
+    }
+#endif
     std::size_t consumed_traces = 0;
     const int frame_count = options.frames > 0 ? options.frames : 120;
     for (int frame = 0; frame < frame_count; ++frame) {
         runtime.set_input_axis(frame < frame_count / 2 ? 1.0F : 0.0F, 0.0F);
         runtime.set_jump_pressed(false);
+        const auto& physical_bindings = runtime.world().physical_animation_bindings;
+        if (options.scripted_ragdoll && options.root_motion_client_port == 0 && !physical_bindings.empty()) {
+            const auto player = runtime.world().find_entity("Player");
+            if (frame == 30) runtime.enter_ragdoll(
+                physical_bindings.front().skeleton_id, player, 0.2, 0.0);
+            if (frame == 78) {
+                const std::string clip = runtime.active_animation_id();
+                runtime.recover_ragdoll(
+                    physical_bindings.front().skeleton_id, 0.35, 0.45, clip, clip);
+            }
+        }
         runtime.tick(1.0F / 60.0F);
+#if defined(_WIN32)
+        if (options.root_motion_client_port > 0 && frame == 60) {
+            const auto player = runtime.world().find_entity("Player");
+            if (player != 0U) runtime.world().transforms.at(player).position.x += 3.0;
+        }
+        if (options.root_motion_server_target_port > 0) {
+            const auto player = runtime.world().find_entity("Player");
+            const tc::runtime::RagdollDiagnostic* diagnostic = physical_bindings.empty()
+                ? nullptr : runtime.ragdoll_diagnostic(physical_bindings.front().skeleton_id);
+            if (player != 0U) root_motion_network.send_authoritative(
+                frame, runtime.world().transforms.at(player), diagnostic);
+        } else if (options.root_motion_client_port > 0) {
+            const auto player = runtime.world().find_entity("Player");
+            if (player != 0U) root_motion_network.reconcile(runtime.world().transforms.at(player));
+        }
+#endif
         append_profile(options, runtime, frame, nullptr, 0.0, 1.0 / 60.0);
         append_traces(options, runtime, consumed_traces);
+        if (options.network_frame_pacing_ms > 0)
+            std::this_thread::sleep_for(std::chrono::milliseconds(options.network_frame_pacing_ms));
     }
+#if defined(_WIN32)
+    if (options.root_motion_server_target_port > 0) {
+        std::cout << "TC_ROOT_MOTION_SERVER_OK packets=" << root_motion_network.packets
+                  << " latest_ragdoll_phase=" << root_motion_network.latest_ragdoll_phase << '\n';
+        if (root_motion_network.packets < frame_count) return 6;
+    }
+    if (options.root_motion_client_port > 0) {
+        std::cout << "TC_ROOT_MOTION_CLIENT_OK packets=" << root_motion_network.packets
+                  << " corrections=" << root_motion_network.corrections
+                  << " latest_frame=" << root_motion_network.latest_frame
+                  << " worst_error=" << root_motion_network.worst_error
+                  << " ragdoll_phase_changes=" << root_motion_network.ragdoll_phase_changes
+                  << " latest_ragdoll_phase=" << root_motion_network.latest_ragdoll_phase << '\n';
+        if (root_motion_network.packets < frame_count * 9 / 10 || root_motion_network.corrections < 1 ||
+            root_motion_network.latest_frame < frame_count * 9 / 10) return 6;
+        if (options.scripted_ragdoll &&
+            (root_motion_network.ragdoll_phase_changes < 4 || root_motion_network.latest_ragdoll_phase != 0))
+            return 6;
+    }
+#endif
     if (!options.verify_save_roundtrip.empty()) {
         const auto player = runtime.world().find_entity("Player");
         const auto original = runtime.world().transforms.find(player);
@@ -2069,6 +2246,22 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
         state->runtime.set_stance_pressed(!ui_active && (held(bound_key("crouch")) || gamepad.crouch),
                                           !ui_active && (held(bound_key("crawl")) || gamepad.crawl));
         }
+        if (state->options.scripted_ragdoll) {
+            const auto& physical_bindings = state->runtime.world().physical_animation_bindings;
+            if (!physical_bindings.empty() && state->frame == 30) {
+                auto root = state->runtime.world().find_entity("Character");
+                if (root == 0U) root = physical_bindings.front().body;
+                const bool entered = state->runtime.enter_ragdoll(
+                    physical_bindings.front().skeleton_id, root, 0.2, 0.0);
+                std::cout << (entered ? "TC_RAGDOLL_SCRIPT_ENTER_OK" : "TC_RAGDOLL_SCRIPT_ENTER_FAILED") << '\n';
+            }
+            if (!physical_bindings.empty() && state->frame == 78) {
+                const std::string clip = state->runtime.active_animation_id();
+                const bool recovered = state->runtime.recover_ragdoll(
+                    physical_bindings.front().skeleton_id, 0.35, 0.45, clip, clip);
+                std::cout << (recovered ? "TC_RAGDOLL_SCRIPT_RECOVER_OK" : "TC_RAGDOLL_SCRIPT_RECOVER_FAILED") << '\n';
+            }
+        }
         state->runtime.tick(delta);
         if (state->debug_step_pending) {
             state->debug_step_pending = false;
@@ -2132,6 +2325,8 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 }
             } else if (event == "SaveRequested") {
                 save_windowed_game(*state, "event");
+            } else if (event.starts_with("Ragdoll")) {
+                std::cout << "TC_RAGDOLL_EVENT " << event << '\n';
             }
         }
         if (state->options.scripted_audio_restart && !state->audio_restart_requested &&

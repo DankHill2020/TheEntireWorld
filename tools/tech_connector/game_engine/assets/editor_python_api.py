@@ -13,6 +13,17 @@ from .asset_bulk_operation_service import BulkAssetOperationService
 from .content_browser_lifecycle_service import ContentBrowserLifecycleService
 from .asset_production_service import AssetCookReceipt, AssetProductionService
 from .asset_type_registry import AssetTypeRegistry, builtin_asset_type_registry
+from .source_asset_service import SourceAssetService
+from .pipeline_asset_service import PipelineAssetService
+from .rendering_asset_service import RenderingAssetService
+from .animation_production_service import AnimationProductionService
+from .simulation_asset_service import SimulationAssetService
+from .physics_product_service import PhysicsProductService
+from .gameplay_system_asset_service import GameplaySystemAssetService
+from .ui_2d_asset_service import UI2DAssetService
+from .audio_production_asset_service import AudioProductionAssetService
+from .media_production_asset_service import MediaProductionAssetService
+from .canonical_geometry_service import CanonicalGeometryService
 from .asset_metadata_service import read_asset_metadata, write_asset_metadata
 from .asset_graph_compile_service import AssetGraphCompileService
 from .asset_export_service import AssetExportService
@@ -73,6 +84,7 @@ from .sequence_asset_service import (
     SequenceAssetService, add_channel_key, build_render_jobs, evaluate_channel, evaluate_sequence,
     native_to_unity_timeline, native_to_unreal_level_sequence,
     new_binding, new_level_blend_section, new_section, new_sequence_folder, new_track,
+    duplicate_section, split_section, trim_section,
     track_preset, unity_timeline_to_native,
     unreal_level_sequence_to_native,
 )
@@ -146,12 +158,231 @@ class TCEditorAPI:
         self.ui_documents = UIDocumentAssetService(self.project_root, self.database)
         self.procedural = ProceduralGraphAssetService(self.project_root, self.database)
         self.rig_assets = RigAssetService(self.project_root, self.database)
+        self.source_assets = SourceAssetService(self.project_root, self.database)
+        self.pipeline_assets = PipelineAssetService(self.project_root, self.database)
+        self.rendering_assets = RenderingAssetService(self.project_root, self.database)
+        self.animation_production = AnimationProductionService(self.project_root, self.database)
+        self.simulation_assets = SimulationAssetService(self.project_root, self.database)
+        self.physics_products = PhysicsProductService(self.project_root, self.database)
+        self.gameplay_systems = GameplaySystemAssetService(self.project_root, self.database)
+        self.ui_2d_assets = UI2DAssetService(self.project_root, self.database)
+        self.audio_production = AudioProductionAssetService(self.project_root, self.database)
+        self.media_production = MediaProductionAssetService(self.project_root, self.database)
+        self.canonical_geometry = CanonicalGeometryService(self.project_root, self.database)
         self.level_authoring = LevelActorAuthoringService(self.project_root, self.database)
         self._procedural_simulations: dict[str, ProceduralSimulationSession] = {}
         self.gameplay_debug_sessions = default_graph_debug_session_manager()
 
     def create_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets", properties: Mapping[str, Any] | None = None):
         return self.assets.create_asset(type_id, name, folder=folder, properties=dict(properties or {}))
+
+    def ingest_source_asset(
+        self, source_path: str | Path, *, type_id: str = "", provider: str = "", name: str = "",
+        properties: Mapping[str, Any] | None = None, progress_callback=None, cancellation_event=None,
+    ):
+        """Ingest a source asynchronously-friendly: callers can report byte progress and cancel hashing/copying."""
+        return self.source_assets.ingest(
+            source_path, type_id=type_id, provider=provider, name=name, properties=properties,
+            progress_callback=progress_callback, cancellation_event=cancellation_event,
+        )
+
+    def create_source_variant_set(
+        self, name: str, source_asset_id: str, variants: Sequence[Mapping[str, Any]], *,
+        selection: str = "", fallback: str = "",
+    ):
+        return self.source_assets.create_variant_set(
+            name, source_asset_id, variants, selection=selection, fallback=fallback,
+        )
+
+    def create_dcc_publish_package(
+        self, name: str, root_asset_ids: Sequence[str], *, version: str = "1.0.0", status: str = "draft",
+        validation_rule_set_asset_id: str = "",
+    ):
+        return self.source_assets.create_publish_package(
+            name, root_asset_ids, version=version, status=status,
+            validation_rule_set_asset_id=validation_rule_set_asset_id,
+        )
+
+    def validate_source_asset(self, asset_id: str, *, deep_hash: bool = False) -> list[dict[str, Any]]:
+        return [issue.to_dict() for issue in self.source_assets.validate(asset_id, deep_hash=deep_hash)]
+
+    def cook_source_asset(self, asset_id: str, *, platform: str = "editor", quality: str = "source") -> DerivedArtifact:
+        return self.source_assets.cook_manifest(asset_id, platform=platform, quality=quality)
+
+    def create_pipeline_asset(
+        self, type_id: str, name: str, *, folder: str | Path = "Assets/Pipeline",
+        properties: Mapping[str, Any] | None = None,
+    ):
+        return self.pipeline_assets.create(type_id, name, folder=folder, properties=properties)
+
+    def get_pipeline_asset(self, asset_id: str) -> dict[str, Any]:
+        return self.pipeline_assets.properties(asset_id)
+
+    def update_pipeline_asset(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
+        return self.pipeline_assets.update(asset_id, values)
+
+    def validate_pipeline_asset(self, asset_id: str) -> list[dict[str, Any]]:
+        return [issue.to_dict() for issue in self.pipeline_assets.validate(asset_id)]
+
+    def cook_pipeline_asset(
+        self, asset_id: str, *, platform: str = "editor", quality: str = "development",
+    ) -> DerivedArtifact:
+        return self.pipeline_assets.cook(asset_id, platform=platform, quality=quality)
+
+    def create_rendering_asset(
+        self, type_id: str, name: str, *, folder: str | Path = "Assets/Rendering",
+        properties: Mapping[str, Any] | None = None,
+    ):
+        return self.rendering_assets.create(type_id, name, folder=folder, properties=properties)
+
+    def get_rendering_asset(self, asset_id: str) -> dict[str, Any]:
+        return self.rendering_assets.properties(asset_id)
+
+    def update_rendering_asset(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
+        return self.rendering_assets.update(asset_id, values)
+
+    def validate_rendering_asset(self, asset_id: str, *, platform: str = "desktop") -> list[dict[str, Any]]:
+        return [issue.to_dict() for issue in self.rendering_assets.validate(asset_id, platform=platform)]
+
+    def cook_rendering_asset(
+        self, asset_id: str, *, platform: str = "desktop", quality: str = "high",
+    ) -> DerivedArtifact:
+        return self.rendering_assets.cook(asset_id, platform=platform, quality=quality)
+
+    def create_animation_production_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets/Animation", properties: Mapping[str, Any] | None = None):
+        return self.animation_production.create(type_id, name, folder=folder, properties=properties)
+
+    def get_animation_production_asset(self, asset_id: str) -> dict[str, Any]:
+        return self.animation_production.properties(asset_id)
+
+    def update_animation_production_asset(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
+        return self.animation_production.update(asset_id, values)
+
+    def validate_animation_production_asset(self, asset_id: str) -> list[dict[str, Any]]:
+        return [issue.to_dict() for issue in self.animation_production.validate(asset_id)]
+
+    def cook_animation_production_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
+        return self.animation_production.cook(asset_id, platform=platform, quality=quality)
+
+    def create_simulation_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets/Simulation", properties: Mapping[str, Any] | None = None):
+        return self.simulation_assets.create(type_id, name, folder=folder, properties=properties)
+
+    def ingest_simulation_products(self, provider: str, source_asset_id: str, products: Sequence[Mapping[str, Any]], *, folder: str | Path = "Assets/Simulation/Converted"):
+        return self.simulation_assets.ingest_products(provider, source_asset_id, products, folder=folder)
+
+    def get_simulation_asset(self, asset_id: str) -> dict[str, Any]:
+        return self.simulation_assets.properties(asset_id)
+
+    def update_simulation_asset(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
+        return self.simulation_assets.update(asset_id, values)
+
+    def validate_simulation_asset(self, asset_id: str) -> list[dict[str, Any]]:
+        return [issue.to_dict() for issue in self.simulation_assets.validate(asset_id)]
+
+    def cook_simulation_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
+        return self.simulation_assets.cook(asset_id, platform=platform, quality=quality)
+
+    def create_physics_product(self, type_id: str, name: str, *, folder: str | Path = "Assets/Physics", properties: Mapping[str, Any] | None = None):
+        return self.physics_products.create(type_id, name, folder=folder, properties=properties)
+
+    def get_physics_product(self, asset_id: str) -> dict[str, Any]:
+        return self.physics_products.properties(asset_id)
+
+    def update_physics_product(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
+        return self.physics_products.update(asset_id, values)
+
+    def validate_physics_product(self, asset_id: str) -> list[dict[str, Any]]:
+        return [issue.to_dict() for issue in self.physics_products.validate(asset_id)]
+
+    def cook_physics_product(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
+        return self.physics_products.cook(asset_id, platform=platform, quality=quality)
+
+    def create_gameplay_system_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets/Gameplay", properties: Mapping[str, Any] | None = None):
+        return self.gameplay_systems.create(type_id, name, folder=folder, properties=properties)
+
+    def get_gameplay_system_asset(self, asset_id: str) -> dict[str, Any]:
+        return self.gameplay_systems.properties(asset_id)
+
+    def update_gameplay_system_asset(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
+        return self.gameplay_systems.update(asset_id, values)
+
+    def validate_gameplay_system_asset(self, asset_id: str) -> list[dict[str, Any]]:
+        return [issue.to_dict() for issue in self.gameplay_systems.validate(asset_id)]
+
+    def preview_gameplay_system_asset(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        return self.gameplay_systems.preview(asset_id, context=context)
+
+    def cook_gameplay_system_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
+        return self.gameplay_systems.cook(asset_id, platform=platform, quality=quality)
+
+    def create_ui_2d_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets/UI", properties: Mapping[str, Any] | None = None):
+        return self.ui_2d_assets.create(type_id, name, folder=folder, properties=properties)
+
+    def get_ui_2d_asset(self, asset_id: str) -> dict[str, Any]:
+        return self.ui_2d_assets.properties(asset_id)
+
+    def update_ui_2d_asset(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
+        return self.ui_2d_assets.update(asset_id, values)
+
+    def validate_ui_2d_asset(self, asset_id: str) -> list[dict[str, Any]]:
+        return [issue.to_dict() for issue in self.ui_2d_assets.validate(asset_id)]
+
+    def preview_ui_2d_asset(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        return self.ui_2d_assets.preview(asset_id, context=context)
+
+    def cook_ui_2d_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
+        return self.ui_2d_assets.cook(asset_id, platform=platform, quality=quality)
+
+    def create_audio_production_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets/Audio", properties: Mapping[str, Any] | None = None):
+        return self.audio_production.create(type_id, name, folder=folder, properties=properties)
+
+    def get_audio_production_asset(self, asset_id: str) -> dict[str, Any]:
+        return self.audio_production.properties(asset_id)
+
+    def update_audio_production_asset(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
+        return self.audio_production.update(asset_id, values)
+
+    def validate_audio_production_asset(self, asset_id: str) -> list[dict[str, Any]]:
+        return [issue.to_dict() for issue in self.audio_production.validate(asset_id)]
+
+    def preview_audio_production_asset(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        return self.audio_production.preview(asset_id, context=context)
+
+    def cook_audio_production_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
+        return self.audio_production.cook(asset_id, platform=platform, quality=quality)
+
+    def create_media_production_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets/Media", properties: Mapping[str, Any] | None = None):
+        return self.media_production.create(type_id, name, folder=folder, properties=properties)
+
+    def get_media_production_asset(self, asset_id: str) -> dict[str, Any]:
+        return self.media_production.properties(asset_id)
+
+    def update_media_production_asset(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
+        return self.media_production.update(asset_id, values)
+
+    def validate_media_production_asset(self, asset_id: str) -> list[dict[str, Any]]:
+        return [issue.to_dict() for issue in self.media_production.validate(asset_id)]
+
+    def preview_media_production_asset(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        return self.media_production.preview(asset_id, context=context)
+
+    def cook_media_production_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
+        return self.media_production.cook(asset_id, platform=platform, quality=quality)
+
+    def create_canonical_geometry(self, type_id: str, name: str, *, folder: str | Path = "Assets/Geometry", properties: Mapping[str, Any] | None = None):
+        return self.canonical_geometry.create(type_id, name, folder=folder, properties=properties)
+
+    def get_canonical_geometry(self, asset_id: str) -> dict[str, Any]:
+        return self.canonical_geometry.properties(asset_id)
+
+    def update_canonical_geometry(self, asset_id: str, values: Mapping[str, Any], *, replace: bool = False) -> dict[str, Any]:
+        return self.canonical_geometry.update(asset_id, values, replace=replace)
+
+    def validate_canonical_geometry(self, asset_id: str) -> list[dict[str, Any]]:
+        return [issue.to_dict() for issue in self.canonical_geometry.validate(asset_id)]
+
+    def cook_canonical_geometry(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
+        return self.canonical_geometry.cook(asset_id, platform=platform, quality=quality)
 
     def content_browser_assets(self, *, query: str = "", collection: str = "") -> tuple[dict[str, Any], ...]:
         """Return authored assets and recognized source files using the same rules as the UI."""
@@ -269,7 +500,7 @@ class TCEditorAPI:
         self, type_id: str, name: str, *, folder: str | Path = "Assets/World",
         properties: Mapping[str, Any] | None = None,
     ):
-        """Create Terrain, Foliage, Biome, Navigation, Lighting, Data Layer, HLOD, or World Partition data."""
+        """Create first-class world terrain, composition, navigation, streaming, water, sky, spawn, or data products."""
         return self.world.create(type_id, name, folder=folder, properties=properties)
 
     def get_world_asset(self, asset_id: str) -> dict[str, Any]:
@@ -536,6 +767,9 @@ class TCEditorAPI:
     def add_sequence_key(self, asset_id: str, track_id: str, section_id: str, channel_name: str, frame: float, value: Any, *, interpolation: str = "linear", in_tangent: float = 0.0, out_tangent: float = 0.0) -> dict[str, Any]:
         return self.sequence.add_key(asset_id, track_id, section_id, channel_name, frame, value, interpolation=interpolation, in_tangent=in_tangent, out_tangent=out_tangent)
 
+    def add_sequence_keys(self, asset_id: str, track_id: str, section_id: str, keys: Sequence[Mapping[str, Any]]):
+        return self.sequence.add_keys(asset_id, track_id, section_id, keys)
+
     def transform_sequence_keys(self, asset_id: str, track_id: str, section_id: str, channel_name: str, **transform: float) -> dict[str, Any]:
         return self.sequence.transform_keys(asset_id, track_id, section_id, channel_name, **transform)
 
@@ -544,6 +778,21 @@ class TCEditorAPI:
 
     def remove_sequence_section(self, asset_id: str, track_id: str, section_id: str) -> bool:
         return self.sequence.remove_section(asset_id, track_id, section_id)
+
+    def duplicate_sequence_section(self, asset_id: str, track_id: str, section_id: str, *, frame_offset: int = 0, row_offset: int = 0) -> dict[str, Any]:
+        return self.sequence.duplicate_section(asset_id, track_id, section_id, frame_offset=frame_offset, row_offset=row_offset)
+
+    def split_sequence_section(self, asset_id: str, track_id: str, section_id: str, frame: int):
+        return self.sequence.split_section(asset_id, track_id, section_id, frame)
+
+    def trim_sequence_section(self, asset_id: str, track_id: str, section_id: str, *, start_frame: int | None = None, end_frame: int | None = None, slip_source: bool = True) -> dict[str, Any]:
+        return self.sequence.trim_section(asset_id, track_id, section_id, start_frame=start_frame, end_frame=end_frame, slip_source=slip_source)
+
+    def ripple_sequence_sections(self, asset_id: str, from_frame: int, delta_frames: int, *, track_ids: Sequence[str] = ()) -> int:
+        return self.sequence.ripple_sections(asset_id, from_frame, delta_frames, track_ids=track_ids)
+
+    def apply_sequence_render_preset(self, asset_id: str, preset_asset_id: str) -> dict[str, Any]:
+        return self.sequence.apply_render_queue_preset(asset_id, preset_asset_id)
 
     @staticmethod
     def sequence_from_unreal(payload: Mapping[str, Any]) -> dict[str, Any]:
@@ -1359,8 +1608,37 @@ class TCEditorAPI:
             "warnings": list(receipt.warnings),
         }
 
+    def capture_live_maya_rig(
+        self, source_asset_id: str, *, port: int = 7001,
+        target_native_ids: Iterable[str] = (), folder: str | Path = "Assets/Rigging/Converted",
+    ) -> dict[str, Any]:
+        """Capture the selected Maya rig and immediately create durable TC rig assets."""
+        receipt = self.rig_assets.capture_live_maya_rig(
+            source_asset_id, port=port, target_native_ids=target_native_ids, folder=folder,
+        )
+        return {
+            "source_asset_id": receipt.source_asset_id,
+            "rig_definition_asset_id": receipt.rig_definition_asset_id,
+            "asset_ids": list(receipt.asset_ids), "match_mode": receipt.match_mode,
+            "warnings": list(receipt.warnings),
+        }
+
     def first_class_rig_properties(self, asset_id: str) -> dict[str, Any]:
         return self.rig_assets.properties(asset_id)
+
+    def export_rig_document(self, rig_definition_asset_id: str) -> dict[str, Any]:
+        """Rehydrate the portable rig packet for round-trip tools and audits."""
+        return self.rig_assets.export_rig_document(rig_definition_asset_id)
+
+    def build_corrective_transfer_package(
+        self, blend_shape_rig_asset_id: str, *,
+        destinations: Iterable[str] = ("maya", "blender", "unreal"),
+        vertex_count: int | None = None,
+    ) -> dict[str, Any]:
+        """Compile corrective blend shapes for native host mappings and safe fallbacks."""
+        return self.rig_assets.build_corrective_transfer_package(
+            blend_shape_rig_asset_id, destinations=destinations, vertex_count=vertex_count,
+        )
 
     def update_first_class_rig_asset(
         self, asset_id: str, values: Mapping[str, Any], *, replace: bool = False,
@@ -2070,9 +2348,20 @@ class TCEditorAPI:
         return {
             "schema": "tech_connector.editor_python_api.v1",
             "asset_operations": ["create_asset", "import_asset", "reimport_asset", "properties", "set_properties", "cook", "export_assets", "asset_conversion_coverage", "asset_dependency_graph", "plan_asset_reference_replacement", "replace_asset_references", "plan_bulk_asset_operation", "execute_bulk_asset_operation"],
+            "source_operations": ["ingest_source_asset", "create_source_variant_set", "create_dcc_publish_package", "validate_source_asset", "cook_source_asset"],
+            "pipeline_operations": ["create_pipeline_asset", "get_pipeline_asset", "update_pipeline_asset", "validate_pipeline_asset", "cook_pipeline_asset"],
+            "rendering_operations": ["create_rendering_asset", "get_rendering_asset", "update_rendering_asset", "validate_rendering_asset", "cook_rendering_asset"],
+            "animation_production_operations": ["create_animation_production_asset", "get_animation_production_asset", "update_animation_production_asset", "validate_animation_production_asset", "cook_animation_production_asset"],
+            "simulation_asset_operations": ["create_simulation_asset", "ingest_simulation_products", "get_simulation_asset", "update_simulation_asset", "validate_simulation_asset", "cook_simulation_asset"],
+            "physics_product_operations": ["create_physics_product", "get_physics_product", "update_physics_product", "validate_physics_product", "cook_physics_product"],
+            "gameplay_system_operations": ["create_gameplay_system_asset", "get_gameplay_system_asset", "update_gameplay_system_asset", "validate_gameplay_system_asset", "preview_gameplay_system_asset", "cook_gameplay_system_asset"],
+            "ui_2d_asset_operations": ["create_ui_2d_asset", "get_ui_2d_asset", "update_ui_2d_asset", "validate_ui_2d_asset", "preview_ui_2d_asset", "cook_ui_2d_asset"],
+            "audio_production_operations": ["create_audio_production_asset", "get_audio_production_asset", "update_audio_production_asset", "validate_audio_production_asset", "preview_audio_production_asset", "cook_audio_production_asset"],
+            "media_production_operations": ["create_media_production_asset", "get_media_production_asset", "update_media_production_asset", "validate_media_production_asset", "preview_media_production_asset", "cook_media_production_asset"],
+            "canonical_geometry_operations": ["create_canonical_geometry", "get_canonical_geometry", "update_canonical_geometry", "validate_canonical_geometry", "cook_canonical_geometry"],
             "ui_operations": ["create_ui_document", "update_ui_document", "validate_ui_document", "preview_ui_document", "cook_ui_document"],
             "content_browser_operations": ["content_browser_assets", "content_browser_search_help", "content_browser_collections", "save_content_browser_collection", "delete_content_browser_collection", "queue_asset_imports", "process_asset_import_queue", "cancel_asset_import", "asset_revision_history", "asset_source_control_status", "asset_source_control_history", "perforce_changelists", "perforce_asset_action", "content_browser_reference_health", "repair_content_browser_references", "qualify_content_browser"],
-            "launch_operations": ["capability_report", "audit_launch_readiness", "qualify_playable_project", "qualify_realtime_fx", "qualify_world_production", "qualify_content_production", "qualify_capability_evidence", "qualify_dcc_release"],
+            "launch_operations": ["capability_report", "audit_launch_readiness", "qualify_playable_project", "qualify_realtime_fx", "qualify_world_production", "qualify_world_physics_runtime", "qualify_native_asset_runtime", "qualify_maya_unreal_runtime", "qualify_content_production", "qualify_capability_evidence", "qualify_dcc_release"],
             "prefab_operations": ["create_prefab", "create_prefab_variant", "resolve_prefab", "instantiate_prefab", "apply_prefab_overrides", "revert_prefab_overrides", "validate_prefab", "cook_prefab"],
             "material_operations": ["material_presets", "create_material", "apply_material_preset", "create_material_instance", "resolve_material", "set_material_instance_overrides", "revert_material_instance_overrides", "assign_material_texture", "material_graph_statistics", "validate_material", "cook_material"],
             "shader_operations": ["create_shader_graph", "validate_shader_graph", "compile_shader_graph", "shader_backend_capabilities"],
@@ -2084,7 +2373,7 @@ class TCEditorAPI:
             "pose_operations": ["create_pose_asset", "preview_skeleton_pose_update", "update_skeleton_pose_from_asset"],
             "engine_conversion_operations": ["engine_conversion_coverage", "convert_engine_asset_batch"],
             "animation_operations": ["create_animation_clip", "create_blend_space", "create_animation_mask", "create_animation_controller", "animation_properties", "set_animation_properties", "validate_animation_asset", "evaluate_blend_space", "evaluate_animation_controller", "cook_animation_asset", "convert_unreal_animation", "convert_unity_animation", "convert_animation_export_file", "convert_live_unity_animation", "convert_live_unreal_animation", "export_animation_interchange", "import_animation_interchange"],
-            "sequence_operations": ["create_level_sequence", "get_level_sequence", "update_level_sequence", "validate_level_sequence", "evaluate_level_sequence", "level_sequence_render_jobs", "cook_level_sequence", "sequence_binding", "sequence_folder", "sequence_track", "sequence_section", "sequence_level_blend", "sequence_key", "add_sequence_binding", "add_sequence_folder", "add_sequence_track", "add_sequence_section", "add_sequence_key", "transform_sequence_keys", "remove_sequence_track", "remove_sequence_section", "sequence_from_unreal", "sequence_from_unity", "sequence_to_unreal", "sequence_to_unity"],
+            "sequence_operations": ["create_level_sequence", "get_level_sequence", "update_level_sequence", "validate_level_sequence", "evaluate_level_sequence", "level_sequence_render_jobs", "cook_level_sequence", "sequence_binding", "sequence_folder", "sequence_track", "sequence_section", "sequence_level_blend", "sequence_key", "add_sequence_binding", "add_sequence_folder", "add_sequence_track", "add_sequence_section", "add_sequence_key", "add_sequence_keys", "transform_sequence_keys", "duplicate_sequence_section", "split_sequence_section", "trim_sequence_section", "ripple_sequence_sections", "apply_sequence_render_preset", "remove_sequence_track", "remove_sequence_section", "sequence_from_unreal", "sequence_from_unity", "sequence_to_unreal", "sequence_to_unity"],
             "effect_operations": ["effect_presets", "effect_module_library", "create_effect_system", "apply_effect_preset", "effect_properties", "set_effect_properties", "validate_effect_system", "estimate_effect_cost", "cook_effect_system", "convert_unreal_effects", "convert_unity_effects"],
             "audio_operations": ["audio_clip_settings", "set_audio_clip_settings", "create_sound_cue", "create_audio_mixer", "create_audio_attenuation", "create_audio_reverb", "validate_audio_asset", "cook_audio_asset", "convert_unreal_audio", "convert_unity_audio"],
             "gameplay_foundation_operations": ["create_project_settings", "create_data_schema", "create_struct", "create_enum", "create_typed_data_asset", "create_data_table", "create_component_archetype", "create_character_definition", "resolve_data_schema", "validate_gameplay_foundation_asset", "cook_gameplay_foundation_asset", "convert_unreal_data_assets", "convert_unity_scriptable_objects"],
@@ -2098,7 +2387,7 @@ class TCEditorAPI:
             "physics_operations": ["create_physics_asset", "auto_setup_physics_asset", "create_physics_constraint", "validate_physics", "cook_physics", "create_runtime_physics_joint", "edit_runtime_physics_joints", "remove_runtime_physics_joint", "generate_runtime_ragdoll", "build_physics_stress_scene"],
             "simulation_authoring_operations": ["create_runtime_soft_body", "create_ocean_surface", "sample_ocean_surface", "generate_ocean_patch", "add_ocean_wake"],
             "character_operations": ["create_skeleton", "create_skin_binding", "create_skeletal_mesh_asset", "assign_skin_binding", "generate_character_lods", "generate_mesh_lod_geometry", "update_character_asset", "validate_character_asset", "cook_character_asset"],
-            "rig_operations": ["create_first_class_rig_asset", "ingest_dcc_rig", "first_class_rig_properties", "update_first_class_rig_asset", "create_control_rig", "create_ik_rig", "create_ik_retargeter", "auto_setup_ik_rig", "auto_map_ik_retargeter", "validate_rig_asset", "cook_rig_asset"],
+            "rig_operations": ["create_first_class_rig_asset", "ingest_dcc_rig", "capture_live_maya_rig", "first_class_rig_properties", "update_first_class_rig_asset", "export_rig_document", "build_corrective_transfer_package", "create_control_rig", "create_ik_rig", "create_ik_retargeter", "auto_setup_ik_rig", "auto_map_ik_retargeter", "validate_rig_asset", "cook_rig_asset"],
             "geometry_optimization_operations": ["create_geometry_optimization_profile", "assign_geometry_optimization_profile", "plan_geometry_optimization", "validate_geometry_optimization", "cook_geometry_optimization", "generate_mesh_lod_geometry"],
             "groom_operations": ["create_groom", "create_groom_binding", "create_hair_material", "generate_groom_lods", "project_groom_binding", "validate_groom", "cook_groom"],
             "cloth_maps": list(CLOTH_MAPS),
@@ -2184,6 +2473,59 @@ class TCEditorAPI:
         source_root = Path(__file__).resolve().parents[3]
         output = self.project_root / ".tech_connector" / "qualification" / "world_production"
         return qualify_world_production(source_root, output, maximum_total_seconds=maximum_total_seconds)
+
+    def qualify_world_physics_runtime(self, *, maximum_total_seconds: float = 15.0, include_native_player: bool = True) -> dict[str, Any]:
+        from tech_connector.game_engine.integration.world_physics_runtime_qualification_service import qualify_world_physics_runtime
+
+        source_root = Path(__file__).resolve().parents[3]
+        output = self.project_root / ".tech_connector" / "qualification" / "world_physics_runtime"
+        return qualify_world_physics_runtime(
+            source_root, output, maximum_total_seconds=maximum_total_seconds,
+            include_native_player=include_native_player,
+        )
+
+    def qualify_native_asset_runtime(
+        self, *, output_dir: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Execute native media, audio and specialist-geometry foundation checks.
+
+        External codecs, devices, DCCs, engines and specialist kernels are
+        inventoried separately and remain ``not_run`` until their own adapter
+        qualification executes.
+        """
+
+        from tech_connector.game_engine.integration.native_asset_runtime_qualification_service import (
+            qualify_native_asset_runtime,
+        )
+
+        output = Path(output_dir).expanduser() if output_dir else (
+            self.project_root / ".tech_connector" / "qualification" / "native_assets"
+        )
+        return qualify_native_asset_runtime(output)
+
+    def qualify_maya_unreal_runtime(
+        self,
+        *,
+        output_dir: str | Path | None = None,
+        maximum_stage_seconds: float = 300.0,
+        include_cook: bool = True,
+        include_runtime: bool = True,
+    ) -> dict[str, Any]:
+        """Qualify an isolated Maya round trip and Unreal import/cook/runtime chain."""
+
+        from tech_connector.game_engine.integration.maya_unreal_runtime_qualification_service import (
+            qualify_maya_unreal_runtime,
+        )
+
+        output = Path(output_dir).expanduser() if output_dir else (
+            self.project_root / ".tech_connector" / "qualification" / "maya_unreal"
+        )
+        return qualify_maya_unreal_runtime(
+            output,
+            maximum_stage_seconds=maximum_stage_seconds,
+            include_cook=include_cook,
+            include_runtime=include_runtime,
+        )
 
     def qualify_content_production(self, *, maximum_total_seconds: float = 30.0) -> dict[str, Any]:
         from tech_connector.game_engine.integration.content_production_qualification_service import qualify_content_production

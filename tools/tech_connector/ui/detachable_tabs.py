@@ -320,6 +320,12 @@ class DetachableTabWidget(QTabWidget):
         widget = source.widget(source_index)
         tooltip = source.tabToolTip(source_index)
         tab_id = source.tabBar().tabData(source_index)
+        prepare = getattr(widget, "prepare_for_tab_reparent", None)
+        finish = getattr(widget, "finish_tab_reparent", None)
+        if callable(prepare):
+            prepare()
+        widget.setUpdatesEnabled(False)
+        widget.hide()
         source.removeTab(source_index)
         if source.count() == 0:
             source.containerEmptied.emit(source)
@@ -332,6 +338,11 @@ class DetachableTabWidget(QTabWidget):
         if source.detached_window is not None:
             source.detached_window.close_if_empty()
         self._emit_current_activated(new_index)
+        if callable(finish):
+            QTimer.singleShot(0, finish)
+        else:
+            widget.setUpdatesEnabled(True)
+            widget.update()
 
     def _mark_record_location(self, title: str, window: _DetachedTabWindow | None) -> None:
         record = self.root_container._records.get(title)
@@ -353,8 +364,19 @@ class DetachableTabWidget(QTabWidget):
         source_rect.moveTopLeft(self.mapToGlobal(source_rect.topLeft()))
         if source_rect.adjusted(-24, -24, 24, 24).contains(global_pos):
             return False
-        self.detach_tab_by_index(index, global_pos)
+        # Never mutate a live QTabBar hierarchy from inside mouseMoveEvent or
+        # QDrag.exec(). Heavy tabs such as Garden may own native paint state,
+        # timers and worker callbacks; synchronous reparenting here can crash
+        # Qt before Python receives an exception.
+        tab_id = str(self.tabBar().tabData(index) or "")
+        position = QPoint(global_pos)
+        QTimer.singleShot(0, lambda: self._detach_tab_id(tab_id, position))
         return True
+
+    def _detach_tab_id(self, tab_id: str, global_pos: QPoint | None = None) -> None:
+        index = self.index_for_tab_id(tab_id)
+        if index >= 0:
+            self.detach_tab_by_index(index, global_pos)
 
     def detach_current_tab(self):
         idx = self.currentIndex()
@@ -370,11 +392,33 @@ class DetachableTabWidget(QTabWidget):
         if index < 0 or index >= self.count():
             return
         root = self.root_container
+        tab_id = str(self.tabBar().tabData(index) or self._tab_id_for_widget(self.widget(index), self.tabText(index)))
         window = _DetachedTabWindow(root, self.tab_type, global_pos)
         root._detached_windows.append(window)
+        # Expose the inexpensive native window first.  Heavy tabs may need to
+        # release a Quick 3D scene graph before they can cross top-level window
+        # boundaries; doing that before show made detaching appear frozen.
+        window.setWindowTitle(f"{root.detached_window_title} — moving workspace…")
         window.show()
         window.raise_()
-        window.tabs.move_tab_from_container(self, index)
+        QTimer.singleShot(
+            35,
+            lambda source=self, target=window.tabs, identity=tab_id, host=window:
+                self._finish_deferred_detach(source, target, identity, host),
+        )
+
+    @staticmethod
+    def _finish_deferred_detach(
+        source: "DetachableTabWidget",
+        target: "DetachableTabWidget",
+        tab_id: str,
+        window: _DetachedTabWindow,
+    ) -> None:
+        index = source.index_for_tab_id(tab_id)
+        if index < 0 or not window.isVisible():
+            return
+        target.move_tab_from_container(source, index)
+        window.setWindowTitle(source.root_container.detached_window_title)
 
     def workspace_tab_titles(self) -> list[str]:
         return list(self._order) if self._order else [self.tabText(i) for i in range(self.count())]

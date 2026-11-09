@@ -623,7 +623,19 @@ class ThreeDMeshPainterViewportMixin05:
             try: self.commit_selected_proxy_transform()
             finally: self.viewport_mode = old_mode
         self.update_instance_details_panel()
-        self.sync_gpu_viewport(full=True)
+        # A transform is not a topology change.  The legacy merged render
+        # buffer still needs the selected proxy range refreshed, but all other
+        # actor geometry remains resident and the scene revision is untouched.
+        gpu = getattr(self, "gpu_viewport", None)
+        updated = bool(
+            getattr(self, "gpu_viewport_enabled", False)
+            and gpu is not None
+            and getattr(gpu, "update_proxy_positions", lambda *_args: False)(self.mesh, proxy)
+        )
+        if not updated:
+            self.sync_gpu_viewport()
+        else:
+            self.sync_gpu_editor_state()
 
     def handle_gpu_editor_action(self, action: str) -> None:
         value = str(action or "").strip().lower()

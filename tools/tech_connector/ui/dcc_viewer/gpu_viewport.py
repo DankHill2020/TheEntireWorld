@@ -123,6 +123,8 @@ class DynamicSceneGeometry(QQuick3DGeometry):
         self._proxy_render_maps: dict[tuple[str, str], tuple[int, int, Any, int]] = {}
         self._scene_center = (0.0, 0.0, 0.0)
         self._scene_scale = 1.0
+        self._bounds_min = None
+        self._bounds_max = None
         self.last_static_upload_ms = 0.0
         self.last_position_upload_ms = 0.0
         self.last_position_upload_bytes = 0
@@ -268,6 +270,8 @@ class DynamicSceneGeometry(QQuick3DGeometry):
         self._topology_signature = str(topology_signature or f"{len(vertices)}:{len(faces)}")
         self._scene_center = tuple(float(value) for value in (getattr(mesh, "scene_center", (0.0, 0.0, 0.0)) or (0.0, 0.0, 0.0))[:3])
         self._scene_scale = float(getattr(mesh, "scene_scale", 1.0) or 1.0)
+        self._bounds_min = bounds_min.copy()
+        self._bounds_max = bounds_max.copy()
         self._proxy_render_maps = {}
         for proxy in getattr(mesh, "scene_proxy_objects", []) or []:
             try:
@@ -324,6 +328,59 @@ class DynamicSceneGeometry(QQuick3DGeometry):
         )
         self.last_position_upload_ms = (time.perf_counter() - started) * 1000.0
         self.last_position_upload_bytes = int(self._vertex_matrix.nbytes)
+        self.update()
+        return True
+
+    def upload_proxy_positions(self, mesh: Any, proxy: Any) -> bool:
+        """Upload only one baked proxy range after an editor transform.
+
+        Static Garden geometry is currently stored in one interleaved buffer.
+        A transform-only edit must not promote that representation detail into
+        a whole-scene geometry invalidation.  Keep the untouched ranges GPU
+        resident and hand off only the selected actor's contiguous range.
+        """
+        if np is None or self._vertex_matrix is None or proxy is None:
+            return False
+        getter = proxy.get if hasattr(proxy, "get") else lambda key, default=None: getattr(proxy, key, default)
+        mesh_data = getter("mesh_data")
+        if mesh_data is None:
+            return False
+        value = mesh_data.get if hasattr(mesh_data, "get") else lambda key, default=None: getattr(mesh_data, key, default)
+        try:
+            start = max(0, int(value("vertex_start", 0) or 0))
+            count = max(0, int(value("vertex_count", 0) or 0))
+        except (TypeError, ValueError):
+            return False
+        vertices = getattr(mesh, "vertices", ()) or ()
+        end = min(len(vertices), self._vertex_count, start + count)
+        if start >= end:
+            return False
+        started = time.perf_counter()
+        positions = np.fromiter(
+            (
+                component
+                for vertex in vertices[start:end]
+                for component in (vertex.x, vertex.y, vertex.z)
+            ),
+            dtype=np.float32,
+            count=(end - start) * 3,
+        ).reshape((-1, 3))
+        self._vertex_matrix[start:end, 0:3] = positions
+        payload = self._vertex_matrix[start:end].tobytes(order="C")
+        self.setVertexData(start * self.STRIDE, QByteArray(payload))
+
+        # Conservatively expand bounds without scanning every scene vertex.
+        # A later structural/full update recomputes tight bounds.
+        changed_min = positions.min(axis=0)
+        changed_max = positions.max(axis=0)
+        self._bounds_min = changed_min if self._bounds_min is None else np.minimum(self._bounds_min, changed_min)
+        self._bounds_max = changed_max if self._bounds_max is None else np.maximum(self._bounds_max, changed_max)
+        self.setBounds(
+            QVector3D(*(float(value) for value in self._bounds_min)),
+            QVector3D(*(float(value) for value in self._bounds_max)),
+        )
+        self.last_position_upload_ms = (time.perf_counter() - started) * 1000.0
+        self.last_position_upload_bytes = len(payload)
         self.update()
         return True
 
@@ -570,15 +627,19 @@ class DynamicEffectGeometry(QQuick3DGeometry):
         maximum_particles: int = 20000,
         maximum_distance: float = 250.0,
         render_group: str = "additive",
+        render_stream: Any | None = None,
+        particle_indices: list[int] | tuple[int, ...] | None = None,
     ) -> None:
         started = time.perf_counter()
         if np is None:
             return
         system = getattr(world, "effect_system", None)
-        from tech_connector.game_engine.runtime.tc_simulation_render_bridge_service import build_simulation_render_stream
-        stream = build_simulation_render_stream(
-            world, consumer="qt_quick3d", allow_synchronization=True,
-        )
+        if render_stream is None:
+            from tech_connector.game_engine.runtime.tc_simulation_render_bridge_service import build_simulation_render_stream
+            render_stream = build_simulation_render_stream(
+                world, consumer="qt_quick3d", allow_synchronization=True,
+            )
+        stream = render_stream
         self.last_stream_receipt = stream.receipt()
         position_buffer = stream.buffers.get("positions")
         stream_positions = position_buffer.handle if position_buffer is not None else None
@@ -596,12 +657,20 @@ class DynamicEffectGeometry(QQuick3DGeometry):
                 return "refractive"
             return "additive" if str(renderer.get("blend") or "additive").lower() == "additive" else "alpha"
 
-        matched_particles = [
-            (index, particle) for index, particle in enumerate(list(getattr(world, "particles", []) or []))
-            if bool(getattr(particle, "alive", True))
-            and bool(getattr(particle, "emitter_id", ""))
-            and particle_group(particle) == render_group
-        ]
+        world_particles = list(getattr(world, "particles", []) or [])
+        if particle_indices is None:
+            matched_particles = [
+                (index, particle) for index, particle in enumerate(world_particles)
+                if bool(getattr(particle, "alive", True))
+                and bool(getattr(particle, "emitter_id", ""))
+                and particle_group(particle) == render_group
+            ]
+        else:
+            matched_particles = [
+                (int(index), world_particles[int(index)])
+                for index in particle_indices
+                if 0 <= int(index) < len(world_particles)
+            ]
         self.source_count = len(matched_particles)
         maximum_distance_squared = max(0.0, float(maximum_distance)) ** 2
         if maximum_distance_squared > 0.0:
@@ -645,16 +714,44 @@ class DynamicEffectGeometry(QQuick3DGeometry):
         indices_per_particle = radial_segments * 3 if radial_segments else 6
         vertices = np.empty((len(particles) * vertices_per_particle, 12), dtype=np.float32)
         indices = np.empty((len(particles) * indices_per_particle,), dtype=np.uint32)
-        for particle_index, (source_index, particle) in enumerate(particles):
-            center = np.asarray(
-                stream_positions[source_index] if stream_positions is not None else particle.position,
-                dtype=np.float32,
+        if not radial_segments:
+            source_indices = np.fromiter((item[0] for item in particles), dtype=np.int64, count=len(particles))
+            if stream_positions is not None:
+                centers = np.asarray(stream_positions, dtype=np.float32)[source_indices]
+            else:
+                centers = np.asarray([item[1].position for item in particles], dtype=np.float32)
+            half_sizes = np.asarray([
+                max(
+                    0.003,
+                    float(particle.radius) * float(particle.size)
+                    / max(1.0e-6, float(particle.effect_attributes.get("initial_size", 1.0))),
+                )
+                for _source_index, particle in particles
+            ], dtype=np.float32)
+            colors = np.asarray([particle.color for _source_index, particle in particles], dtype=np.float32)
+            corner_horizontal = np.asarray((-1.0, 1.0, 1.0, -1.0), dtype=np.float32)
+            corner_vertical = np.asarray((-1.0, -1.0, 1.0, 1.0), dtype=np.float32)
+            positions_view = vertices.reshape((len(particles), 4, 12))
+            positions_view[:, :, :3] = (
+                centers[:, None, :]
+                + right[None, None, :] * half_sizes[:, None, None] * corner_horizontal[None, :, None]
+                + up[None, None, :] * half_sizes[:, None, None] * corner_vertical[None, :, None]
             )
-            initial_size = max(1.0e-6, float(particle.effect_attributes.get("initial_size", 1.0)))
-            half_size = max(0.003, float(particle.radius) * float(particle.size) / initial_size)
-            base = particle_index * vertices_per_particle
-            color = np.asarray(particle.color, dtype=np.float32)
-            if radial_segments:
+            positions_view[:, :, 3:6] = -forward
+            positions_view[:, :, 6:10] = colors[:, None, :]
+            positions_view[:, :, 10:12] = np.asarray(((0, 1), (1, 1), (1, 0), (0, 0)), dtype=np.float32)
+            bases = (np.arange(len(particles), dtype=np.uint32) * 4)[:, None]
+            indices[:] = (bases + np.asarray((0, 1, 2, 0, 2, 3), dtype=np.uint32)).reshape(-1)
+        else:
+            for particle_index, (source_index, particle) in enumerate(particles):
+                center = np.asarray(
+                    stream_positions[source_index] if stream_positions is not None else particle.position,
+                    dtype=np.float32,
+                )
+                initial_size = max(1.0e-6, float(particle.effect_attributes.get("initial_size", 1.0)))
+                half_size = max(0.003, float(particle.radius) * float(particle.size) / initial_size)
+                base = particle_index * vertices_per_particle
+                color = np.asarray(particle.color, dtype=np.float32)
                 vertices[base, :3] = center
                 vertices[base, 3:6] = -forward
                 vertices[base, 6:10] = color
@@ -675,14 +772,6 @@ class DynamicEffectGeometry(QQuick3DGeometry):
                         vertex,
                         base + 1 + ((segment + 1) % radial_segments),
                     )
-            else:
-                for corner_index, (horizontal, vertical, u, v) in enumerate(((-1, -1, 0, 1), (1, -1, 1, 1), (1, 1, 1, 0), (-1, 1, 0, 0))):
-                    vertices[base + corner_index, :3] = center + right * half_size * horizontal + up * half_size * vertical
-                    vertices[base + corner_index, 3:6] = -forward
-                    vertices[base + corner_index, 6:10] = color
-                    vertices[base + corner_index, 10:12] = (u, v)
-                index_base = particle_index * indices_per_particle
-                indices[index_base:index_base + 6] = (base, base + 1, base + 2, base, base + 2, base + 3)
         positions = vertices[:, :3]
         self.clear()
         self.setStride(self.STRIDE)
@@ -790,17 +879,29 @@ class DynamicEffectInstancing(QQuick3DInstancing):
         maximum_instances: int = 100000,
         camera_eye: tuple[float, float, float] = (0.0, 0.0, 0.0),
         maximum_distance: float = 250.0,
+        render_stream: Any | None = None,
+        particle_indices: list[int] | tuple[int, ...] | None = None,
     ) -> None:
         started = time.perf_counter()
-        from tech_connector.game_engine.runtime.tc_simulation_render_bridge_service import build_simulation_render_stream
-        stream = build_simulation_render_stream(world, consumer="qt_quick3d", allow_synchronization=True)
+        if render_stream is None:
+            from tech_connector.game_engine.runtime.tc_simulation_render_bridge_service import build_simulation_render_stream
+            render_stream = build_simulation_render_stream(world, consumer="qt_quick3d", allow_synchronization=True)
+        stream = render_stream
         self.last_stream_receipt = stream.receipt()
         position_buffer = stream.buffers.get("positions")
         stream_positions = position_buffer.handle if position_buffer is not None else None
-        matched_particles = [
-            (index, particle) for index, particle in enumerate(list(getattr(world, "particles", []) or []))
-            if particle.alive and str(particle.emitter_id) == str(emitter_id)
-        ]
+        world_particles = list(getattr(world, "particles", []) or [])
+        if particle_indices is None:
+            matched_particles = [
+                (index, particle) for index, particle in enumerate(world_particles)
+                if particle.alive and str(particle.emitter_id) == str(emitter_id)
+            ]
+        else:
+            matched_particles = [
+                (int(index), world_particles[int(index)])
+                for index in particle_indices
+                if 0 <= int(index) < len(world_particles)
+            ]
         self.source_count = len(matched_particles)
         maximum_distance_squared = max(0.0, float(maximum_distance)) ** 2
         if maximum_distance_squared > 0.0:
@@ -1701,6 +1802,15 @@ class ThreeDGpuViewport(QQuickWidget):
             self._wire_mesh_dirty = True
         return changed
 
+    def update_proxy_positions(self, mesh: Any, proxy: Any) -> bool:
+        """Apply a local editor preview without invalidating scene geometry."""
+        changed = bool(self.geometry and self.geometry.upload_proxy_positions(mesh, proxy))
+        if changed:
+            # Wire geometry is rebuilt only if/when wireframe is requested;
+            # shaded editing stays on the bounded partial-upload path.
+            self._wire_mesh_dirty = True
+        return changed
+
     def update_fast_snapshots(self, snapshots: dict[str, dict[str, Any]]) -> bool:
         changed = bool(self.geometry and self.geometry.upload_fast_snapshots(snapshots))
         self.last_fast_snapshot_error = (
@@ -2487,22 +2597,65 @@ class ThreeDGpuViewport(QQuickWidget):
         started = time.perf_counter()
         if self.effect_geometry is None:
             return False
+        from tech_connector.game_engine.runtime.tc_simulation_render_bridge_service import build_simulation_render_stream
+
+        # Resolve/synchronize the simulation handoff once, then partition live
+        # particles once for every renderer. Previously each stream rebuilt the
+        # same host arrays and rescanned the whole particle collection.
+        render_stream = build_simulation_render_stream(
+            world, consumer="qt_quick3d", allow_synchronization=True,
+        )
+        system = getattr(world, "effect_system", None)
+        renderer_by_emitter = {
+            str(emitter.emitter_id): dict(emitter.renderer or {})
+            for emitter in list(getattr(system, "emitters", []) or [])
+        }
+        grouped_indices: dict[str, list[int]] = {
+            "additive": [], "alpha": [], "refractive": [],
+        }
+        mesh_indices: dict[str, list[int]] = {}
+        for index, particle in enumerate(list(getattr(world, "particles", []) or [])):
+            if not bool(getattr(particle, "alive", True)):
+                continue
+            emitter_id = str(getattr(particle, "emitter_id", "") or "")
+            if not emitter_id:
+                continue
+            renderer = renderer_by_emitter.get(emitter_id, {})
+            if str(renderer.get("type") or "").lower() == "mesh":
+                mesh_indices.setdefault(emitter_id, []).append(index)
+                continue
+            mode = str(renderer.get("material_mode") or "").lower()
+            if (
+                mode in {"refractive", "refraction", "transmission"}
+                or float(renderer.get("transmission", 0.0) or 0.0) > 0.0
+            ):
+                grouped_indices["refractive"].append(index)
+            elif str(renderer.get("blend") or renderer.get("blend_mode") or "additive").lower() == "additive":
+                grouped_indices["additive"].append(index)
+            else:
+                grouped_indices["alpha"].append(index)
         self.effect_geometry.upload_world(
             world, self._camera_eye, self._camera_target,
             render_group="additive", maximum_particles=self.effect_particle_budget,
             maximum_distance=self.effect_cull_distance,
+            render_stream=render_stream,
+            particle_indices=grouped_indices["additive"],
         )
         if self.effect_alpha_geometry is not None:
             self.effect_alpha_geometry.upload_world(
                 world, self._camera_eye, self._camera_target,
                 render_group="alpha", maximum_particles=self.effect_particle_budget,
                 maximum_distance=self.effect_cull_distance,
+                render_stream=render_stream,
+                particle_indices=grouped_indices["alpha"],
             )
         if self.effect_refractive_geometry is not None:
             self.effect_refractive_geometry.upload_world(
                 world, self._camera_eye, self._camera_target,
                 render_group="refractive", maximum_particles=self.effect_particle_budget,
                 maximum_distance=self.effect_cull_distance,
+                render_stream=render_stream,
+                particle_indices=grouped_indices["refractive"],
             )
         if self.effect_mesh_geometry is not None:
             emitter_id = self.effect_mesh_geometry.upload_world(world)
@@ -2513,9 +2666,10 @@ class ThreeDGpuViewport(QQuickWidget):
                     maximum_instances=self.effect_mesh_instance_budget,
                     camera_eye=self._camera_eye,
                     maximum_distance=self.effect_cull_distance,
+                    render_stream=render_stream,
+                    particle_indices=mesh_indices.get(str(emitter_id), []),
                 )
         root = self.rootObject()
-        system = getattr(world, "effect_system", None)
         refractive = next((
             dict(emitter.renderer) for emitter in list(getattr(system, "emitters", []) or [])
             if str(emitter.renderer.get("material_mode") or "").lower() in {"refractive", "refraction", "transmission"}

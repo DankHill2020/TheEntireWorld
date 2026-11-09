@@ -1323,6 +1323,10 @@ def _repair_requested_python_contract_surface(
         r"are too vague:",
         diagnostics,
     ))
+    requested_nested_docstring_symbols = set(re.findall(
+        r"nested helper ([A-Za-z_][A-Za-z0-9_]*)",
+        diagnostics,
+    ))
     explicit_docstring_targets = set(re.findall(
         r"\bdocstrings?\s+(?:for|on|in)\s+"
         r"([A-Za-z_][A-Za-z0-9_.]*)\b",
@@ -3038,6 +3042,32 @@ def _repair_requested_python_contract_surface(
                             ast.Expr(value=ast.Constant(value=docstring)),
                         )
                         changed = True
+                    for helper in (
+                        child
+                        for child in ast.walk(node)
+                        if child is not node
+                        and isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and child.name in requested_nested_docstring_symbols
+                    ):
+                        helper_docstring = requested_docstring(
+                            helper.name,
+                            node=helper,
+                        )
+                        if (
+                            helper.body
+                            and isinstance(helper.body[0], ast.Expr)
+                            and isinstance(helper.body[0].value, ast.Constant)
+                            and isinstance(helper.body[0].value.value, str)
+                        ):
+                            if helper.body[0].value.value != helper_docstring:
+                                helper.body[0].value.value = helper_docstring
+                                changed = True
+                        else:
+                            helper.body.insert(
+                                0,
+                                ast.Expr(value=ast.Constant(value=helper_docstring)),
+                            )
+                            changed = True
         if changed:
             ast.fix_missing_locations(tree)
             updated[file_index] = (

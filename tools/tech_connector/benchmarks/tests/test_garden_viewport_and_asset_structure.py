@@ -10,7 +10,8 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QMenu, QWidget
 from PySide6.QtGui import QPixmap
 
 from tech_connector.game_engine.assets import AssetDatabase, builtin_asset_type_registry
@@ -19,7 +20,13 @@ from tech_connector.ui.game_engine.asset_structure_view import (
     AssetStructureViewerWidget, has_structure, structure_rows,
 )
 from tech_connector.ui.dcc_viewer.mesh_painter.widget import ThreeDMeshPainterViewport
+from tech_connector.ui.dcc_viewer.mesh_painter.viewport_mixin_02 import ThreeDMeshPainterViewportMixin02
+from tech_connector.ui.dcc_viewer.mesh_painter.geometry import interactive_frame_sample_ms
+from tech_connector.ui.dcc_viewer.gpu_viewport import DynamicEffectGeometry
 from tech_connector.ui.game_engine.engine_workspace import EngineWorkspaceWindow, GARDEN_FEATURE_CAPABILITIES
+from tech_connector.game_engine.assets.effect_asset_service import effect_system_defaults, effect_world_from_properties
+from tech_connector.game_engine.runtime.tc_simulation_render_bridge_service import build_simulation_render_stream
+from tech_connector.game_engine.runtime.tc_simulation_runtime_service import SimulationRuntimeInstance
 
 
 class GardenViewportAndStructureTests(unittest.TestCase):
@@ -35,6 +42,97 @@ class GardenViewportAndStructureTests(unittest.TestCase):
         self.assertTrue(GARDEN_FEATURE_CAPABILITIES)
         self.assertFalse({group: names for group, names in missing.items() if names})
 
+    def test_animation_and_physics_workflows_are_discoverable_from_top_level_menus(self) -> None:
+        with TemporaryDirectory() as directory:
+            window = EngineWorkspaceWindow(Path(directory), viewport_factory=lambda parent: QWidget(parent))
+            try:
+                menus = {menu.title().replace("&", ""): menu for menu in window.menuBar().findChildren(QMenu)}
+                self.assertIn("Animation", menus)
+                self.assertIn("Physics", menus)
+                animation_actions = {action.text().replace("&", "") for action in menus["Animation"].actions()}
+                physics_actions = {action.text().replace("&", "") for action in menus["Physics"].actions()}
+                self.assertIn("Open Animation Asset…", animation_actions)
+                self.assertIn("Rigging  Retargeting", animation_actions)
+                self.assertIn("Open Sequence Editor", animation_actions)
+                self.assertIn("Animation  Physics Qualification…", animation_actions)
+                self.assertIn("Open Physics Asset…", physics_actions)
+                self.assertIn("Open Runtime Profiler", physics_actions)
+                self.assertIn("Animation  Physics Qualification…", physics_actions)
+            finally:
+                window.close()
+
+    def test_hidden_or_stale_frame_samples_do_not_become_viewport_latency(self) -> None:
+        self.assertEqual(0.0, interactive_frame_sample_ms(10.0, 566.178, visible=True))
+        self.assertEqual(0.0, interactive_frame_sample_ms(10.0, 10.010, visible=False))
+        self.assertAlmostEqual(10.0, interactive_frame_sample_ms(10.0, 10.010, visible=True))
+
+    def test_effect_geometry_consumes_one_shared_render_stream(self) -> None:
+        world = effect_world_from_properties(effect_system_defaults(preset="sparks"))
+        runtime = SimulationRuntimeInstance(world)
+        runtime.advance(1.0 / 60.0, materialize_streams=False, include_state_hash=False)
+        stream = build_simulation_render_stream(
+            world, consumer="qt_quick3d", allow_synchronization=True,
+        )
+        indices = [index for index, particle in enumerate(world.particles) if particle.alive]
+        geometry = DynamicEffectGeometry()
+        try:
+            geometry.upload_world(
+                world, (0.0, 2.0, 6.0), (0.0, 1.0, 0.0),
+                render_stream=stream, particle_indices=indices,
+            )
+            self.assertEqual(geometry.particle_count, len(indices))
+            self.assertEqual(geometry.vertexData().size(), len(indices) * 4 * geometry.STRIDE)
+            self.assertEqual(geometry.last_stream_receipt["source_backend"], stream.source_backend)
+        finally:
+            geometry.deleteLater()
+
+    def test_simulation_cache_capture_is_explicit_and_preserved_after_stop(self) -> None:
+        class CaptureHost:
+            simulation_world = effect_world_from_properties(effect_system_defaults(preset="sparks"))
+            simulation_frame_rate = 24.0
+            simulation_frame = 7
+            viewer_coord_up_axis = "Y"
+            simulation_cache = None
+            simulation_cache_recording = False
+            _resolved_shaded_status = ""
+
+            def update_viewport_status(self) -> None:
+                pass
+
+        host = CaptureHost()
+        started = ThreeDMeshPainterViewportMixin02.start_simulation_cache_capture(host, 30.0)
+        self.assertTrue(started["recording"])
+        self.assertTrue(host.simulation_cache_recording)
+        self.assertEqual([7], list(host.simulation_cache.frames))
+        stopped = ThreeDMeshPainterViewportMixin02.stop_simulation_cache_capture(host)
+        self.assertFalse(stopped["recording"])
+        self.assertFalse(host.simulation_cache_recording)
+        self.assertEqual(1, stopped["frame_count"])
+
+    def test_garden_playback_configuration_and_engine_aliases_share_one_runtime(self) -> None:
+        class RuntimeStub:
+            fixed_dt = 1.0 / 30.0
+            accumulator = 0.5
+
+        class PlaybackHost:
+            simulation_frame_rate = 30.0
+            simulation_time_scale = 1.0
+            simulation_fixed_step = True
+            simulation_runtime = RuntimeStub()
+            simulation_timer = QTimer()
+
+        host = PlaybackHost()
+        configured = ThreeDMeshPainterViewportMixin02.configure_simulation_playback(
+            host, frame_rate=60.0, time_scale=0.25, fixed_step=True,
+        )
+        self.assertEqual(60.0, configured["frame_rate"])
+        self.assertEqual(0.25, configured["time_scale"])
+        self.assertLessEqual(abs(host.simulation_timer.interval() - 17), 1)
+        self.assertAlmostEqual(1.0 / 60.0, host.simulation_runtime.fixed_dt)
+        self.assertLessEqual(host.simulation_runtime.accumulator, host.simulation_runtime.fixed_dt)
+        host.step_active_simulation = lambda: {"stepped": True, "frame": 2}
+        self.assertTrue(ThreeDMeshPainterViewportMixin02.step_simulation(host)["stepped"])
+
     def test_feature_migration_report_is_machine_checkable(self) -> None:
         with TemporaryDirectory() as directory:
             window = EngineWorkspaceWindow(Path(directory), viewport_factory=lambda parent: QWidget(parent))
@@ -46,6 +144,35 @@ class GardenViewportAndStructureTests(unittest.TestCase):
                 self.assertTrue(report["complete"])
                 self.assertTrue(report["single_viewport"])
                 self.assertTrue(all(group["complete"] for group in report["groups"].values()))
+            finally:
+                window.close()
+
+    def test_effect_preview_uses_existing_garden_viewport_without_placing_placeholder(self) -> None:
+        calls = []
+
+        class EffectPreviewViewport(QWidget):
+            def preview_effect_asset(self, path: str, asset_id: str = ""):
+                calls.append((path, asset_id))
+                self._active_effect_asset = {"path": path, "asset_id": asset_id}
+                return {"message": "Live FX in Garden"}
+
+            def place_asset_from_browser(self, payload):
+                raise AssertionError("Effect preview must not place a placeholder actor")
+
+        with TemporaryDirectory() as directory:
+            window = EngineWorkspaceWindow(Path(directory), viewport_factory=EffectPreviewViewport)
+            try:
+                window._preview_asset("C:/project/Assets/Sparks.tcfx", "tc.effect_system", "fx-1")
+                self.assertEqual(calls, [("C:/project/Assets/Sparks.tcfx", "fx-1")])
+                self.assertIn("Live FX", window.status_label.text())
+                window._refresh_active_asset_preview(
+                    "C:/project/Assets/Sparks.tcfx", "tc.effect_system", "fx-1",
+                )
+                self.assertEqual(len(calls), 2)
+                window._refresh_active_asset_preview(
+                    "C:/project/Assets/Other.tcfx", "tc.effect_system", "fx-2",
+                )
+                self.assertEqual(len(calls), 2)
             finally:
                 window.close()
 
@@ -124,6 +251,35 @@ class GardenViewportAndStructureTests(unittest.TestCase):
                 self.app.processEvents()
                 self.assertTrue(window.content_dock.isVisible())
                 self.assertLessEqual(window.content_dock.height(), 230)
+            finally:
+                window.close()
+
+    def test_authoring_context_switch_is_idempotent_and_preserves_dock_visibility(self) -> None:
+        class ContextViewport(QWidget):
+            def __init__(self, parent=None):
+                super().__init__(parent)
+                self.context_calls = []
+
+            def set_dcc_toolbar_expanded(self, expanded):
+                self.context_calls.append(bool(expanded))
+
+        with TemporaryDirectory() as directory:
+            window = EngineWorkspaceWindow(Path(directory), viewport_factory=ContextViewport)
+            try:
+                window.details_dock.hide()
+                window.world_outliner_dock.hide()
+                window.set_authoring_context("dcc")
+                self.assertEqual([True], window.viewport.context_calls)
+                self.assertFalse(window.details_dock.isVisible())
+                self.assertFalse(window.world_outliner_dock.isVisible())
+
+                window.set_authoring_context("dcc")
+                self.assertEqual([True], window.viewport.context_calls)
+
+                window.set_authoring_context("engine")
+                self.assertEqual([True, False], window.viewport.context_calls)
+                self.assertFalse(window.details_dock.isVisible())
+                self.assertFalse(window.world_outliner_dock.isVisible())
             finally:
                 window.close()
 

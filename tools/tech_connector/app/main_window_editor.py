@@ -633,7 +633,13 @@ class MainWindowEditorMixin:
         if hasattr(self, "top_section_widget"):
             self.top_section_widget.setVisible(not checked)
         if hasattr(self, "bottom_controls_widget"):
-            self.bottom_controls_widget.setVisible(not checked)
+            if checked:
+                self.bottom_controls_widget.setVisible(False)
+            else:
+                self.set_bottom_controls_visible(
+                    bool(getattr(self, "settings", {}).get("show_bottom_controls", True)),
+                    persist=False,
+                )
 
     def find_in_current_file(self):
         query = self.editor_find.text().strip()
@@ -3283,6 +3289,37 @@ class MainWindowEditorMixin:
             self.toggle_project_btn.setText("Hide")
             if hasattr(self, "project_restore_btn"):
                 self.project_restore_btn.setVisible(False)
+
+    def set_bottom_controls_visible(
+        self, visible: bool, *, persist: bool = True
+    ) -> None:
+        """Show or hide Chat and System Status as one recoverable workspace panel."""
+        panel = getattr(self, "bottom_controls_widget", None)
+        if panel is None:
+            return
+        shown = bool(visible)
+        panel.setVisible(shown)
+        restore = getattr(self, "bottom_controls_restore_btn", None)
+        if restore is not None:
+            restore.setVisible(not shown)
+        restore_row = getattr(self, "bottom_controls_restore_widget", None)
+        if restore_row is not None:
+            restore_row.setVisible(not shown)
+        button = getattr(self, "toggle_bottom_controls_btn", None)
+        if button is not None:
+            button.setText("Hide" if shown else "Show")
+        settings = getattr(self, "settings", None)
+        if isinstance(settings, dict):
+            settings["show_bottom_controls"] = shown
+        if persist:
+            schedule_save = getattr(self, "schedule_window_state_save", None)
+            if callable(schedule_save):
+                schedule_save()
+
+    def toggle_bottom_controls_panel(self) -> None:
+        panel = getattr(self, "bottom_controls_widget", None)
+        if panel is not None:
+            self.set_bottom_controls_visible(not panel.isVisible())
 
     def expand_project_panel(self):
         if not hasattr(self, "main_splitter"):

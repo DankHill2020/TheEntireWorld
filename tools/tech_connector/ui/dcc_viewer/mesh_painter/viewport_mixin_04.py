@@ -2439,6 +2439,8 @@ class ThreeDMeshPainterViewportMixin04:
         apply_ms = float(getattr(self, "_last_geometry_apply_ms", 0.0) or 0.0)
         paint_ms = float(getattr(self, "_last_viewport_paint_ms", 0.0) or 0.0)
         total_ms = float(getattr(self, "_last_frame_total_ms", 0.0) or 0.0)
+        if total_ms > float(getattr(self, "max_interactive_frame_sample_ms", 5_000.0)):
+            total_ms = 0.0
         sync_ms = float(getattr(self, "_last_live_sample_ms", 0.0) or 0.0)
         perf_text = f"   |   Perf: apply {apply_ms:.0f}ms / draw {paint_ms:.0f}ms / frame {total_ms:.0f}ms / sync {sync_ms:.0f}ms" if any((apply_ms, paint_ms, total_ms, sync_ms)) else ""
         label.setText(f"Mode: {mode}   |   Display: {display}   |   Coord: {coord}   |   Drive Cam: {drive}   |   Drive Time: {time_drive}   |   Providers: {providers}{scale_text}   |   Selected: {selected_text}{perf_text}   |   {resolved}")
@@ -2811,6 +2813,12 @@ class ThreeDMeshPainterViewportMixin04:
         live_enabled = bool(getattr(self, "live_dcc_refresh_btn", None) and self.live_dcc_refresh_btn.isChecked())
         base_ms = float(getattr(self, "live_interactive_refresh_interval_ms", 200) or 200)
         target_ms = float(adaptive_live_refresh_interval_ms(elapsed_ms, base_ms))
+        changed = bool(getattr(self, "_last_scene_refresh_changed", False))
+        idle_samples = 0 if changed else int(getattr(self, "_dcc_idle_live_samples", 0) or 0) + 1
+        self._dcc_idle_live_samples = idle_samples
+        if not pending_targets:
+            idle_intervals = (base_ms, 350.0, 500.0, 750.0, 1000.0)
+            target_ms = max(target_ms, idle_intervals[min(idle_samples, len(idle_intervals) - 1)])
         timer = getattr(self, "live_refresh_timer", None)
         if live_enabled and timer is not None and timer.interval() != int(target_ms):
             # A 450 ms sample on a fixed 200 ms timer creates an effectively
@@ -2837,6 +2845,7 @@ class ThreeDMeshPainterViewportMixin04:
         snapshots: dict[str, dict[str, Any]],
         errors: list[str],
     ) -> None:
+        self._last_scene_refresh_changed = False
         if not snapshots:
             if errors:
                 self._resolved_shaded_status = f"Live sample failed: {'; '.join(errors)[:120]}"
@@ -3050,7 +3059,8 @@ class ThreeDMeshPainterViewportMixin04:
                     self._resolved_shaded_status += " Targets update on next refresh."
 
     def on_timeline_frame_changed(self, frame_index: int):
-        self._frame_render_request_started_s = time.perf_counter()
+        self._frame_render_request_visible = bool(self.isVisible())
+        self._frame_render_request_started_s = time.perf_counter() if self._frame_render_request_visible else 0.0
         self._current_dcc_frame = int(getattr(self, "_dcc_timeline_frame_start", 1) or 1) + int(frame_index or 0)
         timeline = getattr(self, "anim_timeline", None)
         gpu = getattr(self, "gpu_viewport", None)

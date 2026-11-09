@@ -1,3 +1,211 @@
+namespace
+{
+TSharedRef<FJsonObject> AIStudioRunChaosProjectileScenario(bool bUseCcd, int32 MaxSubsteps)
+{
+    TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
+    Result->SetBoolField(TEXT("ccd"), bUseCcd);
+    Result->SetNumberField(TEXT("maximum_substeps"), MaxSubsteps);
+    UPhysicsSettings* Settings = GetMutableDefault<UPhysicsSettings>();
+    const bool bPriorSubstepping = Settings->bSubstepping;
+    const float PriorDelta = Settings->MaxSubstepDeltaTime;
+    const int32 PriorSteps = Settings->MaxSubsteps;
+    Settings->bSubstepping = MaxSubsteps > 1;
+    Settings->MaxSubstepDeltaTime = 1.0f / 240.0f;
+    Settings->MaxSubsteps = FMath::Max(1, MaxSubsteps);
+
+    static int32 QualificationWorldIndex = 0;
+    const FName WorldName(*FString::Printf(TEXT("TCChaosQualification_%d"), ++QualificationWorldIndex));
+    UWorld* World = UWorld::CreateWorld(EWorldType::Game, false, WorldName);
+    if (!World)
+    {
+        Result->SetBoolField(TEXT("ok"), false);
+        Result->SetStringField(TEXT("error"), TEXT("Could not create Chaos qualification world."));
+        return Result;
+    }
+    FWorldContext& WorldContext = GEngine->CreateNewWorldContext(EWorldType::Game);
+    WorldContext.SetCurrentWorld(World);
+    UStaticMesh* Cube = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Cube.Cube"));
+    auto AddCube = [World, Cube](const TCHAR* Name, const FVector& Location, const FVector& Scale, bool bDynamic)
+    {
+        FActorSpawnParameters SpawnParameters;
+        SpawnParameters.Name = FName(Name);
+        AActor* Actor = World->SpawnActor<AActor>(AActor::StaticClass(), Location, FRotator::ZeroRotator, SpawnParameters);
+        UStaticMeshComponent* Component = NewObject<UStaticMeshComponent>(Actor, TEXT("Body"));
+        Actor->SetRootComponent(Component);
+        Component->SetStaticMesh(Cube);
+        Component->SetWorldScale3D(Scale);
+        Component->SetCollisionProfileName(TEXT("BlockAll"));
+        Component->SetCollisionEnabled(ECollisionEnabled::QueryAndPhysics);
+        Component->SetMobility(EComponentMobility::Movable);
+        Component->RegisterComponent();
+        Component->SetSimulatePhysics(bDynamic);
+        Component->SetEnableGravity(false);
+        return TPair<AActor*, UStaticMeshComponent*>(Actor, Component);
+    };
+    const auto Wall = AddCube(TEXT("TC_ChaosWall"), FVector::ZeroVector, FVector(0.025f, 3.0f, 3.0f), false);
+    const auto Projectile = AddCube(TEXT("TC_ChaosProjectile"), FVector(-500.0f, 0.0f, 0.0f), FVector(0.1f), true);
+    Projectile.Value->SetUseCCD(bUseCcd);
+    Projectile.Value->SetPhysicsLinearVelocity(FVector(60000.0f, 0.0f, 0.0f));
+    World->BeginPlay();
+    for (int32 Frame = 0; Frame < 24; ++Frame)
+    {
+        World->Tick(LEVELTICK_All, 1.0f / 60.0f);
+    }
+    const FVector FinalPosition = Projectile.Value->GetComponentLocation();
+    const FVector FinalVelocity = Projectile.Value->GetPhysicsLinearVelocity();
+    Result->SetBoolField(TEXT("ok"),
+        FMath::IsFinite(FinalPosition.X) && FMath::IsFinite(FinalPosition.Y) && FMath::IsFinite(FinalPosition.Z) &&
+        FMath::IsFinite(FinalVelocity.X) && FMath::IsFinite(FinalVelocity.Y) && FMath::IsFinite(FinalVelocity.Z));
+    Result->SetNumberField(TEXT("final_x"), FinalPosition.X);
+    Result->SetNumberField(TEXT("final_speed"), FinalVelocity.Size());
+    Result->SetBoolField(TEXT("crossed_wall"), FinalPosition.X > 20.0f);
+    GEngine->DestroyWorldContext(World);
+    World->DestroyWorld(false);
+    Settings->bSubstepping = bPriorSubstepping;
+    Settings->MaxSubstepDeltaTime = PriorDelta;
+    Settings->MaxSubsteps = PriorSteps;
+    return Result;
+}
+}
+
+FString UAIStudioBridgeLibrary::QualifyChaosCcdAndSubstepping()
+{
+    TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+    Root->SetStringField(TEXT("capability"), TEXT("qualify_chaos_ccd_and_substepping"));
+    Root->SetStringField(TEXT("backend"), TEXT("Chaos"));
+    const TSharedRef<FJsonObject> Discrete = AIStudioRunChaosProjectileScenario(false, 1);
+    const TSharedRef<FJsonObject> Ccd = AIStudioRunChaosProjectileScenario(true, 1);
+    const TSharedRef<FJsonObject> Substepped = AIStudioRunChaosProjectileScenario(true, 8);
+    Root->SetObjectField(TEXT("discrete"), Discrete);
+    Root->SetObjectField(TEXT("ccd"), Ccd);
+    Root->SetObjectField(TEXT("substepped"), Substepped);
+    const bool bOk = Discrete->GetBoolField(TEXT("ok")) && Ccd->GetBoolField(TEXT("ok")) &&
+        Substepped->GetBoolField(TEXT("ok"));
+    Root->SetBoolField(TEXT("ok"), bOk);
+    Root->SetBoolField(TEXT("ccd_prevented_tunneling"),
+        Discrete->GetBoolField(TEXT("crossed_wall")) && !Ccd->GetBoolField(TEXT("crossed_wall")));
+    return AIStudioJsonString(Root);
+}
+
+FString UAIStudioBridgeLibrary::QualifyControlRigExecution(const FString& ControlRigBlueprintPath)
+{
+    TSharedRef<FJsonObject> Result = MakeShared<FJsonObject>();
+    Result->SetStringField(TEXT("asset"), ControlRigBlueprintPath);
+
+    UControlRigBlueprint* Blueprint = LoadObject<UControlRigBlueprint>(nullptr, *ControlRigBlueprintPath);
+    if (!Blueprint || !Blueprint->GeneratedClass)
+    {
+        Result->SetBoolField(TEXT("ok"), false);
+        Result->SetStringField(TEXT("error"), TEXT("Control Rig blueprint or generated class is unavailable."));
+        FString Json;
+        const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Json);
+        FJsonSerializer::Serialize(Result, Writer);
+        return Json;
+    }
+
+    UControlRig* Rig = NewObject<UControlRig>(GetTransientPackage(), Blueprint->GeneratedClass);
+    if (!Rig)
+    {
+        Result->SetBoolField(TEXT("ok"), false);
+        Result->SetStringField(TEXT("error"), TEXT("Could not instantiate the generated Control Rig class."));
+        FString Json;
+        const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Json);
+        FJsonSerializer::Serialize(Result, Writer);
+        return Json;
+    }
+
+    Rig->Initialize(true);
+    Rig->RequestInit();
+    Rig->Execute(FRigUnit_BeginExecution::EventName);
+
+    URigHierarchy* Hierarchy = Rig->GetHierarchy();
+    const FRigElementKey ControlKey(TEXT("hand_r_ctrl"), ERigElementType::Control);
+    const FRigElementKey BoneKey(TEXT("hand_r"), ERigElementType::Bone);
+    const FTransform Expected(FQuat::Identity, FVector(137.0, 41.0, 23.0), FVector::OneVector);
+    if (!Hierarchy || !Hierarchy->Contains(ControlKey) || !Hierarchy->Contains(BoneKey))
+    {
+        Result->SetBoolField(TEXT("ok"), false);
+        Result->SetStringField(TEXT("error"), TEXT("Expected production fixture control or bone is missing."));
+    }
+    else
+    {
+        const FVector Before = Hierarchy->GetGlobalTransform(BoneKey, false).GetTranslation();
+        Rig->SetControlGlobalTransform(ControlKey.Name, Expected, false);
+        const bool bExecuted = Rig->Execute(FRigUnit_BeginExecution::EventName);
+        const FVector After = Hierarchy->GetGlobalTransform(BoneKey, false).GetTranslation();
+        const double Error = FVector::Distance(After, Expected.GetTranslation());
+        const bool bChanged = FVector::Distance(After, Before) > 0.01;
+        Result->SetBoolField(TEXT("executed"), bExecuted);
+        Result->SetBoolField(TEXT("observable_output_changed"), bChanged);
+        Result->SetNumberField(TEXT("observable_output_error"), Error);
+        Result->SetBoolField(TEXT("ok"), bExecuted && bChanged && Error <= 0.01);
+    }
+
+    FString Json;
+    const TSharedRef<TJsonWriter<>> Writer = TJsonWriterFactory<>::Create(&Json);
+    FJsonSerializer::Serialize(Result, Writer);
+    return Json;
+}
+
+FString UAIStudioBridgeLibrary::SampleAnimationPose(
+    const FString& AnimationPath,
+    float NormalizedTime,
+    const TArray<FName>& BoneNames,
+    bool bUseRawData)
+{
+    TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+    Root->SetStringField(TEXT("capability"), TEXT("sample_animation_pose"));
+    UAnimSequence* Animation = Cast<UAnimSequence>(AIStudioLoadAssetObject(AnimationPath));
+    if (!Animation || !Animation->GetSkeleton())
+    {
+        Root->SetBoolField(TEXT("ok"), false);
+        Root->SetStringField(TEXT("error"), TEXT("Animation or skeleton could not be loaded."));
+        return AIStudioJsonString(Root);
+    }
+
+    const FReferenceSkeleton& Reference = Animation->GetSkeleton()->GetReferenceSkeleton();
+    const float ClampedNormalizedTime = FMath::Clamp(NormalizedTime, 0.0f, 1.0f);
+    const double SampleTime = static_cast<double>(ClampedNormalizedTime) * Animation->GetPlayLength();
+    const FAnimExtractContext Context(SampleTime, false, FDeltaTimeRecord(), false);
+    TArray<FTransform> ComponentTransforms;
+    ComponentTransforms.SetNum(Reference.GetNum());
+    for (int32 BoneIndex = 0; BoneIndex < Reference.GetNum(); ++BoneIndex)
+    {
+        FTransform LocalTransform = FTransform::Identity;
+        Animation->GetBoneTransform(LocalTransform, FSkeletonPoseBoneIndex(BoneIndex), Context, bUseRawData);
+        const int32 ParentIndex = Reference.GetParentIndex(BoneIndex);
+        ComponentTransforms[BoneIndex] = ParentIndex >= 0
+            ? LocalTransform * ComponentTransforms[ParentIndex]
+            : LocalTransform;
+    }
+
+    TSharedRef<FJsonObject> Positions = MakeShared<FJsonObject>();
+    int32 SampledBoneCount = 0;
+    for (const FName BoneName : BoneNames)
+    {
+        const int32 BoneIndex = Reference.FindBoneIndex(BoneName);
+        if (!ComponentTransforms.IsValidIndex(BoneIndex))
+        {
+            continue;
+        }
+        const FVector Position = ComponentTransforms[BoneIndex].GetTranslation();
+        TArray<TSharedPtr<FJsonValue>> Values;
+        Values.Add(MakeShared<FJsonValueNumber>(Position.X));
+        Values.Add(MakeShared<FJsonValueNumber>(Position.Y));
+        Values.Add(MakeShared<FJsonValueNumber>(Position.Z));
+        Positions->SetArrayField(BoneName.ToString(), Values);
+        ++SampledBoneCount;
+    }
+    Root->SetBoolField(TEXT("ok"), SampledBoneCount > 0);
+    Root->SetStringField(TEXT("animation_path"), Animation->GetPathName());
+    Root->SetNumberField(TEXT("normalized_time"), ClampedNormalizedTime);
+    Root->SetNumberField(TEXT("sample_time_seconds"), SampleTime);
+    Root->SetNumberField(TEXT("play_length_seconds"), Animation->GetPlayLength());
+    Root->SetNumberField(TEXT("sampled_bone_count"), SampledBoneCount);
+    Root->SetObjectField(TEXT("positions"), Positions);
+    return AIStudioJsonString(Root);
+}
+
 FString UAIStudioBridgeLibrary::CreatePoseSearchSchema(
     const FString& SkeletonPath,
     const FString& AssetPath,
@@ -202,6 +410,215 @@ FString UAIStudioBridgeLibrary::RemovePoseSearchAnimation(const FString& Databas
     return AIStudioJsonString(Root);
 }
 
+FString UAIStudioBridgeLibrary::QualifyPoseSearchDecisions(
+    const FString& DatabasePath,
+    const TArray<int32>& QueryPoseIndices)
+{
+    const TSharedRef<FJsonObject> Root = MakeShared<FJsonObject>();
+    Root->SetStringField(TEXT("capability"), TEXT("qualify_pose_search_decisions"));
+    Root->SetStringField(TEXT("python_call"), TEXT("unreal.AIStudioBridgeLibrary.qualify_pose_search_decisions(database_path, query_pose_indices)"));
+    Root->SetBoolField(TEXT("ok"), false);
+#if WITH_EDITOR
+    UPoseSearchDatabase* Database = Cast<UPoseSearchDatabase>(AIStudioLoadAssetObject(DatabasePath));
+    if (!Database || !Database->Schema)
+    {
+        Root->SetStringField(TEXT("status"), Database ? TEXT("schema_not_found") : TEXT("database_not_found"));
+        return AIStudioJsonString(Root);
+    }
+
+    const UE::PoseSearch::EAsyncBuildIndexResult BuildResult =
+        UE::PoseSearch::FAsyncPoseSearchDatabasesManagement::RequestAsyncBuildIndex(
+            Database,
+            UE::PoseSearch::ERequestAsyncBuildFlag::ContinueRequest |
+            UE::PoseSearch::ERequestAsyncBuildFlag::WaitForCompletion);
+    Root->SetStringField(
+        TEXT("index_build_status"),
+        BuildResult == UE::PoseSearch::EAsyncBuildIndexResult::Success ? TEXT("success") :
+        BuildResult == UE::PoseSearch::EAsyncBuildIndexResult::InProgress ? TEXT("in_progress") : TEXT("failed"));
+    const UE::PoseSearch::FSearchIndex& SearchIndex = Database->GetSearchIndex();
+    const int32 NumPoses = SearchIndex.GetNumPoses();
+    const int32 Cardinality = Database->Schema->SchemaCardinality;
+    if (NumPoses <= 0 || Cardinality <= 0 || SearchIndex.IsValuesEmpty())
+    {
+        Root->SetStringField(TEXT("status"), TEXT("search_index_not_ready"));
+        Root->SetNumberField(TEXT("pose_count"), NumPoses);
+        Root->SetNumberField(TEXT("cardinality"), Cardinality);
+        return AIStudioJsonString(Root);
+    }
+
+    TArray<TSharedPtr<FJsonValue>> PoseRows;
+    PoseRows.Reserve(NumPoses);
+    for (int32 PoseIndex = 0; PoseIndex < NumPoses; ++PoseIndex)
+    {
+        TArray<float> ReconstructionBuffer;
+        const TConstArrayView<float> PoseValues = SearchIndex.GetPoseValuesSafe(PoseIndex, ReconstructionBuffer);
+        TArray<TSharedPtr<FJsonValue>> ValueRows;
+        ValueRows.Reserve(PoseValues.Num());
+        for (const float Value : PoseValues)
+        {
+            ValueRows.Add(MakeShared<FJsonValueNumber>(Value));
+        }
+        PoseRows.Add(MakeShared<FJsonValueArray>(ValueRows));
+    }
+
+    TArray<TSharedPtr<FJsonValue>> WeightRows;
+    WeightRows.Reserve(SearchIndex.WeightsSqrt.Num());
+    for (const float Value : SearchIndex.WeightsSqrt)
+    {
+        WeightRows.Add(MakeShared<FJsonValueNumber>(Value));
+    }
+
+    TArray<int32> EffectiveQueries = QueryPoseIndices;
+    if (EffectiveQueries.IsEmpty())
+    {
+        const int32 QueryCount = FMath::Min(12, NumPoses);
+        for (int32 QueryIndex = 0; QueryIndex < QueryCount; ++QueryIndex)
+        {
+            EffectiveQueries.Add(QueryCount == 1 ? 0 : FMath::RoundToInt(
+                static_cast<double>(QueryIndex) * static_cast<double>(NumPoses - 1) /
+                static_cast<double>(QueryCount - 1)));
+        }
+    }
+
+    TArray<TSharedPtr<FJsonValue>> DecisionRows;
+    bool bAllValid = true;
+    for (const int32 RequestedPoseIndex : EffectiveQueries)
+    {
+        FMemMark SearchMemoryScope(FMemStack::Get());
+        const int32 QueryPoseIndex = FMath::Clamp(RequestedPoseIndex, 0, NumPoses - 1);
+        TArray<float> ReconstructionBuffer;
+        const TConstArrayView<float> QueryValues = SearchIndex.GetPoseValuesSafe(QueryPoseIndex, ReconstructionBuffer);
+        UE::PoseSearch::FSearchContext SearchContext(
+            0.0f,
+            FFloatInterval(0.0f, 0.0f),
+            FPoseSearchEvent());
+        FChooserEvaluationContext AnimationContext;
+        UE::PoseSearch::FPoseHistory PoseHistory;
+        PoseHistory.Initialize_AnyThread(2, -1.0f);
+        SearchContext.AddRole(UE::PoseSearch::DefaultRole, &AnimationContext, &PoseHistory);
+        UE::PoseSearch::FSearchResult ContinuingResult;
+        ContinuingResult.PoseIdx = QueryPoseIndex;
+        ContinuingResult.Database = Database;
+        ContinuingResult.SetAssetTime(Database->GetRealAssetTime(QueryPoseIndex));
+        UE::PoseSearch::FDatabasePoseIdx ContinuingValuesIndex;
+        ContinuingValuesIndex.PoseIdx = QueryPoseIndex;
+        ContinuingValuesIndex.Database = Database;
+        SearchContext.UpdateContinuingPoseSearchResult(ContinuingResult, ContinuingValuesIndex);
+        SearchContext.SetUseCachedChannelData(true);
+        const UE::PoseSearch::FSearchResult SearchResult = Database->Search(SearchContext);
+        const bool bValid = SearchResult.IsValid();
+        bAllValid &= bValid;
+
+        const TSharedRef<FJsonObject> Decision = MakeShared<FJsonObject>();
+        Decision->SetNumberField(TEXT("query_pose_index"), QueryPoseIndex);
+        Decision->SetStringField(TEXT("query_kind"), TEXT("indexed"));
+        TArray<TSharedPtr<FJsonValue>> QueryValueRows;
+        for (const float Value : QueryValues)
+        {
+            QueryValueRows.Add(MakeShared<FJsonValueNumber>(Value));
+        }
+        Decision->SetArrayField(TEXT("query_values"), QueryValueRows);
+        Decision->SetBoolField(TEXT("valid"), bValid);
+        Decision->SetNumberField(TEXT("selected_pose_index"), SearchResult.PoseIdx);
+        Decision->SetNumberField(TEXT("asset_time_seconds"), bValid && SearchResult.IsAssetTimeValid() ? SearchResult.GetAssetTime() : -1.0f);
+        Decision->SetNumberField(TEXT("cost"), bValid ? static_cast<float>(SearchResult.PoseCost) : MAX_flt);
+        if (bValid)
+        {
+            if (const UE::PoseSearch::FSearchIndexAsset* SearchAsset = SearchIndex.GetAssetForPoseSafe(SearchResult.PoseIdx))
+            {
+                Decision->SetNumberField(TEXT("source_asset_index"), SearchAsset->GetSourceAssetIdx());
+                if (UObject* AnimationAsset = Database->GetAnimationAsset(SearchAsset->GetSourceAssetIdx()))
+                {
+                    Decision->SetStringField(TEXT("animation_path"), AnimationAsset->GetPathName());
+                }
+            }
+        }
+        DecisionRows.Add(MakeShared<FJsonValueObject>(Decision));
+    }
+
+    for (int32 QueryIndex = 0; QueryIndex + 1 < EffectiveQueries.Num(); ++QueryIndex)
+    {
+        FMemMark SearchMemoryScope(FMemStack::Get());
+        const int32 PoseIndexA = FMath::Clamp(EffectiveQueries[QueryIndex], 0, NumPoses - 1);
+        const int32 PoseIndexB = FMath::Clamp(EffectiveQueries[QueryIndex + 1], 0, NumPoses - 1);
+        TArray<float> ReconstructionA;
+        TArray<float> ReconstructionB;
+        const TConstArrayView<float> ValuesA = SearchIndex.GetPoseValuesSafe(PoseIndexA, ReconstructionA);
+        const TConstArrayView<float> ValuesB = SearchIndex.GetPoseValuesSafe(PoseIndexB, ReconstructionB);
+        if (ValuesA.Num() != Cardinality || ValuesB.Num() != Cardinality)
+        {
+            bAllValid = false;
+            continue;
+        }
+        TArray<float> QueryValues;
+        QueryValues.SetNumUninitialized(Cardinality);
+        for (int32 Dimension = 0; Dimension < Cardinality; ++Dimension)
+        {
+            const float Blend = 0.37f;
+            const float Base = FMath::Lerp(ValuesA[Dimension], ValuesB[Dimension], Blend);
+            const float Perturbation = ((Dimension % 5) - 2) * 0.00037f;
+            QueryValues[Dimension] = Base + Perturbation;
+        }
+
+        UE::PoseSearch::FSearchContext SearchContext(
+            0.0f,
+            FFloatInterval(0.0f, 0.0f),
+            FPoseSearchEvent());
+        SearchContext.AddNewFeatureVectorBuilder(Database->Schema);
+        TArrayView<float> EditableQuery = SearchContext.EditFeatureVector();
+        if (EditableQuery.Num() != QueryValues.Num())
+        {
+            bAllValid = false;
+            continue;
+        }
+        FMemory::Memcpy(EditableQuery.GetData(), QueryValues.GetData(), QueryValues.Num() * sizeof(float));
+        const UE::PoseSearch::FSearchResult SearchResult = Database->Search(SearchContext);
+        const bool bValid = SearchResult.IsValid();
+        bAllValid &= bValid;
+
+        const TSharedRef<FJsonObject> Decision = MakeShared<FJsonObject>();
+        Decision->SetNumberField(TEXT("query_pose_index"), -1);
+        Decision->SetStringField(TEXT("query_kind"), TEXT("off_index_blend_perturb"));
+        Decision->SetNumberField(TEXT("anchor_pose_a"), PoseIndexA);
+        Decision->SetNumberField(TEXT("anchor_pose_b"), PoseIndexB);
+        TArray<TSharedPtr<FJsonValue>> QueryValueRows;
+        for (const float Value : QueryValues)
+        {
+            QueryValueRows.Add(MakeShared<FJsonValueNumber>(Value));
+        }
+        Decision->SetArrayField(TEXT("query_values"), QueryValueRows);
+        Decision->SetBoolField(TEXT("valid"), bValid);
+        Decision->SetNumberField(TEXT("selected_pose_index"), SearchResult.PoseIdx);
+        Decision->SetNumberField(TEXT("asset_time_seconds"), bValid && SearchResult.IsAssetTimeValid() ? SearchResult.GetAssetTime() : -1.0f);
+        Decision->SetNumberField(TEXT("cost"), bValid ? static_cast<float>(SearchResult.PoseCost) : MAX_flt);
+        if (bValid)
+        {
+            if (const UE::PoseSearch::FSearchIndexAsset* SearchAsset = SearchIndex.GetAssetForPoseSafe(SearchResult.PoseIdx))
+            {
+                Decision->SetNumberField(TEXT("source_asset_index"), SearchAsset->GetSourceAssetIdx());
+                if (UObject* AnimationAsset = Database->GetAnimationAsset(SearchAsset->GetSourceAssetIdx()))
+                {
+                    Decision->SetStringField(TEXT("animation_path"), AnimationAsset->GetPathName());
+                }
+            }
+        }
+        DecisionRows.Add(MakeShared<FJsonValueObject>(Decision));
+    }
+
+    Root->SetBoolField(TEXT("ok"), bAllValid && !DecisionRows.IsEmpty());
+    Root->SetStringField(TEXT("status"), bAllValid && !DecisionRows.IsEmpty() ? TEXT("searched") : TEXT("search_failed"));
+    Root->SetStringField(TEXT("database_path"), Database->GetPathName());
+    Root->SetNumberField(TEXT("pose_count"), NumPoses);
+    Root->SetNumberField(TEXT("cardinality"), Cardinality);
+    Root->SetArrayField(TEXT("weights_sqrt"), WeightRows);
+    Root->SetArrayField(TEXT("pose_values"), PoseRows);
+    Root->SetArrayField(TEXT("decisions"), DecisionRows);
+#else
+    Root->SetStringField(TEXT("status"), TEXT("editor_only"));
+#endif
+    return AIStudioJsonString(Root);
+}
+
 FString UAIStudioBridgeLibrary::CreatePhysicsAsset(
     const FString& SkeletalMeshPath,
     const FString& AssetPath,
@@ -220,15 +637,75 @@ FString UAIStudioBridgeLibrary::CreatePhysicsAsset(
     }
     const FString PackageName = AIStudioPackageNameFromAssetPath(AssetPath);
     UPackage* Package = CreatePackage(*PackageName);
+    // UPhysicsAssetFactory::CreatePhysicsAssetFromMesh opens its configuration
+    // dialog in 5.8, so it is not safe in unattended automation.  Build the
+    // same editable asset explicitly and seed representative bodies across the
+    // reference hierarchy instead of allowing a canceled modal to return null.
     UPhysicsAsset* PhysicsAsset = Package
-        ? Cast<UPhysicsAsset>(UPhysicsAssetFactory::CreatePhysicsAssetFromMesh(
-            FName(*AIStudioAssetNameFromAssetPath(AssetPath)), Package, Mesh, bAssignToMesh))
+        ? NewObject<UPhysicsAsset>(
+            Package, UPhysicsAsset::StaticClass(), FName(*AIStudioAssetNameFromAssetPath(AssetPath)),
+            RF_Public | RF_Standalone | RF_Transactional)
         : nullptr;
     if (!PhysicsAsset)
     {
         Root->SetStringField(TEXT("status"), TEXT("physics_asset_create_failed"));
         return AIStudioJsonString(Root);
     }
+    PhysicsAsset->SetPreviewMesh(Mesh);
+    const FReferenceSkeleton& ReferenceSkeleton = Mesh->GetRefSkeleton();
+    const int32 BoneCount = ReferenceSkeleton.GetNum();
+    const int32 Stride = FMath::Max(1, BoneCount / 32);
+    TArray<int32> BodyBones;
+    FPhysAssetCreateParams Params;
+    for (int32 BoneIndex = 0; BoneIndex < BoneCount; BoneIndex += Stride)
+    {
+        const FName BoneName = ReferenceSkeleton.GetBoneName(BoneIndex);
+        const int32 BodyIndex = FPhysicsAssetUtils::CreateNewBody(PhysicsAsset, BoneName, Params);
+        USkeletalBodySetup* Body = PhysicsAsset->SkeletalBodySetups.IsValidIndex(BodyIndex)
+            ? PhysicsAsset->SkeletalBodySetups[BodyIndex].Get() : nullptr;
+        if (!Body)
+        {
+            continue;
+        }
+        FKSphylElem Elem;
+        Elem.Radius = 5.0f;
+        Elem.Length = 10.0f;
+        Body->AggGeom.SphylElems.Add(Elem);
+        Body->InvalidatePhysicsData();
+        Body->CreatePhysicsMeshes();
+        BodyBones.Add(BoneIndex);
+    }
+    for (int32 ChildIndex : BodyBones)
+    {
+        int32 ParentIndex = ReferenceSkeleton.GetParentIndex(ChildIndex);
+        while (ParentIndex != INDEX_NONE && !BodyBones.Contains(ParentIndex))
+        {
+            ParentIndex = ReferenceSkeleton.GetParentIndex(ParentIndex);
+        }
+        if (ParentIndex == INDEX_NONE)
+        {
+            continue;
+        }
+        const FName ChildBone = ReferenceSkeleton.GetBoneName(ChildIndex);
+        const FName ParentBone = ReferenceSkeleton.GetBoneName(ParentIndex);
+        const FName ConstraintName(*FString::Printf(TEXT("%s_to_%s"), *ParentBone.ToString(), *ChildBone.ToString()));
+        const int32 ConstraintIndex = FPhysicsAssetUtils::CreateNewConstraint(PhysicsAsset, ConstraintName);
+        UPhysicsConstraintTemplate* Constraint = PhysicsAsset->ConstraintSetup.IsValidIndex(ConstraintIndex)
+            ? PhysicsAsset->ConstraintSetup[ConstraintIndex] : nullptr;
+        if (Constraint)
+        {
+            Constraint->DefaultInstance.ConstraintBone1 = ParentBone;
+            Constraint->DefaultInstance.ConstraintBone2 = ChildBone;
+        }
+    }
+    if (bAssignToMesh)
+    {
+        Mesh->Modify();
+        Mesh->SetPhysicsAsset(PhysicsAsset);
+        Mesh->PostEditChange();
+        AIStudioSaveAssetPackage(Mesh);
+    }
+    PhysicsAsset->PostEditChange();
     FAssetRegistryModule::AssetCreated(PhysicsAsset);
     const bool bSaved = AIStudioSaveAssetPackage(PhysicsAsset);
     Root->SetBoolField(TEXT("ok"), bSaved && PhysicsAsset->SkeletalBodySetups.Num() > 0);

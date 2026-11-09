@@ -215,29 +215,46 @@ def _load_reflected_api_symbol_rows(project_root: str | None = None) -> dict[str
     except Exception:
         return {}
     db_path = resolve_db_path(project_root)
-    if not db_path.is_file():
-        return {}
     rows: dict[str, dict[str, str]] = {}
-    try:
-        conn = sqlite3.connect(str(db_path))
-        conn.row_factory = sqlite3.Row
+    if db_path.is_file():
         try:
-            placeholders = ",".join("?" for _ in symbols)
-            cursor = conn.execute(
-                "SELECT qualified_name, object_type, signature FROM python_api "
-                f"WHERE dcc=? AND qualified_name IN ({placeholders})",
-                ("Unreal", *symbols),
-            )
-            for row in cursor:
-                symbol = str(row["qualified_name"] or "")
-                rows[symbol] = {
-                    "symbol": symbol,
-                    "qualified_name": symbol,
-                    "object_type": str(row["object_type"] or ""),
-                    "signature": str(row["signature"] or ""),
-                }
-        finally:
-            conn.close()
-    except sqlite3.Error:
-        return rows
+            conn = sqlite3.connect(str(db_path))
+            conn.row_factory = sqlite3.Row
+            try:
+                placeholders = ",".join("?" for _ in symbols)
+                cursor = conn.execute(
+                    "SELECT qualified_name, object_type, signature FROM python_api "
+                    f"WHERE dcc=? AND qualified_name IN ({placeholders})",
+                    ("Unreal", *symbols),
+                )
+                for row in cursor:
+                    symbol = str(row["qualified_name"] or "")
+                    rows[symbol] = {
+                        "symbol": symbol,
+                        "qualified_name": symbol,
+                        "object_type": str(row["object_type"] or ""),
+                        "signature": str(row["signature"] or ""),
+                        "source": "live_reflection_database",
+                    }
+            finally:
+                conn.close()
+        except sqlite3.Error:
+            pass
+
+    from tech_connector.services.unreal.unreal_api_index_service import (
+        load_cached_unreal_api_records,
+    )
+
+    cached = load_cached_unreal_api_records()
+    for symbol in symbols:
+        if symbol in rows or symbol not in cached:
+            continue
+        row = cached[symbol]
+        rows[symbol] = {
+            "symbol": symbol,
+            "qualified_name": symbol,
+            "object_type": str(row.get("object_type") or ""),
+            "signature": str(row.get("signature") or symbol),
+            "source": "canonical_official_docs_cache",
+        }
     return rows

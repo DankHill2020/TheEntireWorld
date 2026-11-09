@@ -17,8 +17,12 @@ SEQUENCE_SCHEMA = "tech_connector.level_sequence.v1"
 SEQUENCE_RUNTIME_SCHEMA = "tech_connector.level_sequence.runtime.v1"
 TRACK_DEFINITIONS: dict[str, dict[str, Any]] = {
     "camera_cut": {"label": "Camera Cut", "category": "Cameras", "asset_types": (), "binding": False},
-    "camera": {"label": "Camera", "category": "Cameras", "asset_types": (), "binding": True},
-    "animation": {"label": "Animation", "category": "Character", "asset_types": ("tc.animation_clip",), "binding": True},
+    "camera": {"label": "Camera", "category": "Cameras", "asset_types": ("tc.cinematic_camera", "tc.camera_animation"), "binding": True},
+    "animation": {"label": "Animation", "category": "Character", "asset_types": ("tc.animation_clip", "tc.animation_take", "tc.animation_montage", "tc.additive_animation", "tc.animation_layer_stack"), "binding": True},
+    "animation_events": {"label": "Animation Events", "category": "Character", "asset_types": ("tc.animation_event_track",), "binding": True},
+    "animation_curves": {"label": "Animation Curves", "category": "Character", "asset_types": ("tc.curve_set",), "binding": True},
+    "motion_trajectory": {"label": "Motion Trajectory", "category": "Character", "asset_types": ("tc.motion_trajectory",), "binding": True},
+    "sync_markers": {"label": "Sync Markers", "category": "Character", "asset_types": ("tc.sync_marker_set",), "binding": True},
     "control_rig": {"label": "Control Rig", "category": "Character", "asset_types": ("tc.control_rig",), "binding": True},
     "transform": {"label": "Transform", "category": "Transforms", "asset_types": (), "binding": True},
     "translation": {"label": "Translation", "category": "Transforms", "asset_types": (), "binding": True},
@@ -29,18 +33,19 @@ TRACK_DEFINITIONS: dict[str, dict[str, Any]] = {
     "constraint": {"label": "Constraint", "category": "Constraints", "asset_types": ("tc.physics_constraint",), "binding": True},
     "audio": {"label": "Audio", "category": "Media", "asset_types": ("tc.audio_clip", "tc.sound_cue"), "binding": False},
     "media": {"label": "Media", "category": "Media", "asset_types": ("tc.video", "tc.media_source"), "binding": False},
-    "event": {"label": "Event", "category": "Gameplay", "asset_types": (), "binding": False},
+    "event": {"label": "Event", "category": "Gameplay", "asset_types": ("tc.animation_event_track",), "binding": False},
     "property": {"label": "Property", "category": "Properties", "asset_types": (), "binding": True},
     "component_property": {"label": "Component Property", "category": "Properties", "asset_types": (), "binding": True},
     "visibility": {"label": "Visibility", "category": "Properties", "asset_types": (), "binding": True},
     "material": {"label": "Material Parameter", "category": "Rendering", "asset_types": ("tc.material", "tc.material_instance"), "binding": True},
-    "effect": {"label": "Effect", "category": "FX", "asset_types": ("tc.effect_system",), "binding": True},
+    "effect": {"label": "Effect", "category": "FX", "asset_types": ("tc.effect_system", "tc.particle_system", "tc.emitter", "tc.procedural_simulation_graph"), "binding": True},
+    "simulation_cache": {"label": "Simulation Cache", "category": "FX", "asset_types": ("tc.simulation_cache", "tc.cloth_cache", "tc.groom_cache", "tc.flipbook", "tc.vertex_animation_texture"), "binding": True},
     "geometry_cache": {"label": "Geometry Cache", "category": "Geometry", "asset_types": ("tc.geometry_cache",), "binding": True},
-    "spawn": {"label": "Spawn", "category": "Gameplay", "asset_types": ("tc.prefab",), "binding": False},
-    "sub_sequence": {"label": "Sub-Sequence", "category": "Cinematics", "asset_types": ("tc.level_sequence",), "binding": False},
+    "spawn": {"label": "Spawn", "category": "Gameplay", "asset_types": ("tc.prefab", "tc.spawn_set"), "binding": False},
+    "sub_sequence": {"label": "Sub-Sequence", "category": "Cinematics", "asset_types": ("tc.level_sequence", "tc.shot_sequence"), "binding": False},
     "fade": {"label": "Fade", "category": "Cinematics", "asset_types": (), "binding": False},
-    "level_visibility": {"label": "Level Visibility", "category": "World", "asset_types": ("tc.level",), "binding": False},
-    "level_blend": {"label": "Level Blend", "category": "World", "asset_types": ("tc.level",), "binding": False},
+    "level_visibility": {"label": "Level Visibility", "category": "World", "asset_types": ("tc.level", "tc.level_instance"), "binding": False},
+    "level_blend": {"label": "Level Blend", "category": "World", "asset_types": ("tc.level", "tc.level_instance"), "binding": False},
     "time_dilation": {"label": "Time Dilation", "category": "Cinematics", "asset_types": (), "binding": False},
 }
 TRACK_TYPES = tuple(TRACK_DEFINITIONS)
@@ -76,6 +81,8 @@ def sequence_defaults(*, duration_frames: int = 300, fps: int = 30) -> dict[str,
             "use_camera_cuts": True, "frame_handles": 0, "temporal_samples": 1,
             "spatial_samples": 1, "motion_blur": True, "include_audio": True,
             "burn_in": False, "overwrite_existing": False,
+            "render_queue_preset_asset_id": "", "output_version": 1,
+            "file_name_template": "{sequence}_{shot}_{frame}",
         },
         "source_extensions": [],
     }
@@ -164,6 +171,7 @@ def track_preset(track_type: str, name: str = "", *, binding_id: str = "") -> di
     )
     elif kind == "camera": channel_names = ("focal_length", "aperture", "focus_distance")
     elif kind in {"visibility", "fade", "time_dilation", "property", "component_property", "material"}: channel_names = ("value",)
+    elif kind == "motion_trajectory": channel_names = ("translation.x", "translation.y", "translation.z", "facing")
     track["default_channels"] = [{"id": value, "name": value, "value_type": "float", "keys": []} for value in channel_names]
     return track
 
@@ -202,6 +210,40 @@ def transform_channel_keys(
         transformed.append(key)
     transformed.sort(key=lambda item: float(item.get("frame") or 0.0))
     result["keys"] = transformed
+    return result
+
+
+def duplicate_section(section: Mapping[str, Any], *, frame_offset: int = 0, row_offset: int = 0) -> dict[str, Any]:
+    result = deepcopy(dict(section))
+    result["id"] = f"section_{uuid.uuid4().hex[:12]}"
+    result["name"] = f"{result.get('name') or 'Section'} Copy"
+    result["start_frame"] = int(result.get("start_frame") or 0) + int(frame_offset)
+    result["end_frame"] = int(result.get("end_frame") or 0) + int(frame_offset)
+    result["row"] = max(0, int(result.get("row") or 0) + int(row_offset))
+    return result
+
+
+def split_section(section: Mapping[str, Any], frame: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    source = deepcopy(dict(section)); cut = int(frame)
+    start, end = int(source.get("start_frame") or 0), int(source.get("end_frame") or 0)
+    if not start < cut < end: raise ValueError("Split frame must be inside the section range.")
+    left, right = deepcopy(source), deepcopy(source)
+    left["end_frame"] = cut
+    right["id"] = f"section_{uuid.uuid4().hex[:12]}"; right["name"] = f"{source.get('name') or 'Section'} B"
+    right["start_frame"] = cut
+    right["source_offset"] = float(source.get("source_offset") or 0.0) + (cut - start) * float(source.get("time_scale") or 1.0)
+    return left, right
+
+
+def trim_section(section: Mapping[str, Any], *, start_frame: int | None = None,
+                 end_frame: int | None = None, slip_source: bool = True) -> dict[str, Any]:
+    result = deepcopy(dict(section)); old_start = int(result.get("start_frame") or 0)
+    start = old_start if start_frame is None else int(start_frame)
+    end = int(result.get("end_frame") or 0) if end_frame is None else int(end_frame)
+    if end <= start: raise ValueError("Trimmed section end must be after its start.")
+    if slip_source and start != old_start:
+        result["source_offset"] = float(result.get("source_offset") or 0.0) + (start - old_start) * float(result.get("time_scale") or 1.0)
+    result["start_frame"], result["end_frame"] = start, end
     return result
 
 
@@ -274,7 +316,7 @@ def validate_sequence(values: Mapping[str, Any] | None) -> tuple[SequenceIssue, 
             if float(section.get("time_scale", 1.0)) <= 0.0:
                 issues.append(SequenceIssue("error", "invalid_time_scale", "Section time scale must be positive.", section_path))
             asset_types = tuple(definition.get("asset_types") or ())
-            if asset_types and kind in {"animation", "control_rig", "audio", "media", "effect", "geometry_cache", "spawn", "sub_sequence", "level_visibility", "level_blend"} and not section.get("asset_id"):
+            if asset_types and kind in {"camera", "animation", "animation_events", "animation_curves", "motion_trajectory", "sync_markers", "control_rig", "audio", "media", "effect", "simulation_cache", "geometry_cache", "spawn", "sub_sequence", "level_visibility", "level_blend"} and not section.get("asset_id"):
                 issues.append(SequenceIssue("warning", "missing_section_asset", f"{definition.get('label', kind)} section has no assigned asset.", section_path))
             if kind == "level_blend":
                 transition = dict(section.get("level_transition") or {})
@@ -351,7 +393,12 @@ def evaluate_sequence(values: Mapping[str, Any], frame: int) -> dict[str, Any]:
                              "blend_mode": str(section.get("blend_type") or "crossfade"),
                              "transition": deepcopy(dict(section.get("level_transition") or {})),
                              "section_id": str(section.get("id") or "")})
-    return {"frame": target, "active_sections": active, "camera_cut": camera_cut, "events": events, "level_blends": level_blends}
+    sub_sequences = [{"sequence_asset_id": str(section.get("asset_id") or ""),
+                      "local_frame": (target - int(section.get("start_frame") or 0)) * float(section.get("time_scale") or 1.0) + float(section.get("source_offset") or 0.0),
+                      "section_id": str(section.get("id") or "")}
+                     for section in active if section.get("track_type") == "sub_sequence"]
+    return {"frame": target, "active_sections": active, "camera_cut": camera_cut, "events": events,
+            "level_blends": level_blends, "sub_sequences": sub_sequences}
 
 
 def evaluate_channel(channel: Mapping[str, Any], frame: float) -> Any:
@@ -551,6 +598,8 @@ class SequenceAssetService:
                 record = self.database.asset(reference)
                 if record is None: issues.append(SequenceIssue("error", "missing_section_asset", f"Section references unavailable asset '{reference}'.", path))
                 elif allowed and record.asset_type not in allowed: issues.append(SequenceIssue("error", "incompatible_section_asset", f"{track.get('type')} track expects {', '.join(allowed)}, not {record.asset_type}.", path))
+                elif track.get("type") == "sub_sequence" and record.asset_type == "tc.level_sequence" and self._sub_sequence_reaches(reference, asset_id, set()):
+                    issues.append(SequenceIssue("error", "recursive_sub_sequence", "Nested sequence graph contains a cycle.", path))
         return tuple(issues)
 
     def add_binding(self, asset_id: str, name: str, **target: Any) -> dict[str, Any]:
@@ -590,6 +639,25 @@ class SequenceAssetService:
                               in_tangent=in_tangent, out_tangent=out_tangent)
         self.update(asset_id, values); return deepcopy(key)
 
+    def add_keys(self, asset_id: str, track_id: str, section_id: str,
+                 keys: Iterable[Mapping[str, Any]]) -> tuple[dict[str, Any], ...]:
+        """Add many keys with one durable write/index transaction."""
+        values = self.properties(asset_id); track = _find_track(values, track_id)
+        section = next((item for item in track.get("sections") or () if str(item.get("id") or "") == str(section_id)), None)
+        if section is None: raise KeyError(f"Sequence section is unavailable: {section_id}")
+        created = []
+        for raw in keys:
+            item = dict(raw)
+            created.append(add_channel_key(
+                section, str(item.get("channel_name") or item.get("channel") or "value"),
+                float(item.get("frame") or 0.0), deepcopy(item.get("value")),
+                interpolation=str(item.get("interpolation") or "linear"),
+                in_tangent=float(item.get("in_tangent") or 0.0),
+                out_tangent=float(item.get("out_tangent") or 0.0),
+            ))
+        if created: self.update(asset_id, values)
+        return tuple(deepcopy(created))
+
     def transform_keys(
         self, asset_id: str, track_id: str, section_id: str, channel_name: str, **transform: float,
     ) -> dict[str, Any]:
@@ -614,6 +682,46 @@ class SequenceAssetService:
         if len(track["sections"]) == before: return False
         self.update(asset_id, values); return True
 
+    def duplicate_section(self, asset_id: str, track_id: str, section_id: str, *, frame_offset: int = 0, row_offset: int = 0) -> dict[str, Any]:
+        values = self.properties(asset_id); track = _find_track(values, track_id)
+        source = next((item for item in track.get("sections") or () if str(item.get("id") or "") == str(section_id)), None)
+        if source is None: raise KeyError(f"Sequence section is unavailable: {section_id}")
+        result = duplicate_section(source, frame_offset=frame_offset, row_offset=row_offset)
+        track.setdefault("sections", []).append(result); self.update(asset_id, values); return deepcopy(result)
+
+    def split_section(self, asset_id: str, track_id: str, section_id: str, frame: int) -> tuple[dict[str, Any], dict[str, Any]]:
+        values = self.properties(asset_id); track = _find_track(values, track_id)
+        sections = list(track.get("sections") or ()); index = next((i for i, item in enumerate(sections) if str(item.get("id") or "") == str(section_id)), -1)
+        if index < 0: raise KeyError(f"Sequence section is unavailable: {section_id}")
+        left, right = split_section(sections[index], frame); sections[index:index + 1] = [left, right]
+        track["sections"] = sections; self.update(asset_id, values); return deepcopy(left), deepcopy(right)
+
+    def trim_section(self, asset_id: str, track_id: str, section_id: str, *, start_frame: int | None = None, end_frame: int | None = None, slip_source: bool = True) -> dict[str, Any]:
+        values = self.properties(asset_id); track = _find_track(values, track_id)
+        sections = list(track.get("sections") or ()); index = next((i for i, item in enumerate(sections) if str(item.get("id") or "") == str(section_id)), -1)
+        if index < 0: raise KeyError(f"Sequence section is unavailable: {section_id}")
+        sections[index] = trim_section(sections[index], start_frame=start_frame, end_frame=end_frame, slip_source=slip_source)
+        track["sections"] = sections; self.update(asset_id, values); return deepcopy(sections[index])
+
+    def ripple_sections(self, asset_id: str, from_frame: int, delta_frames: int, *, track_ids: Iterable[str] = ()) -> int:
+        values = self.properties(asset_id); selected = {str(value) for value in track_ids}; moved = 0
+        for track in values.get("tracks") or ():
+            if selected and str(track.get("id") or "") not in selected: continue
+            for section in track.get("sections") or ():
+                if int(section.get("start_frame") or 0) >= int(from_frame):
+                    section["start_frame"] = int(section.get("start_frame") or 0) + int(delta_frames)
+                    section["end_frame"] = int(section.get("end_frame") or 0) + int(delta_frames); moved += 1
+        if moved: self.update(asset_id, values)
+        return moved
+
+    def apply_render_queue_preset(self, asset_id: str, preset_asset_id: str) -> dict[str, Any]:
+        preset = self.database.asset(str(preset_asset_id))
+        if preset is None or preset.asset_type != "tc.render_queue_preset": raise KeyError(preset_asset_id)
+        payload = json.loads(preset.source_path.read_text(encoding="utf-8")); settings = dict(payload.get("properties") or {})
+        values = self.properties(asset_id); values.setdefault("render_settings", {}).update(settings)
+        values["render_settings"]["render_queue_preset_asset_id"] = str(preset_asset_id)
+        self.update(asset_id, values); return deepcopy(values["render_settings"])
+
     def cook(self, asset_id: str, *, platform: str = "windows", quality: str = "high"):
         errors = [issue.message for issue in self.validate(asset_id) if issue.severity == "error"]
         if errors: raise ValueError("; ".join(errors))
@@ -625,6 +733,20 @@ class SequenceAssetService:
         if record is None or record.asset_type != "tc.level_sequence":
             raise KeyError(f"Level Sequence asset is unavailable: {asset_id}")
         return record
+
+    def _sub_sequence_reaches(self, current_id: str, target_id: str, visited: set[str]) -> bool:
+        if current_id == target_id: return True
+        if current_id in visited: return False
+        visited.add(current_id); record = self.database.asset(current_id)
+        if record is None or record.asset_type != "tc.level_sequence": return False
+        try: values = json.loads(record.source_path.read_text(encoding="utf-8")).get("properties") or {}
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError): return False
+        for track in values.get("tracks") or ():
+            if isinstance(track, Mapping) and track.get("type") == "sub_sequence":
+                for section in track.get("sections") or ():
+                    child = str(section.get("asset_id") or "") if isinstance(section, Mapping) else ""
+                    if child and self._sub_sequence_reaches(child, target_id, visited): return True
+        return False
 
 
 def _asset_references(values: Mapping[str, Any]) -> tuple[str, ...]:
@@ -638,6 +760,9 @@ def _asset_references(values: Mapping[str, Any]) -> tuple[str, ...]:
         for section in track.get("sections") or ():
             if isinstance(section, Mapping) and section.get("asset_id"):
                 references.add(str(section["asset_id"]))
+    render = dict(values.get("render_settings") or {})
+    if render.get("render_queue_preset_asset_id"):
+        references.add(str(render["render_queue_preset_asset_id"]))
     return tuple(sorted(references))
 
 

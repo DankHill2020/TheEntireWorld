@@ -10,6 +10,15 @@
 - [Controllers and state trees](#controllers-and-state-trees)
 - [Control rigs and retargeting](#control-rigs-and-retargeting)
 - [In-game IK and motion matching](#in-game-ik-and-motion-matching)
+- [Character contact and movement](#character-contact-and-movement)
+- [Qualification and Unreal comparison](#qualification-and-unreal-comparison)
+
+The top-level **Animation** menu is the quickest route to animation assets,
+new clips/takes/blend spaces/controllers/motion databases, IK and Control Rig,
+retargeting, Sequence Editor, and the shared qualification workflow. The
+top-level **Physics** menu similarly exposes Physics Assets/ragdolls,
+constraints, scenes, fields, Simulate, Runtime Profiler, and qualification.
+The command palette also indexes these menu actions.
 
 Images below are real current Qt widgets, captured offscreen with sample assets and the application theme. They demonstrate controls, not live DCC transfer or native-player animation quality.
 
@@ -65,4 +74,93 @@ For imported characters, preserve skeleton, mesh and skin-binding links. A chara
 
 Procedural Animation Profile pages cover ground IK, limb setup, pelvis and runtime diagnostics. The public scripting runtime supports an explicit airborne IK bypass and zero-weight pose preservation; these clear cached plant anchors. Native measured-sole terrain IK follows a separate player implementation. Validate slopes, stairs, airborne transitions and contacts in the actual player.
 
-Motion matching searches a baked library for pose/trajectory candidates. The host selector can account for elapsed time between searches. Library selection, native clip selection and final skeletal playback are distinct stages. There is no dedicated Motion Matching editor or complete native integration claimed by this guide. Start with the public/source API reference and inspect actual frame output when qualifying a workflow.
+Motion matching searches a baked library for pose/trajectory candidates. The host selector can account for elapsed time between searches. Library selection, native clip selection and final skeletal playback are distinct stages. Open a **Motion Matching Database** for Animations, Feature Schema, Search Debug, and Validation. The editor makes the database and search inputs inspectable; it does not by itself prove final skeletal playback quality. Use the qualification workflow and inspect actual frame output for the target game.
+
+## Character contact and movement
+
+The native runtime exposes one deterministic capsule-query substrate for
+character gameplay. `Runtime::overlap_capsule(...)` returns stable, sorted
+overlaps with layer and trigger filtering. `Runtime::sweep_capsule(...)`
+reports the first blocking entity, impact point and normal, travel fraction,
+distance, penetration, and whether the query started overlapped.
+`Runtime::move_capsule(...)` performs bounded depenetration and iterative
+sweep-and-slide with a configurable skin width and iteration budget.
+
+Native `character.move` uses this same path to constrain predicted planar
+travel before physics integration. `RuntimeProfile::character_sweep_queries`
+and `character_sweep_hits` expose the per-frame cost and collision count for
+the profiler. Traversal and cover clearance should consume these APIs instead
+of implementing independent ray-only collision rules.
+
+### Ragdoll lifecycle
+
+Physical-animation characters can now enter partial or full ragdoll through
+`Runtime::enter_ragdoll(...)`. The transition blends authored muscle drive down
+while physics influence rises, locks ordinary move/jump graph operations, and
+emits deterministic lifecycle events. `Runtime::recover_ragdoll(...)` aligns
+the character root to the simulated pelvis, grounds the capsule, selects a
+face-up or face-down get-up variant, restores muscle drive, blends physics out,
+and unlocks movement only after get-up completes.
+
+Packaged graphs use `character.ragdoll` and `character.recover`. Runtime tools
+can inspect `RagdollDiagnostic` for phase, blend progress, effective drive and
+physics weights, movement lock, selected get-up variant, and recovery position.
+Each physical-animation body can author `ragdoll_weight`: zero keeps that body
+animation-driven, one gives it the full lifecycle blend, and intermediate
+values support layered hit reactions. Recovery accepts optional face-up and
+face-down animation clips, validates that they target the same skeleton, and
+motion-warps the root toward the grounded simulated pelvis before starting the
+selected clip.
+
+`tc_ragdoll_network_service` provides the matching authoritative replication
+contract. Only a server session may author lifecycle transitions. Clients
+accept newer, hash-verified snapshots containing the phase, lock state,
+selected clip, orientation and recovery target; stale, cross-character and
+tampered states fail closed. Authored physics assets and an actual packaged
+multiplayer/graphical capture still require content-level qualification. Use
+`qualify_packaged_ragdoll_capture(package)` for that final gate: it requires an
+actual D3D11 frame with a skinned character, a debug snapshot, and ordered
+Requested → Entered → Recovery Started → Get-Up Started → Recovered events.
+Use `qualify_packaged_ragdoll_transport(package)` for the multiplayer gate. It
+launches separate packaged server/client processes, sends authoritative roots
+and ragdoll phases over UDP, requires prediction correction and near-latest
+delivery, and fails unless all phase changes arrive and recovery returns to the
+unlocked active state.
+
+This foundation does not yet constitute climb, mantle, or cover. Those
+features still require typed movement modes, shape/ledge classification,
+motion-warp targets, full-body contact IK, authoritative replication, and
+packaged qualification scenes.
+
+## Qualification and Unreal comparison
+
+Choose **Animation > Animation & Physics Qualification…** or **Physics >
+Animation & Physics Qualification…**. The dialog explains each optional stage,
+runs in the background so Garden stays responsive, and writes a JSON receipt.
+It currently verifies:
+
+- 1D/2D blend evaluation, state transitions, Any State triggers, and timing;
+- trajectory roles, jump phases, continuity, finite costs, and search timing;
+- two-limb terrain IK, contact/planting, zero-weight preservation, and timing;
+- deterministic physics record/replay/rollback and optional native stress scenes;
+- installed Unreal 5.8 Animation, Control Rig, IK Retargeting, Pose Search,
+  Physics, and Sequencer API surfaces plus representative asset save/reload;
+- optional Maya character carrier import into Unreal as Skeletal Mesh, Skeleton,
+  Anim Sequence, Anim Blueprint, IK Rig, Pose Search database/schema, and
+  Physics Asset, followed by axis-independent golden-pose comparison across
+  five animated times, fresh-process reopen and cook;
+- a production-scale Unreal Control Rig fixture with 23 bones, 23 controls,
+  46 authored graph nodes and observable Forward Solve output, followed by
+  save and reload;
+- a two-clip, 36-value Pose Search schema over trajectory, hands, and ankles;
+  twelve indexed and eleven blended/perturbed off-index queries must choose the
+  identical pose in TC and Unreal 5.8 before fresh reopen and cook can pass.
+
+Use `api.close_animation_physics_parity_gates(output, package)` for the deeper
+runtime gate. It launches separate packaged server/client processes and proves
+authoritative root-motion transport and prediction correction, compares the
+same 600 m/s projectile against TC and Chaos with discrete collision, CCD and
+eight substeps, and captures/inspects a scripted D3D11 gameplay frame. The gate
+passes only when all four observed runtime results pass. This still does not
+claim pixel-identical deformation for every character, arbitrary third-party
+Control Rig graphs, WAN multiplayer conditions, or every Chaos shape/solver.

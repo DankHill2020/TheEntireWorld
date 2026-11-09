@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import asdict, dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -21,6 +22,8 @@ RIG_ASSET_TYPES = frozenset({
     "tc.rig_definition", "tc.rig_mapping", "tc.rig_module", "tc.control_shape_library",
     "tc.constraint_graph", "tc.deformer_graph", "tc.corrective_shape_set", "tc.pose_library",
     "tc.rig_test_pose_set", "tc.rig_calibration_profile",
+    "tc.blend_shape_rig", "tc.pose_space_deformer", "tc.muscle_rig",
+    "tc.facial_rig", "tc.body_rig", "tc.retarget_profile",
 })
 IK_SOLVERS = ("two_bone", "fabrik", "ccd", "spline", "full_body")
 CONTROL_RIG_NODE_TYPES = (
@@ -232,6 +235,42 @@ class RigAssetService:
         })
         created.extend((pose_library.asset_id, test_poses.asset_id, calibration.asset_id))
 
+        specialist_asset_ids: list[str] = []
+        for key, type_id, suffix, payload_key in (
+            ("blend_shapes", "tc.blend_shape_rig", "BlendShapes", "channels"),
+            ("pose_space_deformers", "tc.pose_space_deformer", "PoseSpace", "deformers"),
+            ("muscles", "tc.muscle_rig", "Muscles", "muscles"),
+        ):
+            rows = _rows(document.get(key))
+            if not rows:
+                continue
+            specialist_properties = {
+                "rig_definition_asset_id": definition.asset_id,
+                "base_mesh_asset_id": str(document.get("base_mesh_asset_id") or ""),
+                payload_key: rows,
+            }
+            if type_id in {"tc.blend_shape_rig", "tc.pose_space_deformer"}:
+                specialist_properties["corrective_shape_set_asset_id"] = correctives.asset_id
+            if type_id == "tc.blend_shape_rig":
+                specialist_properties["vertex_count"] = int(document.get("vertex_count") or document.get("base_mesh_vertex_count") or 0)
+                specialist_properties["evaluation_order"] = [
+                    str(value) for value in document.get("blend_shape_evaluation_order") or ()
+                ]
+            specialist = self.create(type_id, f"{name}_{suffix}", folder=folder, properties=specialist_properties)
+            created.append(specialist.asset_id); specialist_asset_ids.append(specialist.asset_id)
+        for key, type_id, suffix in (
+            ("facial_rig", "tc.facial_rig", "Face"),
+            ("body_rig", "tc.body_rig", "Body"),
+            ("retarget_profile", "tc.retarget_profile", "Retarget"),
+        ):
+            payload = document.get(key)
+            if not isinstance(payload, Mapping) or not payload:
+                continue
+            specialist = self.create(type_id, f"{name}_{suffix}", folder=folder, properties={
+                **deepcopy(dict(payload)), "rig_definition_asset_id": definition.asset_id,
+            })
+            created.append(specialist.asset_id); specialist_asset_ids.append(specialist.asset_id)
+
         self.update(definition.asset_id, {
             "mapping_asset_id": mapping.asset_id, "module_asset_ids": module_ids,
             "control_shape_library_asset_id": shapes.asset_id,
@@ -241,10 +280,143 @@ class RigAssetService:
             "pose_library_asset_id": pose_library.asset_id,
             "test_pose_set_asset_id": test_poses.asset_id,
             "calibration_profile_asset_id": calibration.asset_id,
+            "specialist_asset_ids": specialist_asset_ids,
         })
         if not marker_match:
             warnings.append("No TC mapping marker matched; preserved graph relationships were converted using auto-detection and require validation.")
         return RigIngestReceipt(source_asset_id, definition.asset_id, tuple(created), match_mode, tuple(warnings))
+
+    def capture_live_maya_rig(
+        self, source_asset_id: str, *, port: int = 7001,
+        target_native_ids: Iterable[str] = (), folder: str | Path = "Assets/Rigging/Converted",
+        bridge: Any = None,
+    ) -> RigIngestReceipt:
+        """Capture Maya once, then convert the durable packet without bridge-owned assets."""
+        if bridge is None:
+            from tech_connector.bridges.maya.maya_bridge import MayaBridge
+            bridge = MayaBridge()
+        targets = [str(value) for value in target_native_ids if str(value)]
+        snapshot: dict[str, Any] = {}
+        if not targets:
+            ok, payload = bridge.get_scene_snapshot(
+                port=int(port), selected_only=True, meshes_only=False, include_geometry=False,
+                include_cameras=False, include_faces=False, limit=5000, timeout=60.0,
+            )
+            if not ok or not isinstance(payload, Mapping):
+                raise RuntimeError(f"Maya selection capture failed: {payload}")
+            snapshot = dict(payload)
+            targets = [
+                str(item.get("native_id") or "") for item in snapshot.get("objects") or ()
+                if isinstance(item, Mapping) and str(item.get("native_id") or "")
+            ]
+        if not targets:
+            raise ValueError("Select a Maya rig root, control, joint, or bound mesh before capture.")
+        ok, payload = bridge.get_rig_topology(
+            port=int(port), target_native_ids=targets, include_attribute_values=True,
+            timeout=180.0,
+        )
+        if not ok or not isinstance(payload, Mapping):
+            raise RuntimeError(f"Maya rig topology capture failed: {payload}")
+        document = rig_document_from_maya_capture(snapshot, dict(payload))
+        return self.ingest_dcc_rig(source_asset_id, document, folder=folder)
+
+    def export_rig_document(self, rig_definition_asset_id: str) -> dict[str, Any]:
+        """Rehydrate the portable rig packet used for DCC round-trip and auditing."""
+        definition = self.properties(rig_definition_asset_id)
+        output = {
+            "schema": "tech_connector.rig_interchange.v1",
+            "name": self._require(rig_definition_asset_id).source_path.name.split(".", 1)[0],
+            "root_node": str(definition.get("root_node") or ""),
+            "rig_mapping_identity": deepcopy(dict(definition.get("mapping_identity") or {})),
+            "joints": deepcopy(list(definition.get("joints") or ())),
+            "controls": deepcopy(list(definition.get("controls") or ())),
+            "custom_attributes": deepcopy(list(definition.get("custom_attributes") or ())),
+            "evaluation_order": deepcopy(list(definition.get("evaluation_order") or ())),
+            "unsupported_nodes": deepcopy(list(definition.get("unsupported_nodes") or ())),
+        }
+        child_fields = {
+            "mapping_asset_id": (("mapping", "roles"), ("mapping_confidence", "confidence"), ("unmapped_nodes", "unmapped_nodes")),
+            "control_shape_library_asset_id": (("control_shapes", "shapes"), ("control_colors", "source_colors")),
+            "constraint_graph_asset_id": (("constraints", "constraints"), ("constraint_connections", "connections")),
+            "deformer_graph_asset_id": (("deformers", "deformers"), ("deformer_connections", "connections"), ("deformer_evaluation_order", "evaluation_order")),
+            "corrective_shape_set_asset_id": (("corrective_shapes", "shapes"), ("corrective_drivers", "drivers")),
+            "pose_library_asset_id": (("poses", "poses"),),
+            "test_pose_set_asset_id": (("test_poses", "tests"),),
+            "calibration_profile_asset_id": (("neutral_pose", "neutral_pose"), ("measurements", "measurements"), ("axis_conventions", "axis_conventions")),
+        }
+        for asset_field, mappings in child_fields.items():
+            child_id = str(definition.get(asset_field) or "")
+            if not child_id or self.database.asset(child_id) is None:
+                continue
+            child = self.properties(child_id)
+            for output_key, child_key in mappings:
+                output[output_key] = deepcopy(child.get(child_key))
+        output["modules"] = [
+            self.properties(asset_id) for asset_id in definition.get("module_asset_ids") or ()
+            if self.database.asset(str(asset_id)) is not None
+        ]
+        specialist_fields = {
+            "tc.blend_shape_rig": ("blend_shapes", "channels"),
+            "tc.pose_space_deformer": ("pose_space_deformers", "deformers"),
+            "tc.muscle_rig": ("muscles", "muscles"),
+            "tc.facial_rig": ("facial_rig", ""),
+            "tc.body_rig": ("body_rig", ""),
+            "tc.retarget_profile": ("retarget_profile", ""),
+        }
+        specialist_assets: list[dict[str, Any]] = []
+        for asset_id in definition.get("specialist_asset_ids") or ():
+            record = self.database.asset(str(asset_id))
+            if record is None:
+                continue
+            properties = self.properties(str(asset_id))
+            specialist_assets.append({"type_id": record.asset_type, "properties": deepcopy(properties)})
+            output_key, property_key = specialist_fields.get(record.asset_type, ("", ""))
+            if output_key:
+                output[output_key] = deepcopy(properties.get(property_key) if property_key else properties)
+        output["specialist_assets"] = specialist_assets
+        return output
+
+    def build_corrective_transfer_package(
+        self, blend_shape_rig_asset_id: str, *,
+        destinations: Iterable[str] = ("maya", "blender", "unreal"),
+        vertex_count: int | None = None,
+    ) -> dict[str, Any]:
+        """Compile driven corrective blend shapes into package-specific transfer manifests."""
+        record = self._require(blend_shape_rig_asset_id)
+        if record.asset_type != "tc.blend_shape_rig":
+            raise TypeError("Corrective transfer requires a tc.blend_shape_rig asset.")
+        values = self.properties(blend_shape_rig_asset_id)
+        corrective_values: dict[str, Any] = {}
+        corrective_id = str(values.get("corrective_shape_set_asset_id") or "")
+        if corrective_id:
+            corrective_record = self.database.asset(corrective_id)
+            if corrective_record is None or corrective_record.asset_type != "tc.corrective_shape_set":
+                raise ValueError("The linked corrective shape set is missing or has the wrong type.")
+            corrective_values = self.properties(corrective_id)
+        targets, inferred_count = _corrective_blend_shape_targets(values, corrective_values)
+        resolved_count = int(vertex_count or values.get("vertex_count") or inferred_count)
+        if resolved_count <= 0:
+            raise ValueError("Corrective transfer requires a positive base-mesh vertex count.")
+        from tech_connector.game_engine.deformation import build_blend_shape_destination_manifest
+
+        manifests: dict[str, Any] = {}
+        for destination in dict.fromkeys(str(value).strip().lower() for value in destinations if str(value).strip()):
+            manifests[destination] = build_blend_shape_destination_manifest(
+                targets, resolved_count, destination, deformer_id=record.asset_id,
+            )
+        package = {
+            "schema": "tech_connector.corrective_transfer.v1",
+            "blend_shape_rig_asset_id": record.asset_id,
+            "corrective_shape_set_asset_id": corrective_id,
+            "vertex_count": resolved_count,
+            "target_count": len(targets),
+            "destinations": manifests,
+            "fallback_policy": "native_morphs_then_baked_correctives_then_point_cache",
+        }
+        package["sha256"] = hashlib.sha256(
+            json.dumps(package, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+        return package
 
     def rebuild_dependencies(self, asset_id: str) -> tuple[tuple[str, str], ...]:
         record = self._require(asset_id); values = self.properties(asset_id)
@@ -263,9 +435,11 @@ class RigAssetService:
             "corrective_shape_set_asset_id": "correctives", "pose_library_asset_id": "poses",
             "test_pose_set_asset_id": "tests", "calibration_profile_asset_id": "calibration",
             "base_mesh_asset_id": "base_mesh",
+            "source_rig_asset_id": "source_rig", "target_rig_asset_id": "target_rig",
         }
         candidates = [(str(values.get(key) or ""), kind) for key, kind in fields.items()]
         candidates.extend((str(value), "module") for value in values.get("module_asset_ids") or ())
+        candidates.extend((str(value), "specialist_rig") for value in values.get("specialist_asset_ids") or ())
         result: list[tuple[str, str]] = []; seen: set[tuple[str, str]] = set()
         for dependency, kind in candidates:
             edge = (dependency, kind)
@@ -316,7 +490,15 @@ def validate_rig_asset(type_id: str, values: Mapping[str, Any], database: AssetD
             if bool(row.get("source_owned")) and not str(row.get("bake_policy") or ""):
                 issues.append(RigAssetIssue("error", "missing_fallback", "Source-owned deformers require an explicit bake policy.", f"deformers[{index}]"))
     elif resolved == "tc.corrective_shape_set":
-        _unique_named(_rows(values.get("shapes")), "corrective shape", issues)
+        shapes = _rows(values.get("shapes")); _unique_named(shapes, "corrective shape", issues)
+        _unique_named(_rows(values.get("drivers")), "corrective driver", issues)
+        for index, shape in enumerate(shapes):
+            if shape.get("deltas") is None and not shape.get("frames") and not shape.get("source_target"):
+                issues.append(RigAssetIssue(
+                    "error", "missing_corrective_data",
+                    "Corrective shapes require sparse deltas, in-between frames, or a source target for baking.",
+                    f"shapes[{index}]",
+                ))
     elif resolved == "tc.pose_library":
         _unique_named(_rows(values.get("poses")), "pose", issues)
     elif resolved == "tc.rig_test_pose_set":
@@ -324,17 +506,190 @@ def validate_rig_asset(type_id: str, values: Mapping[str, Any], database: AssetD
     elif resolved == "tc.rig_calibration_profile":
         if not isinstance(values.get("measurements"), Mapping):
             issues.append(RigAssetIssue("error", "measurements", "Calibration measurements must be a named value map.", "measurements"))
+    elif resolved == "tc.blend_shape_rig":
+        channels = _rows(values.get("channels")); _unique_named(channels, "blend shape channel", issues)
+        for index, channel in enumerate(channels):
+            weights = [float(row.get("weight", 1.0)) for row in channel.get("in_betweens") or () if isinstance(row, Mapping)]
+            if len(weights) != len(set(weights)):
+                issues.append(RigAssetIssue(
+                    "error", "duplicate_inbetween", "Blend-shape in-between weights must be unique.",
+                    f"channels[{index}]",
+                ))
+    elif resolved == "tc.pose_space_deformer":
+        _unique_named(_rows(values.get("deformers")), "pose-space deformer", issues)
+    elif resolved == "tc.muscle_rig":
+        _unique_named(_rows(values.get("muscles")), "muscle", issues)
+    elif resolved in {"tc.facial_rig", "tc.body_rig"}:
+        _unique_named(_rows(values.get("controls")), "rig control", issues)
+    elif resolved == "tc.retarget_profile":
+        if not isinstance(values.get("chain_mapping"), (list, tuple)):
+            issues.append(RigAssetIssue("error", "chain_mapping", "Retarget chain mapping must be a list.", "chain_mapping"))
 
     if database is not None:
         for key in (
             "source_asset_id", "skeleton_asset_id", "mapping_asset_id", "control_shape_library_asset_id",
             "constraint_graph_asset_id", "deformer_graph_asset_id", "corrective_shape_set_asset_id",
             "pose_library_asset_id", "test_pose_set_asset_id", "calibration_profile_asset_id", "base_mesh_asset_id",
+            "source_rig_asset_id", "target_rig_asset_id",
         ):
             asset_id = str(values.get(key) or "")
             if asset_id and database.asset(asset_id) is None:
                 issues.append(RigAssetIssue("error", "missing_dependency", f"{key} references an unknown asset.", key))
     return issues
+
+
+def rig_document_from_maya_capture(snapshot: Mapping[str, Any], topology: Mapping[str, Any]) -> dict[str, Any]:
+    """Normalize Maya's DAG/DG capture into the canonical rig-ingestion contract."""
+    nodes = _rows(topology.get("nodes")); connections = _rows(topology.get("connections"))
+    by_id = {str(row.get("native_id") or ""): row for row in nodes}
+    joints: list[dict[str, Any]] = []; controls: list[dict[str, Any]] = []
+    deformers: list[dict[str, Any]] = []; unsupported: list[dict[str, Any]] = []
+    custom_attributes: list[dict[str, Any]] = []; control_shapes: list[dict[str, Any]] = []
+    blend_shapes: list[dict[str, Any]] = []
+    marker: dict[str, Any] = {}
+    for row in sorted(nodes, key=lambda item: int(item.get("source_order") or 0)):
+        native_id = str(row.get("native_id") or ""); name = str(row.get("name") or native_id.split("|")[-1])
+        node_type = str(row.get("node_type") or ""); source_type = str(row.get("source_type") or "unknown")
+        parent_id = str(row.get("dag_parent_native_id") or "")
+        parent_name = str(by_id.get(parent_id, {}).get("name") or parent_id.split("|")[-1]) if parent_id else ""
+        attributes = deepcopy(dict(row.get("attributes") or {}))
+        specs = deepcopy(dict(row.get("attribute_specs") or {}))
+        if source_type == "joint" or node_type == "dag.joint":
+            joints.append({"name": name, "native_id": native_id, "parent": parent_name, "attributes": attributes})
+        if node_type == "dag.control":
+            controls.append({
+                "name": name, "native_id": native_id, "parent": parent_name,
+                "attributes": attributes, "channels": sorted(specs),
+            })
+        if node_type == "control.curve" or row.get("curve_paths"):
+            control_shapes.append({
+                "name": name, "native_id": native_id,
+                "paths": deepcopy(list(row.get("curve_paths") or ())),
+                "color": deepcopy(row.get("display_color")),
+            })
+        if node_type.startswith("deformer."):
+            deformers.append({
+                "name": name, "native_id": native_id, "type": node_type.split(".", 1)[-1],
+                "source_type": source_type, "attributes": attributes,
+                "source_owned": node_type == "deformer.opaque",
+                **({"bake_policy": "geometry_cache"} if node_type == "deformer.opaque" else {}),
+            })
+        if node_type == "deformer.blend_shape":
+            for channel in _rows(row.get("blend_shape_channels")):
+                channel.setdefault("deformer", name)
+                driven = next((
+                    connection for connection in connections
+                    if str(connection.get("target_node") or "") == native_id
+                    and str(connection.get("target_attribute") or "") in {
+                        str(channel.get("plug") or "").split(".", 1)[-1],
+                        f"weight[{int(channel.get('index') or 0)}]",
+                    }
+                ), None)
+                if driven:
+                    channel["driver"] = {
+                        "driver_id": str(driven.get("source_node") or "") + "." + str(driven.get("source_attribute") or ""),
+                        "center": 1.0, "width": 0.2, "gain": 1.0, "mode": "replace",
+                    }
+                blend_shapes.append(channel)
+        if node_type in {"source.opaque", "deformer.opaque"}:
+            unsupported.append({
+                "name": name, "native_id": native_id, "type": source_type,
+                "source_owned": True, "bake_policy": "preserve_or_bake",
+            })
+        for attribute_name, descriptor in specs.items():
+            custom_attributes.append({
+                "name": f"{name}.{attribute_name}", "node": name,
+                "attribute": str(attribute_name), **deepcopy(dict(descriptor or {})),
+            })
+        if name in {"tcRigMappingMarker", "tc_rig_mapping_marker"}:
+            candidate = dict(attributes)
+            candidate.update({key: dict(value).get("value") for key, value in specs.items() if isinstance(value, Mapping)})
+            if str(candidate.get("schema") or "") == RIG_MAPPING_MARKER_SCHEMA:
+                marker = candidate
+    constraint_connections = [row for row in connections if str(row.get("connection_type") or "") == "constraint"]
+    deformation_connections = [row for row in connections if str(row.get("connection_type") or "") == "deformation"]
+    root_joint = next((row["name"] for row in joints if not row.get("parent")), "")
+    scene = str(topology.get("scene") or snapshot.get("scene") or "")
+    return {
+        "name": Path(scene).stem or "MayaRig", "root_node": root_joint,
+        "rig_mapping_identity": marker, "joints": joints, "controls": controls,
+        "control_shapes": control_shapes, "custom_attributes": custom_attributes,
+        "constraints": _rows(topology.get("constraints")), "constraint_connections": constraint_connections,
+        "deformers": deformers, "deformer_connections": deformation_connections,
+        "blend_shapes": blend_shapes,
+        "deformer_evaluation_order": [str(row.get("native_id") or "") for row in deformers],
+        "evaluation_order": [str(row.get("native_id") or "") for row in sorted(nodes, key=lambda item: int(item.get("source_order") or 0))],
+        "unsupported_nodes": unsupported,
+        "capture_metadata": {
+            "provider": "maya", "schema": str(topology.get("schema") or ""),
+            "truncated": bool(topology.get("truncated")), "timings_ms": deepcopy(dict(topology.get("timings_ms") or {})),
+        },
+    }
+
+
+def _corrective_blend_shape_targets(
+    blend_values: Mapping[str, Any], corrective_values: Mapping[str, Any],
+) -> tuple[list[Any], int]:
+    """Merge first-class channel and corrective rows into portable BlendShapeTarget values."""
+    from tech_connector.game_engine.deformation import blend_shape_target_from_dict
+
+    channels = {str(row.get("target_id") or row.get("name") or ""): deepcopy(row)
+                for row in _rows(blend_values.get("channels")) if str(row.get("target_id") or row.get("name") or "")}
+    drivers = _rows(corrective_values.get("drivers"))
+    for shape in _rows(corrective_values.get("shapes")):
+        identity = str(shape.get("target_id") or shape.get("name") or "")
+        if not identity:
+            continue
+        channel = channels.setdefault(identity, {"target_id": identity, "name": identity})
+        for key in ("frames", "deltas", "in_betweens", "mask", "weight", "minimum", "maximum", "animation_keys"):
+            if key in shape and key not in channel:
+                channel[key] = deepcopy(shape[key])
+        driver = shape.get("driver")
+        if not isinstance(driver, Mapping):
+            driver = next((row for row in drivers if str(row.get("target") or row.get("shape") or "") == identity), None)
+        if isinstance(driver, Mapping):
+            channel["driver"] = {
+                "driver_id": str(driver.get("driver_id") or driver.get("source") or driver.get("name") or ""),
+                "center": float(driver.get("center", driver.get("value", 1.0))),
+                "width": float(driver.get("width", driver.get("falloff", 0.2))),
+                "gain": float(driver.get("gain", 1.0)),
+                "mode": str(driver.get("mode") or "replace"),
+            }
+    targets = []
+    highest_index = -1
+    for identity, channel in channels.items():
+        frames = list(channel.get("frames") or ())
+        if not frames and channel.get("deltas") is not None:
+            frames = [{"weight": float(channel.get("frame_weight", 1.0)), "deltas": channel.get("deltas")}]
+        for in_between in channel.get("in_betweens") or ():
+            if isinstance(in_between, Mapping) and in_between.get("deltas") is not None:
+                frames.append({"weight": float(in_between.get("weight", 1.0)), "deltas": in_between.get("deltas")})
+        normalized_frames = []
+        for frame in frames:
+            raw_deltas = frame.get("deltas") if isinstance(frame, Mapping) else None
+            if isinstance(raw_deltas, Mapping):
+                deltas = {str(index): list(value) for index, value in raw_deltas.items()}
+            else:
+                deltas = {}
+                for row in raw_deltas or ():
+                    if isinstance(row, (list, tuple)) and len(row) >= 4:
+                        deltas[str(int(row[0]))] = [float(row[1]), float(row[2]), float(row[3])]
+            if deltas:
+                highest_index = max(highest_index, max(int(index) for index in deltas))
+            normalized_frames.append({"weight": float(frame.get("weight", 1.0)), "deltas": deltas})
+        if not normalized_frames:
+            raise ValueError(f"Blend-shape channel '{identity}' has no portable target deltas. Capture or bake its target geometry first.")
+        payload = {
+            "target_id": identity, "name": str(channel.get("name") or identity),
+            "frames": normalized_frames, "weight": float(channel.get("weight", 0.0)),
+            "minimum": float(channel.get("minimum", -1.0)), "maximum": float(channel.get("maximum", 1.0)),
+            "mask": deepcopy(channel.get("mask")), "driver": deepcopy(channel.get("driver")),
+            "animation_keys": deepcopy(list(channel.get("animation_keys") or ())),
+        }
+        targets.append(blend_shape_target_from_dict(payload))
+    if not targets:
+        raise ValueError("The blend-shape rig has no corrective or blend-shape targets to transfer.")
+    return targets, highest_index + 1
 
 
 def _rows(value: Any) -> list[dict[str, Any]]:
@@ -516,6 +871,7 @@ __all__ = [
     "CONTROL_RIG_NODE_TYPES", "IK_SOLVERS", "PORTABLE_CONSTRAINTS", "PORTABLE_RIG_DEFORMERS", "RIG_ASSET_SCHEMA", "RIG_ASSET_TYPES",
     "RIG_MAPPING_MARKER_SCHEMA", "RIG_RUNTIME_SCHEMA", "RigAssetIssue", "RigAssetService",
     "RigIngestReceipt", "automatic_chain_mapping", "automatic_ik_chains", "compile_rig_asset_payload",
+    "rig_document_from_maya_capture",
     "validate_control_rig_properties", "validate_ik_retargeter_properties", "validate_ik_rig_properties",
     "validate_rig_asset",
 ]

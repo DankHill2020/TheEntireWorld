@@ -443,26 +443,39 @@ class ThreeDMeshPainterViewportMixin03:
         self.viewport_status_label.setText(f"Loaded brush alpha: {Path(path).name}")
 
     def set_dcc_toolbar_expanded(self, expanded: bool) -> None:
-        layout = getattr(self, "_dcc_toolbar_layout", None)
-        if layout is not None:
-            for index in range(layout.count()):
-                item = layout.itemAt(index)
-                widget = item.widget() if item is not None else None
-                if widget is not None:
-                    widget.setVisible(bool(expanded))
+        expanded = bool(expanded)
+        if getattr(self, "_dcc_toolbar_expanded", None) == expanded:
+            return
+        self._dcc_toolbar_expanded = expanded
         scroll = getattr(self, "_dcc_toolbar_scroll", None)
-        if scroll is not None:
-            scroll.setVisible(bool(expanded))
         frame = getattr(self, "_mesh_toolbar_frame", None)
         if frame is not None:
-            frame.setFixedHeight(140 if expanded else 54)
+            frame.setUpdatesEnabled(False)
+        try:
+            # Hiding the scroll container is sufficient. Toggling every child
+            # caused a layout and paint cascade for each DCC control.
+            # isVisible() becomes false whenever an ancestor is hidden; use
+            # the widget's explicit hidden state so pre-show context changes
+            # are retained when the Garden tab becomes visible.
+            if scroll is not None and (not scroll.isHidden()) != expanded:
+                scroll.setVisible(expanded)
+            requested_height = 140 if expanded else 54
+            if frame is not None and frame.height() != requested_height:
+                frame.setFixedHeight(requested_height)
+        finally:
+            if frame is not None:
+                frame.setUpdatesEnabled(True)
+                frame.updateGeometry()
         button = getattr(self, "dcc_toolbar_toggle_btn", None)
         if button is not None:
             button.setText("Hide DCC tools" if expanded else "DCC tools")
-            if button.isChecked() != bool(expanded):
+            if button.isChecked() != expanded:
                 button.blockSignals(True)
-                button.setChecked(bool(expanded))
+                button.setChecked(expanded)
                 button.blockSignals(False)
+        canvas = getattr(self, "canvas", None)
+        if canvas is not None:
+            QTimer.singleShot(0, canvas.update)
 
     def change_viewport_mode_from_combo(self, text: str):
         label = str(text or "").lower()
@@ -1449,9 +1462,9 @@ class ThreeDMeshPainterViewportMixin03:
         return True
 
     def _gpu_render_deformation_bindings(self) -> dict[str, dict[str, Any]]:
-        """Use evaluated Maya snapshot vertices unless experimental GPU skinning is explicitly enabled."""
+        """Prefer semantic Maya joint palettes; point caches are an explicit fallback."""
         bindings = dict(getattr(self, "_dcc_deformation_bindings", {}) or {})
-        maya_gpu_skinning = os.environ.get("TECH_CONNECTOR_MAYA_GPU_SKINNING", "0").strip().lower() in {
+        maya_gpu_skinning = os.environ.get("TECH_CONNECTOR_MAYA_GPU_SKINNING", "1").strip().lower() in {
             "1", "true", "yes", "on",
         }
         if not maya_gpu_skinning:
@@ -1461,8 +1474,9 @@ class ThreeDMeshPainterViewportMixin03:
             }
         return bindings
 
-    def invalidate_paint_raycast_cache(self) -> None:
-        self._paint_geometry_revision = int(getattr(self, "_paint_geometry_revision", 0)) + 1
+    def invalidate_paint_raycast_cache(self, *, geometry_changed: bool = True) -> None:
+        if geometry_changed:
+            self._paint_geometry_revision = int(getattr(self, "_paint_geometry_revision", 0)) + 1
         self._paint_raycast_cache_key = None
         self._paint_raycast_cache = None
 
@@ -2700,10 +2714,11 @@ class ThreeDMeshPainterViewportMixin03:
             return str(payload)
 
     def _start_maya_deformation_bindings_for_loaded_scenes(self) -> None:
-        # Viewing an evaluated Maya snapshot does not require extracting every
-        # joint, bind matrix, and skin weight. Keep that expensive cache lazy;
-        # rig conversion and explicit animation workflows request it directly.
-        if os.environ.get("TECH_CONNECTOR_AUTO_MAYA_RIG_CACHE", "0").strip().lower() not in {
+        # Build the semantic deformation binding once in a worker.  Normal
+        # playback can then exchange joint palettes and morph weights instead
+        # of evaluated vertex arrays.  The opt-out is retained for diagnosing
+        # unusual/custom Maya deformers that require a point-cache fallback.
+        if os.environ.get("TECH_CONNECTOR_AUTO_MAYA_RIG_CACHE", "1").strip().lower() not in {
             "1", "true", "yes", "on",
         }:
             return
@@ -3378,7 +3393,96 @@ class ThreeDMeshPainterViewportMixin03:
                 for path in paths
             ]
 
+        def apply_resident_transform_delta(
+            proxy: SceneProxyInstance | dict[str, Any],
+            obj: dict[str, Any],
+            provider_base: str,
+            unit_linear: str,
+            up_axis: str,
+            vertex_start: int,
+            vertex_count: int,
+        ) -> bool:
+            """Apply node matrices to resident points without receiving points from a DCC."""
+            previous = proxy.get("source_transform") or {}
+            old_matrix = previous.get("world_matrix") if isinstance(previous, dict) else None
+            new_matrix = obj.get("world_matrix")
+            old_translation = previous.get("translation") if isinstance(previous, dict) else None
+            new_translation = obj.get("translation")
+            end = min(len(self.mesh.vertices), vertex_start + max(0, vertex_count))
+            if vertex_start < 0 or vertex_start >= end:
+                return False
+
+            matrix_delta = None
+            if (
+                np is not None
+                and isinstance(old_matrix, (list, tuple)) and len(old_matrix) >= 16
+                and isinstance(new_matrix, (list, tuple)) and len(new_matrix) >= 16
+            ):
+                try:
+                    old_value = np.asarray(old_matrix[:16], dtype=np.float64).reshape((4, 4))
+                    new_value = np.asarray(new_matrix[:16], dtype=np.float64).reshape((4, 4))
+                    if np.allclose(old_value, new_value, rtol=0.0, atol=1.0e-10):
+                        return False
+                    matrix_delta = np.linalg.inv(old_value) @ new_value
+                except (ValueError, np.linalg.LinAlgError):
+                    matrix_delta = None
+
+            translation_delta = None
+            if matrix_delta is None:
+                if not (
+                    isinstance(old_translation, (list, tuple)) and len(old_translation) >= 3
+                    and isinstance(new_translation, (list, tuple)) and len(new_translation) >= 3
+                ):
+                    return False
+                old_shared = provider_world_to_view(
+                    provider_base, *[float(value) for value in old_translation[:3]], unit_linear, up_axis
+                )
+                new_shared = provider_world_to_view(
+                    provider_base, *[float(value) for value in new_translation[:3]], unit_linear, up_axis
+                )
+                translation_delta = tuple(new_shared[index] - old_shared[index] for index in range(3))
+                if max(abs(value) for value in translation_delta) <= 1.0e-12:
+                    return False
+
+            for index in range(vertex_start, end):
+                vertex = self.mesh.vertices[index]
+                shared_point = (
+                    float(vertex.x) / float(scale) + float(center[0]),
+                    float(vertex.y) / float(scale) + float(center[1]),
+                    float(vertex.z) / float(scale) + float(center[2]),
+                )
+                if matrix_delta is not None:
+                    native = provider_view_to_world(
+                        provider_base, *shared_point, unit_linear, up_axis
+                    )
+                    moved = np.asarray((native[0], native[1], native[2], 1.0), dtype=np.float64) @ matrix_delta
+                    next_shared = provider_world_to_view(
+                        provider_base, float(moved[0]), float(moved[1]), float(moved[2]), unit_linear, up_axis
+                    )
+                else:
+                    next_shared = tuple(shared_point[axis] + translation_delta[axis] for axis in range(3))
+                vertex.x = (float(next_shared[0]) - float(center[0])) * float(scale)
+                vertex.y = (float(next_shared[1]) - float(center[1])) * float(scale)
+                vertex.z = (float(next_shared[2]) - float(center[2])) * float(scale)
+
+            points = self.mesh.vertices[vertex_start:end]
+            proxy["center"] = tuple(
+                sum(float(getattr(point, axis)) for point in points) / len(points)
+                for axis in ("x", "y", "z")
+            )
+            updated_transform = dict(previous) if isinstance(previous, dict) else {}
+            updated_transform.update({
+                "translation": obj.get("translation", updated_transform.get("translation")),
+                "rotation": obj.get("rotation", updated_transform.get("rotation")),
+                "scale": obj.get("scale", updated_transform.get("scale")),
+                "world_matrix": obj.get("world_matrix", updated_transform.get("world_matrix")),
+            })
+            proxy["source_transform"] = updated_transform
+            proxy["local_transform"] = dict(updated_transform)
+            return True
+
         changed = 0
+        semantic_gpu_proxies: list[SceneProxyInstance | dict[str, Any]] = []
         for provider, snapshot in snapshots.items():
             unit_linear = str(snapshot.get("unit_linear") or "")
             up_axis = str(snapshot.get("up_axis") or "")
@@ -3394,6 +3498,8 @@ class ThreeDMeshPainterViewportMixin03:
                 proxy = proxy_by_key.get((provider, str(obj.get("native_id") or "")))
                 if proxy is None:
                     continue
+                if "visible" in obj:
+                    proxy["visible"] = bool(obj.get("visible"))
                 display_color = obj.get("display_color")
                 if isinstance(display_color, (list, tuple)) and len(display_color) >= 3:
                     proxy["wire_color"] = QColor.fromRgbF(
@@ -3464,6 +3570,24 @@ class ThreeDMeshPainterViewportMixin03:
                     source_vertices_f32 is not None
                     and len(source_vertices_f32) >= vertex_float_offset + source_vertex_count * 3
                 )
+                if (
+                    topology_state == "mesh"
+                    and not has_vertex_list
+                    and not has_packed_vertices
+                    and (obj.get("world_matrix") is not None or obj.get("translation") is not None)
+                    and apply_resident_transform_delta(
+                        proxy,
+                        obj,
+                        provider_base,
+                        unit_linear,
+                        up_axis,
+                        vertex_start,
+                        vertex_count,
+                    )
+                ):
+                    semantic_gpu_proxies.append(proxy)
+                    changed += 1
+                    continue
                 if topology_state == "mesh" and geometry.get("representation") == "mesh" and (has_vertex_list or has_packed_vertices):
                     if apply_mesh_geometry:
                         if vertex_start + vertex_count > len(self.mesh.vertices):
@@ -3680,9 +3804,19 @@ class ThreeDMeshPainterViewportMixin03:
                 changed += 1
         self._last_geometry_apply_ms = (time.perf_counter() - apply_started) * 1000.0
         if changed:
+            gpu = getattr(self, "gpu_viewport", None)
+            gpu_active = bool(getattr(self, "gpu_surface_active", lambda: False)())
+            if gpu_active and gpu is not None:
+                for proxy in semantic_gpu_proxies:
+                    gpu.update_proxy_positions(self.mesh, proxy)
             invalidate_raycast = getattr(self, "invalidate_paint_raycast_cache", None)
             if callable(invalidate_raycast):
-                invalidate_raycast()
+                # Live pose/node deltas already use bounded GPU uploads. Clear
+                # picking data without promoting them to a topology revision.
+                try:
+                    invalidate_raycast(geometry_changed=not bool(semantic_gpu_proxies))
+                except TypeError:  # Minimal host/test adapters may expose the legacy callback.
+                    invalidate_raycast()
         return changed > 0
 
     def _snapshot_for_viewer_scale_policy(self, provider: str, snapshot: dict[str, Any]) -> dict[str, Any]:

@@ -30,7 +30,7 @@ class MixedMaterialPreviewTests(unittest.TestCase):
         )
         self.assertFalse(ThreeDMeshPainterViewportMixin03._scene_has_distinct_proxy_materials(viewer))
 
-    def test_maya_uses_evaluated_snapshot_mesh_instead_of_second_skin_pass(self):
+    def test_maya_gpu_skinning_can_be_disabled_for_compatibility(self):
         viewer = types.SimpleNamespace(_dcc_deformation_bindings={
             "maya:7001": {"skin": "maya"},
             "blender:7021": {"skin": "blender"},
@@ -42,9 +42,9 @@ class MixedMaterialPreviewTests(unittest.TestCase):
         self.assertIn("blender:7021", bindings)
         self.assertIn("native_fbx", bindings)
 
-    def test_experimental_maya_gpu_skinning_can_be_enabled_explicitly(self):
+    def test_maya_gpu_skinning_is_enabled_by_default(self):
         viewer = types.SimpleNamespace(_dcc_deformation_bindings={"maya:7001": {"skin": "maya"}})
-        with patch.dict("os.environ", {"TECH_CONNECTOR_MAYA_GPU_SKINNING": "1"}):
+        with patch.dict("os.environ", {}, clear=True):
             bindings = ThreeDMeshPainterViewportMixin03._gpu_render_deformation_bindings(viewer)
         self.assertIn("maya:7001", bindings)
 

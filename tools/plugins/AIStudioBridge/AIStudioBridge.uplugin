@@ -23,6 +23,10 @@
     {
       "Name": "PoseSearch",
       "Enabled": true
+    },
+    {
+      "Name": "ControlRig",
+      "Enabled": true
     }
   ]
 }

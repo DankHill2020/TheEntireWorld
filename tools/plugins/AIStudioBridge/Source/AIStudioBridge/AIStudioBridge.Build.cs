@@ -13,6 +13,7 @@ public class AIStudioBridge : ModuleRules
             "Engine",
             "InputCore",
             "Niagara",
+            "PhysicsCore",
             "UMG"
         });
 
@@ -21,6 +22,9 @@ public class AIStudioBridge : ModuleRules
             "UnrealEd",
             "UMGEditor",
             "BlueprintGraph",
+            "Chooser",
+            "ControlRig",
+            "ControlRigDeveloper",
             "AnimGraph",
             "AnimGraphRuntime",
             "AssetTools",

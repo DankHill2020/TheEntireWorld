@@ -1141,12 +1141,12 @@ class ThreeDMeshPainterViewportMixin02:
         self.update_viewport_status()
         return result
 
-    def _install_simulation_world(self, world, label: str) -> None:
-        from tech_connector.game_engine.runtime.tc_simulation_service import SimulationCache
+    def _install_simulation_world(self, world, label: str, *, record_undo: bool = True) -> None:
         from tech_connector.game_engine.runtime.tc_simulation_runtime_service import SimulationRuntimeInstance
         from tech_connector.ui.design_system import set_ui_role
 
-        self.push_viewer_undo_state(f"Create {label} simulation")
+        if record_undo:
+            self.push_viewer_undo_state(f"Create {label} simulation")
         self.simulation_world = world
         quality = str(getattr(getattr(world, "effect_system", None), "quality", "realtime") or "realtime").lower()
         profile = {"low": "mobile", "medium": "realtime", "high": "realtime"}.get(quality, quality)
@@ -1157,11 +1157,8 @@ class ThreeDMeshPainterViewportMixin02:
         )
         self.simulation_initial_world = copy.deepcopy(world)
         self.simulation_frame = 1
-        self.simulation_cache = SimulationCache(
-            frame_rate=self.simulation_frame_rate,
-            metadata={"label": label, "unit_linear": "centimeters", "up_axis": self.viewer_coord_up_axis},
-        )
-        self.simulation_cache.store(world.capture_frame(1))
+        self.simulation_cache = None
+        self.simulation_cache_recording = False
         if getattr(world, "effect_system", None) is not None:
             if getattr(self, "fx_btn", None) is not None:
                 set_ui_role(self.fx_btn, "primary")
@@ -1179,6 +1176,70 @@ class ThreeDMeshPainterViewportMixin02:
         if getattr(self, "canvas", None) is not None:
             self.canvas.update()
 
+    def start_simulation_cache_capture(self, frame_rate: float | None = None) -> dict[str, Any]:
+        """Begin explicit frame capture for the active preview simulation."""
+        if self.simulation_world is None:
+            raise ValueError("Create or preview a simulation before recording its cache.")
+        from tech_connector.game_engine.runtime.tc_simulation_service import SimulationCache
+
+        capture_rate = max(1.0, float(frame_rate or self.simulation_frame_rate))
+        self.simulation_cache = SimulationCache(
+            frame_rate=capture_rate,
+            metadata={
+                "label": "Garden simulation capture",
+                "unit_linear": "centimeters",
+                "up_axis": self.viewer_coord_up_axis,
+            },
+        )
+        self.simulation_cache.store(self.simulation_world.capture_frame(self.simulation_frame))
+        self.simulation_cache_recording = True
+        self._resolved_shaded_status = f"Recording simulation cache at {capture_rate:g} FPS."
+        self.update_viewport_status()
+        return {"recording": True, "frame_rate": capture_rate, "frame_count": 1}
+
+    def stop_simulation_cache_capture(self) -> dict[str, Any]:
+        """Stop cache capture while preserving the recorded frames for bake/export."""
+        self.simulation_cache_recording = False
+        frame_count = len(getattr(self.simulation_cache, "frames", ()) or ())
+        self._resolved_shaded_status = f"Simulation cache capture stopped · {frame_count} frame(s)."
+        self.update_viewport_status()
+        return {"recording": False, "frame_count": frame_count}
+
+    def preview_effect_asset(self, path: str, asset_id: str = "") -> dict[str, Any]:
+        """Load an authored Effect System into the existing Garden viewport."""
+        source = Path(path).expanduser().resolve()
+        try:
+            payload = json.loads(source.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError(f"Effect asset is unreadable: {source}") from exc
+        properties = dict(payload.get("properties") or {})
+        from tech_connector.game_engine.assets.effect_asset_service import effect_world_from_properties
+
+        world = effect_world_from_properties(
+            properties,
+            system_id=str(asset_id or payload.get("asset_id") or f"tcfx.{source.stem}"),
+            name=str(payload.get("name") or source.stem),
+        )
+        self._install_simulation_world(world, source.stem, record_undo=False)
+        self._active_effect_asset = {
+            "asset_id": str(asset_id or payload.get("asset_id") or ""),
+            "path": str(source),
+            "revision": payload.get("revision"),
+        }
+        self.set_simulation_playing(True)
+        self._resolved_shaded_status = (
+            f"Previewing {world.effect_system.name} in Garden · "
+            f"{len(world.effect_system.emitters)} emitter(s) · {world.effect_system.quality} quality"
+        )
+        self.update_viewport_status()
+        return {
+            "previewing": True,
+            "asset_id": self._active_effect_asset["asset_id"],
+            "path": str(source),
+            "emitter_count": len(world.effect_system.emitters),
+            "message": self._resolved_shaded_status,
+        }
+
     def set_simulation_playing(self, playing: bool) -> None:
         self.simulation_playing = bool(playing)
         if self.simulation_playing and self.simulation_world is not None:
@@ -1192,6 +1253,43 @@ class ThreeDMeshPainterViewportMixin02:
                 action.blockSignals(True)
                 action.setChecked(self.simulation_playing)
                 action.blockSignals(False)
+
+    def configure_simulation_playback(
+        self,
+        *,
+        frame_rate: float | None = None,
+        time_scale: float | None = None,
+        fixed_step: bool | None = None,
+    ) -> dict[str, Any]:
+        """Configure the live Garden simulation transport without rebuilding its world."""
+        if frame_rate is not None:
+            self.simulation_frame_rate = min(240.0, max(1.0, float(frame_rate)))
+            self.simulation_timer.setInterval(max(1, int(round(1000.0 / self.simulation_frame_rate))))
+        if time_scale is not None:
+            self.simulation_time_scale = min(4.0, max(0.01, float(time_scale)))
+        if fixed_step is not None:
+            self.simulation_fixed_step = bool(fixed_step)
+        runtime = getattr(self, "simulation_runtime", None)
+        if runtime is not None:
+            runtime.fixed_dt = 1.0 / max(1.0, float(self.simulation_frame_rate))
+            runtime.accumulator = min(float(runtime.accumulator), float(runtime.fixed_dt))
+        return {
+            "frame_rate": float(self.simulation_frame_rate),
+            "time_scale": float(self.simulation_time_scale),
+            "fixed_step": bool(self.simulation_fixed_step),
+        }
+
+    def step_simulation(self) -> dict[str, Any]:
+        """Engine-workspace alias for one Garden simulation step."""
+        return self.step_active_simulation()
+
+    def advance_simulation(self, _dt: float | None = None) -> dict[str, Any]:
+        """Compatibility alias used by host playback controls."""
+        return self.step_active_simulation()
+
+    def reset_simulation(self) -> None:
+        """Engine-workspace alias for resetting the active Garden simulation."""
+        self.reset_active_simulation()
 
     def start_effect_bake(self, *, start_frame: int, end_frame: int, frame_rate: float) -> dict[str, Any]:
         if self.simulation_world is None or self.simulation_world.effect_system is None:
@@ -1263,14 +1361,24 @@ class ThreeDMeshPainterViewportMixin02:
         world = getattr(self, "simulation_world", None)
         if world is None:
             return {"stepped": False, "message": "Create a simulation before stepping."}
-        frame_dt = 1.0 / max(1.0, float(self.simulation_frame_rate))
+        frame_dt = (
+            1.0 / max(1.0, float(self.simulation_frame_rate))
+            if bool(getattr(self, "simulation_fixed_step", True))
+            else max(0.001, float(self.simulation_timer.interval()) / 1000.0)
+        ) * max(0.01, float(getattr(self, "simulation_time_scale", 1.0)))
         self._sync_live_simulation_colliders(frame_dt)
         runtime = getattr(self, "simulation_runtime", None)
         if runtime is None or runtime.world is not world:
             from tech_connector.game_engine.runtime.tc_simulation_runtime_service import SimulationRuntimeInstance
             runtime = SimulationRuntimeInstance(world, tick_rate=max(1.0, float(self.simulation_frame_rate)))
             self.simulation_runtime = runtime
-        runtime_packet = runtime.advance(frame_dt)
+        # Garden renders the resident world below. Avoid also materializing a
+        # second per-particle transport packet and hashing the full world.
+        runtime_packet = runtime.advance(
+            frame_dt,
+            materialize_streams=False,
+            include_state_hash=False,
+        )
         self.simulation_world = runtime.world
         world = self.simulation_world
         exotic_view = dict(getattr(self, "_exotic_simulation_view", {}) or {})
@@ -1292,7 +1400,7 @@ class ThreeDMeshPainterViewportMixin02:
                 if key not in active_keys:
                     trails.pop(key, None)
         self.simulation_frame += 1
-        if self.simulation_cache is not None:
+        if self.simulation_cache_recording and self.simulation_cache is not None:
             self.simulation_cache.store(world.capture_frame(self.simulation_frame))
         gpu = getattr(self, "gpu_viewport", None)
         if gpu is not None and gpu.ready:
@@ -1328,6 +1436,16 @@ class ThreeDMeshPainterViewportMixin02:
                     f" · reconnect {float(magnetic.get('reconnection_energy', 0.0)):.3g}"
                 )
         self.update_viewport_status()
+        profile_interval = max(1, int(max(1.0, float(self.simulation_frame_rate)) / 4.0))
+        if self.simulation_frame % profile_interval == 0:
+            profile_signal = getattr(self, "fx_profile_updated", None)
+            if profile_signal is not None:
+                health = runtime.health_snapshot().to_dict()
+                health["renderer"] = stats
+                health["effect_metrics"] = dict(
+                    getattr(getattr(world, "effect_system", None), "performance_metrics", {}) or {}
+                )
+                profile_signal.emit(health)
         if getattr(self, "canvas", None) is not None:
             self.canvas.update()
         return {
@@ -1349,9 +1467,7 @@ class ThreeDMeshPainterViewportMixin02:
             self.simulation_world, tick_rate=max(1.0, float(self.simulation_frame_rate))
         )
         self.simulation_frame = 1
-        from tech_connector.game_engine.runtime.tc_simulation_service import SimulationCache
-        self.simulation_cache = SimulationCache(frame_rate=self.simulation_frame_rate, metadata={"reset": True})
-        self.simulation_cache.store(self.simulation_world.capture_frame(1))
+        self.simulation_cache_recording = False
         if getattr(self, "canvas", None) is not None:
             self.canvas.update()
 
@@ -3130,6 +3246,10 @@ class ThreeDMeshPainterViewportMixin02:
             ))
             self.simulation_initial_world = copy.deepcopy(self.simulation_world)
             return {"message": f"Added {'heat' if rate >= 0.0 else 'cold'} field at the origin."}
+        if command == "simulation.start_cache_capture":
+            return self.start_simulation_cache_capture(payload.get("frame_rate"))
+        if command == "simulation.stop_cache_capture":
+            return self.stop_simulation_cache_capture()
         if command == "simulation.build_transfer_manifest":
             if self.simulation_world is None or self.simulation_cache is None:
                 raise ValueError("Create and cache a simulation before building a transfer manifest.")

@@ -121,6 +121,24 @@ struct PhysicsRayHit {
     double distance{0.0};
 };
 
+struct PhysicsSweepHit {
+    EntityId entity{0};
+    WorldVector3 point{};
+    WorldVector3 normal{};
+    double distance{0.0};
+    double fraction{1.0};
+    double penetration{0.0};
+    bool start_penetrating{false};
+};
+
+struct CharacterMoveResult {
+    WorldVector3 position{};
+    WorldVector3 remaining_delta{};
+    std::vector<PhysicsSweepHit> hits;
+    int iterations{0};
+    bool started_penetrating{false};
+};
+
 struct PhysicsJoint {
     std::string id;
     PhysicsJointType type{PhysicsJointType::fixed};
@@ -294,6 +312,23 @@ struct PhysicalAnimationBinding {
     double maximum_force{10000.0};
     double physics_blend{1.0};
     double muscle_strength{1.0};
+    double ragdoll_weight{1.0};
+};
+
+enum class RagdollPhase { active, entering, ragdoll, recovering, getting_up };
+
+struct RagdollDiagnostic {
+    std::string skeleton_id;
+    EntityId character_root{0};
+    RagdollPhase phase{RagdollPhase::active};
+    double phase_alpha{1.0};
+    double effective_muscle_strength{1.0};
+    double effective_physics_blend{0.0};
+    bool movement_locked{false};
+    bool face_up{true};
+    std::string get_up_variant{"face_up"};
+    std::string selected_get_up_clip;
+    WorldVector3 recovery_position{};
 };
 
 struct RuntimeProfile {
@@ -310,6 +345,8 @@ struct RuntimeProfile {
     std::size_t draw_calls{0};
     std::size_t broadphase_pairs{0};
     std::size_t collision_contacts{0};
+    std::size_t character_sweep_queries{0};
+    std::size_t character_sweep_hits{0};
     std::size_t solver_islands{0};
     std::size_t sleeping_bodies{0};
 };
@@ -473,6 +510,27 @@ public:
                                std::uint32_t layer_mask = 0xFFFFFFFFU,
                                EntityId ignored_entity = 0U,
                                bool ignore_triggers = false) const;
+    [[nodiscard]] bool sweep_capsule(
+        const WorldVector3& start, const WorldVector3& delta,
+        double radius, double half_height, PhysicsSweepHit& hit,
+        std::uint32_t layer_mask = 0xFFFFFFFFU,
+        EntityId ignored_entity = 0U, bool ignore_triggers = true) const;
+    [[nodiscard]] std::vector<EntityId> overlap_capsule(
+        const WorldVector3& position, double radius, double half_height,
+        std::uint32_t layer_mask = 0xFFFFFFFFU,
+        EntityId ignored_entity = 0U, bool ignore_triggers = true) const;
+    [[nodiscard]] CharacterMoveResult move_capsule(
+        const WorldVector3& start, const WorldVector3& desired_delta,
+        double radius, double half_height, double skin_width = 0.01,
+        int maximum_iterations = 4, std::uint32_t layer_mask = 0xFFFFFFFFU,
+        EntityId ignored_entity = 0U) const;
+    bool enter_ragdoll(const std::string& skeleton_id, EntityId character_root,
+                       double blend_seconds = 0.15, double muscle_strength = 0.0);
+    bool recover_ragdoll(const std::string& skeleton_id,
+                         double recovery_seconds = 0.35, double get_up_seconds = 0.45,
+                         std::string face_up_clip = {}, std::string face_down_clip = {});
+    [[nodiscard]] const RagdollDiagnostic* ragdoll_diagnostic(
+        const std::string& skeleton_id) const noexcept;
 
 private:
     struct MotionFrame {
@@ -499,6 +557,22 @@ private:
     void evaluate_animation(double delta_seconds);
     void apply_physical_animation_drives(double step_seconds);
     void blend_physical_animation_pose();
+    void update_ragdoll_lifecycle(double step_seconds);
+    [[nodiscard]] bool ragdoll_locks_character(EntityId entity) const noexcept;
+
+    struct RagdollState {
+        RagdollDiagnostic diagnostic;
+        double elapsed{0.0};
+        double enter_seconds{0.15};
+        double recovery_seconds{0.35};
+        double get_up_seconds{0.45};
+        double ragdoll_muscle_strength{0.0};
+        WorldVector3 recovery_start{};
+        double recovery_start_yaw{0.0};
+        double recovery_target_yaw{0.0};
+        std::string face_up_clip;
+        std::string face_down_clip;
+    };
 
     struct TerrainCharacter {
         double step_height{0.25}, snap_distance{0.25}, maximum_slope{45.0};
@@ -554,6 +628,7 @@ private:
     std::unordered_map<EntityId, WorldVector3> character_standing_capsule_offsets_;
     std::unordered_map<EntityId, int> character_effective_stance_;
     std::unordered_map<EntityId, double> character_base_yaw_degrees_;
+    std::unordered_map<std::string, RagdollState> ragdoll_states_;
     std::vector<MotionFrame> motion_frames_;
     std::unordered_map<EntityId, MotionIntent> motion_intents_;
     std::unordered_map<std::string, std::vector<std::size_t>> motion_frame_indices_by_family_;

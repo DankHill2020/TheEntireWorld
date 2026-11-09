@@ -91,6 +91,28 @@ class SequenceEditorLayoutTests(unittest.TestCase):
         finally:
             editor.close()
 
+    def test_level_transition_controls_preserve_streaming_policy(self) -> None:
+        editor = SequenceEditorWidget()
+        try:
+            editor.resize(1000, 700); editor.show(); self.app.processEvents()
+            track_id = editor.add_track("level_blend", "Level Transitions")
+            editor._select_track(track_id)
+            section_id = editor.add_section("Enter Interior", 24, 72, "level_interior")
+            editor._select_section(track_id, section_id)
+            editor.level_streaming.setCurrentText("preloaded")
+            editor.level_data_layers.setText("Interior, Gameplay")
+            editor.level_preserve_persistent.setChecked(True)
+            editor.level_unload_inactive.setChecked(False)
+            editor._section_details_changed()
+            section = editor._section(track_id, section_id)
+            transition = section["level_transition"]
+            self.assertEqual(transition["streaming"], "preloaded")
+            self.assertEqual(transition["data_layers"], ["Interior", "Gameplay"])
+            self.assertTrue(transition["preserve_persistent_actors"])
+            self.assertFalse(transition["unload_when_inactive"])
+        finally:
+            editor.close()
+
 
 if __name__ == "__main__":
     unittest.main()

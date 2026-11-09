@@ -5,7 +5,10 @@ import unittest
 from pathlib import Path
 
 from tech_connector.scripts.build_official_api_name_index import extract
-from tech_connector.services.official_api_reference_service import search_official_api_references
+from tech_connector.services.official_api_reference_service import (
+    official_api_index_status,
+    search_official_api_references,
+)
 
 
 INDEX = Path(__file__).resolve().parents[1] / "docs" / "official_api_name_index.json"
@@ -49,6 +52,37 @@ class OfficialAPINameIndexTests(unittest.TestCase):
                            ("substance_painter", "substance_painter.project.open")):
             result = search_official_api_references(name, host=host)
             self.assertTrue(any(item["name"] == name for item in result["results"]))
+
+    def test_all_supported_vendor_reference_routes_are_discoverable(self):
+        status = official_api_index_status()
+        self.assertGreater(status["reference_count"], 28_000)
+        samples = {
+            "maya": "maya.cmds.about",
+            "unreal": "unreal.Actor",
+            "houdini": "hou.Node",
+            "motionbuilder": "pyfbsdk.FBModel",
+            "blender": "bpy.ops.object.add",
+            "substance_painter": "substance_painter.project.open",
+            "gimp": "Gimp.Item",
+            "3dsmax": "pymxs",
+            "unity": "UnityEngine",
+            "photoshop": "photoshop",
+        }
+        for host, name in samples.items():
+            with self.subTest(host=host):
+                result = search_official_api_references(name, host=host)
+                self.assertTrue(any(row["name"] == name for row in result["results"]))
+
+    def test_public_cross_dcc_health_distinguishes_api_layers(self):
+        from tech_connector import api
+
+        status = api.dcc_api_status()
+        self.assertTrue(status["available"])
+        self.assertEqual(status["summary"]["incomplete_hosts"], [])
+        self.assertGreater(status["summary"]["wrapper_function_count"], 800)
+        self.assertGreater(status["summary"]["executable_operation_count"], 400)
+        self.assertEqual(api.dcc_api_status("unity")["wrapper_function_count"], 0)
+        self.assertTrue(api.dcc_api_status("unity")["available"])
 
 
 if __name__ == "__main__":

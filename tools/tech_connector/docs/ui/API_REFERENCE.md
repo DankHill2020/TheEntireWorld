@@ -37,9 +37,157 @@ points or bridge-callable operations. Host pages separately show registered
 planner and bridge operations; a registered operation is not proof of a live
 connection or successful asset edit.
 
+## Unified Garden API
+
+The desktop Garden now combines engine authoring and the connected DCC scene
+viewport, and the public API mirrors that design. New integrations should use
+`api.garden`; the older `api.kingdom`, `api.game_engine`, and
+`api.scene_viewer` names remain compatibility aliases.
+
+```python
+contract = api.garden.editor_capabilities()
+details = api.garden.editor_describe("create_animation_production_asset")
+created = api.garden.editor_call(
+    "create_animation_production_asset",
+    type_id="tc.animation_take",
+    name="Hero_Performance",
+    properties={"frame_range": [1001, 1120], "sample_rate": 24.0},
+)
+
+# The same namespace also reaches the live Garden viewport command surface.
+commands = api.garden.commands()
+selection = api.garden.execute_active("focus_selected")
+```
+
+`TCEditorAPI.capability_contract()` is the runtime source of truth. It currently
+declares every public editor method across asset/source/pipeline, rendering,
+rigging, animation and sequences, simulation/FX, world/physics, gameplay/AI,
+UI/2D/localization, audio/dialogue, media/capture, geometry, qualification,
+build, and runtime workflows. `api.garden.editor_describe()` returns signatures
+and documentation directly from the installed version so automation does not
+depend on a stale copied method list.
+
+Ophanim follows the same rule. `api.ophanim.actions()` now reports each action's
+category, signature, documentation, and installed availability. Its invoke path
+works with both standalone Ophanim windows and the normal embedded workspace,
+including layer ordering/renaming, masks and linked layers, view transforms,
+selection/clipboard operations, adjustments and filters, PBR packing/baking,
+background tools, and DCC texture sync.
+
+## Animation, motion matching, IK and physics qualification
+
+Use `api.qualify_animation_physics_runtime(...)` to run the same receipt-backed
+gate exposed by **Animation > Animation & Physics Qualification…** and
+**Physics > Animation & Physics Qualification…** in Garden. The local checks
+exercise blend spaces and state transitions, trajectory-aware motion matching,
+ground IK, authoritative root-motion correction with prediction replay,
+deterministic physics replay, and optional native-player stress
+scenarios. The Unreal 5.8 stage uses disposable projects; it does not modify the
+active game project.
+
+```python
+receipt = api.qualify_animation_physics_runtime(
+    "C:/project/.tech_connector/qualification/animation_physics",
+    include_native_player=True,
+    include_unreal=True,
+    include_character_fixture=True,
+    unreal_timeout_seconds=240,
+)
+
+assert receipt["systems"]["motion_matching"]["status"] == "passed"
+print(receipt["systems"]["ik"]["timing"]["p95_ms"])
+print(receipt["unreal_character_fixture"]["stages"]["motion_database_parity"])
+print(receipt["unreal_character_fixture"]["stages"]["cook"])
+```
+
+The character fixture qualifies skeletal import, skeleton/animation binding,
+Anim Blueprint, Pose Search, IK Rig, Physics Asset, five normalized Maya/Unreal
+golden-pose comparisons, save, fresh-process reopen, and cook. The Unreal API
+stage also creates a Control Rig hierarchy, recompiles and executes its VM, then
+saves and reloads the asset. The character fixture builds a meaningful 36-value
+Pose Search schema, forces Unreal's derived-data index to complete, imports a
+two-clip database, and runs indexed plus blended/perturbed off-index queries
+through `UPoseSearchDatabase::Search`. TC independently checks the same feature
+vectors with its canonical weighted-vector selector. Modern Unreal package-store cooks are recognized through package
+counts and cook artifacts as well as loose `.uasset` files. Visual golden-pose
+comparison beyond the sampled fixture, larger production motion libraries, and
+packaged gameplay evaluation are not implied by a successful API or cook receipt.
+
+For the four deeper gates, build a Windows package and run:
+
+```python
+receipt = api.close_animation_physics_parity_gates(
+    "C:/project/.tech_connector/qualification/deep_animation_physics",
+    "C:/project/Build/Windows",
+)
+assert receipt["status"] == "passed"
+```
+
+This runs a 23-bone/23-control production-scale Control Rig graph with 46
+authored nodes and observable output, separate packaged server/client processes
+over UDP with deliberate prediction error and correction, equivalent TC/Chaos
+discrete/CCD/eight-substep projectile scenarios, and a scripted D3D11 gameplay
+capture with skinned draws, landmark pixels, UI pixels and a debug snapshot.
+Each result is stored under `receipt["gates"]`; missing behavior fails rather
+than being reported as supported.
+
+### Native character-contact API
+
+`tc_runtime_core.h` now provides the shared collision contract for character
+movement and future traversal/cover/ragdoll recovery systems:
+
+```cpp
+PhysicsSweepHit hit;
+runtime.sweep_capsule(start, delta, radius, half_height, hit, layer_mask, self);
+
+const CharacterMoveResult move = runtime.move_capsule(
+    start, desired_delta, radius, half_height, 0.01, 4, layer_mask, self);
+
+const std::vector<EntityId> overlaps = runtime.overlap_capsule(
+    position, radius, half_height, layer_mask, self);
+```
+
+Sweep results include entity, point, outward normal, distance, normalized
+travel fraction, penetration, and start-overlap state. Movement results retain
+the final safe position, unconsumed delta, ordered hit list, iteration count,
+and whether depenetration was required. Queries reject non-finite or invalid
+dimensions, filter triggers and layers, and break equal-contact ties by stable
+entity ID. Native `character.move` uses the same sweep-and-slide path and
+publishes per-frame query/hit counts in `RuntimeProfile`.
+
+The same native surface exposes an explicit ragdoll lifecycle:
+
+```cpp
+runtime.enter_ragdoll("HeroSkeleton", player_entity, 0.15, 0.0);
+const RagdollDiagnostic* state = runtime.ragdoll_diagnostic("HeroSkeleton");
+runtime.recover_ragdoll(
+    "HeroSkeleton", 0.35, 0.45, "GetUpFaceUp", "GetUpFaceDown");
+```
+
+The fourth entry argument is retained muscle strength, so `0.0` is a full
+ragdoll and values above zero provide partial physical animation. Recovery
+aligns the character root to the simulated body, chooses `face_up` or
+`face_down`, and keeps move/jump locked through the get-up blend. Packaged graph
+assets call the equivalent `character.ragdoll(target, skeleton, blend_seconds,
+muscle_strength)` and `character.recover(target, skeleton, recovery_seconds,
+get_up_seconds)` operations. Lifecycle events use `RagdollRequested`,
+`RagdollEntered`, `RagdollRecoveryStarted`, `RagdollGetUpStarted`, and
+`RagdollRecovered` prefixes.
+
+Set `physical_animation.ragdoll_weight` per body to mask the lifecycle blend;
+zero remains animation-driven and one receives the full ragdoll blend. The
+replication companion is `tc_ragdoll_network_service.RagdollAuthoritySession`.
+It emits and consumes `tech_connector.ragdoll_replication.v1` packets with
+monotonic sequences and tamper-evident state hashes. Server sessions author
+transitions; client sessions only reconcile verified authoritative snapshots.
+For packaged evidence, call `qualify_packaged_ragdoll_transport(package)` and
+`qualify_packaged_ragdoll_capture(package)`. These run separate UDP player
+processes and an actual D3D11 skinned capture respectively; neither reports a
+pass from schema inspection alone.
+
 ## First-class rig asset API
 
-Rig conversion is available through the same project-scoped editor API used by the UI. `ingest_dcc_rig(...)` recognizes the TC rig-mapping marker when present and otherwise preserves the captured hierarchy, controls, connections, evaluation order, source-owned nodes, and explicit bake fallbacks through auto-detection. It never generates an artificial FK hierarchy merely because a mapping is absent.
+Rig conversion is available through the same project-scoped editor API used by the UI. `capture_live_maya_rig(...)` performs a lightweight structural Maya capture and feeds the same durable importer used by `ingest_dcc_rig(...)`. The importer recognizes the TC rig-mapping marker when present and otherwise preserves the captured hierarchy, controls, connections, evaluation order, source-owned nodes, and explicit bake fallbacks through auto-detection. It never generates an artificial FK hierarchy merely because a mapping is absent. `export_rig_document(...)` emits the portable `tech_connector.rig_interchange.v1` packet for round-trip tests, audit, or another supported host adapter.
 
 ```python
 receipt = api.kingdom.editor_call(
@@ -50,9 +198,301 @@ receipt = api.kingdom.editor_call(
 rig_id = receipt["rig_definition_asset_id"]
 issues = api.kingdom.editor_call("validate_rig_asset", asset_id=rig_id)
 artifact = api.kingdom.editor_call("cook_rig_asset", asset_id=rig_id)
+portable = api.kingdom.editor_call("export_rig_document", rig_definition_asset_id=rig_id)
+transfer = api.kingdom.editor_call(
+    "build_corrective_transfer_package",
+    blend_shape_rig_asset_id=blend_shape_rig_id,
+    destinations=["maya", "blender", "houdini", "unreal", "unity", "usd", "fbx", "gltf"],
+)
 ```
 
-The declared rig operations also include `create_first_class_rig_asset`, `first_class_rig_properties`, and `update_first_class_rig_asset`, alongside the existing Control Rig, IK Rig, and IK Retargeter API. Use `api.kingdom.editor_capabilities()["rig_operations"]` as the runtime source of truth.
+Corrective transfer keeps one canonical sparse-delta sidecar while producing destination-specific mappings. Maya receives blendShape targets, in-betweens, target weights and drivers; Blender receives shape keys, vertex groups, drivers and F-curves; Houdini receives Blend Shapes SOP/channel mappings; Unreal receives Skeletal Mesh morph targets and animation curves; Unity receives SkinnedMeshRenderer blend shapes; USD, FBX and glTF receive their native morph representations. When a destination cannot preserve masks, in-betweens or live drivers, the manifest explicitly requests pre-applied masks, expanded channels, baked driver curves or point-cache fallback rather than dropping the behavior.
+
+The declared rig operations also include `create_first_class_rig_asset`, `first_class_rig_properties`, `update_first_class_rig_asset`, `capture_live_maya_rig`, `export_rig_document`, and `build_corrective_transfer_package`, alongside the existing Control Rig, IK Rig, and IK Retargeter API. Use `api.kingdom.editor_capabilities()["rig_operations"]` as the runtime source of truth.
+
+## Source and build-pipeline asset API
+
+The editor API exposes the same foundation workflows as the dedicated editors. Source ingestion accepts progress and cancellation hooks so large DCC scenes, caches, and MaterialX documents do not need to appear frozen. Pipeline editing updates the small authoring document and direct dependency edges; dependency closure and deterministic manifest generation happen during validation/cook.
+
+```python
+source = editor.ingest_source_asset("C:/incoming/lookdev.mtlx")
+variants = editor.create_source_variant_set(
+    "HeroLooks", source.asset_id,
+    [{"name": "day", "asset_id": source.asset_id}, {"name": "night", "overrides": {"exposure": -1}}],
+)
+publish = editor.create_dcc_publish_package("HeroPublish", [variants.asset_id], version="1.0.0")
+
+budget = editor.create_pipeline_asset("tc.performance_budget", "DesktopBudget")
+bundle = editor.create_pipeline_asset("tc.asset_bundle", "Core", properties={"root_asset_ids": [budget.asset_id]})
+cook = editor.create_pipeline_asset("tc.cook_manifest", "DesktopCook", properties={"root_asset_ids": [bundle.asset_id]})
+issues = editor.validate_pipeline_asset(cook.asset_id)
+artifact = editor.cook_pipeline_asset(cook.asset_id, platform="windows", quality="high")
+```
+
+Use `editor.capability_contract()["source_operations"]` and `editor.capability_contract()["pipeline_operations"]` as the current operation lists. Validation returns structured `severity`, `code`, `message`, and `subject` fields so scripts and UI surfaces can focus the exact property requiring correction.
+
+## Animation production and full sequence API
+
+Animation products that used to be hidden inside a clip or controller are first-class assets: takes, layer stacks, poses, montages, additive animation, motion matching databases and trajectories, sync markers, event tracks, root-motion profiles, curve sets, camera animation, shot sequences, cinematic cameras, lens calibration and render queue presets. Direct edits update only the small authoring document and its direct dependency edges; closure and indexing are deferred to validation/cook.
+
+```python
+take = editor.create_animation_production_asset(
+    "tc.animation_take", "Hero_Performance",
+    properties={"skeleton_asset_id": skeleton_id, "frame_range": [1001, 1120], "sample_rate": 24.0},
+)
+master = editor.create_level_sequence("Opening", duration_frames=240, fps=24)
+shots = editor.add_sequence_track(master.asset_id, "sub_sequence", "Shots")
+editor.add_sequence_section(master.asset_id, shots["id"], "Shot 010", 0, 96, referenced_asset_id=shot_sequence_id)
+levels = editor.add_sequence_track(master.asset_id, "level_blend", "Level Transitions")
+editor.add_sequence_section(master.asset_id, levels["id"], "Enter Interior", 72, 120, referenced_asset_id=level_id)
+editor.add_sequence_keys(master.asset_id, animation_track_id, animation_section_id, captured_keys)
+editor.split_sequence_section(master.asset_id, shots["id"], section_id, frame=48)
+editor.ripple_sequence_sections(master.asset_id, from_frame=96, delta_frames=24)
+editor.apply_sequence_render_preset(master.asset_id, render_preset_id)
+```
+
+Nested sequences evaluate a local frame derived from the parent section offset and time scale. Level blends retain streaming mode, preload, lighting/post/audio/gameplay blending, player/persistent-actor preservation and unload policy. Use `animation_production_operations` and `sequence_operations` in `capability_contract()` as the runtime source of truth.
+
+## Simulation, FX and cache asset API
+
+Simulation products are separately searchable and cookable instead of being hidden inside Effect System. Particle systems/emitters/modules, shared FX parameters, generic/cloth/groom caches, rigid/soft/rope/fluid/pyro/ocean/destruction/crowd setups, force/vector fields, flipbooks, VAT and procedural simulation graphs share one project-scoped service.
+
+```python
+receipt = editor.ingest_simulation_products(
+    "houdini", source_scene_id,
+    [
+        {"source_id": "/obj/sparks", "name": "Sparks", "type_id": "tc.emitter",
+         "properties": {"modules": [{"type": "spawn_rate"}], "renderers": [{"type": "sprite"}]}},
+        {"source_id": "/obj/custom_solver", "name": "CustomSolver",
+         "type_id": "houdini.custom_solver",
+         "properties": {"frame_range": [1, 96], "channels": ["P", "v"]}},
+    ],
+)
+cache_id = receipt.source_to_asset["/obj/custom_solver"]
+issues = editor.validate_simulation_asset(cache_id)
+runtime = editor.cook_simulation_asset(cache_id, platform="windows", quality="high")
+```
+
+Recognized products remain editable canonical assets. Unknown solver products are preserved as source-linked Simulation Cache assets with an explicit fallback policy and warning. Direct edits update the authoring document and direct references only; dependency closure is resolved during cook. Use `simulation_asset_operations` in `capability_contract()` for the current operation list.
+
+Effect System assets use the same runtime world as Garden rather than a separate preview renderer. `Open Preview` loads the saved authored emitters, modules, renderers, event bindings, quality, seed and backend preference into the existing Garden viewport. Runtime callers can build that same world directly:
+
+```python
+from tech_connector.game_engine.assets import effect_world_from_properties
+from tech_connector.game_engine.runtime.tc_simulation_runtime_service import SimulationRuntimeInstance
+
+properties = editor.effect_properties(effect_asset_id)
+world = effect_world_from_properties(properties, system_id=effect_asset_id, name="Impact Sparks")
+runtime = SimulationRuntimeInstance(world, backend="auto", tick_rate=60.0)
+
+# Interop/replay callers receive full streams and deterministic state hashes.
+transport_packet = runtime.advance(1.0 / 60.0)
+
+# A renderer that consumes the resident world directly can skip duplicate CPU transport work.
+viewport_packet = runtime.advance(
+    1.0 / 60.0,
+    materialize_streams=False,
+    include_state_hash=False,
+)
+health = runtime.health_snapshot().to_dict()
+```
+
+The lightweight packet mode is intended only for an in-process resident renderer such as Garden. Export, replay, networking and validation should retain the default full transport packet. Garden forwards throttled measured backend, P95, memory, synchronization and renderer-upload samples to the Effect System Profiler without marking the asset dirty.
+
+Garden live preview is transient by default: it does not capture a full `SimulationFrame` on every tick. Cache capture is an explicit authoring operation through `simulation.start_cache_capture` and `simulation.stop_cache_capture`; stopping preserves the recorded frames for transfer, bake or export. This keeps ordinary viewport playback responsive while retaining deterministic caches when the user asks for one. The renderer builds one shared particle render stream per update, partitions it once by renderer mode, and reuses it across billboard, refractive and mesh consumers.
+
+The Effect System timeline controls that same resident Garden world. Play, pause, frame-step and reset do not create another viewport. Preview FPS, time scale and fixed-step determinism update the active runtime without rebuilding the effect. Record Cache and Stop Recording explicitly bracket deterministic capture and keep the captured frames available for bake/export. The emitter editor exposes every authored renderer as a stack entry with its type, material binding, blend mode and enabled state; renderer entries remain ordered and serialized with the emitter.
+
+## World composition and reusable physics API
+
+The world service now includes reusable level instances, templates, splines, landscape/material layers, water, sky, navigation filters/links, spawn sets, streaming profiles, world registries and procedural content rules. These use the existing world API:
+
+```python
+instance = editor.create_world_asset(
+    "tc.level_instance", "Downtown_Block_A",
+    properties={"level_asset_id": downtown_level_id, "packed": True},
+)
+world_issues = editor.validate_world_asset(instance.asset_id)
+world_runtime = editor.compile_world_asset(instance.asset_id, platform="windows")
+```
+
+Collision policy, destruction and vehicle subsystems are independently reusable physics products:
+
+```python
+profile = editor.create_physics_product(
+    "tc.collision_profile", "PlayableCharacter",
+    properties={
+        "default_response": "block",
+        "channel_responses": {"Camera": "ignore", "Trigger": "overlap"},
+    },
+)
+editor.update_physics_product(profile.asset_id, {"query": True})
+issues = editor.validate_physics_product(profile.asset_id)
+runtime = editor.cook_physics_product(profile.asset_id, platform="windows")
+```
+
+Use `physics_product_operations` in `capability_contract()` for the supported methods. Authoring updates rebuild only direct reference edges; cook resolves dependency closure and emits a deterministic runtime product. Target-specific vehicle, destruction, water and solver behavior must still be qualified on the destination runtime.
+
+Run the executable TC runtime qualification before claiming native parity:
+
+```python
+receipt = editor.qualify_world_physics_runtime(
+    maximum_total_seconds=15.0,
+    include_native_player=True,
+)
+assert receipt["status"] == "passed"
+```
+
+The receipt separately records authoring/cook checks, deterministic ocean and buoyancy behavior, raycast-wheel dynamics, fracture/solver behavior, streaming budgets, and the Windows headless player stress results. `qualified_runtimes` names only runtimes that actually executed. Unreal, Unity and Godot remain `not_run` until their target adapter and runtime are available; a TC pass is never relabeled as external-engine parity.
+
+## Gameplay, AI and structured systems API
+
+Behavior trees, blackboards, state trees, environment queries, AI perception, abilities/effects/attributes/tags, dialogue, quests, inventories/items/loot, save schemas, difficulty, camera modes, interactions, damage and localization tables share a consistent authoring surface:
+
+```python
+blackboard = editor.create_gameplay_system_asset(
+    "tc.blackboard", "GuardMemory",
+    properties={"keys": [{"name": "Target", "type": "object", "default": None}]},
+)
+brain = editor.create_gameplay_system_asset(
+    "tc.behavior_tree", "GuardBrain",
+    properties={
+        "root_node_id": "root",
+        "nodes": [{"id": "root", "kind": "sequence", "children": []}],
+        "blackboard_asset_id": blackboard.asset_id,
+    },
+)
+preview = editor.preview_gameplay_system_asset(brain.asset_id)
+issues = editor.validate_gameplay_system_asset(brain.asset_id)
+runtime = editor.cook_gameplay_system_asset(brain.asset_id, platform="windows")
+```
+
+Use `gameplay_system_operations` in `capability_contract()` for the current operation list. Hot edits rebuild direct reference edges only. Validation checks graph entries, unique typed names, references and type-specific bounds; deterministic cook resolves dependency closure and produces the runtime product. Preview supports deterministic loot seeds, localized-string fallback, damage evaluation and ability tag checks without launching play mode.
+
+## UI, 2D, localization and accessibility API
+
+Reusable components/styles/themes, UI animation, font families/atlases, localization targets, sprites/atlases, tiles, vector images, cursors, accessibility profiles and input glyphs use one consistent surface:
+
+```python
+style = editor.create_ui_2d_asset(
+    "tc.ui_style", "PrimaryButton",
+    properties={"selector": "button.primary", "properties": {"color": "#ffffff"}},
+)
+theme = editor.create_ui_2d_asset(
+    "tc.ui_theme", "MainTheme",
+    properties={"tokens": {"color.primary": "#40bfff"}, "style_asset_ids": [style.asset_id]},
+)
+preview = editor.preview_ui_2d_asset(theme.asset_id)
+issues = editor.validate_ui_2d_asset(theme.asset_id)
+runtime = editor.cook_ui_2d_asset(theme.asset_id, platform="windows")
+```
+
+Use `ui_2d_asset_operations` in `capability_contract()` for the current methods. Localization preview applies source-locale fallback, sprite animation preview is deterministic at a requested time, and accessibility profiles expose minimum touch target, contrast, text scaling, reduced-motion and screen-reader requirements. Direct edits rebuild only reference edges; cook resolves the dependency closure.
+
+## Audio production, dialogue and music API
+
+Audio graphs, submixes, DSP chains, modulation, shared parameters, concurrency, dialogue/speaker identity, music sequences, impulse responses, buses and capture profiles use the audio-production surface:
+
+```python
+chain = editor.create_audio_production_asset(
+    "tc.dsp_effect_chain", "MasterFX",
+    properties={"effects": [{"kind": "limiter", "ceiling_db": -1.0}]},
+)
+submix = editor.create_audio_production_asset(
+    "tc.audio_submix", "Master",
+    properties={
+        "effect_chain_asset_id": chain.asset_id,
+        "sends": [{"target": "output", "level_db": 0.0}],
+    },
+)
+preview = editor.preview_audio_production_asset(submix.asset_id)
+issues = editor.validate_audio_production_asset(submix.asset_id)
+runtime = editor.cook_audio_production_asset(submix.asset_id, platform="windows")
+```
+
+Use `audio_production_operations` in `capability_contract()` for the current methods. Preview deterministically evaluates music timing, voice concurrency and locale-based dialogue-take selection. Cooked products deliberately record `native_backend_qualified: false` until an actual destination audio backend executes and verifies routing, DSP, capture latency and device behavior.
+
+## Media, camera, compositing and capture API
+
+Managed sources/playlists/proxies, timed captions, image sequences, capture profiles, compositing graphs and calibrated camera/lens/color assets use the media-production surface:
+
+```python
+source = editor.create_media_production_asset(
+    "tc.media_source", "Master",
+    properties={"uri": "media/master.mov", "frame_rate": [24, 1]},
+)
+proxies = editor.create_media_production_asset(
+    "tc.media_proxy_set", "MasterProxies",
+    properties={
+        "source_asset_id": source.asset_id,
+        "proxies": [{"tier": "preview", "uri": "media/master_proxy.mp4"}],
+    },
+)
+preview = editor.preview_media_production_asset(proxies.asset_id)
+issues = editor.validate_media_production_asset(proxies.asset_id)
+runtime = editor.cook_media_production_asset(proxies.asset_id, platform="windows")
+```
+
+Use `media_production_operations` in `capability_contract()` for the supported methods. Preview deterministically resolves playlists, caption cues, image-sequence frames, lens distortion and color matrices. Cooked products record `native_backend_qualified: false` until real codecs, streams, capture devices and target compositors execute and verify them.
+
+## Complete canonical geometry API
+
+The canonical geometry service now covers editable meshes, curves, NURBS, morphs, attributes, UVs, LODs, instancing and deformers plus mesh collections, subdivision surfaces, point clouds, volume geometry, heightfields, CAD/B-Rep, photogrammetry sources, sculpt layers and procedural modeling graphs:
+
+```python
+graph = editor.create_canonical_geometry(
+    "tc.procedural_modeling_graph", "BuildingGenerator",
+    properties={
+        "output_node_id": "output",
+        "nodes": [{"id": "output", "kind": "output", "inputs": []}],
+        "parameters": [{"name": "floors", "type": "int", "default": 4}],
+    },
+)
+issues = editor.validate_canonical_geometry(graph.asset_id)
+runtime = editor.cook_canonical_geometry(graph.asset_id, platform="windows")
+```
+
+These specialist types use the existing geometry operations and deterministic canonical-geometry cooker. Native CAD tessellation, photogrammetry solving, sparse-volume rendering and point-cloud streaming remain qualification gates rather than inferred capabilities.
+
+## Native asset runtime qualification
+
+Run the executable foundation qualification before claiming native media, audio or specialist-geometry support:
+
+```python
+receipt = editor.qualify_native_asset_runtime()
+assert receipt["status"] == "passed"
+```
+
+The receipt executes and times TC's Pillow image-sequence codec round trip, 48 kHz PCM/DSP path, 250,000-point chunking and bounds pass, heightfield normal generation, and signed-distance volume pass. It also inventories external backends without promoting discovery to parity. FFmpeg/OpenImageIO, audio devices and platform backends, CAD kernels, RealityCapture/photogrammetry solving, PDAL/Open3D streaming, Maya/Blender round trips, and Unreal adapters remain `not_run` until a dedicated adapter test actually executes and records its receipt.
+
+For installed Maya and Unreal hosts, run the isolated cross-host gate:
+
+```python
+receipt = editor.qualify_maya_unreal_runtime(
+    maximum_stage_seconds=300,
+    include_cook=True,
+    include_runtime=True,
+)
+```
+
+The gate records Maya create/save/reopen and FBX reimport, canonical TC scene conversion, Unreal FBX import/save, fresh-process asset and level reopen, Windows cook output, and headless runtime-map launch as separate stages. Downstream stages remain `not_run` if an upstream stage fails. A passing receipt qualifies only the generated static-mesh fixture on the exact recorded host versions; skeletal meshes, animation, complex materials, Niagara, Blueprints and arbitrary production projects require their own fixture matrices.
+
+## Specialized rendering asset API
+
+Rendering umbrellas are available as distinct authoring assets through one consistent API. This covers functions and global parameters; 2D, cube, array, volume and virtual textures; render targets, atlases, channel packs and LUTs; HDRI/IES lighting data; specialized material domains; render/color profiles; shader libraries; and bake sets.
+
+```python
+albedo = editor.create_rendering_asset(
+    "tc.texture_2d", "HeroAlbedo", properties={"dimensions": [4096, 4096], "color_space": "srgb"},
+)
+sky = editor.create_rendering_asset(
+    "tc.texture_cube", "StudioSky", properties={"source_asset_id": albedo.asset_id},
+)
+issues = editor.validate_rendering_asset(sky.asset_id, platform="desktop")
+runtime = editor.cook_rendering_asset(sky.asset_id, platform="desktop", quality="high")
+```
+
+Use `editor.capability_contract()["rendering_operations"]` for the current operation list. Rendering validation includes a suggested `fix` alongside the exact `subject`. Ordinary property edits avoid dependency-closure and shader-permutation work; deterministic cooking performs that heavier work explicitly.
 
 ```python
 from tech_connector.api import create_api
@@ -188,3 +628,40 @@ For desktop controls and workflows, return to the [desktop guide](../UI_USER_GUI
 ## Engine conversion and pose APIs
 
 `TCEditorAPI` exposes `engine_conversion_coverage`, `convert_engine_asset_batch`, `create_pose_asset`, `preview_skeleton_pose_update`, and `update_skeleton_pose_from_asset`. Start with the [conversion contract](CONVERSION.md) and [pose workflow](ENGINE_ANIMATION.md). Batch converters consume exported JSON, not arbitrary native engine binaries. Pose presets currently use a local-pose schema in tc.data assets. These methods use an explicit project root and existing asset IDs.
+
+### Semantic live-scene deltas
+
+Live DCC and engine sessions use `tech_connector.scene_frame_delta.v1`. Providers should send stable `native_id` values and only the fields that changed. `normalize_frame_delta(packet, provider_id)` classifies packets into `transform`, `hierarchy`, `visibility`, `material_parameters`, `skeleton_pose`, `morph_weights`, `camera`, `deformation_points`, `topology`, or `structure` updates. `object_update_kinds(item)` exposes the same classification for one node.
+
+Normal interaction sends transforms/world matrices, parent identity, visibility, material parameters, joint palettes, and morph weights. It does not send evaluated vertices. `deformation_points` is an explicit compatibility path for unsupported deformers or cache playback; `topology` and `structure` trigger background reconciliation. This contract applies equally to Maya, Blender, Houdini, Unreal, Unity, and future providers.
+# Unreal API index discovery
+
+`tech_connector.api.unreal_api_index_status(version="5.8")` returns the
+canonical Unreal API cache location, version, provenance and record count.
+The offline Epic documentation cache is the baseline index; project-local live
+reflection is an optional enrichment and must not be treated as the only index.
+
+```python
+from tech_connector import api
+
+status = api.unreal_api_index_status()
+assert status["available"]
+print(status["record_count"], status["index_file"])
+```
+
+## Cross-DCC API health
+
+`api.dcc_api_status()` reconciles the bundled official vendor-name index,
+Tech Connector wrapper functions and registered typed operations. Pass a host
+name for one host. This is structural availability; live-host qualification is
+reported separately and is still required before claiming behavioral parity.
+
+```python
+all_hosts = api.dcc_api_status()
+maya = api.dcc_api_status("maya")
+
+assert all_hosts["available"]
+print(maya["official_reference_count"])
+print(maya["wrapper_function_count"])
+print(maya["executable_operation_count"])
+```

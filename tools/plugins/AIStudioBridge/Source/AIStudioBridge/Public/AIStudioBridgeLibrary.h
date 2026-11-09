@@ -134,6 +134,12 @@ public:
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Motion Matching")
     static FString RemovePoseSearchAnimation(const FString& DatabasePath, const FString& AnimationPath);
 
+    UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Motion Matching")
+    static FString QualifyPoseSearchDecisions(const FString& DatabasePath, const TArray<int32>& QueryPoseIndices);
+
+    UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Animation")
+    static FString SampleAnimationPose(const FString& AnimationPath, float NormalizedTime, const TArray<FName>& BoneNames, bool bUseRawData = true);
+
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Physics")
     static FString CreatePhysicsAsset(const FString& SkeletalMeshPath, const FString& AssetPath, bool bAssignToMesh = true);
 
@@ -163,6 +169,12 @@ public:
 
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Physics")
     static FString RemovePhysicsProfile(const FString& PhysicsAssetPath, FName ProfileName, const FString& ProfileType);
+
+    UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Physics")
+    static FString QualifyChaosCcdAndSubstepping();
+
+    UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Animation")
+    static FString QualifyControlRigExecution(const FString& ControlRigBlueprintPath);
 
     UFUNCTION(BlueprintCallable, CallInEditor, Category="Tech Connector|Domain")
     static FString CreateKnownAssetByClassPath(const FString& AssetPath, const FString& ClassPath, const FString& InitialPropertiesJson);

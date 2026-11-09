@@ -8,7 +8,10 @@ HTML document while preserving code blocks as single copyable chunks.
 from __future__ import annotations
 
 import html
+import io
+import keyword
 import re
+import tokenize
 from typing import Any
 
 
@@ -41,6 +44,11 @@ STATUS_PREFIXES = (
     "[Knowledge]",
     "[Project]",
     "[Index",
+    "[Assets]",
+    "[History]",
+    "[Saved chat:",
+    "[Copied ",
+    "[Opened file:",
 )
 
 
@@ -82,17 +90,82 @@ def _register_code(owner: Any, lang: str, code: str) -> int:
     return owner.code_snippets.index(key)
 
 
-def _highlight_python(code: str) -> str:
-    escaped = html.escape(code)
-    # Lightweight highlighting only. QTextBrowser is not a browser, so keep this conservative.
-    escaped = re.sub(r"(^|\s)(#.*)$", r"\1<span class='py-comment'>\2</span>", escaped, flags=re.MULTILINE)
-    keywords = (
-        "False|None|True|and|as|assert|async|await|break|class|continue|def|del|elif|else|"
-        "except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise|"
-        "return|try|while|with|yield"
+def _code_html(text: str) -> str:
+    return (
+        html.escape(text)
+        .replace("\t", "&nbsp;&nbsp;&nbsp;&nbsp;")
+        .replace(" ", "&nbsp;")
+        .replace("\n", "<br/>")
     )
-    escaped = re.sub(rf"\b({keywords})\b", r"<span class='py-keyword'>\1</span>", escaped)
-    return escaped
+
+
+def _highlight_python(code: str) -> str:
+    """Tokenize Python into conservative Qt-rich-text syntax colors."""
+
+    builtins = {
+        "bool",
+        "dict",
+        "enumerate",
+        "float",
+        "int",
+        "len",
+        "list",
+        "max",
+        "min",
+        "open",
+        "print",
+        "range",
+        "set",
+        "str",
+        "sum",
+        "tuple",
+        "zip",
+    }
+    lines = code.splitlines(keepends=True)
+    offsets = [0]
+    for line in lines:
+        offsets.append(offsets[-1] + len(line))
+
+    def position(row: int, column: int) -> int:
+        row_index = max(0, min(len(offsets) - 1, row - 1))
+        return offsets[row_index] + column
+
+    rendered: list[str] = []
+    cursor = 0
+    try:
+        tokens = tokenize.generate_tokens(io.StringIO(code).readline)
+        for token_info in tokens:
+            if token_info.type in {tokenize.ENCODING, tokenize.ENDMARKER}:
+                continue
+            start = position(*token_info.start)
+            end = position(*token_info.end)
+            if start > cursor:
+                rendered.append(_code_html(code[cursor:start]))
+            token_text = code[start:end]
+            css_class = ""
+            if token_info.type == tokenize.COMMENT:
+                css_class = "py-comment"
+            elif token_info.type == tokenize.STRING:
+                css_class = "py-string"
+            elif token_info.type == tokenize.NUMBER:
+                css_class = "py-number"
+            elif token_info.type == tokenize.NAME:
+                if keyword.iskeyword(token_text):
+                    css_class = "py-keyword"
+                elif token_text in builtins:
+                    css_class = "py-builtin"
+            escaped = _code_html(token_text)
+            rendered.append(
+                f"<span class='{css_class}'>{escaped}</span>"
+                if css_class
+                else escaped
+            )
+            cursor = end
+    except (IndentationError, SyntaxError, tokenize.TokenError):
+        return _code_html(code)
+    if cursor < len(code):
+        rendered.append(_code_html(code[cursor:]))
+    return "".join(rendered)
 
 
 def _render_code_block(owner: Any, lang: str, code: str) -> str:
@@ -102,19 +175,26 @@ def _render_code_block(owner: Any, lang: str, code: str) -> str:
     if lang.lower() in {"py", "python"}:
         rendered = _highlight_python(code)
     else:
-        rendered = html.escape(code)
-    rendered = "<br/>".join(
-        re.sub(r"^[ \t]+", lambda m: m.group(0).replace(" ", "&nbsp;").replace("\t", "&nbsp;&nbsp;&nbsp;&nbsp;"), line)
-        for line in rendered.split("\n")
-    )
+        rendered = _code_html(code)
+    language_label = "Python" if lang.lower() in {"py", "python"} else lang.title()
     return f"""
-    <div class='code-card'>
-      <div class='code-head'>
-        <span class='code-lang'>{html.escape(lang)}</span>
-        <a class='copy-link' href='action://copy_snippet_{idx}'>Copy</a>
-      </div>
-      <pre class='code-pre'>{rendered}</pre>
-    </div>
+    <table class='code-card' width='100%' cellspacing='0' cellpadding='0'>
+      <tr>
+        <td class='code-head'>
+          <table width='100%' cellspacing='0' cellpadding='0'>
+            <tr>
+              <td class='code-lang'>&lt;/&gt;&nbsp;&nbsp;{html.escape(language_label)}</td>
+              <td align='right'>
+                <a class='code-action' href='action://open_snippet_{idx}'>Open</a>
+                &nbsp;&nbsp;
+                <a class='code-action' href='action://copy_snippet_{idx}'>Copy</a>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+      <tr><td class='code-body'><pre class='code-pre'>{rendered}</pre></td></tr>
+    </table>
     """
 
 
@@ -548,6 +628,17 @@ def format_status(text: str) -> str:
         or "routing through engine." in lower
     ):
         return ""
+    match = re.match(r"^\[([^\]]+)\]\s*(.*)$", inner)
+    if match:
+        label = match.group(1).strip()
+        message = match.group(2).strip() or label
+        return (
+            "<div class='status-chip'>"
+            f"<span class='status-kind'>{html.escape(label)}</span>"
+            "&nbsp;&nbsp;&nbsp;"
+            f"<span class='status-message'>{html.escape(message)}</span>"
+            "</div>"
+        )
     return f"<div class='status-chip'>{html.escape(inner)}</div>"
 
 
@@ -702,7 +793,12 @@ def format_message(owner: Any, header: str, content: str) -> str:
     return f"""
     <a name='{anchor}'></a>
     <div class='assistant-card'>
-      <div class='assistant-head'><span>{label}</span>{copy}</div>
+      <table class='assistant-head' width='100%' cellspacing='0' cellpadding='0'>
+        <tr>
+          <td>{label}</td>
+          <td align='right'>{copy}</td>
+        </tr>
+      </table>
       <div class='assistant-body'>{render_content(owner, content)}</div>
     </div>
     """
@@ -799,6 +895,20 @@ def render_thread(owner: Any, raw_text: str) -> str:
             html_parts.append(format_message(owner, header, content))
 
     body = "\n".join(x for x in html_parts if x.strip())
+    if not body:
+        body = """
+        <div class='empty-thread'>
+          <div class='empty-mark'>TC</div>
+          <div class='empty-title'>Start a conversation</div>
+          <div class='empty-copy'>
+            Ask Tech Connector to inspect a project, create or edit content,
+            connect a creative application, or explain a workflow.
+          </div>
+          <div class='empty-note'>
+            LOCAL and cloud models use the same project context, tools, and verification.
+          </div>
+        </div>
+        """
     return f"""
     <html>
     <head>
@@ -829,6 +939,39 @@ def render_thread(owner: Any, raw_text: str) -> str:
         font-size: 12px;
         padding: 2px 6px;
       }}
+      .empty-thread {{
+        max-width: 620px;
+        margin: 120px auto 0 auto;
+        text-align: center;
+        color: #aebdce;
+      }}
+      .empty-mark {{
+        display: inline-block;
+        color: #8fffc7;
+        background-color: #07140d;
+        border: 1px solid #2d7142;
+        border-radius: 12px;
+        font-size: 14px;
+        font-weight: 800;
+        letter-spacing: 1px;
+        padding: 10px 12px;
+        margin-bottom: 18px;
+      }}
+      .empty-title {{
+        color: #f8fafc;
+        font-size: 24px;
+        font-weight: 650;
+        margin-bottom: 10px;
+      }}
+      .empty-copy {{
+        font-size: 15px;
+        line-height: 1.65;
+      }}
+      .empty-note {{
+        color: #7f94aa;
+        font-size: 12px;
+        margin-top: 18px;
+      }}
       .user-row {{
         text-align: right;
         margin: 20px 0 26px 0;
@@ -852,12 +995,12 @@ def render_thread(owner: Any, raw_text: str) -> str:
         font-size: 11px;
         font-weight: 600;
         margin-bottom: 9px;
+        padding-bottom: 6px;
       }}
       .assistant-body {{
         color: #e5e7eb;
       }}
       .copy-link {{
-        float: right;
         color: #dff7e7;
         text-decoration: none;
         font-size: 11px;
@@ -867,41 +1010,69 @@ def render_thread(owner: Any, raw_text: str) -> str:
         background-color: #111827;
       }}
       .code-card {{
-        border: 1px solid #26303b;
-        border-radius: 10px;
-        background-color: #0d1117;
-        margin: 14px 0 18px 0;
+        border: 1px solid #39414b;
+        border-radius: 14px;
+        background-color: #17191d;
+        margin-top: 14px;
+        margin-bottom: 18px;
       }}
       .code-head {{
-        background-color: #151b23;
-        border-bottom: 1px solid #26303b;
-        border-top-left-radius: 10px;
-        border-top-right-radius: 10px;
-        color: #9ca3af;
-        font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
-        font-size: 11px;
-        padding: 7px 11px;
-      }}
-      .code-lang {{ font-weight: 700; color: #e5e7eb; }}
-      .code-pre {{
-        margin: 0;
-        padding: 14px;
+        background-color: #24262b;
+        border-bottom: 1px solid #424750;
+        color: #cdd3dc;
         font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
         font-size: 12px;
-        line-height: 1.5;
-        white-space: normal;
-        color: #dff7e7;
-        background-color: #0d1117;
+        padding: 10px 13px;
       }}
-      .py-keyword {{ color: #ff7b72; font-weight: 700; }}
-      .py-comment {{ color: #a8dfb8; font-style: italic; }}
-      .status-chip {{
-        color: #a8dfb8;
-        background-color: transparent;
-        border-left: 2px solid #26303b;
-        margin: 4px 0 8px 0;
-        padding: 2px 0 2px 9px;
+      .code-lang {{ font-weight: 700; color: #f7f8fa; }}
+      .code-action {{
+        color: #e7ebf0;
+        text-decoration: none;
+        border: 1px solid #535861;
+        border-radius: 8px;
+        background-color: #303238;
+        padding: 4px 9px;
+        font-family: 'Segoe UI Variable', 'Segoe UI', sans-serif;
+        font-size: 11px;
+      }}
+      .code-body {{
+        background-color: #1b1d21;
+        padding: 0;
+      }}
+      .code-pre {{
+        margin: 0;
+        padding: 16px 18px 18px 18px;
         font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
+        font-size: 12.5px;
+        line-height: 1.58;
+        white-space: normal;
+        color: #d7dbe2;
+        background-color: #1b1d21;
+      }}
+      .py-keyword {{ color: #e995c5; font-weight: 700; }}
+      .py-comment {{ color: #9ba3ad; font-style: italic; }}
+      .py-string {{ color: #86d49b; }}
+      .py-number {{ color: #f0b77a; }}
+      .py-builtin {{ color: #bca7ea; }}
+      .status-chip {{
+        color: #aebdce;
+        background-color: #0b1119;
+        border: 1px solid #1d2a38;
+        border-left: 3px solid #3f8cff;
+        border-radius: 7px;
+        margin-top: 4px;
+        margin-bottom: 6px;
+        padding: 6px 9px;
+        font-size: 11px;
+      }}
+      .status-kind {{
+        color: #82b5ff;
+        font-family: 'Cascadia Mono', Consolas, 'Courier New', monospace;
+        font-size: 10px;
+        font-weight: 700;
+      }}
+      .status-message {{
+        color: #b9c6d4;
         font-size: 11px;
       }}
       .reasoning-card {{

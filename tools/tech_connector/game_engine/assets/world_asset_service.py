@@ -27,14 +27,21 @@ from tech_connector.game_engine.authoring.procedural_biome_service import (
 
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
+from .asset_schema_service import default_asset_properties
 
 
 WORLD_ASSET_SCHEMA = "tech_connector.world_asset.v1"
 WORLD_RUNTIME_SCHEMA = "tech_connector.world_runtime.v1"
+WORLD_PRODUCT_TYPES = frozenset({
+    "tc.level_instance", "tc.world_template", "tc.spline_asset", "tc.landscape_layer",
+    "tc.landscape_material_layer", "tc.water_body", "tc.sky_atmosphere_profile",
+    "tc.navigation_query_filter", "tc.navigation_link_set", "tc.spawn_set",
+    "tc.streaming_source_profile", "tc.world_data_registry", "tc.procedural_content_rule_set",
+})
 WORLD_ASSET_TYPES = frozenset({
     "tc.terrain", "tc.foliage_type", "tc.biome", "tc.navigation_mesh",
     "tc.lighting_scenario", "tc.data_layer", "tc.hlod_layer", "tc.world_partition",
-})
+}) | WORLD_PRODUCT_TYPES
 
 
 @dataclass(frozen=True)
@@ -152,8 +159,11 @@ _DEFAULT_FACTORIES = {
 
 
 def defaults_for_world_asset(type_id: str) -> dict[str, Any]:
+    resolved = str(type_id).casefold()
+    if resolved in WORLD_PRODUCT_TYPES:
+        return default_asset_properties(resolved)
     try:
-        return _DEFAULT_FACTORIES[str(type_id).casefold()]()
+        return _DEFAULT_FACTORIES[resolved]()
     except KeyError as exc:
         raise ValueError(f"Unsupported world asset type: {type_id}") from exc
 
@@ -342,6 +352,38 @@ def validate_world_asset(type_id: str, values: Mapping[str, Any]) -> list[WorldA
         budgets = dict(values.get("budgets") or {})
         if any(float(budgets.get(key, 0.0)) <= 0.0 for key in ("maximum_loaded_cells", "memory_mb", "io_mb_per_second", "maximum_requests")):
             error("budgets", "All World Partition streaming budgets must be positive.", "budgets")
+    elif type_id in WORLD_PRODUCT_TYPES:
+        required = {
+            "tc.level_instance": ("level_asset_id",),
+            "tc.world_template": ("root_level_asset_id",),
+            "tc.spline_asset": ("points",),
+            "tc.landscape_layer": ("layer_type", "data"),
+            "tc.landscape_material_layer": ("material_asset_id",),
+            "tc.water_body": ("shape",),
+            "tc.sky_atmosphere_profile": ("planet_radius", "atmosphere_height"),
+            "tc.navigation_query_filter": ("area_costs",),
+            "tc.navigation_link_set": ("links",),
+            "tc.spawn_set": ("entries",),
+            "tc.streaming_source_profile": ("shape", "loading_range"),
+            "tc.world_data_registry": ("entries",),
+            "tc.procedural_content_rule_set": ("graph",),
+        }.get(type_id, ())
+        for key in required:
+            if values.get(key) in (None, "", [], {}):
+                error("required_value", f"{key} is required.", key)
+        if type_id == "tc.spline_asset" and values.get("points") and len(list(values.get("points") or ())) < 2:
+            error("spline_points", "A spline requires at least two points.", "points")
+        if type_id == "tc.water_body" and float(values.get("depth", 0.0)) <= 0.0:
+            error("water_depth", "Water depth must be positive.", "depth")
+        if type_id == "tc.sky_atmosphere_profile" and any(float(values.get(key, 0.0)) <= 0.0 for key in ("planet_radius", "atmosphere_height")):
+            error("atmosphere_dimensions", "Planet radius and atmosphere height must be positive.")
+        if type_id == "tc.streaming_source_profile" and float(values.get("loading_range", 0.0)) <= 0.0:
+            error("loading_range", "Streaming range must be positive.", "loading_range")
+        if type_id in {"tc.world_data_registry", "tc.spawn_set"}:
+            rows = [dict(row) for row in values.get("entries") or () if isinstance(row, Mapping)]
+            keys = [str(row.get("key") or row.get("name") or row.get("id") or "") for row in rows]
+            if any(not key for key in keys) or len(keys) != len(set(keys)):
+                error("entry_keys", "Entries need unique, non-empty keys.", "entries")
     else:
         error("type", f"Unsupported world asset type: {type_id}")
     return issues
@@ -721,7 +763,7 @@ def _unique_issues(issues: Sequence[WorldAssetIssue]) -> list[WorldAssetIssue]:
 
 
 __all__ = [
-    "WORLD_ASSET_SCHEMA", "WORLD_RUNTIME_SCHEMA", "WORLD_ASSET_TYPES", "WorldAssetIssue",
+    "WORLD_ASSET_SCHEMA", "WORLD_RUNTIME_SCHEMA", "WORLD_ASSET_TYPES", "WORLD_PRODUCT_TYPES", "WorldAssetIssue",
     "WorldAssetService", "biome_defaults", "compile_world_payload", "data_layer_defaults",
     "defaults_for_world_asset", "foliage_type_defaults", "hlod_layer_defaults",
     "lighting_scenario_defaults", "navigation_mesh_defaults", "terrain_defaults",

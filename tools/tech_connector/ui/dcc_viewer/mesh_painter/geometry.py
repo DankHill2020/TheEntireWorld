@@ -21,6 +21,17 @@ import threading
 import time
 from typing import Any
 
+
+MAX_INTERACTIVE_FRAME_SAMPLE_MS = 5_000.0
+
+
+def interactive_frame_sample_ms(started_s: float, finished_s: float, *, visible: bool = True) -> float:
+    """Return a meaningful request-to-paint sample, discarding hidden/stale work."""
+    if not visible or started_s <= 0.0 or finished_s < started_s:
+        return 0.0
+    elapsed_ms = (finished_s - started_s) * 1000.0
+    return elapsed_ms if elapsed_ms <= MAX_INTERACTIVE_FRAME_SAMPLE_MS else 0.0
+
 try:
     import numpy as np
 except ImportError:  # The painter keeps a slower compatibility path for minimal installs.
@@ -1308,6 +1319,8 @@ class FBXMeshModel:
                 "translation": obj.get("translation"),
                 "rotation": obj.get("rotation"),
                 "scale": obj.get("scale"),
+                "world_matrix": obj.get("world_matrix"),
+                "parent_native_id": obj.get("parent_native_id") or obj.get("dag_parent_native_id"),
                 "rotate_pivot": obj.get("rotate_pivot"),
                 "scale_pivot": obj.get("scale_pivot"),
             }
@@ -1956,8 +1969,13 @@ class ThreeDMeshCanvas(QWidget):
             self.owner._last_viewport_paint_ms = (time.perf_counter() - paint_started) * 1000.0
             request_started = float(getattr(self.owner, "_frame_render_request_started_s", 0.0) or 0.0)
             if request_started > 0.0:
-                self.owner._last_frame_total_ms = (time.perf_counter() - request_started) * 1000.0
+                self.owner._last_frame_total_ms = interactive_frame_sample_ms(
+                    request_started,
+                    time.perf_counter(),
+                    visible=bool(getattr(self.owner, "_frame_render_request_visible", True)),
+                )
                 self.owner._frame_render_request_started_s = 0.0
+                self.owner._frame_render_request_visible = False
             return
 
         # 3D Viewport Dark Background
@@ -2677,8 +2695,13 @@ class ThreeDMeshCanvas(QWidget):
         self.owner._last_viewport_paint_ms = (time.perf_counter() - paint_started) * 1000.0
         request_started = float(getattr(self.owner, "_frame_render_request_started_s", 0.0) or 0.0)
         if request_started > 0.0:
-            self.owner._last_frame_total_ms = (time.perf_counter() - request_started) * 1000.0
+            self.owner._last_frame_total_ms = interactive_frame_sample_ms(
+                request_started,
+                time.perf_counter(),
+                visible=bool(getattr(self.owner, "_frame_render_request_visible", True)),
+            )
             self.owner._frame_render_request_started_s = 0.0
+            self.owner._frame_render_request_visible = False
 
     def _draw_scene_control_curves(self, painter: QPainter) -> None:
         camera = getattr(self.owner, "viewport_camera", None)
@@ -3691,11 +3714,13 @@ class ThreeDMeshCanvas(QWidget):
         counts = f"{len(getattr(self.owner.mesh, 'vertices', []) or [])} verts / {len(getattr(self.owner.mesh, 'faces', []) or [])} tris"
         paint_ms = float(getattr(self.owner, "_last_viewport_paint_ms", 0.0) or 0.0)
         total_ms = float(getattr(self.owner, "_last_frame_total_ms", 0.0) or 0.0)
+        if total_ms > float(getattr(self.owner, "max_interactive_frame_sample_ms", MAX_INTERACTIVE_FRAME_SAMPLE_MS)):
+            total_ms = 0.0
         sync_ms = float(getattr(self.owner, "_last_live_sample_ms", 0.0) or 0.0)
         if paint_ms > 0.0:
             counts += f"  |  draw {paint_ms:.0f} ms"
         if total_ms > 0.0:
-            counts += f"  |  latency {total_ms:.0f} ms"
+            counts += f"  |  frame {total_ms:.0f} ms"
         if sync_ms > 0.0:
             counts += f"  |  sync {sync_ms:.0f} ms"
         self._draw_pill(painter, 16, h - 44, counts, QColor(8, 15, 22, 190), QColor(170, 195, 205))

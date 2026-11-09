@@ -267,8 +267,14 @@ def format_unreal_capability_audit_report(audit: dict[str, Any]) -> str:
     for key, values in inventory_gaps.items():
         if values:
             lines.append(f"{key}:")
-            for value in values[:25]:
-                lines.append(f"- {value}")
+            if isinstance(values, dict):
+                for value_key, value in list(values.items())[:25]:
+                    lines.append(f"- {value_key}: {value}")
+            elif isinstance(values, (list, tuple)):
+                for value in values[:25]:
+                    lines.append(f"- {value}")
+            else:
+                lines.append(f"- {values}")
     return "\n".join(lines)
 
 

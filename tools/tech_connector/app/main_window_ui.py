@@ -507,6 +507,18 @@ class MainWindowUiMixin:
         self.project_restore_btn.clicked.connect(self.toggle_project_panel)
         self.project_restore_btn.setVisible(False)
 
+        self.bottom_controls_restore_btn = QPushButton("Show panel")
+        self.bottom_controls_restore_btn.setToolTip("Show the hidden Chat and System Status panel")
+        self.bottom_controls_restore_btn.setMaximumWidth(110)
+        self.bottom_controls_restore_btn.setMinimumWidth(90)
+        configure_button(
+            self.bottom_controls_restore_btn,
+            "chevron_up",
+            text="Show panel",
+            role="quiet",
+        )
+        self.bottom_controls_restore_btn.clicked.connect(self.toggle_bottom_controls_panel)
+
         self.main_splitter = QSplitter(Qt.Horizontal)
         self.main_splitter.setChildrenCollapsible(False)
         self.main_splitter.setHandleWidth(10)
@@ -672,21 +684,58 @@ class MainWindowUiMixin:
         self.project_tree.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         sidebar_body_layout.addWidget(self.project_tree)
 
-        self.chat_history_label = QLabel("Chat History")
+        self.chat_history_label = QLabel("Conversations")
+        set_ui_role(self.chat_history_label, "sectionTitle")
+        self.chat_history_search = QLineEdit()
+        self.chat_history_search.setPlaceholderText("Search conversations...")
+        self.chat_history_search.setClearButtonEnabled(True)
+        self.chat_history_search.setToolTip(
+            "Search saved conversations by title, preview, model route, or filename"
+        )
+        self.chat_history_search.textChanged.connect(
+            lambda _text: self.refresh_history()
+        )
         self.history = QListWidget()
         self.history.itemClicked.connect(self.load_history_item)
         self.history.setContextMenuPolicy(Qt.CustomContextMenu)
         self.history.customContextMenuRequested.connect(self.show_history_context_menu)
         self.history.setMinimumHeight(150)
+        self.history.setWordWrap(True)
+        self.history.setSpacing(2)
+        self.history.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.history.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.history.setStyleSheet(
+            "QListWidget { background: #080d14; border: 0; outline: 0; }"
+            "QListWidget::item { color: #d8e1ec; border-radius: 7px; "
+            "padding: 7px 8px; margin: 1px 0; }"
+            "QListWidget::item:hover { background: #111b27; }"
+            "QListWidget::item:selected { background: #12324a; color: #ffffff; "
+            "border-left: 3px solid #5bd000; }"
+            "QListWidget::item:disabled { color: #6f849b; background: transparent; "
+            "padding: 10px 6px 4px 6px; font-weight: 700; }"
+        )
 
         hrow = QHBoxLayout()
-        save_btn = QPushButton("Save")
-        save_btn.clicked.connect(self.save_history)
-        hrow.addWidget(save_btn)
-        new_btn = QPushButton("New")
-        new_btn.clicked.connect(self.new_chat)
-        hrow.addWidget(new_btn)
+        self.save_chat_btn = QPushButton("Save current")
+        configure_button(
+            self.save_chat_btn,
+            "save",
+            text="Save current",
+            tooltip="Save the current conversation locally",
+            role="quiet",
+        )
+        self.save_chat_btn.clicked.connect(self.save_history)
+        hrow.addWidget(self.save_chat_btn)
+        self.new_chat_btn = QPushButton("New chat")
+        configure_button(
+            self.new_chat_btn,
+            "plus",
+            text="New chat",
+            tooltip="Save the current conversation and start a new one",
+            role="primary",
+        )
+        self.new_chat_btn.clicked.connect(self.new_chat)
+        hrow.addWidget(self.new_chat_btn)
 
         self.code_snippets_label = QLabel("Code Snippets")
         self.code_list = QListWidget()
@@ -752,7 +801,7 @@ class MainWindowUiMixin:
         chat_layout = QVBoxLayout(chat_tab)
 
         chat_top = QHBoxLayout()
-        chat_title = QLabel("Conversation Log")
+        chat_title = QLabel("Chat")
         set_ui_role(chat_title, "sectionTitle")
         chat_top.addWidget(chat_title, 1)
 
@@ -875,34 +924,54 @@ class MainWindowUiMixin:
 
         self.chat_library_panel = QFrame(chat_tab)
         self.chat_library_panel.setObjectName("chatLibraryPanel")
-        self.chat_library_panel.setMinimumWidth(190)
-        self.chat_library_panel.setMaximumWidth(320)
+        self.chat_library_panel.setMinimumWidth(260)
+        self.chat_library_panel.setMaximumWidth(420)
+        self.chat_library_panel.setStyleSheet(
+            "QFrame#chatLibraryPanel { background: #080d14; "
+            "border-left: 1px solid #1e2936; }"
+            "QTabWidget::pane { border: 0; background: #080d14; }"
+            "QTabBar::tab { background: #0b121b; color: #8fa1b5; "
+            "padding: 7px 12px; border: 0; }"
+            "QTabBar::tab:selected { color: #ffffff; "
+            "border-bottom: 2px solid #5bd000; }"
+            "QLineEdit { background: #0d1520; color: #e7edf5; "
+            "border: 1px solid #263443; border-radius: 7px; padding: 7px 9px; }"
+            "QLineEdit:focus { border-color: #1e9bff; }"
+        )
         library_panel_layout = QVBoxLayout(self.chat_library_panel)
-        library_panel_layout.setContentsMargins(5, 0, 0, 0)
+        library_panel_layout.setContentsMargins(6, 2, 0, 0)
         library_panel_layout.setSpacing(0)
-        library_scroll = QScrollArea(self.chat_library_panel)
-        library_scroll.setWidgetResizable(True)
-        library_scroll.setFrameShape(QFrame.NoFrame)
-        library_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        library_body = QWidget()
-        library_layout = QVBoxLayout(library_body)
-        library_layout.setContentsMargins(6, 4, 6, 4)
-        library_layout.setSpacing(6)
-        library_layout.addWidget(self.chat_history_label)
-        library_layout.addWidget(self.history)
-        library_layout.addLayout(hrow)
-        library_layout.addWidget(self.code_snippets_label)
-        library_layout.addWidget(self.code_list)
-        library_layout.addWidget(open_snippet_btn)
-        library_layout.addStretch(1)
-        library_scroll.setWidget(library_body)
-        library_panel_layout.addWidget(library_scroll)
+        self.chat_library_tabs = QTabWidget(self.chat_library_panel)
+
+        conversations_page = QWidget()
+        conversations_layout = QVBoxLayout(conversations_page)
+        conversations_layout.setContentsMargins(8, 8, 8, 8)
+        conversations_layout.setSpacing(7)
+        conversations_header = QHBoxLayout()
+        conversations_header.addWidget(self.chat_history_label, 1)
+        conversations_layout.addLayout(conversations_header)
+        conversations_layout.addWidget(self.chat_history_search)
+        conversations_layout.addWidget(self.history, 1)
+        conversations_layout.addLayout(hrow)
+
+        snippets_page = QWidget()
+        snippets_layout = QVBoxLayout(snippets_page)
+        snippets_layout.setContentsMargins(8, 8, 8, 8)
+        snippets_layout.setSpacing(7)
+        set_ui_role(self.code_snippets_label, "sectionTitle")
+        snippets_layout.addWidget(self.code_snippets_label)
+        snippets_layout.addWidget(self.code_list, 1)
+        snippets_layout.addWidget(open_snippet_btn)
+
+        self.chat_library_tabs.addTab(conversations_page, "Chats")
+        self.chat_library_tabs.addTab(snippets_page, "Code")
+        library_panel_layout.addWidget(self.chat_library_tabs, 1)
         self.chat_content_splitter.addWidget(self.chat_library_panel)
         self.chat_content_splitter.setCollapsible(0, False)
         self.chat_content_splitter.setCollapsible(1, True)
         self.chat_content_splitter.setStretchFactor(0, 1)
         self.chat_content_splitter.setStretchFactor(1, 0)
-        self.chat_content_splitter.setSizes([900, 240])
+        self.chat_content_splitter.setSizes([900, 320])
         self.chat_library_toggle_btn.toggled.connect(self.chat_library_panel.setVisible)
         chat_layout.addWidget(self.chat_content_splitter, 1)
         self.workspace_tabs.addTab(chat_tab, "Chat")
@@ -1972,6 +2041,17 @@ class MainWindowUiMixin:
         self.code_prompt_options_summary = QLabel(self.bottom_controls_widget)
         code_agent_header.addWidget(self.code_prompt_options_summary)
         code_agent_header.addStretch(1)
+        self.toggle_bottom_controls_btn = QPushButton("Hide")
+        configure_button(
+            self.toggle_bottom_controls_btn,
+            "chevron_down",
+            text="Hide",
+            tooltip="Hide the entire Chat and System Status panel",
+            role="quiet",
+        )
+        self.toggle_bottom_controls_btn.setMaximumWidth(70)
+        self.toggle_bottom_controls_btn.clicked.connect(self.toggle_bottom_controls_panel)
+        code_agent_header.addWidget(self.toggle_bottom_controls_btn)
         bottom_layout.insertLayout(0, code_agent_header)
 
         self.code_prompt_profile_widget = QWidget(self.code_agent_composer_widget)
@@ -2345,6 +2425,17 @@ class MainWindowUiMixin:
         # ── end Model & Safety bar ─────────────────────────────────────────
 
         main_layout.addWidget(self.bottom_controls_widget)
+        self.bottom_controls_restore_widget = QWidget()
+        bottom_controls_restore_layout = QHBoxLayout(
+            self.bottom_controls_restore_widget
+        )
+        bottom_controls_restore_layout.setContentsMargins(0, 2, 0, 0)
+        bottom_controls_restore_layout.addStretch(1)
+        bottom_controls_restore_layout.addWidget(self.bottom_controls_restore_btn)
+        main_layout.addWidget(self.bottom_controls_restore_widget)
+        initial_bottom_visible = bool(self.settings.get("show_bottom_controls", True))
+        self.bottom_controls_widget.setVisible(initial_bottom_visible)
+        self.bottom_controls_restore_widget.setVisible(not initial_bottom_visible)
         self._apply_tutorial_mode_constraints()
 
         self.main_splitter.addWidget(main)

@@ -1,0 +1,86 @@
+"""Regression checks for moving the live Garden between top-level windows."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import time
+import unittest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PySide6.QtCore import QPoint
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication, QMainWindow
+
+from tech_connector.ui.detachable_tabs import DetachableTabWidget
+from tech_connector.ui.game_engine.engine_workspace import EngineWorkspaceWindow
+
+
+class DetachableGardenTabTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_drag_outside_defers_detach_until_mouse_event_has_returned(self) -> None:
+        tabs = DetachableTabWidget(tab_type="feature")
+        with TemporaryDirectory() as directory:
+            garden = EngineWorkspaceWindow(Path(directory), parent=tabs, embedded=True)
+            tabs.addTab(garden, "The Garden")
+            tabs.resize(900, 600)
+            tabs.show()
+            self.app.processEvents()
+
+            outside = tabs.mapToGlobal(tabs.rect().bottomRight()) + QPoint(200, 200)
+            self.assertTrue(tabs.detach_index_if_dragged_outside(0, outside))
+            self.assertEqual(1, tabs.count())
+
+            self.app.processEvents()
+            QTest.qWait(140)
+            self.app.processEvents()
+            self.assertEqual(0, tabs.count())
+            self.assertEqual(1, len(tabs._detached_windows))
+            self.assertTrue(garden.updatesEnabled())
+            self.assertFalse(garden._tab_reparent_in_progress)
+            tabs.close()
+
+    def test_garden_detaches_and_reattaches_without_losing_workspace(self) -> None:
+        with TemporaryDirectory() as directory:
+            host = QMainWindow()
+            tabs = DetachableTabWidget(host, tab_type="feature")
+            host.setCentralWidget(tabs)
+            garden = EngineWorkspaceWindow(Path(directory), parent=tabs, embedded=True)
+            tabs.addTab(garden, "The Garden")
+            host.resize(1200, 760)
+            host.show()
+            self.app.processEvents()
+            gpu_id = id(garden.viewport.gpu_viewport)
+            for _cycle in range(4):
+                started = time.perf_counter()
+                tabs.detach_tab_by_index(0)
+                self.assertLess((time.perf_counter() - started) * 1000.0, 100.0)
+                QTest.qWait(180)
+                self.app.processEvents()
+                self.app.processEvents()
+                self.assertEqual(0, tabs.count())
+                self.assertTrue(garden.isVisible())
+                self.assertTrue(garden._document_state_timer.isActive())
+                self.assertNotEqual(gpu_id, id(garden.viewport.gpu_viewport))
+                gpu_id = id(garden.viewport.gpu_viewport)
+
+                tabs.reattach_tab("The Garden")
+                QTest.qWait(180)
+                self.app.processEvents()
+                self.app.processEvents()
+                self.assertEqual(1, tabs.count())
+                self.assertIs(tabs.widget(0), garden)
+                self.assertTrue(garden.isVisible())
+                self.assertTrue(garden.updatesEnabled())
+                self.assertNotEqual(gpu_id, id(garden.viewport.gpu_viewport))
+                gpu_id = id(garden.viewport.gpu_viewport)
+            host.close()
+
+
+if __name__ == "__main__":
+    unittest.main()

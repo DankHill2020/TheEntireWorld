@@ -1,495 +1,96 @@
-"""Persistent asset indexing, dependency, cache, and hot-reload services."""
+"""Persistent asset services with a lazy, compatibility-preserving facade.
 
-from .asset_database_service import (
-    AssetChange,
-    AssetDatabase,
-    AssetRecord,
-    AssetWatchService,
-    DerivedArtifact,
-)
-from .asset_metadata_service import (
-    ASSET_METADATA_SCHEMA,
-    asset_metadata_path,
-    ensure_asset_metadata,
-    new_asset_id,
-    read_asset_metadata,
-    write_asset_metadata,
-)
-from .asset_schema_service import (
-    AssetPropertyDescriptor,
-    asset_property_schema,
-    default_import_settings,
-    default_asset_properties,
-    merge_asset_properties,
-    merge_import_settings,
-)
-from .asset_graph_compile_service import (
-    COMPILED_ASSET_IR_SCHEMA,
-    GRAPH_ASSET_TYPES,
-    AssetCompileDiagnostic,
-    AssetCompileReceipt,
-    AssetGraphCompileService,
-)
-from .asset_production_service import (
-    AssetAuditReport,
-    AssetCookReceipt,
-    AssetProductionService,
-)
-from .prefab_service import (
-    PREFAB_RUNTIME_SCHEMA, PREFAB_SCHEMA, PrefabInstance, PrefabIssue,
-    PrefabResolution, PrefabService, compile_prefab_payload,
-)
-from .material_asset_service import (
-    COLOR_TEXTURE_SLOTS, DATA_TEXTURE_SLOTS, MATERIAL_BLEND_MODES, MATERIAL_DOMAINS,
-    MATERIAL_RUNTIME_SCHEMA, MATERIAL_SCHEMA, MATERIAL_SHADING_MODELS, MaterialIssue,
-    MaterialResolution, MaterialService, analyze_material_graph, compile_material_payload,
-    material_preset, shader_backend_capabilities,
-)
-from .asset_operations_service import (
-    AssetDeleteReceipt,
-    AssetImportCancelled,
-    AssetInUseError,
-    AssetOperationReceipt,
-    AssetOperationsService,
-    AssetReferenceFixupReceipt,
-    AssetReferenceReplacementPlan,
-    AssetReferenceReplacementReceipt,
-    AssetValidationIssue,
-    AssetValidationReport,
-)
-from .asset_dependency_graph_service import (
-    AssetDependencyEdge, AssetDependencyGraph, AssetDependencyGraphService, AssetDependencyNode,
-)
-from .asset_bulk_operation_service import (
-    BULK_ASSET_OPERATIONS, BulkAssetOperationService, BulkAssetPlan,
-    BulkAssetPlanItem, BulkAssetReceipt,
-)
-from .content_browser_lifecycle_service import (
-    CONTENT_BROWSER_STATE_SCHEMA, IMPORT_QUEUE_SCHEMA, SEARCH_FIELDS,
-    AssetCollection, AssetImportQueue, ContentBrowserLifecycleService, ImportQueueItem,
-)
-from .asset_export_service import AssetExportReceipt, AssetExportService, EXPORT_TARGETS
-from .asset_conversion_service import (
-    CONVERSION_TARGETS, DIRECT_IMPORT_EXTENSIONS, AssetConversionPlan,
-    conversion_coverage_report, plan_asset_conversion,
-)
-from .asset_type_registry import (
-    AssetTypeDescriptor,
-    AssetTypeRegistry,
-    BUILTIN_ASSET_TYPES,
-    BUILTIN_ASSET_TYPE_REGISTRY,
-    builtin_asset_type_registry,
-)
-from .source_asset_service import (
-    INGESTIBLE_SOURCE_TYPES, SOURCE_ASSET_SCHEMA, SOURCE_ASSET_TYPES,
-    SOURCE_MANIFEST_SCHEMA, SourceAssetIssue, SourceAssetService, SourceIngestReceipt,
-    infer_source_provider, infer_source_type,
-)
-from .canonical_geometry_service import (
-    CANONICAL_GEOMETRY_RUNTIME_SCHEMA, CANONICAL_GEOMETRY_SCHEMA, CANONICAL_GEOMETRY_TYPES,
-    PORTABLE_DEFORMERS, CanonicalGeometryService, GeometryIngestReceipt, GeometryIssue,
-    validate_canonical_geometry,
-)
-from .rig_asset_service import (
-    PORTABLE_CONSTRAINTS, PORTABLE_RIG_DEFORMERS, RIG_ASSET_SCHEMA, RIG_ASSET_TYPES,
-    RIG_MAPPING_MARKER_SCHEMA, RIG_RUNTIME_SCHEMA, RigAssetIssue, RigAssetService,
-    RigIngestReceipt, validate_rig_asset,
-)
-from .input_map_service import InputMapAudit, InputMapDiagnostic, audit_input_map
-from .build_profile_service import (
-    BuildProfileDiagnostic, BuildProfilePlan, SUPPORTED_BUILD_CONFIGURATIONS,
-    SUPPORTED_BUILD_PLATFORMS, plan_build_profile,
-)
-from .cloth_asset_service import (
-    CLOTH_MAPS, FABRIC_PRESETS, ClothAuthoringIssue, ClothAutoSetupReceipt,
-    automatic_cloth_maps, compile_cloth_payload, fabric_preset, validate_cloth_properties,
-)
-from .animation_asset_service import (
-    ANIMATION_CLIP_SCHEMA, ANIMATION_CONTROLLER_SCHEMA, ANIMATION_INTERCHANGE_SCHEMA,
-    ANIMATION_MASK_SCHEMA, ANIMATION_RUNTIME_SCHEMA, BLEND_SPACE_SCHEMA,
-    AnimationAssetService, AnimationConversionReceipt, AnimationIssue,
-    animation_clip_defaults, animation_controller_defaults, animation_mask_defaults,
-    blend_space_defaults, evaluate_animation_controller, evaluate_blend_space, validate_animation_clip,
-    validate_animation_controller, validate_animation_mask, validate_blend_space,
-    compile_animation_payload,
-)
-from .effect_asset_service import (
-    EFFECT_PHASES, EFFECT_RUNTIME_SCHEMA, EFFECT_SYSTEM_SCHEMA, MODULE_LIBRARY,
-    RENDERER_TYPES, SIMULATION_TARGETS, EffectAssetService, EffectCostEstimate, EffectConversionReceipt,
-    EffectIssue, compile_effect_payload, effect_system_defaults, estimate_effect_cost,
-    normalize_effect_properties, validate_effect_properties,
-)
-from .audio_asset_service import (
-    ATTENUATION_SCHEMA, AUDIO_ASSET_TYPES, AUDIO_MIXER_SCHEMA, AUDIO_RUNTIME_SCHEMA,
-    CUE_NODE_TYPES, DSP_EFFECTS, REVERB_SCHEMA, SOUND_CUE_SCHEMA, VOICE_RESOLUTIONS,
-    AudioAssetService, AudioConversionReceipt, AudioIssue, attenuation_defaults,
-    audio_clip_defaults, audio_mixer_defaults, compile_audio_clip_payload,
-    compile_audio_payload, reverb_defaults, sound_cue_defaults, validate_audio_asset,
-)
-from .sequence_asset_service import (
-    RENDER_FORMATS, SEQUENCE_RUNTIME_SCHEMA, SEQUENCE_SCHEMA, TRACK_DEFINITIONS, TRACK_TYPES,
-    SequenceAssetService, SequenceIssue, add_channel_key, build_render_jobs,
-    compile_sequence_payload, evaluate_channel, evaluate_sequence, new_binding,
-    new_level_blend_section, new_section, new_sequence_folder, new_track,
-    native_to_unity_timeline, native_to_unreal_level_sequence, transform_channel_keys,
-    sequence_defaults, track_preset, unity_timeline_to_native, unreal_level_sequence_to_native,
-    validate_sequence,
-)
-from .gameplay_foundation_service import (
-    COMPONENT_TYPES, FIELD_TYPES, GAMEPLAY_FOUNDATION_RUNTIME_SCHEMA, GAMEPLAY_FOUNDATION_SCHEMA,
-    GAMEPLAY_FOUNDATION_TYPES, GameplayFoundationIssue, GameplayFoundationService,
-    character_definition_defaults, component_archetype_defaults, data_asset_defaults,
-    data_schema_defaults, data_table_defaults, defaults_for, enum_defaults,
-    project_settings_defaults, validate_foundation_asset,
-)
-from .gameplay_class_service import (
-    GAMEPLAY_CLASS_KINDS, GAMEPLAY_CLASS_RUNTIME_SCHEMA, GAMEPLAY_CLASS_SCHEMA,
-    REPLICATION_MODES, GameplayClassIssue, GameplayClassService,
-    gameplay_class_defaults, graph_program_from_class, validate_gameplay_class,
-)
-from .world_asset_service import (
-    WORLD_ASSET_SCHEMA, WORLD_ASSET_TYPES, WORLD_RUNTIME_SCHEMA, WorldAssetIssue,
-    WorldAssetService, biome_defaults, compile_world_payload, data_layer_defaults,
-    defaults_for_world_asset, foliage_type_defaults, hlod_layer_defaults,
-    lighting_scenario_defaults, navigation_mesh_defaults, terrain_defaults,
-    validate_world_asset, world_partition_defaults, apply_foliage_brush, apply_terrain_brush,
-    build_hlod_preview, build_lighting_preview, build_navigation_preview,
-    plan_navigation_rebuild, query_navigation_path,
-    build_partition_preview, build_terrain_preview,
-)
-from .world_build_service import WORLD_BUILD_SCHEMA, WorldBuildReceipt, WorldBuildService
-from .procedural_graph_asset_service import (
-    PROCEDURAL_ASSET_SCHEMA, PROCEDURAL_RUNTIME_SCHEMA, ProceduralGraphAssetService,
-    ProceduralGraphIssue, procedural_graph_defaults,
-)
-from .editor_python_api import TCEditorAPI, open_editor_api
-from .physics_asset_service import (
-    PHYSICS_BODY_SHAPES, RAGDOLL_PRESETS, PhysicsAuthoringIssue,
-    PhysicsAssetAutoSetupReceipt, automatic_physics_asset, compile_constraint_payload,
-    compile_physics_asset_payload, constraint_from_preset, ragdoll_preset,
-    validate_constraint_properties, validate_physics_asset_properties,
-)
-from .character_asset_service import (
-    CHARACTER_PERFORMANCE_PROFILES, CharacterAssetIssue, character_performance_profile,
-    compile_skeletal_mesh_plan, compile_skeleton_payload, compile_skin_binding_payload, generate_bone_lods,
-    recommended_mesh_lods, validate_character_lods, validate_skeleton_properties, validate_skin_binding_properties,
-)
-from .rig_asset_service import (
-    CONTROL_RIG_NODE_TYPES, IK_SOLVERS, RigAssetIssue, automatic_chain_mapping,
-    automatic_ik_chains, compile_rig_asset_payload, validate_control_rig_properties,
-    validate_ik_retargeter_properties, validate_ik_rig_properties,
-)
-from .mesh_lod_generation_service import (
-    CharacterMeshLodLevel, CharacterMeshLodRequest, generate_character_mesh_lods,
-)
-from .geometry_optimization_service import (
-    GEOMETRY_COMPONENTS, GEOMETRY_EXECUTION_MODES, GEOMETRY_OPTIMIZATION_PRESETS, GEOMETRY_PROCESSORS, MATERIAL_CASTERS,
-    GeometryOptimizationIssue, compile_geometry_optimization_payload, geometry_optimization_preset,
-    plan_geometry_optimization, validate_geometry_optimization_profile,
-)
-from .groom_asset_service import (
-    GROOM_GROUP_PRESETS, HAIR_BINDING_TYPES, HAIR_GEOMETRY_TYPES, HAIR_MATERIAL_PRESETS, HAIR_SOLVERS,
-    GroomIssue, automatic_groom_lods, compile_groom_binding_payload, compile_groom_payload,
-    compile_hair_material_payload, groom_group_preset, hair_material_preset, project_groom_roots,
-    validate_groom_binding_properties, validate_groom_properties, validate_hair_material_properties,
-)
-from .locomotion_service import (
-    LOCOMOTION_CONTROLLER_SCHEMA, LocomotionIssue, compile_locomotion_payload,
-    locomotion_preset, validate_locomotion_controller,
-)
-from .starter_character_service import (
-    STARTER_CHARACTER_SCHEMA, STARTER_SKIN_RUNTIME_ID, StarterCharacterGeometry,
-    StarterCharacterReceipt, StarterCharacterService, generate_starter_mannequin_geometry,
-)
+The former package initializer imported every asset, authoring, deformation,
+and runtime service. Merely opening Garden therefore paid for simulation and
+game-runtime code that the editor had not requested. Public re-exports remain
+available, but their defining module is loaded on first use.
+"""
 
-__all__ = [
-    "ASSET_METADATA_SCHEMA",
-    "ANIMATION_CLIP_SCHEMA",
-    "ANIMATION_CONTROLLER_SCHEMA",
-    "ANIMATION_INTERCHANGE_SCHEMA",
-    "ANIMATION_MASK_SCHEMA",
-    "ANIMATION_RUNTIME_SCHEMA",
-    "BLEND_SPACE_SCHEMA",
-    "AnimationAssetService",
-    "AnimationConversionReceipt",
-    "AnimationIssue",
-    "EFFECT_PHASES",
-    "EFFECT_RUNTIME_SCHEMA",
-    "EFFECT_SYSTEM_SCHEMA",
-    "MODULE_LIBRARY",
-    "RENDERER_TYPES",
-    "SIMULATION_TARGETS",
-    "EffectAssetService",
-    "EffectCostEstimate",
-    "EffectConversionReceipt",
-    "EffectIssue",
-    "ATTENUATION_SCHEMA",
-    "AUDIO_ASSET_TYPES",
-    "AUDIO_MIXER_SCHEMA",
-    "AUDIO_RUNTIME_SCHEMA",
-    "CUE_NODE_TYPES",
-    "DSP_EFFECTS",
-    "REVERB_SCHEMA",
-    "SOUND_CUE_SCHEMA",
-    "VOICE_RESOLUTIONS",
-    "AudioAssetService",
-    "AudioConversionReceipt",
-    "AudioIssue",
-    "COMPONENT_TYPES",
-    "FIELD_TYPES",
-    "GAMEPLAY_FOUNDATION_RUNTIME_SCHEMA",
-    "GAMEPLAY_FOUNDATION_SCHEMA",
-    "GAMEPLAY_FOUNDATION_TYPES",
-    "GameplayFoundationIssue",
-    "GameplayFoundationService",
-    "GAMEPLAY_CLASS_KINDS",
-    "GAMEPLAY_CLASS_RUNTIME_SCHEMA",
-    "GAMEPLAY_CLASS_SCHEMA",
-    "REPLICATION_MODES",
-    "GameplayClassIssue",
-    "GameplayClassService",
-    "WORLD_ASSET_SCHEMA",
-    "WORLD_ASSET_TYPES",
-    "WORLD_RUNTIME_SCHEMA",
-    "WorldAssetIssue",
-    "WorldAssetService",
-    "PROCEDURAL_ASSET_SCHEMA",
-    "PROCEDURAL_RUNTIME_SCHEMA",
-    "ProceduralGraphAssetService",
-    "ProceduralGraphIssue",
-    "procedural_graph_defaults",
-    "AssetChange",
-    "AssetCompileDiagnostic",
-    "AssetCompileReceipt",
-    "AssetCookReceipt",
-    "AssetDatabase",
-    "AssetDeleteReceipt",
-    "AssetDependencyEdge",
-    "AssetDependencyGraph",
-    "AssetDependencyGraphService",
-    "AssetDependencyNode",
-    "AssetImportCancelled",
-    "AssetExportReceipt",
-    "AssetExportService",
-    "AssetConversionPlan",
-    "AssetInUseError",
-    "AssetGraphCompileService",
-    "AssetOperationReceipt",
-    "AssetOperationsService",
-    "BULK_ASSET_OPERATIONS",
-    "BulkAssetOperationService",
-    "BulkAssetPlan",
-    "BulkAssetPlanItem",
-    "BulkAssetReceipt",
-    "AssetCollection",
-    "AssetImportQueue",
-    "ContentBrowserLifecycleService",
-    "ImportQueueItem",
-    "CONTENT_BROWSER_STATE_SCHEMA",
-    "IMPORT_QUEUE_SCHEMA",
-    "SEARCH_FIELDS",
-    "AssetProductionService",
-    "AssetPropertyDescriptor",
-    "AssetRecord",
-    "AssetAuditReport",
-    "AssetReferenceFixupReceipt",
-    "AssetReferenceReplacementPlan",
-    "AssetReferenceReplacementReceipt",
-    "AssetTypeDescriptor",
-    "AssetTypeRegistry",
-    "AssetValidationIssue",
-    "AssetValidationReport",
-    "AssetWatchService",
-    "CONVERSION_TARGETS",
-    "DIRECT_IMPORT_EXTENSIONS",
-    "conversion_coverage_report",
-    "plan_asset_conversion",
-    "BuildProfileDiagnostic",
-    "BuildProfilePlan",
-    "BUILTIN_ASSET_TYPES",
-    "BUILTIN_ASSET_TYPE_REGISTRY",
-    "COMPILED_ASSET_IR_SCHEMA",
-    "CONTROL_RIG_NODE_TYPES",
-    "CLOTH_MAPS",
-    "CHARACTER_PERFORMANCE_PROFILES",
-    "FABRIC_PRESETS",
-    "ClothAuthoringIssue",
-    "ClothAutoSetupReceipt",
-    "CharacterAssetIssue",
-    "CharacterMeshLodLevel",
-    "CharacterMeshLodRequest",
-    "DerivedArtifact",
-    "EXPORT_TARGETS",
-    "GRAPH_ASSET_TYPES",
-    "GROOM_GROUP_PRESETS",
-    "GEOMETRY_COMPONENTS",
-    "GEOMETRY_EXECUTION_MODES",
-    "GEOMETRY_OPTIMIZATION_PRESETS",
-    "GEOMETRY_PROCESSORS",
-    "InputMapAudit",
-    "InputMapDiagnostic",
-    "IK_SOLVERS",
-    "HAIR_BINDING_TYPES",
-    "HAIR_GEOMETRY_TYPES",
-    "HAIR_MATERIAL_PRESETS",
-    "HAIR_SOLVERS",
-    "MATERIAL_CASTERS",
-    "LOCOMOTION_CONTROLLER_SCHEMA",
-    "LocomotionIssue",
-    "MATERIAL_BLEND_MODES",
-    "MATERIAL_DOMAINS",
-    "MATERIAL_RUNTIME_SCHEMA",
-    "MATERIAL_SCHEMA",
-    "MATERIAL_SHADING_MODELS",
-    "MaterialIssue",
-    "MaterialResolution",
-    "MaterialService",
-    "PREFAB_SCHEMA",
-    "PREFAB_RUNTIME_SCHEMA",
-    "PHYSICS_BODY_SHAPES",
-    "RAGDOLL_PRESETS",
-    "RigAssetIssue",
-    "GeometryOptimizationIssue",
-    "GroomIssue",
-    "PhysicsAuthoringIssue",
-    "PhysicsAssetAutoSetupReceipt",
-    "SUPPORTED_BUILD_CONFIGURATIONS",
-    "SUPPORTED_BUILD_PLATFORMS",
-    "STARTER_CHARACTER_SCHEMA",
-    "STARTER_SKIN_RUNTIME_ID",
-    "StarterCharacterGeometry",
-    "StarterCharacterReceipt",
-    "StarterCharacterService",
-    "PrefabInstance",
-    "PrefabIssue",
-    "PrefabResolution",
-    "PrefabService",
-    "TCEditorAPI",
-    "asset_metadata_path",
-    "animation_clip_defaults",
-    "animation_controller_defaults",
-    "animation_mask_defaults",
-    "audit_input_map",
-    "asset_property_schema",
-    "automatic_cloth_maps",
-    "automatic_physics_asset",
-    "automatic_chain_mapping",
-    "automatic_groom_lods",
-    "automatic_ik_chains",
-    "blend_space_defaults",
-    "builtin_asset_type_registry",
-    "compile_cloth_payload",
-    "compile_animation_payload",
-    "compile_effect_payload",
-    "compile_audio_clip_payload",
-    "compile_audio_payload",
-    "compile_constraint_payload",
-    "compile_physics_asset_payload",
-    "compile_skeletal_mesh_plan",
-    "compile_skeleton_payload",
-    "compile_skin_binding_payload",
-    "compile_rig_asset_payload",
-    "compile_geometry_optimization_payload",
-    "compile_groom_binding_payload",
-    "compile_groom_payload",
-    "compile_hair_material_payload",
-    "compile_locomotion_payload",
-    "compile_material_payload",
-    "compile_prefab_payload",
-    "constraint_from_preset",
-    "character_performance_profile",
-    "ensure_asset_metadata",
-    "evaluate_blend_space",
-    "evaluate_animation_controller",
-    "effect_system_defaults",
-    "attenuation_defaults",
-    "audio_clip_defaults",
-    "audio_mixer_defaults",
-    "character_definition_defaults",
-    "component_archetype_defaults",
-    "data_asset_defaults",
-    "data_schema_defaults",
-    "data_table_defaults",
-    "defaults_for",
-    "enum_defaults",
-    "estimate_effect_cost",
-    "default_asset_properties",
-    "default_import_settings",
-    "merge_import_settings",
-    "merge_asset_properties",
-    "project_settings_defaults",
-    "gameplay_class_defaults",
-    "graph_program_from_class",
-    "validate_gameplay_class",
-    "validate_foundation_asset",
-    "fabric_preset",
-    "generate_bone_lods",
-    "generate_character_mesh_lods",
-    "generate_starter_mannequin_geometry",
-    "geometry_optimization_preset",
-    "groom_group_preset",
-    "locomotion_preset",
-    "material_preset",
-    "shader_backend_capabilities",
-    "analyze_material_graph",
-    "hair_material_preset",
-    "ragdoll_preset",
-    "recommended_mesh_lods",
-    "new_asset_id",
-    "plan_build_profile",
-    "plan_geometry_optimization",
-    "project_groom_roots",
-    "open_editor_api",
-    "read_asset_metadata",
-    "write_asset_metadata",
-    "validate_cloth_properties",
-    "validate_constraint_properties",
-    "validate_character_lods",
-    "validate_skeleton_properties",
-    "validate_physics_asset_properties",
-    "validate_skin_binding_properties",
-    "validate_control_rig_properties",
-    "validate_ik_retargeter_properties",
-    "validate_ik_rig_properties",
-    "validate_geometry_optimization_profile",
-    "validate_groom_binding_properties",
-    "validate_groom_properties",
-    "validate_hair_material_properties",
-    "validate_locomotion_controller",
-    "validate_animation_clip",
-    "validate_animation_controller",
-    "validate_animation_mask",
-    "validate_blend_space",
-    "normalize_effect_properties",
-    "reverb_defaults",
-    "sound_cue_defaults",
-    "validate_audio_asset",
-    "validate_effect_properties",
-    "INGESTIBLE_SOURCE_TYPES",
-    "SOURCE_ASSET_SCHEMA",
-    "SOURCE_ASSET_TYPES",
-    "SOURCE_MANIFEST_SCHEMA",
-    "SourceAssetIssue",
-    "SourceAssetService",
-    "SourceIngestReceipt",
-    "infer_source_provider",
-    "infer_source_type",
-    "CANONICAL_GEOMETRY_RUNTIME_SCHEMA",
-    "CANONICAL_GEOMETRY_SCHEMA",
-    "CANONICAL_GEOMETRY_TYPES",
-    "PORTABLE_DEFORMERS",
-    "CanonicalGeometryService",
-    "GeometryIngestReceipt",
-    "GeometryIssue",
-    "validate_canonical_geometry",
-    "PORTABLE_CONSTRAINTS",
-    "PORTABLE_RIG_DEFORMERS",
-    "RIG_ASSET_SCHEMA",
-    "RIG_ASSET_TYPES",
-    "RIG_MAPPING_MARKER_SCHEMA",
-    "RIG_RUNTIME_SCHEMA",
-    "RigAssetIssue",
-    "RigAssetService",
-    "RigIngestReceipt",
-    "validate_rig_asset",
-]
+from __future__ import annotations
+
+from importlib import import_module
+from typing import Any
+
+
+_EXPORT_GROUPS: dict[str, tuple[str, ...]] = {
+    "asset_database_service": ("AssetChange", "AssetDatabase", "AssetRecord", "AssetWatchService", "DerivedArtifact"),
+    "asset_type_registry": ("AssetTypeDescriptor", "AssetTypeRegistry", "BUILTIN_ASSET_TYPES", "BUILTIN_ASSET_TYPE_REGISTRY", "builtin_asset_type_registry"),
+    "asset_metadata_service": ("ASSET_METADATA_SCHEMA", "asset_metadata_path", "ensure_asset_metadata", "new_asset_id", "read_asset_metadata", "write_asset_metadata"),
+    "asset_schema_service": ("AssetPropertyDescriptor", "asset_property_schema", "default_import_settings", "default_asset_properties", "merge_asset_properties", "merge_import_settings"),
+    "asset_operations_service": ("AssetDeleteReceipt", "AssetImportCancelled", "AssetInUseError", "AssetOperationReceipt", "AssetOperationsService", "AssetReferenceFixupReceipt", "AssetReferenceReplacementPlan", "AssetReferenceReplacementReceipt", "AssetValidationIssue", "AssetValidationReport"),
+    "asset_dependency_graph_service": ("AssetDependencyEdge", "AssetDependencyGraph", "AssetDependencyGraphService", "AssetDependencyNode"),
+    "asset_bulk_operation_service": ("BULK_ASSET_OPERATIONS", "BulkAssetOperationService", "BulkAssetPlan", "BulkAssetPlanItem", "BulkAssetReceipt"),
+    "asset_export_service": ("AssetExportReceipt", "AssetExportService", "EXPORT_TARGETS"),
+    "asset_graph_compile_service": ("COMPILED_ASSET_IR_SCHEMA", "GRAPH_ASSET_TYPES", "AssetCompileDiagnostic", "AssetCompileReceipt", "AssetGraphCompileService"),
+    "asset_production_service": ("AssetAuditReport", "AssetCookReceipt", "AssetProductionService"),
+    "prefab_service": ("PREFAB_RUNTIME_SCHEMA", "PREFAB_SCHEMA", "PrefabInstance", "PrefabIssue", "PrefabResolution", "PrefabService", "compile_prefab_payload"),
+    "material_asset_service": ("COLOR_TEXTURE_SLOTS", "DATA_TEXTURE_SLOTS", "TEXTURE_BINDING_TYPES", "MATERIAL_BLEND_MODES", "MATERIAL_DOMAINS", "MATERIAL_RUNTIME_SCHEMA", "MATERIAL_SCHEMA", "MATERIAL_SHADING_MODELS", "MaterialIssue", "MaterialResolution", "MaterialService", "analyze_material_graph", "compile_material_payload", "material_preset", "shader_backend_capabilities"),
+    "animation_asset_service": ("AnimationAssetService", "validate_animation_clip", "validate_animation_controller"),
+    "world_asset_service": ("WORLD_ASSET_TYPES", "WorldAssetService"),
+    "world_build_service": ("WorldBuildService",),
+    "gameplay_class_service": ("GAMEPLAY_CLASS_KINDS", "REPLICATION_MODES", "GameplayClassService"),
+    "procedural_graph_asset_service": ("ProceduralGraphAssetService",),
+    "input_map_service": ("audit_input_map",),
+    "build_profile_service": ("SUPPORTED_BUILD_CONFIGURATIONS", "SUPPORTED_BUILD_PLATFORMS", "plan_build_profile"),
+    "cloth_asset_service": ("FABRIC_PRESETS", "automatic_cloth_maps"),
+    "physics_asset_service": ("RAGDOLL_PRESETS", "constraint_from_preset", "validate_constraint_properties", "validate_physics_asset_properties"),
+    "character_asset_service": ("CHARACTER_PERFORMANCE_PROFILES", "generate_bone_lods", "recommended_mesh_lods", "validate_character_lods", "validate_skeleton_properties", "validate_skin_binding_properties"),
+    "geometry_optimization_service": ("GEOMETRY_OPTIMIZATION_PRESETS", "GEOMETRY_PROCESSORS", "geometry_optimization_preset", "plan_geometry_optimization"),
+    "groom_asset_service": ("GROOM_GROUP_PRESETS", "HAIR_MATERIAL_PRESETS", "automatic_groom_lods", "hair_material_preset", "validate_groom_binding_properties", "validate_groom_properties"),
+    "effect_asset_service": (
+        "EFFECT_PHASES", "MODULE_LIBRARY", "RENDERER_TYPES", "SIMULATION_TARGETS",
+        "EffectAssetService", "effect_system_defaults", "normalize_effect_properties",
+        "effect_world_from_properties", "estimate_effect_cost", "validate_effect_properties",
+        "compile_effect_payload",
+    ),
+    "gameplay_foundation_service": ("COMPONENT_TYPES", "FIELD_TYPES"),
+    "editor_python_api": ("TCEditorAPI", "open_editor_api"),
+}
+
+_EXPORTS = {
+    symbol: module
+    for module, symbols in _EXPORT_GROUPS.items()
+    for symbol in symbols
+}
+
+_SERVICE_MODULES = tuple(dict.fromkeys((*_EXPORT_GROUPS,
+    "asset_conversion_service", "content_browser_lifecycle_service",
+    "source_asset_service", "pipeline_asset_service", "rendering_asset_service",
+    "animation_production_service", "simulation_asset_service", "physics_product_service",
+    "gameplay_system_asset_service", "ui_2d_asset_service", "audio_production_asset_service",
+    "media_production_asset_service", "canonical_geometry_service", "rig_asset_service",
+    "audio_asset_service", "sequence_asset_service", "behavior_graph_asset_service",
+    "image_project_asset_service", "ui_document_asset_service", "locomotion_service",
+    "mesh_lod_generation_service", "starter_character_service", "motion_matching_service",
+    "character_conversion_service", "engine_asset_conversion_service", "reference_pose_service",
+    "tc_collision_cook_service", "engine_capability_report_service",
+)))
+
+
+def _module(name: str):
+    return import_module(f"{__name__}.{name}")
+
+
+def __getattr__(name: str) -> Any:
+    module_name = _EXPORTS.get(name)
+    if module_name is not None:
+        value = getattr(_module(module_name), name)
+        globals()[name] = value
+        return value
+    # Compatibility fallback for less common historical re-exports. Cache the
+    # discovered owner so later lookups are direct.
+    for candidate in _SERVICE_MODULES:
+        module = _module(candidate)
+        if hasattr(module, name):
+            value = getattr(module, name)
+            _EXPORTS[name] = candidate
+            globals()[name] = value
+            return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_EXPORTS))
+
+
+__all__ = sorted(_EXPORTS)

@@ -182,6 +182,8 @@ def create_default_graph_operation_registry() -> GraphOperationRegistry:
     registry.register("input.read_axis", _read_input_action)
     registry.register("movement.calculate_velocity", _calculate_movement_velocity)
     registry.register("actor.set_velocity", _set_actor_velocity)
+    registry.register("character.ragdoll", _enter_ragdoll)
+    registry.register("character.recover", _recover_ragdoll)
     registry.register("event.emit", _emit_gameplay_event)
     registry.register("variable.set", _set_variable)
     registry.register("variable.add", _add_variable)
@@ -552,6 +554,55 @@ def _set_component_position(
     if actor is None:
         raise GraphExecutionError("actor_not_found", f"Actor '{target}' is not present.", operation="component.set_position")
     actor["position"] = _finite_vector((x, y, z), 3, "Position")
+
+
+def _enter_ragdoll(
+    *, context: GraphExecutionContext, target: str = "Self", skeleton: str = "",
+    blend_seconds: float = 0.15, muscle_strength: float = 0.0,
+) -> None:
+    actor_name = str(target).strip() or "Self"
+    skeleton_id = str(skeleton).strip()
+    if actor_name not in context.actors:
+        raise GraphExecutionError("actor_not_found", f"Actor '{actor_name}' is not present.", operation="character.ragdoll")
+    if not skeleton_id:
+        raise GraphExecutionError("skeleton_required", "Enter Ragdoll needs a skeleton.", operation="character.ragdoll")
+    blend = _non_negative_finite(blend_seconds, "Entry Blend")
+    muscle = float(muscle_strength)
+    if not math.isfinite(muscle) or not 0.0 <= muscle <= 1.0:
+        raise GraphExecutionError("invalid_muscle_strength", "Retained Muscle must be between zero and one.", operation="character.ragdoll")
+    ragdolls = context.metadata.setdefault("ragdolls", {})
+    ragdolls[skeleton_id] = {
+        "target": actor_name, "phase": "entering" if blend > 0.0 else "ragdoll",
+        "blend_seconds": blend, "muscle_strength": muscle, "movement_locked": True,
+    }
+    context.events.append({
+        "event": "RagdollRequested", "payload": {"target": actor_name, "skeleton": skeleton_id},
+        "authority": context.authority,
+    })
+
+
+def _recover_ragdoll(
+    *, context: GraphExecutionContext, target: str = "Self", skeleton: str = "",
+    recovery_seconds: float = 0.35, get_up_seconds: float = 0.45,
+    face_up_clip: str = "", face_down_clip: str = "",
+) -> None:
+    actor_name = str(target).strip() or "Self"
+    skeleton_id = str(skeleton).strip()
+    ragdolls = context.metadata.setdefault("ragdolls", {})
+    state = ragdolls.get(skeleton_id)
+    if not isinstance(state, dict) or state.get("target") != actor_name:
+        raise GraphExecutionError("ragdoll_not_active", "Recover From Ragdoll needs a matching active character and skeleton.", operation="character.recover")
+    state.update({
+        "phase": "recovering",
+        "recovery_seconds": _non_negative_finite(recovery_seconds, "Pose Recovery"),
+        "get_up_seconds": _non_negative_finite(get_up_seconds, "Get-Up Blend"),
+        "face_up_clip": str(face_up_clip), "face_down_clip": str(face_down_clip),
+        "movement_locked": True,
+    })
+    context.events.append({
+        "event": "RagdollRecoveryStarted", "payload": {"target": actor_name, "skeleton": skeleton_id},
+        "authority": context.authority,
+    })
 
 
 def _set_runtime_ui_text(*, context: GraphExecutionContext, text: str) -> str:

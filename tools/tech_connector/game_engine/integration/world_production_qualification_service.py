@@ -26,7 +26,7 @@ def qualify_world_production(
     source = Path(source_root).expanduser().resolve(); output = Path(output_root).expanduser().resolve()
     run_id = f"run-{time.time_ns()}"; workspace = output / "runs" / run_id / "workspace"
     output.mkdir(parents=True, exist_ok=True); api = TCEditorAPI(workspace); started = time.perf_counter()
-    level = api.create_asset("tc.prefab", "QualificationLevel", folder="Assets/Qualification")
+    level = api.create_asset("tc.level", "QualificationLevel", folder="Assets/Qualification")
     prop = api.create_asset("tc.data", "QualificationRock", folder="Assets/Qualification", properties={"triangle_count": 2400})
     terrain = api.create_world_asset("tc.terrain", "Terrain", properties={
         "resolution": [33, 33], "cell_size": 100.0, "height_scale": 80.0, "seed": 91,
@@ -56,7 +56,23 @@ def qualify_world_production(
         "cell_size": 1000.0, "loading_range": 1500.0,
         "budgets": {"maximum_loaded_cells": 2, "memory_mb": 16, "io_mb_per_second": 64, "maximum_requests": 1},
     })
-    assets = (terrain, foliage, biome, layer, navigation, lighting, hlod, partition); rows: list[dict[str, Any]] = []
+    level_instance = api.create_world_asset("tc.level_instance", "LevelInstance", properties={"level_asset_id": level.asset_id, "packed": True})
+    world_template = api.create_world_asset("tc.world_template", "WorldTemplate", properties={"root_level_asset_id": level.asset_id, "default_asset_ids": [lighting.asset_id, navigation.asset_id]})
+    spline = api.create_world_asset("tc.spline_asset", "RoadSpline", properties={"points": [{"position": [0, 0, 0]}, {"position": [1000, 0, 0]}]})
+    landscape_layer = api.create_world_asset("tc.landscape_layer", "HeightLayer", properties={"layer_type": "height", "data": {"resolution": [33, 33]}})
+    landscape_material = api.create_world_asset("tc.landscape_material_layer", "GroundLayer", properties={"material_asset_id": prop.asset_id})
+    water = api.create_world_asset("tc.water_body", "Lake", properties={"shape": "lake", "spline_asset_id": spline.asset_id, "depth": 500.0})
+    sky = api.create_world_asset("tc.sky_atmosphere_profile", "EarthSky")
+    navigation_filter = api.create_world_asset("tc.navigation_query_filter", "HumanFilter", properties={"area_costs": {"Walkable": 1.0}})
+    navigation_links = api.create_world_asset("tc.navigation_link_set", "TraversalLinks", properties={"links": [{"id": "jump", "start": [0, 0, 0], "end": [100, 0, 0]}]})
+    spawn_set = api.create_world_asset("tc.spawn_set", "RockSpawns", properties={"entries": [{"key": "rock", "asset_id": prop.asset_id, "weight": 1.0}]})
+    streaming_profile = api.create_world_asset("tc.streaming_source_profile", "PlayerStreaming", properties={"shape": "sphere", "loading_range": 1500.0})
+    registry = api.create_world_asset("tc.world_data_registry", "WorldRegistry", properties={"entries": [{"key": "main_level", "asset_id": level.asset_id}]})
+    rules = api.create_world_asset("tc.procedural_content_rule_set", "PlacementRules", properties={"graph": {"nodes": [{"id": "output", "type": "output"}], "connections": []}})
+    assets = (terrain, foliage, biome, layer, navigation, lighting, hlod, partition,
+              level_instance, world_template, spline, landscape_layer, landscape_material, water, sky,
+              navigation_filter, navigation_links, spawn_set, streaming_profile, registry, rules)
+    rows: list[dict[str, Any]] = []
     backend_types = {"tc.terrain", "tc.navigation_mesh", "tc.lighting_scenario", "tc.hlod_layer", "tc.world_partition"}
     for asset in assets:
         record = api.database.asset(asset.asset_id); assert record is not None

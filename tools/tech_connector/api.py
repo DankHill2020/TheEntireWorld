@@ -90,6 +90,72 @@ API_VERSION = "2.0"
 API_SCHEMA = "tech_connector.api.v2"
 
 
+def unreal_api_index_status(version: str = "5.8") -> dict[str, Any]:
+    """Return canonical Unreal API index location, provenance and record count.
+
+    The checked-in official documentation cache is always reported separately
+    from optional live reflection so callers do not confuse a missing
+    project-local SQLite database with a missing Unreal API index.
+    """
+    from tech_connector.services.unreal.unreal_api_index_service import (
+        unreal_api_index_status as _status,
+    )
+
+    return _status(version)
+
+
+def dcc_api_status(host: str = "") -> dict[str, Any]:
+    """Return native-reference, wrapper and operation health for DCC hosts."""
+    from tech_connector.services.dcc_api_health_service import (
+        dcc_api_health_status,
+        dcc_api_host_status,
+    )
+
+    return dcc_api_host_status(host) if str(host or "").strip() else dcc_api_health_status()
+
+
+def qualify_animation_physics_runtime(
+    output_dir: str | Path,
+    *,
+    include_native_player: bool = True,
+    include_unreal: bool = True,
+    include_character_fixture: bool = False,
+    character_animation_fbx: str | Path = "",
+    unreal_timeout_seconds: float = 180.0,
+) -> dict[str, Any]:
+    """Qualify TC animation/physics systems and the installed Unreal feature API."""
+    from tech_connector.game_engine.integration.animation_physics_runtime_qualification_service import (
+        qualify_animation_physics_runtime as _qualify,
+    )
+
+    return _qualify(
+        output_dir,
+        include_native_player=include_native_player,
+        include_unreal=include_unreal,
+        include_character_fixture=include_character_fixture,
+        character_animation_fbx=character_animation_fbx,
+        unreal_timeout_seconds=unreal_timeout_seconds,
+    )
+
+
+def close_animation_physics_parity_gates(
+    output_directory: str | Path,
+    package_directory: str | Path,
+    *,
+    unreal_timeout_seconds: float = 300.0,
+) -> dict[str, Any]:
+    """Close Control Rig, multiplayer root motion, Chaos, and graphical package gates."""
+
+    from tech_connector.game_engine.integration.animation_physics_gate_closure_service import (
+        close_animation_physics_parity_gates as _close,
+    )
+
+    return _close(
+        output_directory, package_directory,
+        unreal_timeout_seconds=unreal_timeout_seconds,
+    )
+
+
 def _normalize_host(value: str) -> str:
     return str(value or "").strip().lower().replace(" ", "_")
 
@@ -1120,8 +1186,8 @@ class TechConnectorHeadlessAPI:
         self.dcc = DccAPINamespace(self)
         self.kingdom = GameEngineAPINamespace(self)
         self.game_engine = self.kingdom
-        self.garden = SceneViewerAPINamespace(self)
-        self.scene_viewer = self.garden
+        self.scene_viewer = SceneViewerAPINamespace(self)
+        self.garden = UnifiedGardenAPINamespace(self.kingdom, self.scene_viewer)
         self.ophanim = ImageEditorAPINamespace(self)
         self.image_editor = self.ophanim
         self.ui = UiAPINamespace(self, ui_window=self._ui_window)
@@ -3150,15 +3216,66 @@ class SceneViewerAPINamespace:
         )
 
 
+class UnifiedGardenAPINamespace:
+    """One public Garden API spanning engine authoring and its scene viewport.
+
+    ``api.kingdom`` and ``api.scene_viewer`` remain compatibility aliases. New
+    integrations should use ``api.garden`` so the Python surface matches the
+    unified desktop workspace.
+    """
+
+    def __init__(self, editor: GameEngineAPINamespace, scene: SceneViewerAPINamespace) -> None:
+        self._editor = editor
+        self._scene = scene
+
+    def capabilities(self) -> APIResult:
+        editor_result = self._editor.editor_capabilities()
+        scene_result = self._scene.commands()
+        if not editor_result.ok:
+            return editor_result
+        if not scene_result.ok:
+            return scene_result
+        return APIResult(
+            ok=True,
+            result={
+                "schema": f"{API_SCHEMA}.garden.capabilities",
+                "operation": "garden.capabilities",
+                "value": {
+                    "workspace": "The Garden",
+                    "editor": editor_result.result,
+                    "scene": scene_result.result,
+                    "compatibility_aliases": ["kingdom", "game_engine", "scene_viewer"],
+                },
+            },
+            entitlement=editor_result.entitlement,
+            provenance=editor_result.provenance,
+        )
+
+    def __getattr__(self, name: str) -> Any:
+        editor_value = getattr(self._editor, name, None)
+        if editor_value is not None:
+            return editor_value
+        scene_value = getattr(self._scene, name, None)
+        if scene_value is not None:
+            return scene_value
+        raise AttributeError(f"Garden API has no operation {name!r}")
+
+
 OPHANIM_EDITOR_ACTIONS: dict[str, str] = {
     "undo": "History", "redo": "History",
     "add_new_layer": "Layers", "duplicate_active_layer": "Layers",
     "delete_active_layer": "Layers", "toggle_active_layer_lock": "Layers",
+    "move_active_layer": "Layers", "rename_active_layer": "Layers",
     "add_text_layer": "Layers", "edit_active_text": "Layers",
     "refresh_active_link": "Layers", "align_active_smart_layer": "Layers",
+    "link_image_layer": "Layers", "add_layer_mask_to_active": "Layers",
+    "toggle_layer_mask_edit": "Layers",
     "invert_selection": "Selection", "clear_selection": "Selection",
     "copy_selection_to_new_layer": "Selection", "delete_selected_pixels": "Selection",
     "paste_image_as_layer": "Selection", "crop_to_selection": "Selection",
+    "copy_selection_to_clipboard": "Selection",
+    "fit_image_to_view": "View", "zoom_image_view": "View",
+    "flip_canvas_horizontal": "View", "flip_canvas_vertical": "View",
     "invert_active_layer_colors": "Color", "apply_gradient_map": "Color",
     "apply_brightness_contrast_adjustment": "Color",
     "apply_curves_levels_adjustment": "Color",
@@ -3171,9 +3288,13 @@ OPHANIM_EDITOR_ACTIONS: dict[str, str] = {
     "apply_sepia_vintage_filter": "Effects",
     "apply_pixel_art_filter": "Effects",
     "apply_posterize_threshold": "Effects",
+    "apply_magic_cutout_segmentation": "Effects",
+    "remove_background_ai": "Effects", "content_aware_fill": "Effects",
     "flip_normal_map_green_channel": "Textures",
     "import_pbr_texture_set": "Textures",
     "export_channel_packed_orm": "Textures",
+    "bake_textures_to_material": "Textures", "bake_material_to_textures": "Textures",
+    "apply_fix_to_dcc": "DCC", "apply_dcc_fix": "DCC",
 }
 
 
@@ -3213,12 +3334,44 @@ class ImageEditorAPINamespace:
 
         return ImageEditorWindow
 
+    @staticmethod
+    def _active_editor_widget():
+        from PySide6.QtWidgets import QApplication
+        from tech_connector.ui.image_editor_widget import ImageEditorWidget, ImageEditorWindow
+
+        application = QApplication.instance()
+        if application is None:
+            return None
+        windows = list(getattr(ImageEditorWindow, "_instances", ()))
+        window = next((item for item in reversed(windows) if item.isVisible()), None)
+        if window is not None and window.current_editor() is not None:
+            return window.current_editor()
+        # Ophanim is normally embedded in the Tech Connector workspace rather
+        # than hosted by ImageEditorWindow. Include that first-class surface.
+        editors = [item for item in application.allWidgets() if isinstance(item, ImageEditorWidget)]
+        return next((item for item in reversed(editors) if item.isVisible()), editors[-1] if editors else None)
+
     def actions(self) -> APIResult:
         """List supported actions on the currently open Ophanim editor tab."""
+        def _actions() -> list[dict[str, Any]]:
+            from tech_connector.ui.image_editor_widget import ImageEditorWidget
+
+            rows = []
+            for name, category in sorted(OPHANIM_EDITOR_ACTIONS.items()):
+                handler = getattr(ImageEditorWidget, name, None)
+                rows.append({
+                    "name": name,
+                    "category": category,
+                    "signature": str(inspect.signature(handler)) if callable(handler) else "unavailable",
+                    "documentation": inspect.getdoc(handler) or "" if callable(handler) else "",
+                    "requires_open_editor": True,
+                    "available": callable(handler),
+                })
+            return rows
+
         return self._run(
             "ophanim.actions",
-            lambda: [{"name": name, "category": category, "requires_open_editor": True}
-                     for name, category in sorted(OPHANIM_EDITOR_ACTIONS.items())],
+            _actions,
             schema=f"{API_SCHEMA}.ophanim.actions",
         )
 
@@ -3235,11 +3388,7 @@ class ImageEditorAPINamespace:
             application = QApplication.instance()
             if application is None or QThread.currentThread() != application.thread():
                 raise RuntimeError("Ophanim actions must run on the desktop UI thread.")
-            windows = list(getattr(self._editor(), "_instances", ()))
-            window = next((item for item in reversed(windows) if item.isVisible()), None)
-            if window is None:
-                raise RuntimeError("No open Ophanim window is available.")
-            editor = window.current_editor()
+            editor = self._active_editor_widget()
             if editor is None:
                 raise RuntimeError("No active Ophanim document is available.")
             method = getattr(editor, name, None)

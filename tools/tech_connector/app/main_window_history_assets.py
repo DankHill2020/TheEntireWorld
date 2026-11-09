@@ -642,22 +642,115 @@ class MainWindowHistoryAssetsMixin:
     def _history_item_filename(self, item):
         if item is None:
             return ""
-        return str(item.data(Qt.UserRole) or item.text() or "")
+        stored = item.data(Qt.UserRole)
+        if stored is not None:
+            return str(stored)
+        return str(item.text() or "")
 
     def refresh_history(self):
+        from tech_connector.ui.chat_history_model import (
+            apply_history_metadata,
+            filter_history_entries,
+            load_history_metadata,
+            load_chat_history_entry,
+        )
+
         self.history.clear()
-        for idx, p in enumerate(sorted(HISTORY_DIR.glob("*.json"), reverse=True)):
-            if idx >= 200:
-                self.history.addItem("... older history omitted at startup ...")
-                break
-            item = QListWidgetItem(self._history_display_name(p))
-            item.setData(Qt.UserRole, p.name)
-            item.setToolTip(p.name)
+        query = ""
+        if hasattr(self, "chat_history_search"):
+            query = self.chat_history_search.text().strip()
+
+        cache = getattr(self, "_chat_history_entry_cache", {})
+        refreshed_cache = {}
+        entries = []
+        metadata = load_history_metadata(HISTORY_DIR)
+        self._chat_history_metadata = metadata
+        paths = [
+            path
+            for path in HISTORY_DIR.glob("chat_*.json")
+            if path.is_file()
+        ]
+        for path in paths:
+            try:
+                stat = path.stat()
+                signature = (stat.st_mtime_ns, stat.st_size)
+            except OSError:
+                continue
+            cached = cache.get(path.name)
+            if cached and cached[0] == signature:
+                base_entry = cached[1]
+            else:
+                base_entry = load_chat_history_entry(path)
+            refreshed_cache[path.name] = (signature, base_entry)
+            entry = apply_history_metadata(
+                base_entry,
+                metadata.get(path.name),
+            )
+            entries.append(entry)
+        self._chat_history_entry_cache = refreshed_cache
+
+        entries.sort(
+            key=lambda entry: (entry.pinned, entry.timestamp),
+            reverse=True,
+        )
+        entries = filter_history_entries(entries, query)
+        if not entries:
+            empty_label = (
+                "No conversations match your search"
+                if query
+                else "No saved conversations yet"
+            )
+            empty = QListWidgetItem(empty_label)
+            empty.setData(Qt.UserRole, "")
+            empty.setFlags(Qt.NoItemFlags)
+            self.history.addItem(empty)
+            return
+
+        current_group = ""
+        for idx, entry in enumerate(entries[:200]):
+            if entry.group != current_group:
+                current_group = entry.group
+                group_item = QListWidgetItem(current_group.upper())
+                group_item.setData(Qt.UserRole, "")
+                group_item.setFlags(Qt.NoItemFlags)
+                self.history.addItem(group_item)
+
+            if entry.group in {"Today", "Yesterday"}:
+                time_label = entry.timestamp.strftime("%I:%M %p").lstrip("0")
+            else:
+                time_label = entry.timestamp.strftime("%b %d")
+            details = [time_label, f"{entry.message_count} messages"]
+            if entry.route_label:
+                details.append(entry.route_label)
+            title = entry.title[:72].rstrip()
+            preview = entry.preview[:112].rstrip()
+            item = QListWidgetItem(
+                f"{title}\n{'  |  '.join(details)}\n{preview}"
+            )
+            item.setData(Qt.UserRole, entry.filename)
+            item.setData(int(Qt.UserRole) + 1, entry.title)
+            item.setData(int(Qt.UserRole) + 2, entry.pinned)
+            item.setToolTip(
+                f"{entry.title}\n\n{entry.preview}\n\n{entry.filename}"
+            )
             self.history.addItem(item)
+        if len(entries) > 200:
+            omitted = QListWidgetItem(
+                f"{len(entries) - 200} older conversations omitted"
+            )
+            omitted.setData(Qt.UserRole, "")
+            omitted.setFlags(Qt.NoItemFlags)
+            self.history.addItem(omitted)
 
     def save_history(self):
+        if not self.current_session:
+            if hasattr(self, "set_live_process"):
+                self.set_live_process("Nothing to save yet")
+            return
         p = HISTORY_DIR / self._thread_history_filename(self.current_session)
         p.write_text(json.dumps(self.current_session, indent=2), encoding="utf-8")
+        if hasattr(self, "_chat_history_entry_cache"):
+            self._chat_history_entry_cache.pop(p.name, None)
         self.refresh_history()
         self.append(f"\n[Saved chat: {self._thread_history_title(self.current_session)}]\n")
 
@@ -734,9 +827,17 @@ class MainWindowHistoryAssetsMixin:
             self.set_live_process("New chat ready")
 
     def load_history_item(self, item):
-        p = HISTORY_DIR / self._history_item_filename(item)
+        filename = self._history_item_filename(item)
+        if not filename:
+            return
+        p = HISTORY_DIR / filename
         try:
-            self.current_session = json.loads(p.read_text(encoding="utf-8"))
+            payload = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(payload, dict):
+                payload = payload.get("messages") or payload.get("session") or []
+            if not isinstance(payload, list):
+                raise ValueError("Conversation file does not contain a message list")
+            self.current_session = payload
             self.service.current_session = self.current_session
         except Exception as e:
             self.append(f"\n[History] Error reading history file: {e}\n")
@@ -764,26 +865,64 @@ class MainWindowHistoryAssetsMixin:
         self.refresh_snippets_list()
 
     def show_history_context_menu(self, pos):
+        from tech_connector.ui.chat_history_model import save_history_metadata
+
         item = self.history.itemAt(pos)
+        filename = self._history_item_filename(item)
         menu = QMenu(self)
         load_act = menu.addAction("Load Chat")
+        rename_act = menu.addAction("Rename")
+        pinned = bool(item.data(int(Qt.UserRole) + 2)) if item else False
+        pin_act = menu.addAction("Unpin" if pinned else "Pin")
         delete_act = menu.addAction("Delete Chat")
         clear_all_act = menu.addAction("Clear All History")
 
-        if not item:
+        if not item or not filename:
             load_act.setEnabled(False)
+            rename_act.setEnabled(False)
+            pin_act.setEnabled(False)
             delete_act.setEnabled(False)
 
         action = menu.exec(self.history.mapToGlobal(pos))
-        if action == load_act and item:
+        if action == load_act and item and filename:
             self.load_history_item(item)
-        elif action == delete_act and item:
-            filename = self._history_item_filename(item)
+        elif action == rename_act and item and filename:
+            current_title = str(item.data(int(Qt.UserRole) + 1) or "")
+            title, accepted = QInputDialog.getText(
+                self,
+                "Rename Conversation",
+                "Conversation name:",
+                text=current_title,
+            )
+            title = re.sub(r"\s+", " ", title).strip()
+            if accepted and title:
+                metadata = dict(getattr(self, "_chat_history_metadata", {}) or {})
+                values = dict(metadata.get(filename) or {})
+                values["title"] = title[:96]
+                metadata[filename] = values
+                save_history_metadata(HISTORY_DIR, metadata)
+                self._chat_history_entry_cache.pop(filename, None)
+                self.refresh_history()
+        elif action == pin_act and item and filename:
+            metadata = dict(getattr(self, "_chat_history_metadata", {}) or {})
+            values = dict(metadata.get(filename) or {})
+            values["pinned"] = not pinned
+            metadata[filename] = values
+            save_history_metadata(HISTORY_DIR, metadata)
+            self._chat_history_entry_cache.pop(filename, None)
+            self.refresh_history()
+        elif action == delete_act and item and filename:
             p = HISTORY_DIR / filename
             try:
                 if p.exists():
                     p.unlink()
-                self.history.takeItem(self.history.row(item))
+                if hasattr(self, "_chat_history_entry_cache"):
+                    self._chat_history_entry_cache.pop(filename, None)
+                metadata = dict(getattr(self, "_chat_history_metadata", {}) or {})
+                if filename in metadata:
+                    metadata.pop(filename, None)
+                    save_history_metadata(HISTORY_DIR, metadata)
+                self.refresh_history()
                 self.append(f"\n[History] Deleted chat log: {filename}\n")
             except Exception as e:
                 QMessageBox.critical(
@@ -800,10 +939,13 @@ class MainWindowHistoryAssetsMixin:
                     == QMessageBox.Yes
             ):
                 for p in HISTORY_DIR.glob("*.json"):
+                    if not p.name.startswith("chat_"):
+                        continue
                     try:
                         p.unlink()
                     except Exception:
                         pass
+                save_history_metadata(HISTORY_DIR, {})
                 self.refresh_history()
                 if hasattr(self, "clear_visible_chat_state"):
                     self.clear_visible_chat_state()

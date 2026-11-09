@@ -336,10 +336,8 @@ class AssetProductionService:
                 derived_outputs.append({"kind": "gameplay_class_runtime",
                                         "path": self._project_relative(class_artifact.path),
                                         "content_hash": class_artifact.content_hash})
-            if record.asset_type in {
-                "tc.terrain", "tc.foliage_type", "tc.biome", "tc.navigation_mesh",
-                "tc.lighting_scenario", "tc.data_layer", "tc.hlod_layer", "tc.world_partition",
-            }:
+            from .world_asset_service import WORLD_ASSET_TYPES
+            if record.asset_type in WORLD_ASSET_TYPES:
                 from .world_asset_service import WorldAssetService
 
                 world_artifact = WorldAssetService(self.project_root, self.database).compile(
@@ -376,10 +374,8 @@ class AssetProductionService:
                     "kind": "ui_layout_preview", "path": self._project_relative(ui_artifact.path),
                     "content_hash": ui_artifact.content_hash,
                 })
-            if record.asset_type in {
-                "tc.dcc_scene", "tc.dcc_reference", "tc.usd_stage", "tc.geometry_cache",
-                "tc.volume_cache", "tc.dependency_manifest",
-            }:
+            from .source_asset_service import SOURCE_ASSET_TYPES
+            if record.asset_type in SOURCE_ASSET_TYPES:
                 from .source_asset_service import SourceAssetService
 
                 source_artifact = SourceAssetService(self.project_root, self.database).cook_manifest(
@@ -389,11 +385,108 @@ class AssetProductionService:
                     "kind": "source_manifest", "path": self._project_relative(source_artifact.path),
                     "content_hash": source_artifact.content_hash,
                 })
-            if record.asset_type in {
-                "tc.editable_mesh", "tc.curve", "tc.nurbs_surface", "tc.morph_target_set",
-                "tc.vertex_attribute_set", "tc.uv_layout", "tc.mesh_lod_set", "tc.instancer_set",
-                "tc.mesh_deformer_stack",
-            }:
+            from .pipeline_asset_service import PIPELINE_ASSET_TYPES
+            if record.asset_type in PIPELINE_ASSET_TYPES:
+                from .pipeline_asset_service import PipelineAssetService
+
+                pipeline_artifact = PipelineAssetService(self.project_root, self.database).cook(
+                    record.asset_id, platform=str(platform), quality=str(quality),
+                )
+                derived_outputs.append({
+                    "kind": "pipeline_manifest", "path": self._project_relative(pipeline_artifact.path),
+                    "content_hash": pipeline_artifact.content_hash,
+                })
+            from .rendering_asset_service import RENDERING_ASSET_TYPES
+            if record.asset_type in RENDERING_ASSET_TYPES:
+                from .rendering_asset_service import RenderingAssetService
+
+                rendering_artifact = RenderingAssetService(self.project_root, self.database).cook(
+                    record.asset_id, platform=str(platform), quality=str(quality),
+                )
+                derived_outputs.append({
+                    "kind": "rendering_runtime", "path": self._project_relative(rendering_artifact.path),
+                    "content_hash": rendering_artifact.content_hash,
+                })
+            from .animation_production_service import ANIMATION_PRODUCTION_ASSET_TYPES
+            if record.asset_type in ANIMATION_PRODUCTION_ASSET_TYPES:
+                from .animation_production_service import AnimationProductionService
+
+                animation_production_artifact = AnimationProductionService(self.project_root, self.database).cook(
+                    record.asset_id, platform=str(platform), quality=str(quality),
+                )
+                derived_outputs.append({
+                    "kind": "animation_production_runtime",
+                    "path": self._project_relative(animation_production_artifact.path),
+                    "content_hash": animation_production_artifact.content_hash,
+                })
+            from .simulation_asset_service import SIMULATION_ASSET_TYPES
+            if record.asset_type in SIMULATION_ASSET_TYPES:
+                from .simulation_asset_service import SimulationAssetService
+
+                simulation_artifact = SimulationAssetService(self.project_root, self.database).cook(
+                    record.asset_id, platform=str(platform), quality=str(quality),
+                )
+                derived_outputs.append({
+                    "kind": "simulation_asset_runtime", "path": self._project_relative(simulation_artifact.path),
+                    "content_hash": simulation_artifact.content_hash,
+                })
+            from .physics_product_service import PHYSICS_PRODUCT_TYPES
+            if record.asset_type in PHYSICS_PRODUCT_TYPES:
+                from .physics_product_service import PhysicsProductService
+
+                physics_artifact = PhysicsProductService(self.project_root, self.database).cook(
+                    record.asset_id, platform=str(platform), quality=str(quality),
+                )
+                derived_outputs.append({
+                    "kind": "physics_product_runtime", "path": self._project_relative(physics_artifact.path),
+                    "content_hash": physics_artifact.content_hash,
+                })
+            from .gameplay_system_asset_service import GAMEPLAY_SYSTEM_TYPES
+            if record.asset_type in GAMEPLAY_SYSTEM_TYPES:
+                from .gameplay_system_asset_service import GameplaySystemAssetService
+
+                gameplay_artifact = GameplaySystemAssetService(self.project_root, self.database).cook(
+                    record.asset_id, platform=str(platform), quality=str(quality),
+                )
+                derived_outputs.append({
+                    "kind": "gameplay_system_runtime", "path": self._project_relative(gameplay_artifact.path),
+                    "content_hash": gameplay_artifact.content_hash,
+                })
+            from .ui_2d_asset_service import UI_2D_ASSET_TYPES
+            if record.asset_type in UI_2D_ASSET_TYPES:
+                from .ui_2d_asset_service import UI2DAssetService
+
+                ui_2d_artifact = UI2DAssetService(self.project_root, self.database).cook(
+                    record.asset_id, platform=str(platform), quality=str(quality),
+                )
+                derived_outputs.append({
+                    "kind": "ui_2d_runtime", "path": self._project_relative(ui_2d_artifact.path),
+                    "content_hash": ui_2d_artifact.content_hash,
+                })
+            from .audio_production_asset_service import AUDIO_PRODUCTION_TYPES
+            if record.asset_type in AUDIO_PRODUCTION_TYPES:
+                from .audio_production_asset_service import AudioProductionAssetService
+
+                audio_artifact = AudioProductionAssetService(self.project_root, self.database).cook(
+                    record.asset_id, platform=str(platform), quality=str(quality),
+                )
+                derived_outputs.append({
+                    "kind": "audio_production_runtime", "path": self._project_relative(audio_artifact.path),
+                    "content_hash": audio_artifact.content_hash,
+                })
+            from .media_production_asset_service import MEDIA_PRODUCTION_TYPES
+            if record.asset_type in MEDIA_PRODUCTION_TYPES:
+                from .media_production_asset_service import MediaProductionAssetService
+
+                media_artifact = MediaProductionAssetService(self.project_root, self.database).cook(
+                    record.asset_id, platform=str(platform), quality=str(quality),
+                )
+                derived_outputs.append({
+                    "kind": "media_production_runtime", "path": self._project_relative(media_artifact.path),
+                    "content_hash": media_artifact.content_hash,
+                })
+            from .canonical_geometry_service import CANONICAL_GEOMETRY_TYPES
+            if record.asset_type in CANONICAL_GEOMETRY_TYPES:
                 from .canonical_geometry_service import CanonicalGeometryService
 
                 geometry_artifact = CanonicalGeometryService(self.project_root, self.database).cook(
@@ -407,6 +500,8 @@ class AssetProductionService:
                 "tc.rig_definition", "tc.rig_mapping", "tc.rig_module", "tc.control_shape_library",
                 "tc.constraint_graph", "tc.deformer_graph", "tc.corrective_shape_set", "tc.pose_library",
                 "tc.rig_test_pose_set", "tc.rig_calibration_profile",
+                "tc.blend_shape_rig", "tc.pose_space_deformer", "tc.muscle_rig",
+                "tc.facial_rig", "tc.body_rig", "tc.retarget_profile",
             }:
                 from .rig_asset_service import RigAssetService
 

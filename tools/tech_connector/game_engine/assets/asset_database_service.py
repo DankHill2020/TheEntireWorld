@@ -527,7 +527,9 @@ class AssetDatabase:
     def _configure_database(self) -> None:
         """Apply persistent SQLite settings once instead of on every read."""
 
-        with sqlite3.connect(self.database_path, timeout=30.0) as connection:
+        with sqlite3.connect(
+            self.database_path, timeout=30.0, factory=_AutoClosingConnection,
+        ) as connection:
             connection.execute("PRAGMA journal_mode = WAL")
             connection.execute("PRAGMA synchronous = NORMAL")
             connection.execute("PRAGMA busy_timeout = 30000")

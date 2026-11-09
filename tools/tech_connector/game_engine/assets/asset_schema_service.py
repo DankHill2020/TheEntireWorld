@@ -82,6 +82,61 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("strict", "Strict Resolution", True, "Treat missing or changed pinned dependencies as errors."),
         AssetPropertyDescriptor("notes", "Notes", "", "Human-readable publish or conversion notes."),
     ),
+    "tc.usd_layer": (
+        AssetPropertyDescriptor("managed_source_path", "Managed USD Layer", "", "Project-managed USD layer source."),
+        AssetPropertyDescriptor("original_source_path", "Original Source", "", "External layer selected for ingestion."),
+        AssetPropertyDescriptor("source_hash", "Source SHA-256", "", "Content identity used for incremental conversion."),
+        AssetPropertyDescriptor("source_size", "Source Bytes", 0, "Managed source file size."),
+        AssetPropertyDescriptor("source_modified_ns", "Source Modified", 0, "Managed source modification timestamp."),
+        AssetPropertyDescriptor("layer_role", "Layer Role", "sublayer", "Root, sublayer, reference, payload, or override."),
+        AssetPropertyDescriptor("references", "Layer Dependencies", [], "Referenced TC source assets."),
+        AssetPropertyDescriptor("muted", "Muted", False, "Exclude this layer without deleting it."),
+    ),
+    "tc.asset_variant_set": (
+        AssetPropertyDescriptor("source_asset_id", "Source Asset", "", "Asset whose alternatives are described."),
+        AssetPropertyDescriptor("selection", "Active Variant", "", "Variant selected for preview and cook."),
+        AssetPropertyDescriptor("variants", "Variants", [], "Named alternatives with asset references and overrides."),
+        AssetPropertyDescriptor("fallback", "Fallback Variant", "", "Selection used when the requested variant is unavailable."),
+    ),
+    "tc.point_cache": (
+        AssetPropertyDescriptor("managed_source_path", "Managed Point Cache", "", "Project-managed MDD, PC2, or point cache."),
+        AssetPropertyDescriptor("original_source_path", "Original Source", "", "External cache selected for ingestion."),
+        AssetPropertyDescriptor("source_hash", "Source SHA-256", "", "Content identity used for incremental conversion."),
+        AssetPropertyDescriptor("source_size", "Source Bytes", 0, "Managed source file size."),
+        AssetPropertyDescriptor("source_modified_ns", "Source Modified", 0, "Managed source modification timestamp."),
+        AssetPropertyDescriptor("frame_range", "Frame Range", [1.0, 1.0], "Inclusive cache frame range."),
+        AssetPropertyDescriptor("sample_rate", "Sample Rate", 24.0, "Samples per second."),
+        AssetPropertyDescriptor("point_count", "Point Count", 0, "Expected stable point count."),
+        AssetPropertyDescriptor("streaming", "Streaming", True, "Stream frames instead of preloading the entire cache."),
+    ),
+    "tc.material_exchange_package": (
+        AssetPropertyDescriptor("managed_source_path", "Managed Material Source", "", "Project-managed MaterialX or exchange document."),
+        AssetPropertyDescriptor("original_source_path", "Original Source", "", "External material package selected for ingestion."),
+        AssetPropertyDescriptor("source_hash", "Source SHA-256", "", "Content identity used for incremental conversion."),
+        AssetPropertyDescriptor("source_size", "Source Bytes", 0, "Managed source file size."),
+        AssetPropertyDescriptor("source_modified_ns", "Source Modified", 0, "Managed source modification timestamp."),
+        AssetPropertyDescriptor("materials", "Materials", [], "Material documents and canonical destinations."),
+        AssetPropertyDescriptor("textures", "Textures", [], "Texture dependencies and color-space intent."),
+        AssetPropertyDescriptor("references", "Dependencies", [], "Referenced source or canonical assets."),
+    ),
+    "tc.animation_take_package": (
+        AssetPropertyDescriptor("managed_source_path", "Managed Animation Source", "", "Project-managed animation package."),
+        AssetPropertyDescriptor("original_source_path", "Original Source", "", "External animation package selected for ingestion."),
+        AssetPropertyDescriptor("source_hash", "Source SHA-256", "", "Content identity used for incremental conversion."),
+        AssetPropertyDescriptor("source_size", "Source Bytes", 0, "Managed source file size."),
+        AssetPropertyDescriptor("source_modified_ns", "Source Modified", 0, "Managed source modification timestamp."),
+        AssetPropertyDescriptor("takes", "Animation Takes", [], "Named takes with ranges, sample rates, and targets."),
+        AssetPropertyDescriptor("skeleton_asset_id", "Skeleton", "", "Optional canonical target skeleton."),
+        AssetPropertyDescriptor("references", "Dependencies", [], "Referenced source or canonical assets."),
+    ),
+    "tc.dcc_publish_package": (
+        AssetPropertyDescriptor("root_asset_ids", "Publish Roots", [], "Source and canonical assets included in this publish."),
+        AssetPropertyDescriptor("version", "Publish Version", "1.0.0", "Human-readable publish version."),
+        AssetPropertyDescriptor("status", "Status", "draft", "Draft, review, approved, or released."),
+        AssetPropertyDescriptor("destination", "Destination", "project", "Project, depot, package, or external destination."),
+        AssetPropertyDescriptor("validation_rule_set_asset_id", "Validation Rules", "", "Rules that must pass before release."),
+        AssetPropertyDescriptor("notes", "Release Notes", "", "Intent, compatibility, and known limitations."),
+    ),
     "tc.editable_mesh": (
         AssetPropertyDescriptor("source_asset_id", "Source Asset", "", "DCC Scene or interchange asset that owns provenance."),
         AssetPropertyDescriptor("topology", "Topology", {"vertices": [], "faces": []}, "Editable polygon vertices and faces."),
@@ -168,6 +223,7 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("pose_library_asset_id", "Pose Library", "", "Reusable authored control poses."),
         AssetPropertyDescriptor("test_pose_set_asset_id", "Test Poses", "", "Validation poses and expected results."),
         AssetPropertyDescriptor("calibration_profile_asset_id", "Calibration", "", "Neutral pose, measurements, and axis conventions."),
+        AssetPropertyDescriptor("specialist_asset_ids", "Specialist Rig Assets", [], "Body, facial, muscle, pose-space, blend-shape, and retarget assets discovered in the source."),
     ),
     "tc.rig_mapping": (
         AssetPropertyDescriptor("rig_definition_asset_id", "Owning Rig", "", "Rig definition that owns this weak-linked mapping."),
@@ -220,6 +276,50 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("neutral_pose", "Neutral Pose", {}, "Expected neutral control and joint values."),
         AssetPropertyDescriptor("measurements", "Measurements", {}, "Named body, face, limb, and proportion measurements."),
         AssetPropertyDescriptor("axis_conventions", "Axis Conventions", {}, "Aim, up, handedness, unit, and mirror conventions."),
+    ),
+    "tc.blend_shape_rig": (
+        AssetPropertyDescriptor("rig_definition_asset_id", "Owning Rig", "", "Rig definition driving this blend-shape system."),
+        AssetPropertyDescriptor("base_mesh_asset_id", "Base Mesh", "", "Canonical mesh receiving blend-shape deformation."),
+        AssetPropertyDescriptor("corrective_shape_set_asset_id", "Corrective Shapes", "", "Driven corrective shapes evaluated by this blend-shape system."),
+        AssetPropertyDescriptor("vertex_count", "Vertex Count", 0, "Required topology count used to validate portable sparse deltas."),
+        AssetPropertyDescriptor("channels", "Blend Shape Channels", [], "Targets, in-betweens, masks, aliases, limits, and drivers."),
+        AssetPropertyDescriptor("evaluation_order", "Evaluation Order", [], "Stable blend-shape channel and combination order."),
+    ),
+    "tc.pose_space_deformer": (
+        AssetPropertyDescriptor("rig_definition_asset_id", "Owning Rig", "", "Rig definition providing pose drivers."),
+        AssetPropertyDescriptor("base_mesh_asset_id", "Base Mesh", "", "Canonical mesh receiving pose-space corrections."),
+        AssetPropertyDescriptor("corrective_shape_set_asset_id", "Corrective Shapes", "", "Sparse corrective shapes produced by pose-space drivers."),
+        AssetPropertyDescriptor("deformers", "Pose-Space Deformers", [], "Driver poses, radial basis settings, masks, and sparse corrections."),
+    ),
+    "tc.muscle_rig": (
+        AssetPropertyDescriptor("rig_definition_asset_id", "Owning Rig", "", "Rig definition driving muscle activation."),
+        AssetPropertyDescriptor("base_mesh_asset_id", "Base Mesh", "", "Canonical skin surface receiving tissue deformation."),
+        AssetPropertyDescriptor("muscles", "Muscles", [], "Fiber direction, attachments, activation maps, bulge, slide, jiggle, and collision settings."),
+        AssetPropertyDescriptor("tissue_layers", "Tissue Layers", [], "Ordered muscle, fat, skin, and secondary-motion layers."),
+        AssetPropertyDescriptor("fallback_policy", "Fallback", "pose_correctives", "Native muscle, pose correctives, morph bake, or point cache."),
+    ),
+    "tc.facial_rig": (
+        AssetPropertyDescriptor("rig_definition_asset_id", "Owning Rig", "", "Parent character rig definition."),
+        AssetPropertyDescriptor("controls", "Facial Controls", [], "Facial control channels, regions, limits, shapes, and driven outputs."),
+        AssetPropertyDescriptor("solver", "Facial Solver", {}, "Joint, blend-shape, FACS, RigLogic/DNA, or custom solver settings."),
+        AssetPropertyDescriptor("poses", "Facial Poses", [], "Expressions, phonemes, visemes, and corrective combinations."),
+        AssetPropertyDescriptor("fallback_policy", "Fallback", "blend_shapes", "Runtime solver, blend-shape bake, joints, or animation cache."),
+    ),
+    "tc.body_rig": (
+        AssetPropertyDescriptor("rig_definition_asset_id", "Owning Rig", "", "Parent character rig definition."),
+        AssetPropertyDescriptor("controls", "Body Controls", [], "Root, spine, limb, hand, foot, digit, prop, and secondary controls."),
+        AssetPropertyDescriptor("modules", "Body Modules", [], "Reusable anatomical modules and interfaces."),
+        AssetPropertyDescriptor("spaces", "Spaces", [], "Parent spaces and switch behavior."),
+        AssetPropertyDescriptor("fallback_policy", "Fallback", "skeleton_animation", "Runtime control rig or baked skeleton animation."),
+    ),
+    "tc.retarget_profile": (
+        AssetPropertyDescriptor("rig_definition_asset_id", "Owning Rig", "", "Target or shared rig definition."),
+        AssetPropertyDescriptor("source_rig_asset_id", "Source Rig", "", "Source rig or mapping profile."),
+        AssetPropertyDescriptor("target_rig_asset_id", "Target Rig", "", "Target rig or mapping profile."),
+        AssetPropertyDescriptor("chain_mapping", "Chain Mapping", [], "Source-to-target semantic chain mapping."),
+        AssetPropertyDescriptor("source_pose", "Source Retarget Pose", {}, "Source alignment pose."),
+        AssetPropertyDescriptor("target_pose", "Target Retarget Pose", {}, "Target alignment pose."),
+        AssetPropertyDescriptor("root_settings", "Root Motion", {}, "Scale, translation, rotation, and root-motion transfer settings."),
     ),
     "tc.procedural_graph": (
         AssetPropertyDescriptor("graph", "Procedural Graph", {}, "Non-destructive point, instance, mesh, terrain, and shape-grammar node graph."),
@@ -382,6 +482,143 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("defines", "Compile Defines", {}, "Named static compilation defines."),
         AssetPropertyDescriptor("include_asset_ids", "Includes / Functions", [], "Reusable shader graph and material-function dependencies."),
         AssetPropertyDescriptor("platform_overrides", "Platform Overrides", {}, "Per-platform features, defines, and precision policies."),
+    ),
+    "tc.material_function": (
+        AssetPropertyDescriptor("inputs", "Inputs", [], "Typed function inputs with defaults and editor metadata."),
+        AssetPropertyDescriptor("outputs", "Outputs", [{"name": "result", "type": "float3"}], "Typed function outputs."),
+        AssetPropertyDescriptor("graph", "Function Graph", {"nodes": [], "connections": []}, "Reusable material operations."),
+        AssetPropertyDescriptor("expose_to_library", "Expose to Library", True, "Show this function in material graph menus."),
+    ),
+    "tc.shader_function": (
+        AssetPropertyDescriptor("stage_compatibility", "Stage Compatibility", ["vertex", "fragment", "compute"], "Shader stages allowed to call this function."),
+        AssetPropertyDescriptor("inputs", "Inputs", [], "Typed shader inputs."),
+        AssetPropertyDescriptor("outputs", "Outputs", [{"name": "result", "type": "float4"}], "Typed shader outputs."),
+        AssetPropertyDescriptor("graph", "Function Graph", {"nodes": [], "connections": []}, "Portable shader operations."),
+    ),
+    "tc.material_parameter_collection": (
+        AssetPropertyDescriptor("parameters", "Parameters", [{"name": "global_tint", "type": "color", "default": [1, 1, 1, 1]}], "Globally addressable scalar, vector, color, texture, and boolean values."),
+        AssetPropertyDescriptor("update_frequency", "Update Frequency", "per_frame", "Static, per-level, per-frame, or event-driven upload policy."),
+        AssetPropertyDescriptor("platform_overrides", "Platform Overrides", {}, "Per-platform defaults and packing."),
+    ),
+    "tc.texture_2d": (
+        AssetPropertyDescriptor("source_asset_id", "Source Image", "", "Imported Texture or Image Project used to build this texture."),
+        AssetPropertyDescriptor("dimensions", "Dimensions", [1, 1], "Width and height in pixels."),
+        AssetPropertyDescriptor("format", "Format", "rgba8", "Runtime pixel format."),
+        AssetPropertyDescriptor("color_space", "Color Space", "srgb", "sRGB, linear, ACEScg, or profile-managed source space."),
+        AssetPropertyDescriptor("mip_policy", "Mip Policy", "generate", "Generate, preserve, stream, or disable mipmaps."),
+        AssetPropertyDescriptor("compression", "Compression", "auto", "Target-aware compression policy."),
+    ),
+    "tc.texture_cube": (
+        AssetPropertyDescriptor("source_asset_id", "Equirectangular Source", "", "Optional panorama converted into cube faces."),
+        AssetPropertyDescriptor("faces", "Cube Faces", [], "Positive/negative X, Y, and Z texture assets."),
+        AssetPropertyDescriptor("resolution", "Face Resolution", 512, "Square resolution for each face."),
+        AssetPropertyDescriptor("color_space", "Color Space", "linear", "Working color space."),
+        AssetPropertyDescriptor("generate_irradiance", "Generate Irradiance", True, "Build diffuse irradiance convolution."),
+        AssetPropertyDescriptor("generate_reflection", "Generate Reflection", True, "Build prefiltered specular reflection mips."),
+    ),
+    "tc.texture_array": (
+        AssetPropertyDescriptor("layers", "Layers", [], "Ordered compatible Texture 2D assets."),
+        AssetPropertyDescriptor("dimensions", "Layer Dimensions", [1, 1], "Required width and height for every layer."),
+        AssetPropertyDescriptor("format", "Format", "rgba8", "Shared runtime format."),
+        AssetPropertyDescriptor("resample_policy", "Resample Policy", "reject", "Reject, fit, crop, or pad incompatible layers."),
+    ),
+    "tc.volume_texture": (
+        AssetPropertyDescriptor("source_asset_id", "Volume Source", "", "Volume cache, image stack, or generated source."),
+        AssetPropertyDescriptor("dimensions", "Dimensions", [1, 1, 1], "Width, height, and depth in voxels."),
+        AssetPropertyDescriptor("format", "Format", "r16f", "Runtime voxel format."),
+        AssetPropertyDescriptor("address_mode", "Address Mode", "clamp", "Clamp, wrap, or border sampling."),
+        AssetPropertyDescriptor("streaming", "Streaming", True, "Stream volume bricks where supported."),
+    ),
+    "tc.virtual_texture": (
+        AssetPropertyDescriptor("source_asset_id", "Source Texture", "", "Texture, atlas, or bake output virtualized into pages."),
+        AssetPropertyDescriptor("tile_size", "Tile Size", 128, "Power-of-two page size in pixels."),
+        AssetPropertyDescriptor("border", "Tile Border", 4, "Filtering border around each page."),
+        AssetPropertyDescriptor("layers", "Physical Layers", [{"name": "color", "format": "bc7"}], "Packed virtual-texture layers."),
+        AssetPropertyDescriptor("cache_mb", "Physical Cache MB", 256, "Suggested runtime cache budget."),
+    ),
+    "tc.render_target": (
+        AssetPropertyDescriptor("dimensions", "Dimensions", [1920, 1080], "Width and height in pixels."),
+        AssetPropertyDescriptor("format", "Format", "rgba8", "Color, depth, integer, or floating-point format."),
+        AssetPropertyDescriptor("samples", "MSAA Samples", 1, "Multisample count."),
+        AssetPropertyDescriptor("usage", "Usage", ["sampled", "render_attachment"], "Runtime binding and access flags."),
+        AssetPropertyDescriptor("clear_value", "Clear Value", [0, 0, 0, 0], "Default color or depth clear value."),
+    ),
+    "tc.texture_atlas": (
+        AssetPropertyDescriptor("entries", "Entries", [], "Source textures with padding, rotation, and naming policy."),
+        AssetPropertyDescriptor("maximum_size", "Maximum Size", 4096, "Largest allowed atlas dimension."),
+        AssetPropertyDescriptor("padding", "Padding", 4, "Pixels around packed entries."),
+        AssetPropertyDescriptor("allow_rotation", "Allow Rotation", True, "Rotate entries to improve packing."),
+        AssetPropertyDescriptor("power_of_two", "Power of Two", True, "Round output dimensions to powers of two."),
+    ),
+    "tc.channel_pack": (
+        AssetPropertyDescriptor("channels", "Channel Sources", {"r": "", "g": "", "b": "", "a": ""}, "Texture/channel/value assigned to each output channel."),
+        AssetPropertyDescriptor("dimensions", "Output Dimensions", [1024, 1024], "Packed texture width and height."),
+        AssetPropertyDescriptor("format", "Format", "rgba8", "Output pixel format."),
+        AssetPropertyDescriptor("color_space", "Color Space", "linear", "Packed data is normally linear."),
+    ),
+    "tc.color_lut": (
+        AssetPropertyDescriptor("source_asset_id", "Source LUT", "", "Imported .cube, strip image, or Image Project."),
+        AssetPropertyDescriptor("size", "Cube Size", 32, "Supported 3D LUT edge size: 16, 32, or 64."),
+        AssetPropertyDescriptor("input_color_space", "Input Color Space", "linear", "Expected incoming color space."),
+        AssetPropertyDescriptor("output_color_space", "Output Color Space", "linear", "Color space produced by the LUT."),
+        AssetPropertyDescriptor("values", "LUT Values", [], "Optional authored RGB cube values."),
+    ),
+    "tc.environment_hdri": (
+        AssetPropertyDescriptor("source_asset_id", "HDR Source", "", "HDR/EXR Texture or Image Project."),
+        AssetPropertyDescriptor("projection", "Projection", "latlong", "Lat-long, cube, mirror ball, or angular projection."),
+        AssetPropertyDescriptor("rotation", "Rotation", 0.0, "Environment yaw in degrees."),
+        AssetPropertyDescriptor("exposure", "Exposure", 0.0, "Environment exposure compensation."),
+        AssetPropertyDescriptor("generate_lighting", "Generate Lighting", True, "Build sky, irradiance, and reflection derivatives."),
+    ),
+    "tc.light_profile": (
+        AssetPropertyDescriptor("source_asset_id", "IES Source", "", "Imported IES or photometric source."),
+        AssetPropertyDescriptor("brightness_scale", "Brightness Scale", 1.0, "Multiplier applied to photometric intensity."),
+        AssetPropertyDescriptor("texture_resolution", "Profile Resolution", 256, "Cooked lookup resolution."),
+        AssetPropertyDescriptor("samples", "Photometric Samples", [], "Optional authored vertical/horizontal candela samples."),
+    ),
+    "tc.decal_material": (
+        AssetPropertyDescriptor("blend_mode", "Decal Blend Mode", "translucent", "Translucent, stain, normal, emissive, or packed decal mode."),
+        AssetPropertyDescriptor("graph", "Decal Graph", {"nodes": [], "connections": []}, "Decal-domain material operations."),
+        AssetPropertyDescriptor("sort_order", "Sort Order", 0, "Relative decal draw order."),
+        AssetPropertyDescriptor("fade", "Fade", {"start": 0.0, "duration": 0.0}, "Distance/time fade behavior."),
+    ),
+    "tc.post_process_material": (
+        AssetPropertyDescriptor("stage", "Blendable Stage", "after_tonemap", "Before/after tone map or custom render stage."),
+        AssetPropertyDescriptor("graph", "Post Process Graph", {"nodes": [], "connections": []}, "Full-screen image processing operations."),
+        AssetPropertyDescriptor("priority", "Priority", 0, "Ordering among post-process materials."),
+        AssetPropertyDescriptor("blend_weight", "Blend Weight", 1.0, "Default effect weight."),
+    ),
+    "tc.light_function": (
+        AssetPropertyDescriptor("graph", "Light Function Graph", {"nodes": [], "connections": []}, "Scalar/light-color modulation graph."),
+        AssetPropertyDescriptor("domain", "Light Domain", "all", "Directional, point, spot, area, or all compatible lights."),
+        AssetPropertyDescriptor("scale", "Projection Scale", [1, 1, 1], "World or light-space projection scale."),
+    ),
+    "tc.render_pipeline_profile": (
+        AssetPropertyDescriptor("renderer", "Renderer", "deferred", "Deferred, forward, mobile, path-traced, or custom renderer."),
+        AssetPropertyDescriptor("passes", "Render Passes", [{"name": "main_color", "type": "color", "enabled": True}], "Ordered render passes and dependencies."),
+        AssetPropertyDescriptor("features", "Features", {}, "Lighting, shadows, reflections, post-processing, and transparency features."),
+        AssetPropertyDescriptor("platform_overrides", "Platform Overrides", {}, "Per-platform renderer and feature choices."),
+    ),
+    "tc.color_management_profile": (
+        AssetPropertyDescriptor("config", "Color Configuration", "aces_1.3", "Built-in or managed OCIO configuration."),
+        AssetPropertyDescriptor("working_space", "Working Space", "ACEScg", "Linear authoring/rendering space."),
+        AssetPropertyDescriptor("display", "Display", "sRGB", "Default display device."),
+        AssetPropertyDescriptor("view", "View", "ACES 1.0 SDR-video", "Default display transform."),
+        AssetPropertyDescriptor("looks", "Looks", [], "Optional creative look transforms."),
+    ),
+    "tc.shader_library": (
+        AssetPropertyDescriptor("root_asset_ids", "Shader Roots", [], "Materials, shader graphs, functions, and pipelines whose permutations are compiled."),
+        AssetPropertyDescriptor("platforms", "Platforms", ["desktop"], "Target shader platforms."),
+        AssetPropertyDescriptor("quality_levels", "Quality Levels", ["high"], "Quality permutations included."),
+        AssetPropertyDescriptor("permutation_filter", "Permutation Filter", {}, "Static switch and feature restrictions."),
+    ),
+    "tc.bake_set": (
+        AssetPropertyDescriptor("material_asset_ids", "Materials", [], "Materials or meshes supplying bake inputs."),
+        AssetPropertyDescriptor("input_asset_ids", "Additional Inputs", [], "Geometry, cages, lights, or source textures."),
+        AssetPropertyDescriptor("outputs", "Outputs", [{"name": "base_color", "format": "rgba8", "color_space": "srgb"}], "Maps generated by this bake."),
+        AssetPropertyDescriptor("resolution", "Resolution", [2048, 2048], "Output width and height."),
+        AssetPropertyDescriptor("padding", "Padding", 16, "Dilation around UV islands."),
+        AssetPropertyDescriptor("samples", "Samples", 64, "Bake sample count."),
     ),
     "tc.procedural_animation_profile": (
         AssetPropertyDescriptor("limbs", "Grounded Limbs", [], "Two-bone IK limb definitions with root, joint, end, pole, and ground-probe settings."),
@@ -787,6 +1024,92 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("output_directory", "Output Directory", "Build", "Project-relative package output directory."),
         AssetPropertyDescriptor("include_debug_symbols", "Debug Symbols", True, "Include symbols for crash diagnosis."),
     ),
+    "tc.platform_profile": (
+        AssetPropertyDescriptor("platform", "Platform", "windows", "Target operating system or console family."),
+        AssetPropertyDescriptor("architectures", "Architectures", ["x64"], "CPU architectures to build."),
+        AssetPropertyDescriptor("features", "Features", {}, "Supported graphics, audio, input, and platform features."),
+        AssetPropertyDescriptor("overrides", "Overrides", {}, "Platform-specific project settings."),
+    ),
+    "tc.device_profile": (
+        AssetPropertyDescriptor("device_class", "Device Class", "desktop", "Hardware class matched by this profile."),
+        AssetPropertyDescriptor("parent_profile_asset_id", "Parent Profile", "", "Profile inherited before local overrides."),
+        AssetPropertyDescriptor("selectors", "Selectors", {}, "Hardware and operating-system match rules."),
+        AssetPropertyDescriptor("overrides", "Overrides", {}, "Runtime quality and feature overrides."),
+    ),
+    "tc.quality_profile": (
+        AssetPropertyDescriptor("quality_level", "Quality Level", "high", "Scalability tier represented by this profile."),
+        AssetPropertyDescriptor("rendering", "Rendering", {}, "Rendering quality controls."),
+        AssetPropertyDescriptor("simulation", "Simulation", {}, "Physics, cloth, hair, and FX quality controls."),
+        AssetPropertyDescriptor("streaming", "Streaming", {}, "Memory and streaming controls."),
+    ),
+    "tc.asset_bundle": (
+        AssetPropertyDescriptor("root_asset_ids", "Bundle Roots", [], "Assets that seed the dependency-closed bundle."),
+        AssetPropertyDescriptor("delivery", "Delivery", "install", "Install, optional, streaming, or on-demand delivery."),
+        AssetPropertyDescriptor("priority", "Priority", 0, "Relative load and download priority."),
+        AssetPropertyDescriptor("compression", "Compression", "default", "Bundle compression policy."),
+    ),
+    "tc.asset_label": (
+        AssetPropertyDescriptor("label", "Label", "content.default", "Stable addressable content label."),
+        AssetPropertyDescriptor("asset_ids", "Assets", [], "Explicitly labeled assets."),
+        AssetPropertyDescriptor("query", "Dynamic Query", "", "Optional Content Browser query selecting assets."),
+    ),
+    "tc.cook_manifest": (
+        AssetPropertyDescriptor("root_asset_ids", "Cook Roots", [], "Assets whose dependency closure will be cooked."),
+        AssetPropertyDescriptor("platform_profile_asset_id", "Platform Profile", "", "Target platform capabilities."),
+        AssetPropertyDescriptor("quality_profile_asset_id", "Quality Profile", "", "Target quality and scalability settings."),
+        AssetPropertyDescriptor("incremental", "Incremental", True, "Reuse content-addressed artifacts when inputs are unchanged."),
+    ),
+    "tc.packaging_manifest": (
+        AssetPropertyDescriptor("cook_manifest_asset_id", "Cook Manifest", "", "Validated cook plan used by packaging."),
+        AssetPropertyDescriptor("bundles", "Bundles", [], "Ordered bundle or chunk asset IDs."),
+        AssetPropertyDescriptor("output_directory", "Output Directory", "Build", "Project-relative package destination."),
+        AssetPropertyDescriptor("signing", "Signing", {}, "Signing identity and policy; secrets are never stored here."),
+    ),
+    "tc.patch_definition": (
+        AssetPropertyDescriptor("base_version", "Base Version", "", "Installed version this patch updates."),
+        AssetPropertyDescriptor("target_version", "Target Version", "", "Version produced by applying the patch."),
+        AssetPropertyDescriptor("base_manifest_asset_id", "Base Manifest", "", "Pinned prior packaging manifest."),
+        AssetPropertyDescriptor("asset_ids", "Changed Assets", [], "Explicit patch roots; dependencies are included automatically."),
+    ),
+    "tc.localization_build_target": (
+        AssetPropertyDescriptor("cultures", "Cultures", ["en-US"], "Cultures included in this localization build."),
+        AssetPropertyDescriptor("source_asset_ids", "Localization Sources", [], "String tables, dialogue, subtitles, and fonts."),
+        AssetPropertyDescriptor("fallback_culture", "Fallback Culture", "en-US", "Culture used for missing translations."),
+    ),
+    "tc.automated_test": (
+        AssetPropertyDescriptor("test_kind", "Test Kind", "functional", "Unit, functional, integration, performance, or visual."),
+        AssetPropertyDescriptor("steps", "Steps", [{"action": "open_project"}], "Deterministic test actions."),
+        AssetPropertyDescriptor("assertions", "Assertions", [], "Expected outcomes and tolerances."),
+        AssetPropertyDescriptor("asset_ids", "Test Assets", [], "Assets required by the test."),
+    ),
+    "tc.performance_budget": (
+        AssetPropertyDescriptor("scope", "Scope", "project", "Project, level, character, effect, or platform scope."),
+        AssetPropertyDescriptor("budgets", "Budgets", {"frame_ms": 16.67, "memory_mb": 2048.0}, "Named maximum costs."),
+        AssetPropertyDescriptor("warning_ratio", "Warning Ratio", 0.9, "Fraction of a budget that triggers a warning."),
+        AssetPropertyDescriptor("asset_ids", "Scoped Assets", [], "Optional assets measured by this budget."),
+    ),
+    "tc.import_preset": (
+        AssetPropertyDescriptor("asset_type", "Asset Type", "tc.static_mesh", "Destination TC asset type."),
+        AssetPropertyDescriptor("source_patterns", "Source Patterns", ["*"], "File patterns matched by this preset."),
+        AssetPropertyDescriptor("settings", "Import Settings", {}, "Stable importer settings and conversion policy."),
+    ),
+    "tc.export_preset": (
+        AssetPropertyDescriptor("target", "Export Target", "usd", "Destination DCC, engine, or interchange format."),
+        AssetPropertyDescriptor("asset_types", "Asset Types", [], "TC asset types supported by this preset."),
+        AssetPropertyDescriptor("settings", "Export Settings", {}, "Target-specific conversion and packaging settings."),
+    ),
+    "tc.validation_rule_set": (
+        AssetPropertyDescriptor("rules", "Rules", [{"id": "valid_name", "severity": "error", "check": "name"}], "Named validation rules and severities."),
+        AssetPropertyDescriptor("applies_to", "Applies To", ["*"], "Asset type and path patterns checked by these rules."),
+        AssetPropertyDescriptor("auto_fix", "Allow Safe Auto-Fix", False, "Offer reversible fixes for supported violations."),
+    ),
+    "tc.plugin_manifest": (
+        AssetPropertyDescriptor("plugin_id", "Plugin ID", "plugin.example", "Stable plugin identifier."),
+        AssetPropertyDescriptor("version", "Version", "0.1.0", "Semantic plugin version."),
+        AssetPropertyDescriptor("modules", "Modules", [{"name": "Runtime", "phase": "default"}], "Runtime and editor modules."),
+        AssetPropertyDescriptor("dependencies", "Plugin Dependencies", [], "Required plugins and compatible versions."),
+        AssetPropertyDescriptor("entry_points", "Entry Points", {}, "Registered editors, importers, cookers, and runtime modules."),
+    ),
     "tc.ui_document": (
         AssetPropertyDescriptor("canvas", "Reference Canvas", {"size": [1920, 1080]}, "Reference width and height; anchors adapt widgets to other viewport sizes."),
         AssetPropertyDescriptor("widgets", "Widget Hierarchy", [], "Panels, text, buttons, and images with IDs, parent IDs, anchors, pivots, offsets, sizes, and accessibility labels."),
@@ -800,7 +1123,443 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("removed_entity_ids", "Removed Entities", [], "Inherited entity IDs hidden by this variant."),
         AssetPropertyDescriptor("added_entities", "Added Entities", [], "Entities owned only by this variant."),
     ),
+    "tc.animation_take": (
+        AssetPropertyDescriptor("skeleton_asset_id", "Skeleton", "", "Skeleton evaluated by this take."),
+        AssetPropertyDescriptor("source_asset_id", "Source", "", "Source scene, clip, or capture."),
+        AssetPropertyDescriptor("frame_range", "Frame Range", [0, 30], "Inclusive source range."),
+        AssetPropertyDescriptor("sample_rate", "Sample Rate", 30.0, "Samples per second."),
+        AssetPropertyDescriptor("channels", "Channels", [], "Bone, control, property, and curve channels."),
+    ),
+    "tc.animation_layer_stack": (
+        AssetPropertyDescriptor("skeleton_asset_id", "Skeleton", "", "Target skeleton."),
+        AssetPropertyDescriptor("layers", "Layers", [{"name": "Base", "asset_id": "", "mode": "override", "weight": 1.0, "muted": False}], "Ordered override and additive animation layers."),
+    ),
+    "tc.pose_asset": (
+        AssetPropertyDescriptor("skeleton_asset_id", "Skeleton", "", "Target skeleton or rig."),
+        AssetPropertyDescriptor("poses", "Poses", [], "Named bone, control, and curve values."),
+    ),
+    "tc.animation_montage": (
+        AssetPropertyDescriptor("skeleton_asset_id", "Skeleton", "", "Target skeleton."),
+        AssetPropertyDescriptor("segments", "Segments", [], "Ordered clips, slots, ranges, blends, and branching points."),
+        AssetPropertyDescriptor("sections", "Sections", [], "Named montage navigation ranges."),
+    ),
+    "tc.additive_animation": (
+        AssetPropertyDescriptor("source_asset_id", "Source Animation", "", "Animation to convert to additive deltas."),
+        AssetPropertyDescriptor("base_asset_id", "Base Pose / Animation", "", "Reference used to compute deltas."),
+        AssetPropertyDescriptor("space", "Additive Space", "local", "Local, mesh, or component space."),
+    ),
+    "tc.motion_matching_database": (
+        AssetPropertyDescriptor("skeleton_asset_id", "Skeleton", "", "Search skeleton."),
+        AssetPropertyDescriptor("clip_asset_ids", "Animation Clips", [], "Searchable animation clips and takes."),
+        AssetPropertyDescriptor("features", "Feature Schema", ["trajectory", "feet", "hips"], "Pose and trajectory features indexed for search."),
+    ),
+    "tc.motion_trajectory": (
+        AssetPropertyDescriptor("source_asset_id", "Source Animation", "", "Animation or gameplay recording that generated the path."),
+        AssetPropertyDescriptor("samples", "Trajectory Samples", [], "Ordered time, position, facing, and velocity samples."),
+    ),
+    "tc.sync_marker_set": (
+        AssetPropertyDescriptor("source_asset_id", "Source Animation", "", "Animation receiving synchronization markers."),
+        AssetPropertyDescriptor("markers", "Markers", [], "Unique marker names and times/frames."),
+    ),
+    "tc.animation_event_track": (
+        AssetPropertyDescriptor("source_asset_id", "Source Animation", "", "Animation receiving events."),
+        AssetPropertyDescriptor("events", "Events", [], "Timed notifies, payloads, states, and durations."),
+    ),
+    "tc.root_motion_profile": (
+        AssetPropertyDescriptor("source_asset_id", "Source Animation", "", "Animation whose root motion is extracted or authored."),
+        AssetPropertyDescriptor("mode", "Mode", "extract", "Extract, preserve, remove, or replace root motion."),
+        AssetPropertyDescriptor("translation_axes", "Translation Axes", [True, True, True], "Axes contributing translation."),
+        AssetPropertyDescriptor("rotation_axes", "Rotation Axes", [False, True, False], "Axes contributing rotation."),
+    ),
+    "tc.curve_set": (
+        AssetPropertyDescriptor("source_asset_id", "Source Animation", "", "Optional animation that owns these curves."),
+        AssetPropertyDescriptor("curves", "Curves", [], "Named float/vector/bool curves and keys."),
+    ),
+    "tc.camera_animation": (
+        AssetPropertyDescriptor("camera_asset_id", "Camera", "", "Optional cinematic camera definition."),
+        AssetPropertyDescriptor("frame_range", "Frame Range", [0, 150], "Animation range."),
+        AssetPropertyDescriptor("sample_rate", "Sample Rate", 30.0, "Samples per second."),
+        AssetPropertyDescriptor("channels", "Camera Channels", [], "Transform, lens, focus, shake, and post-process channels."),
+    ),
+    "tc.shot_sequence": (
+        AssetPropertyDescriptor("shots", "Shots", [], "Ordered nested level/shot sequences, cameras, levels, and ranges."),
+        AssetPropertyDescriptor("display_rate", "Display Rate", 24.0, "Editorial frames per second."),
+    ),
+    "tc.cinematic_camera": (
+        AssetPropertyDescriptor("focal_length", "Focal Length", 50.0, "Lens focal length in millimeters."),
+        AssetPropertyDescriptor("sensor_size", "Sensor Size", [36.0, 24.0], "Filmback width and height in millimeters."),
+        AssetPropertyDescriptor("aperture", "Aperture", 2.8, "F-stop."),
+        AssetPropertyDescriptor("focus_distance", "Focus Distance", 1000.0, "Focus distance in scene units."),
+        AssetPropertyDescriptor("lens_calibration_asset_id", "Lens Calibration", "", "Distortion and nodal-offset calibration."),
+    ),
+    "tc.lens_calibration": (
+        AssetPropertyDescriptor("model", "Lens Model", "brown_conrady", "Distortion model."),
+        AssetPropertyDescriptor("samples", "Calibration Samples", [], "Focal, focus, distortion, vignetting, and nodal-offset samples."),
+    ),
+    "tc.render_queue_preset": (
+        AssetPropertyDescriptor("resolution", "Resolution", [1920, 1080], "Output width and height."),
+        AssetPropertyDescriptor("format", "Format", "exr", "EXR, PNG, JPG, MP4, or ProRes."),
+        AssetPropertyDescriptor("output_directory", "Output Directory", "Renders/{sequence}/{shot}", "Tokenized output path."),
+        AssetPropertyDescriptor("temporal_samples", "Temporal Samples", 1, "Temporal anti-aliasing samples."),
+        AssetPropertyDescriptor("spatial_samples", "Spatial Samples", 1, "Spatial anti-aliasing samples."),
+        AssetPropertyDescriptor("include_audio", "Include Audio", True, "Render or mux sequence audio."),
+    ),
 }
+
+_SIMULATION_COMMON = (
+    AssetPropertyDescriptor("source_asset_id", "Source Asset", "", "Owning DCC scene or canonical source."),
+    AssetPropertyDescriptor("source_provider", "Source Provider", "", "Maya, Blender, Houdini, Unreal, Unity, or another producer."),
+    AssetPropertyDescriptor("fallback_policy", "Fallback Policy", "bake", "Native, bake, cache, source-proxy, disable, or error."),
+    AssetPropertyDescriptor("source_extensions", "Source Extensions", [], "Lossless provider-specific data retained for round-trip."),
+)
+_SIMULATION_TIMING = (
+    AssetPropertyDescriptor("frame_range", "Frame Range", [0, 120], "Authored or cached frame range."),
+    AssetPropertyDescriptor("sample_rate", "Sample Rate", 30.0, "Simulation samples per second."),
+)
+_SCHEMAS.update({
+    "tc.particle_system": _SIMULATION_COMMON + (
+        AssetPropertyDescriptor("emitter_asset_ids", "Emitters", [], "Reusable emitter assets evaluated by this system."),
+        AssetPropertyDescriptor("parameters", "Parameters", [], "Exposed typed system parameters."),
+        AssetPropertyDescriptor("events", "Events", [], "Cross-emitter and gameplay event bindings."),
+    ),
+    "tc.emitter": _SIMULATION_COMMON + (
+        AssetPropertyDescriptor("modules", "Modules", [], "Ordered spawn, update, event, and render modules."),
+        AssetPropertyDescriptor("renderers", "Renderers", [], "Sprite, mesh, ribbon, beam, volume, light, or decal outputs."),
+        AssetPropertyDescriptor("capacity", "Capacity", 10000, "Maximum live elements."),
+        AssetPropertyDescriptor("simulation_target", "Simulation Target", "auto", "Automatic, CPU, or GPU evaluation."),
+    ),
+    "tc.fx_module": _SIMULATION_COMMON + (AssetPropertyDescriptor("graph", "Module Graph", {"nodes": [], "connections": []}, "Reusable typed FX operation graph."),),
+    "tc.fx_parameter_collection": _SIMULATION_COMMON + (AssetPropertyDescriptor("parameters", "Parameters", [], "Unique global FX parameters and defaults."),),
+    "tc.simulation_cache": _SIMULATION_COMMON + _SIMULATION_TIMING + (
+        AssetPropertyDescriptor("cache_kind", "Cache Kind", "generic", "Point, transform, geometry, volume, particle, cloth, groom, or custom cache."),
+        AssetPropertyDescriptor("channels", "Channels", [], "Typed cached channels, compression, and chunk locations."),
+        AssetPropertyDescriptor("streaming", "Streaming", True, "Stream cache chunks on demand."),
+    ),
+    "tc.cloth_cache": _SIMULATION_COMMON + _SIMULATION_TIMING + (
+        AssetPropertyDescriptor("cloth_asset_id", "Cloth Asset", "", "Cloth setup receiving cached motion."),
+        AssetPropertyDescriptor("channels", "Channels", ["position", "normal"], "Cached vertex channels."),
+    ),
+    "tc.groom_cache": _SIMULATION_COMMON + _SIMULATION_TIMING + (
+        AssetPropertyDescriptor("groom_asset_id", "Groom Asset", "", "Groom receiving cached strand motion."),
+        AssetPropertyDescriptor("channels", "Channels", ["position"], "Cached strand channels."),
+    ),
+    "tc.rigid_body_simulation": _SIMULATION_COMMON + _SIMULATION_TIMING + (
+        AssetPropertyDescriptor("body_asset_ids", "Bodies", [], "Physics bodies participating in the simulation."),
+        AssetPropertyDescriptor("constraints", "Constraints", [], "Joint and break relationships."),
+        AssetPropertyDescriptor("solver", "Solver", {}, "Determinism, substeps, gravity, and collision settings."),
+    ),
+    "tc.soft_body_simulation": _SIMULATION_COMMON + _SIMULATION_TIMING + (
+        AssetPropertyDescriptor("mesh_asset_id", "Mesh", "", "Deformed canonical mesh."),
+        AssetPropertyDescriptor("constraints", "Constraints", [], "Volume, shape, distance, bending, and attachment constraints."),
+        AssetPropertyDescriptor("solver", "Solver", {}, "Iterations, damping, collision, and backend settings."),
+    ),
+    "tc.rope_cable": _SIMULATION_COMMON + _SIMULATION_TIMING + (
+        AssetPropertyDescriptor("points", "Control Points", [], "Ordered rope/cable rest points."),
+        AssetPropertyDescriptor("attachments", "Attachments", [], "Actor, component, bone, or world attachments."),
+        AssetPropertyDescriptor("solver", "Solver", {}, "Stretch, bend, collision, damping, and iterations."),
+    ),
+    "tc.fluid_simulation": _SIMULATION_COMMON + _SIMULATION_TIMING + (
+        AssetPropertyDescriptor("domain", "Domain", {}, "Bounds, resolution, sparse-grid, and boundary settings."),
+        AssetPropertyDescriptor("sources", "Sources", [], "Emitters, colliders, drains, and guide inputs."),
+        AssetPropertyDescriptor("solver", "Solver", {}, "Liquid/gas method, viscosity, pressure, and substeps."),
+    ),
+    "tc.pyro_simulation": _SIMULATION_COMMON + _SIMULATION_TIMING + (
+        AssetPropertyDescriptor("domain", "Domain", {}, "Sparse volume bounds and resolution."),
+        AssetPropertyDescriptor("sources", "Sources", [], "Density, temperature, fuel, velocity, and collision sources."),
+        AssetPropertyDescriptor("shading", "Shading", {}, "Smoke/fire transfer and blackbody settings."),
+    ),
+    "tc.ocean_simulation": _SIMULATION_COMMON + _SIMULATION_TIMING + (
+        AssetPropertyDescriptor("spectrum", "Wave Spectrum", {}, "Wind, fetch, depth, swell, and seed parameters."),
+        AssetPropertyDescriptor("interactions", "Interactions", [], "Wakes, foam, shore, and collision inputs."),
+    ),
+    "tc.destruction_fracture": _SIMULATION_COMMON + (
+        AssetPropertyDescriptor("source_mesh_asset_id", "Source Mesh", "", "Mesh fractured into a reusable collection."),
+        AssetPropertyDescriptor("pieces", "Pieces", [], "Stable piece IDs, hierarchy, transforms, and geometry references."),
+        AssetPropertyDescriptor("clusters", "Clusters", [], "Break hierarchy, damage thresholds, and connectivity."),
+    ),
+    "tc.crowd_simulation": _SIMULATION_COMMON + _SIMULATION_TIMING + (
+        AssetPropertyDescriptor("agent_asset_ids", "Agents", [], "Character definitions used by the crowd."),
+        AssetPropertyDescriptor("behaviors", "Behaviors", [], "Spawn, steering, avoidance, state, and animation rules."),
+        AssetPropertyDescriptor("zones", "Zones", [], "Spawn, goal, avoidance, and navigation regions."),
+    ),
+    "tc.force_field": _SIMULATION_COMMON + (
+        AssetPropertyDescriptor("field_type", "Field Type", "directional", "Directional, point, vortex, turbulence, drag, or custom field."),
+        AssetPropertyDescriptor("parameters", "Parameters", {}, "Strength, falloff, noise, direction, and masks."),
+    ),
+    "tc.vector_field": _SIMULATION_COMMON + (
+        AssetPropertyDescriptor("dimensions", "Dimensions", [16, 16, 16], "Positive X/Y/Z vector-grid dimensions."),
+        AssetPropertyDescriptor("bounds", "Bounds", [[-1, -1, -1], [1, 1, 1]], "Local vector-field bounds."),
+        AssetPropertyDescriptor("vectors", "Vectors", [], "Dense or sparse vector samples."),
+    ),
+    "tc.flipbook": _SIMULATION_COMMON + (
+        AssetPropertyDescriptor("texture_asset_id", "Texture / Atlas", "", "Texture containing baked frames."),
+        AssetPropertyDescriptor("frame_grid", "Frame Grid", [8, 8], "Atlas columns and rows."),
+        AssetPropertyDescriptor("frame_rate", "Frame Rate", 30.0, "Playback frames per second."),
+        AssetPropertyDescriptor("channels", "Channels", {}, "Color, emissive, normal, motion, opacity, and depth mappings."),
+    ),
+    "tc.vertex_animation_texture": _SIMULATION_COMMON + _SIMULATION_TIMING + (
+        AssetPropertyDescriptor("mesh_asset_id", "Mesh", "", "Stable-topology playback mesh."),
+        AssetPropertyDescriptor("position_texture_asset_id", "Position Texture", "", "Encoded per-vertex positions."),
+        AssetPropertyDescriptor("normal_texture_asset_id", "Normal Texture", "", "Optional encoded normals/tangents."),
+        AssetPropertyDescriptor("encoding", "Encoding", {}, "Bounds, precision, texture layout, and decode parameters."),
+    ),
+    "tc.procedural_simulation_graph": _SIMULATION_COMMON + (
+        AssetPropertyDescriptor("graph", "Simulation Graph", {"nodes": [], "connections": []}, "Typed procedural simulation graph."),
+        AssetPropertyDescriptor("parameters", "Parameters", [], "Exposed graph parameters."),
+        AssetPropertyDescriptor("outputs", "Outputs", [], "Runtime and cache outputs."),
+    ),
+})
+
+_WORLD_PRODUCT_COMMON = (
+    AssetPropertyDescriptor("source_asset_id", "Source Asset", "", "Optional canonical source retained for provenance and round-trip."),
+    AssetPropertyDescriptor("tags", "Tags", [], "Search, streaming, and gameplay tags."),
+)
+_SCHEMAS.update({
+    "tc.level_instance": _WORLD_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("level_asset_id", "Level", "", "Reusable level document instantiated into a world."),
+        AssetPropertyDescriptor("transform", "Transform", {}, "Instance translation, rotation, and scale."),
+        AssetPropertyDescriptor("data_layer_ids", "Data Layers", [], "Data layers applied to the instance."),
+        AssetPropertyDescriptor("packed", "Packed", False, "Cook as a packed level instance."),
+    ),
+    "tc.world_template": _WORLD_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("root_level_asset_id", "Root Level", "", "Root level created from the template."),
+        AssetPropertyDescriptor("default_asset_ids", "Default Assets", [], "Lighting, sky, water, navigation, and streaming defaults."),
+        AssetPropertyDescriptor("rules", "Template Rules", {}, "Naming, folder, and creation rules."),
+    ),
+    "tc.spline_asset": _WORLD_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("points", "Spline Points", [], "Ordered positions, tangents, roll, scale, and metadata."),
+        AssetPropertyDescriptor("closed", "Closed Loop", False, "Connect the last point to the first."),
+        AssetPropertyDescriptor("interpolation", "Interpolation", "cubic", "Linear, cubic, Bezier, or NURBS interpolation."),
+    ),
+    "tc.landscape_layer": _WORLD_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("layer_type", "Layer Type", "height", "Height, weight, visibility, spline, or procedural layer."),
+        AssetPropertyDescriptor("data", "Layer Data", {}, "Editable layer samples, bounds, and storage metadata."),
+        AssetPropertyDescriptor("blend_mode", "Blend Mode", "add", "Add, alpha, minimum, or maximum blend."),
+    ),
+    "tc.landscape_material_layer": _WORLD_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("material_asset_id", "Material", "", "Material used by the landscape layer."),
+        AssetPropertyDescriptor("physical_material_asset_id", "Physical Material", "", "Optional surface physics material."),
+        AssetPropertyDescriptor("mapping", "Mapping", {}, "UV scale, rotation, projection, and distance blending."),
+    ),
+    "tc.water_body": _WORLD_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("shape", "Water Shape", "lake", "Ocean, lake, river, or custom water body."),
+        AssetPropertyDescriptor("spline_asset_id", "Spline", "", "Optional shoreline or river spline."),
+        AssetPropertyDescriptor("material_asset_id", "Water Material", "", "Water surface material."),
+        AssetPropertyDescriptor("depth", "Depth", 500.0, "Default water depth in world units."),
+        AssetPropertyDescriptor("flow", "Flow", {}, "Velocity, direction, and spline flow settings."),
+    ),
+    "tc.sky_atmosphere_profile": _WORLD_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("planet_radius", "Planet Radius", 636000000.0, "Ground radius in world units."),
+        AssetPropertyDescriptor("atmosphere_height", "Atmosphere Height", 6000000.0, "Atmosphere height in world units."),
+        AssetPropertyDescriptor("scattering", "Scattering", {}, "Rayleigh, Mie, absorption, ozone, and aerial perspective."),
+        AssetPropertyDescriptor("sun", "Sun", {}, "Directional light binding and disk settings."),
+    ),
+    "tc.navigation_query_filter": _WORLD_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("area_costs", "Area Costs", {"Walkable": 1.0}, "Per-area traversal costs."),
+        AssetPropertyDescriptor("excluded_areas", "Excluded Areas", [], "Navigation areas that cannot be traversed."),
+        AssetPropertyDescriptor("heuristic_scale", "Heuristic Scale", 1.0, "Pathfinding heuristic multiplier."),
+    ),
+    "tc.navigation_link_set": _WORLD_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("links", "Navigation Links", [], "Stable start/end links, direction, area, cost, and smart-link behavior."),
+        AssetPropertyDescriptor("agent_names", "Agents", [], "Agent profiles allowed to use these links."),
+    ),
+    "tc.spawn_set": _WORLD_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("entries", "Spawn Entries", [], "Weighted asset, class, transform, count, and rule entries."),
+        AssetPropertyDescriptor("seed", "Seed", 1337, "Deterministic spawn seed."),
+        AssetPropertyDescriptor("policy", "Spawn Policy", "on_load", "On-load, distance, event, pooled, or manual policy."),
+    ),
+    "tc.streaming_source_profile": _WORLD_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("shape", "Shape", "sphere", "Sphere, box, cone, or camera-frustum streaming source."),
+        AssetPropertyDescriptor("loading_range", "Loading Range", 76800.0, "Maximum source loading range."),
+        AssetPropertyDescriptor("priority", "Priority", 100, "Streaming-source priority."),
+        AssetPropertyDescriptor("budgets", "Budgets", {}, "Cell, memory, IO, and request budgets."),
+    ),
+    "tc.world_data_registry": _WORLD_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("entries", "Registry Entries", [], "Stable keys mapped to world assets, classes, and metadata."),
+        AssetPropertyDescriptor("lookup_policy", "Lookup Policy", "lazy", "Eager, lazy, streamed, or server-authoritative lookup."),
+    ),
+    "tc.procedural_content_rule_set": _WORLD_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("graph", "Rule Graph", {"nodes": [], "connections": []}, "Typed procedural placement and generation graph."),
+        AssetPropertyDescriptor("parameters", "Parameters", [], "Exposed rule-set parameters."),
+        AssetPropertyDescriptor("outputs", "Outputs", [], "Generated actors, instances, data layers, or baked assets."),
+    ),
+})
+
+_PHYSICS_PRODUCT_COMMON = (
+    AssetPropertyDescriptor("source_asset_id", "Source Asset", "", "Optional source DCC scene or canonical asset."),
+    AssetPropertyDescriptor("fallback_policy", "Fallback Policy", "bake", "Native, bake, cache, source-proxy, disable, or error."),
+)
+_SCHEMAS.update({
+    "tc.collision_profile": _PHYSICS_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("default_response", "Default Response", "block", "Block, overlap, or ignore by default."),
+        AssetPropertyDescriptor("channel_responses", "Channel Responses", {}, "Per-channel collision responses."),
+        AssetPropertyDescriptor("query", "Query Enabled", True, "Participates in scene queries."),
+        AssetPropertyDescriptor("simulation", "Simulation Enabled", True, "Participates in physics simulation."),
+    ),
+    "tc.collision_channel_set": _PHYSICS_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("channels", "Channels", [], "Unique object and trace channel definitions."),
+        AssetPropertyDescriptor("presets", "Presets", [], "Reusable collision response presets."),
+    ),
+    "tc.physical_material_mask": _PHYSICS_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("texture_asset_id", "Mask Texture", "", "Indexed mask texture."),
+        AssetPropertyDescriptor("materials", "Materials", [], "Index/color to physical-material mappings."),
+        AssetPropertyDescriptor("uv_channel", "UV Channel", 0, "Mesh UV channel used by the mask."),
+    ),
+    "tc.joint_profile": _PHYSICS_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("joint_type", "Joint Type", "six_dof", "Fixed, hinge, slider, ball, cone-twist, or six-DOF."),
+        AssetPropertyDescriptor("limits", "Limits", {}, "Linear and angular limits."),
+        AssetPropertyDescriptor("drive", "Drive", {}, "Motor/servo target, strength, damping, and force limits."),
+        AssetPropertyDescriptor("break_thresholds", "Break Thresholds", {}, "Linear and angular break thresholds."),
+    ),
+    "tc.destructible_asset": _PHYSICS_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("source_mesh_asset_id", "Source Mesh", "", "Canonical mesh represented by this destructible."),
+        AssetPropertyDescriptor("fracture_collection_asset_id", "Fracture Collection", "", "Reusable fracture hierarchy and pieces."),
+        AssetPropertyDescriptor("damage", "Damage", {}, "Thresholds, accumulation, propagation, and repair rules."),
+        AssetPropertyDescriptor("collision_profile_asset_id", "Collision Profile", "", "Collision behavior for intact and broken states."),
+    ),
+    "tc.fracture_collection": _PHYSICS_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("source_mesh_asset_id", "Source Mesh", "", "Mesh fractured into stable pieces."),
+        AssetPropertyDescriptor("pieces", "Pieces", [], "Stable pieces, transforms, geometry, mass, and adjacency."),
+        AssetPropertyDescriptor("clusters", "Clusters", [], "Nested break hierarchy and thresholds."),
+    ),
+    "tc.physics_field": _PHYSICS_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("field_type", "Field Type", "force", "Force, velocity, strain, kill, disable, sleep, or custom field."),
+        AssetPropertyDescriptor("shape", "Shape", {}, "Sphere, box, capsule, plane, spline, or volume mask."),
+        AssetPropertyDescriptor("parameters", "Parameters", {}, "Magnitude, falloff, direction, noise, and target filters."),
+    ),
+    "tc.vehicle_tire": _PHYSICS_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("radius", "Radius", 35.0, "Tire radius in world units."),
+        AssetPropertyDescriptor("width", "Width", 20.0, "Tire width in world units."),
+        AssetPropertyDescriptor("friction_curve", "Friction Curve", [[0.0, 1.0], [1.0, 0.9]], "Slip-to-friction response."),
+        AssetPropertyDescriptor("load_sensitivity", "Load Sensitivity", 1.0, "Friction response to normal load."),
+    ),
+    "tc.vehicle_drive_profile": _PHYSICS_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("tire_asset_ids", "Tires", [], "Reusable tire definitions used by the drive."),
+        AssetPropertyDescriptor("engine", "Engine", {}, "Torque curve, inertia, idle, and maximum RPM."),
+        AssetPropertyDescriptor("transmission", "Transmission", {}, "Gears, ratios, shifting, clutch, and final drive."),
+        AssetPropertyDescriptor("differential", "Differential", {}, "Drive layout and torque split."),
+        AssetPropertyDescriptor("steering", "Steering", {}, "Speed-sensitive steering and Ackermann settings."),
+    ),
+    "tc.buoyancy_profile": _PHYSICS_PRODUCT_COMMON + (
+        AssetPropertyDescriptor("density", "Density", 1.0, "Relative object/fluid density."),
+        AssetPropertyDescriptor("pontoons", "Pontoons", [], "Buoyancy sample points, radii, and coefficients."),
+        AssetPropertyDescriptor("linear_drag", "Linear Drag", 1.0, "Water linear drag."),
+        AssetPropertyDescriptor("angular_drag", "Angular Drag", 1.0, "Water angular drag."),
+        AssetPropertyDescriptor("water_body_asset_id", "Water Body", "", "Optional world water body binding."),
+    ),
+})
+
+_GAMEPLAY_SYSTEM_COMMON = (
+    AssetPropertyDescriptor("description", "Description", "", "User-facing purpose and authoring notes."),
+    AssetPropertyDescriptor("version", "Version", 1, "Schema version used for migration and compatibility."),
+    AssetPropertyDescriptor("enabled", "Enabled", True, "Available to runtime systems."),
+)
+
+_SCHEMAS.update({
+    "tc.behavior_tree": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("root_node_id", "Root Node", "root", "Entry behavior node."), AssetPropertyDescriptor("nodes", "Nodes", [{"id": "root", "kind": "selector", "children": []}], "Tasks, decorators, services, and composites."), AssetPropertyDescriptor("blackboard_asset_id", "Blackboard", "", "Optional shared blackboard.")),
+    "tc.blackboard": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("keys", "Keys", [], "Named typed values with defaults."),),
+    "tc.state_tree": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("initial_state_id", "Initial State", "root", "Initial runtime state."), AssetPropertyDescriptor("states", "States", [{"id": "root", "tasks": [], "transitions": []}], "Hierarchical states, tasks, evaluators, and transitions."), AssetPropertyDescriptor("blackboard_asset_id", "Blackboard", "", "Optional shared blackboard.")),
+    "tc.environment_query": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("generators", "Generators", [], "Candidate generators."), AssetPropertyDescriptor("tests", "Tests", [], "Filters and scoring tests."), AssetPropertyDescriptor("result_mode", "Result Mode", "best", "Best, random-best, or all matching results.")),
+    "tc.ai_perception_profile": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("senses", "Senses", [], "Sight, hearing, damage, touch, or custom sensors."), AssetPropertyDescriptor("affiliation", "Affiliation", {"friendly": True, "neutral": True, "hostile": True}, "Detected affiliations.")),
+    "tc.gameplay_ability": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("activation_tags", "Activation Tags", [], "Tags required to activate."), AssetPropertyDescriptor("blocked_tags", "Blocked Tags", [], "Tags that block activation."), AssetPropertyDescriptor("cost_effect_asset_id", "Cost Effect", "", "Effect applied as the activation cost."), AssetPropertyDescriptor("cooldown_effect_asset_id", "Cooldown Effect", "", "Effect controlling cooldown."), AssetPropertyDescriptor("effects", "Effects", [], "Effects applied while executing."), AssetPropertyDescriptor("events", "Events", [], "Deterministic ability event graph.")),
+    "tc.gameplay_effect": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("duration_policy", "Duration Policy", "instant", "Instant, duration, or infinite."), AssetPropertyDescriptor("duration", "Duration", 0.0, "Duration in seconds."), AssetPropertyDescriptor("modifiers", "Modifiers", [], "Attribute operations and magnitudes."), AssetPropertyDescriptor("granted_tags", "Granted Tags", [], "Tags granted while active."), AssetPropertyDescriptor("stacking", "Stacking", {"limit": 1, "refresh": True}, "Stack limit and refresh rules.")),
+    "tc.attribute_set": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("attributes", "Attributes", [], "Named attributes, defaults, bounds, and replication rules."),),
+    "tc.gameplay_tag_dictionary": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("tags", "Tags", [], "Hierarchical gameplay tags and descriptions."),),
+    "tc.dialogue": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("entry_node_id", "Entry Node", "start", "Dialogue entry node."), AssetPropertyDescriptor("nodes", "Nodes", [{"id": "start", "kind": "line", "text_key": "dialogue.start", "next": []}], "Lines, choices, conditions, actions, and branches."), AssetPropertyDescriptor("localization_asset_id", "Localization Table", "", "Optional localized string table.")),
+    "tc.quest": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("initial_stage_id", "Initial Stage", "start", "First quest stage."), AssetPropertyDescriptor("stages", "Stages", [{"id": "start", "objectives": [], "transitions": []}], "Objectives, conditions, transitions, and rewards."), AssetPropertyDescriptor("rewards", "Rewards", [], "Completion rewards.")),
+    "tc.inventory_definition": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("capacity", "Capacity", 20, "Maximum item slots."), AssetPropertyDescriptor("slots", "Slots", [], "Named/equipment slot rules."), AssetPropertyDescriptor("accepted_tags", "Accepted Tags", [], "Optional item-tag filter.")),
+    "tc.item_definition": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("item_id", "Item ID", "item", "Stable gameplay identifier."), AssetPropertyDescriptor("category", "Category", "misc", "Item category."), AssetPropertyDescriptor("tags", "Tags", [], "Gameplay classification tags."), AssetPropertyDescriptor("max_stack", "Max Stack", 1, "Maximum stack size."), AssetPropertyDescriptor("weight", "Weight", 0.0, "Per-item inventory weight."), AssetPropertyDescriptor("icon_asset_id", "Icon", "", "Optional UI icon asset.")),
+    "tc.loot_table": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("entries", "Entries", [], "Weighted item or nested table entries."), AssetPropertyDescriptor("rolls", "Rolls", 1, "Number of deterministic selections.")),
+    "tc.save_game_schema": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("fields", "Fields", [], "Named typed persisted fields with defaults."), AssetPropertyDescriptor("migrations", "Migrations", [], "Version-to-version data migrations.")),
+    "tc.difficulty_profile": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("scalar", "Global Scalar", 1.0, "Global difficulty multiplier."), AssetPropertyDescriptor("overrides", "Overrides", {}, "Named subsystem overrides.")),
+    "tc.camera_mode": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("projection", "Projection", "perspective", "Perspective or orthographic."), AssetPropertyDescriptor("field_of_view", "Field of View", 60.0, "Vertical field of view in degrees."), AssetPropertyDescriptor("offset", "Offset", [0.0, 0.0, 0.0], "Local camera offset."), AssetPropertyDescriptor("blend_time", "Blend Time", 0.25, "Transition duration in seconds.")),
+    "tc.interaction_definition": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("prompt", "Prompt", "Interact", "Default interaction prompt."), AssetPropertyDescriptor("requirements", "Requirements", [], "Tag and state requirements."), AssetPropertyDescriptor("actions", "Actions", [], "Ordered gameplay actions."), AssetPropertyDescriptor("duration", "Duration", 0.0, "Hold/interaction duration.")),
+    "tc.damage_type": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("parent_asset_id", "Parent Damage Type", "", "Optional inherited damage definition."), AssetPropertyDescriptor("tags", "Tags", [], "Damage classification tags."), AssetPropertyDescriptor("multiplier", "Multiplier", 1.0, "Base damage multiplier."), AssetPropertyDescriptor("resistances", "Resistances", {}, "Per-tag resistance multipliers."), AssetPropertyDescriptor("impulse", "Impulse", 0.0, "Default physical impulse.")),
+    "tc.localization_data_table": _GAMEPLAY_SYSTEM_COMMON + (AssetPropertyDescriptor("source_locale", "Source Locale", "en", "Authoritative source locale."), AssetPropertyDescriptor("locales", "Locales", ["en"], "Locales included in the table."), AssetPropertyDescriptor("entries", "Entries", {}, "Keyed strings by locale.")),
+})
+
+_UI_2D_COMMON = (
+    AssetPropertyDescriptor("description", "Description", "", "Purpose and authoring notes."),
+    AssetPropertyDescriptor("version", "Version", 1, "Schema version."),
+    AssetPropertyDescriptor("enabled", "Enabled", True, "Available at runtime."),
+)
+
+_SCHEMAS.update({
+    "tc.ui_component": _UI_2D_COMMON + (AssetPropertyDescriptor("root", "Root Widget", {"id": "root", "type": "panel", "children": []}, "Reusable widget hierarchy."), AssetPropertyDescriptor("parameters", "Parameters", [], "Typed component inputs."), AssetPropertyDescriptor("style_asset_ids", "Styles", [], "Default reusable styles.")),
+    "tc.ui_style": _UI_2D_COMMON + (AssetPropertyDescriptor("selector", "Selector", "default", "Style selector or state."), AssetPropertyDescriptor("properties", "Properties", {}, "Visual, typography, spacing, and interaction properties."),),
+    "tc.ui_theme": _UI_2D_COMMON + (AssetPropertyDescriptor("tokens", "Design Tokens", {}, "Colors, spacing, typography, and motion tokens."), AssetPropertyDescriptor("style_asset_ids", "Styles", [], "Styles included by this theme."), AssetPropertyDescriptor("parent_asset_id", "Parent Theme", "", "Optional inherited theme.")),
+    "tc.ui_animation": _UI_2D_COMMON + (AssetPropertyDescriptor("duration", "Duration", 1.0, "Animation duration in seconds."), AssetPropertyDescriptor("tracks", "Tracks", [], "Widget-property keyframe tracks."), AssetPropertyDescriptor("loop", "Loop", False, "Loop playback.")),
+    "tc.font_family": _UI_2D_COMMON + (AssetPropertyDescriptor("faces", "Font Faces", [], "Font assets by weight, width, style, and locale."), AssetPropertyDescriptor("fallback_asset_ids", "Fallback Families", [], "Ordered fallback font families.")),
+    "tc.font_atlas": _UI_2D_COMMON + (AssetPropertyDescriptor("font_family_asset_id", "Font Family", "", "Source font family."), AssetPropertyDescriptor("glyph_ranges", "Glyph Ranges", [], "Unicode ranges included in the atlas."), AssetPropertyDescriptor("atlas_size", "Atlas Size", [2048, 2048], "Texture atlas dimensions."), AssetPropertyDescriptor("distance_field", "Distance Field", True, "Generate distance-field glyphs.")),
+    "tc.localization_table": _UI_2D_COMMON + (AssetPropertyDescriptor("source_locale", "Source Locale", "en", "Authoritative locale."), AssetPropertyDescriptor("locales", "Locales", ["en"], "Locales in the table."), AssetPropertyDescriptor("entries", "Entries", {}, "String keys and locale values.")),
+    "tc.localization_target": _UI_2D_COMMON + (AssetPropertyDescriptor("native_locale", "Native Locale", "en", "Native/source locale."), AssetPropertyDescriptor("cultures", "Cultures", ["en"], "Cultures to gather and compile."), AssetPropertyDescriptor("table_asset_ids", "Tables", [], "Localization tables in the target."), AssetPropertyDescriptor("gather_paths", "Gather Paths", ["Assets"], "Project paths scanned for string keys.")),
+    "tc.sprite": _UI_2D_COMMON + (AssetPropertyDescriptor("texture_asset_id", "Texture", "", "Source texture."), AssetPropertyDescriptor("region", "Region", [0, 0, 1, 1], "Pixel or normalized source region."), AssetPropertyDescriptor("pivot", "Pivot", [0.5, 0.5], "Normalized sprite pivot."), AssetPropertyDescriptor("pixels_per_unit", "Pixels Per Unit", 100.0, "World/UI scale.")),
+    "tc.sprite_atlas": _UI_2D_COMMON + (AssetPropertyDescriptor("sprite_asset_ids", "Sprites", [], "Sprites packed into the atlas."), AssetPropertyDescriptor("max_size", "Max Size", [2048, 2048], "Maximum atlas dimensions."), AssetPropertyDescriptor("padding", "Padding", 2, "Padding between packed sprites.")),
+    "tc.tile_set": _UI_2D_COMMON + (AssetPropertyDescriptor("sprite_atlas_asset_id", "Sprite Atlas", "", "Source atlas."), AssetPropertyDescriptor("tile_size", "Tile Size", [32, 32], "Tile dimensions."), AssetPropertyDescriptor("tiles", "Tiles", [], "Tile definitions, collision, terrain and metadata.")),
+    "tc.tile_map": _UI_2D_COMMON + (AssetPropertyDescriptor("tile_set_asset_id", "Tile Set", "", "Tile set used by layers."), AssetPropertyDescriptor("map_size", "Map Size", [1, 1], "Map dimensions in tiles."), AssetPropertyDescriptor("layers", "Layers", [], "Tile, object, collision and navigation layers.")),
+    "tc.sprite_animation": _UI_2D_COMMON + (AssetPropertyDescriptor("frames", "Frames", [], "Sprite frames and durations."), AssetPropertyDescriptor("frames_per_second", "FPS", 12.0, "Default playback rate."), AssetPropertyDescriptor("loop", "Loop", True, "Loop playback.")),
+    "tc.vector_image": _UI_2D_COMMON + (AssetPropertyDescriptor("source", "Vector Source", "", "SVG/path source or source asset reference."), AssetPropertyDescriptor("view_box", "View Box", [0, 0, 100, 100], "Vector coordinate bounds."), AssetPropertyDescriptor("tessellation_tolerance", "Tolerance", 0.25, "Runtime tessellation tolerance.")),
+    "tc.cursor": _UI_2D_COMMON + (AssetPropertyDescriptor("sprite_asset_id", "Sprite", "", "Cursor sprite."), AssetPropertyDescriptor("hotspot", "Hotspot", [0, 0], "Click hotspot in pixels."), AssetPropertyDescriptor("scale", "Scale", 1.0, "Cursor scale.")),
+    "tc.accessibility_profile": _UI_2D_COMMON + (AssetPropertyDescriptor("minimum_touch_target", "Minimum Touch Target", [44, 44], "Minimum interactive target in pixels."), AssetPropertyDescriptor("contrast_ratio", "Contrast Ratio", 4.5, "Minimum text contrast."), AssetPropertyDescriptor("text_scale", "Text Scale", 1.0, "Default scalable text multiplier."), AssetPropertyDescriptor("reduced_motion", "Reduced Motion", False, "Prefer reduced motion."), AssetPropertyDescriptor("screen_reader", "Screen Reader", True, "Require accessible labels and ordering.")),
+    "tc.input_glyph_set": _UI_2D_COMMON + (AssetPropertyDescriptor("device", "Device", "keyboard_mouse", "Input device family."), AssetPropertyDescriptor("glyphs", "Glyphs", {}, "Input action/control to sprite mapping."), AssetPropertyDescriptor("fallback_asset_id", "Fallback Glyph Set", "", "Fallback device glyph set.")),
+})
+
+_AUDIO_PRODUCTION_COMMON = (
+    AssetPropertyDescriptor("description", "Description", "", "Purpose and authoring notes."),
+    AssetPropertyDescriptor("enabled", "Enabled", True, "Available to the audio runtime."),
+    AssetPropertyDescriptor("sample_rate", "Sample Rate", 48000, "Authoring sample rate in Hz."),
+)
+
+_SCHEMAS.update({
+    "tc.audio_graph": _AUDIO_PRODUCTION_COMMON + (AssetPropertyDescriptor("output_node_id", "Output Node", "output", "Final graph output."), AssetPropertyDescriptor("nodes", "Nodes", [{"id": "output", "kind": "output", "inputs": []}], "Sources, generators, processors and routing nodes."), AssetPropertyDescriptor("parameter_collection_asset_id", "Parameters", "", "Optional shared parameter collection.")),
+    "tc.audio_submix": _AUDIO_PRODUCTION_COMMON + (AssetPropertyDescriptor("parent_asset_id", "Parent Submix", "", "Optional parent routing destination."), AssetPropertyDescriptor("effect_chain_asset_id", "Effect Chain", "", "DSP effects applied to this mix."), AssetPropertyDescriptor("sends", "Sends", [], "Auxiliary sends and levels."), AssetPropertyDescriptor("gain_db", "Gain", 0.0, "Output gain in dB.")),
+    "tc.dsp_effect_chain": _AUDIO_PRODUCTION_COMMON + (AssetPropertyDescriptor("effects", "Effects", [], "Ordered filters, dynamics, delay, distortion, reverb and custom processors."), AssetPropertyDescriptor("bypass", "Bypass", False, "Bypass the chain.")),
+    "tc.audio_modulation_patch": _AUDIO_PRODUCTION_COMMON + (AssetPropertyDescriptor("inputs", "Inputs", [], "Control inputs and ranges."), AssetPropertyDescriptor("operators", "Operators", [], "Modulation graph operators."), AssetPropertyDescriptor("outputs", "Outputs", [], "Destination audio parameters.")),
+    "tc.audio_parameter_collection": _AUDIO_PRODUCTION_COMMON + (AssetPropertyDescriptor("parameters", "Parameters", [], "Named typed parameters, defaults and ranges."),),
+    "tc.audio_concurrency_profile": _AUDIO_PRODUCTION_COMMON + (AssetPropertyDescriptor("max_voices", "Max Voices", 16, "Maximum simultaneous voices."), AssetPropertyDescriptor("resolution_rule", "Resolution Rule", "stop_oldest", "Voice stealing/resolution policy."), AssetPropertyDescriptor("retrigger_time", "Retrigger Time", 0.0, "Minimum seconds between instances."), AssetPropertyDescriptor("virtualize", "Virtualize", True, "Virtualize inaudible voices.")),
+    "tc.dialogue_wave": _AUDIO_PRODUCTION_COMMON + (AssetPropertyDescriptor("speaker_asset_id", "Speaker", "", "Voice/speaker identity."), AssetPropertyDescriptor("text_key", "Text Key", "", "Localized subtitle/transcript key."), AssetPropertyDescriptor("takes", "Takes", [], "Localized audio takes and context rules."), AssetPropertyDescriptor("subtitle_timing", "Subtitle Timing", [], "Optional word/line timing.")),
+    "tc.voice_profile": _AUDIO_PRODUCTION_COMMON + (AssetPropertyDescriptor("speaker_id", "Speaker ID", "speaker", "Stable dialogue identity."), AssetPropertyDescriptor("display_name_key", "Display Name Key", "", "Localized speaker name."), AssetPropertyDescriptor("language", "Language", "en", "Default language."), AssetPropertyDescriptor("processing_chain_asset_id", "Processing Chain", "", "Default voice DSP chain.")),
+    "tc.music_sequence": _AUDIO_PRODUCTION_COMMON + (AssetPropertyDescriptor("tempo", "Tempo", 120.0, "Tempo in beats per minute."), AssetPropertyDescriptor("time_signature", "Time Signature", [4, 4], "Musical meter."), AssetPropertyDescriptor("sections", "Sections", [], "Stems, clips, transitions and quantization rules."), AssetPropertyDescriptor("loop", "Loop", True, "Loop sequence playback.")),
+    "tc.impulse_response": _AUDIO_PRODUCTION_COMMON + (AssetPropertyDescriptor("audio_asset_id", "Source Audio", "", "Impulse recording."), AssetPropertyDescriptor("channels", "Channels", 2, "Impulse channel count."), AssetPropertyDescriptor("normalization", "Normalization", True, "Normalize before convolution."), AssetPropertyDescriptor("length_seconds", "Length", 1.0, "Impulse duration.")),
+    "tc.audio_bus": _AUDIO_PRODUCTION_COMMON + (AssetPropertyDescriptor("channels", "Channels", 2, "Bus channel count."), AssetPropertyDescriptor("format", "Format", "stereo", "Mono, stereo, surround or ambisonic layout."), AssetPropertyDescriptor("submix_asset_id", "Submix", "", "Optional routing destination."), AssetPropertyDescriptor("gain_db", "Gain", 0.0, "Bus gain in dB.")),
+    "tc.audio_capture_profile": _AUDIO_PRODUCTION_COMMON + (AssetPropertyDescriptor("device", "Device", "default", "Capture device or role."), AssetPropertyDescriptor("channels", "Channels", 1, "Capture channel count."), AssetPropertyDescriptor("buffer_frames", "Buffer Frames", 512, "Capture buffer size."), AssetPropertyDescriptor("monitor", "Monitor", False, "Monitor input through the runtime."), AssetPropertyDescriptor("noise_gate_db", "Noise Gate", -60.0, "Input gate threshold.")),
+})
+
+_MEDIA_PRODUCTION_COMMON = (
+    AssetPropertyDescriptor("description", "Description", "", "Purpose and authoring notes."),
+    AssetPropertyDescriptor("enabled", "Enabled", True, "Available to media runtime systems."),
+)
+
+_SCHEMAS.update({
+    "tc.media_source": _MEDIA_PRODUCTION_COMMON + (AssetPropertyDescriptor("uri", "Source URI", "", "File, stream, device or managed source URI."), AssetPropertyDescriptor("source_kind", "Source Kind", "file", "File, stream, device, image sequence or generated source."), AssetPropertyDescriptor("duration", "Duration", 0.0, "Known duration in seconds; zero means live/unknown."), AssetPropertyDescriptor("frame_rate", "Frame Rate", [24, 1], "Rational source frame rate."), AssetPropertyDescriptor("color_space", "Color Space", "srgb", "Source color encoding.")),
+    "tc.media_playlist": _MEDIA_PRODUCTION_COMMON + (AssetPropertyDescriptor("items", "Items", [], "Ordered media source entries and transitions."), AssetPropertyDescriptor("loop", "Loop", False, "Loop playlist playback."), AssetPropertyDescriptor("shuffle", "Shuffle", False, "Deterministically shuffle from a runtime seed.")),
+    "tc.media_proxy_set": _MEDIA_PRODUCTION_COMMON + (AssetPropertyDescriptor("source_asset_id", "Source", "", "Full-quality source asset."), AssetPropertyDescriptor("proxies", "Proxies", [], "Quality/platform proxy assets and selection rules."), AssetPropertyDescriptor("default_tier", "Default Tier", "preview", "Default proxy tier.")),
+    "tc.subtitle_track": _MEDIA_PRODUCTION_COMMON + (AssetPropertyDescriptor("locale", "Locale", "en", "Caption locale."), AssetPropertyDescriptor("cues", "Cues", [], "Timed text, speaker and accessibility cues."), AssetPropertyDescriptor("kind", "Kind", "subtitles", "Subtitles, captions, descriptions or metadata.")),
+    "tc.image_sequence": _MEDIA_PRODUCTION_COMMON + (AssetPropertyDescriptor("pattern", "Frame Pattern", "", "Frame path pattern or source manifest."), AssetPropertyDescriptor("first_frame", "First Frame", 0, "First source frame."), AssetPropertyDescriptor("last_frame", "Last Frame", 0, "Last source frame."), AssetPropertyDescriptor("frame_rate", "Frame Rate", [24, 1], "Rational playback frame rate."), AssetPropertyDescriptor("missing_frame_policy", "Missing Frames", "hold", "Hold, skip, black or error.")),
+    "tc.capture_profile": _MEDIA_PRODUCTION_COMMON + (AssetPropertyDescriptor("source", "Capture Source", "viewport", "Viewport, camera, window, device or compositing graph."), AssetPropertyDescriptor("resolution", "Resolution", [1920, 1080], "Capture dimensions."), AssetPropertyDescriptor("frame_rate", "Frame Rate", [30, 1], "Rational capture frame rate."), AssetPropertyDescriptor("codec", "Codec", "h264", "Output codec or image format."), AssetPropertyDescriptor("container", "Container", "mp4", "Output container."), AssetPropertyDescriptor("audio", "Capture Audio", True, "Include synchronized audio.")),
+    "tc.compositing_graph": _MEDIA_PRODUCTION_COMMON + (AssetPropertyDescriptor("output_node_id", "Output Node", "output", "Final graph output."), AssetPropertyDescriptor("nodes", "Nodes", [{"id": "output", "kind": "output", "inputs": []}], "Sources, transforms, mattes, effects and outputs."), AssetPropertyDescriptor("resolution", "Resolution", [1920, 1080], "Working/output resolution."), AssetPropertyDescriptor("working_color_space", "Working Color Space", "linear_srgb", "Compositing working space.")),
+    "tc.camera_profile": _MEDIA_PRODUCTION_COMMON + (AssetPropertyDescriptor("sensor_size", "Sensor Size", [36.0, 24.0], "Sensor dimensions in millimeters."), AssetPropertyDescriptor("focal_length", "Focal Length", 50.0, "Focal length in millimeters."), AssetPropertyDescriptor("aperture", "Aperture", 2.8, "F-number."), AssetPropertyDescriptor("focus_distance", "Focus Distance", 1000.0, "Focus distance in world units."), AssetPropertyDescriptor("lens_distortion_asset_id", "Lens Distortion", "", "Optional calibrated distortion profile."), AssetPropertyDescriptor("color_transform_asset_id", "Color Transform", "", "Optional camera/view transform.")),
+    "tc.lens_distortion_profile": _MEDIA_PRODUCTION_COMMON + (AssetPropertyDescriptor("model", "Model", "brown_conrady", "Distortion model."), AssetPropertyDescriptor("coefficients", "Coefficients", {"k1": 0.0, "k2": 0.0, "k3": 0.0, "p1": 0.0, "p2": 0.0}, "Radial and tangential coefficients."), AssetPropertyDescriptor("principal_point", "Principal Point", [0.5, 0.5], "Normalized optical center."), AssetPropertyDescriptor("focal_length", "Calibration Focal Length", 50.0, "Calibration focal length.")),
+    "tc.color_transform": _MEDIA_PRODUCTION_COMMON + (AssetPropertyDescriptor("input_space", "Input Space", "srgb", "Input color space."), AssetPropertyDescriptor("output_space", "Output Space", "linear_srgb", "Output color space."), AssetPropertyDescriptor("matrix", "Matrix", [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]], "3x3 color matrix."), AssetPropertyDescriptor("offset", "Offset", [0.0, 0.0, 0.0], "RGB offset."), AssetPropertyDescriptor("lut_asset_id", "LUT", "", "Optional LUT asset.")),
+})
+
+_SPECIALIST_GEOMETRY_COMMON = (
+    AssetPropertyDescriptor("description", "Description", "", "Purpose and authoring notes."),
+    AssetPropertyDescriptor("source_asset_id", "Source", "", "Optional source/provenance asset."),
+    AssetPropertyDescriptor("units", "Units", "meters", "Canonical unit declaration."),
+)
+
+_SCHEMAS.update({
+    "tc.mesh_collection": _SPECIALIST_GEOMETRY_COMMON + (AssetPropertyDescriptor("mesh_asset_ids", "Meshes", [], "Meshes contained by the collection."), AssetPropertyDescriptor("transforms", "Transforms", [], "Optional per-mesh transforms."), AssetPropertyDescriptor("merge_policy", "Merge Policy", "preserve", "Preserve, merge, instance or cluster.")),
+    "tc.subdivision_surface": _SPECIALIST_GEOMETRY_COMMON + (AssetPropertyDescriptor("control_mesh_asset_id", "Control Mesh", "", "Editable control cage."), AssetPropertyDescriptor("scheme", "Scheme", "catmull_clark", "Subdivision scheme."), AssetPropertyDescriptor("levels", "Levels", 2, "Preview/runtime subdivision levels."), AssetPropertyDescriptor("creases", "Creases", [], "Edge and vertex crease weights.")),
+    "tc.point_cloud": _SPECIALIST_GEOMETRY_COMMON + (AssetPropertyDescriptor("points", "Points", [], "Positions and optional per-point attributes."), AssetPropertyDescriptor("point_count", "Point Count", 0, "Streamed point count when points are external."), AssetPropertyDescriptor("attributes", "Attributes", [], "Point attribute declarations."), AssetPropertyDescriptor("streaming", "Streaming", {"chunk_size": 100000}, "Spatial streaming policy.")),
+    "tc.volume_geometry": _SPECIALIST_GEOMETRY_COMMON + (AssetPropertyDescriptor("grids", "Grids", [], "Named density, SDF, velocity and attribute grids."), AssetPropertyDescriptor("voxel_size", "Voxel Size", [1.0, 1.0, 1.0], "Voxel dimensions."), AssetPropertyDescriptor("bounds", "Bounds", [[0, 0, 0], [1, 1, 1]], "Volume bounds.")),
+    "tc.heightfield": _SPECIALIST_GEOMETRY_COMMON + (AssetPropertyDescriptor("dimensions", "Dimensions", [1, 1], "Height sample dimensions."), AssetPropertyDescriptor("heights", "Heights", [0.0], "Height samples or compact source reference."), AssetPropertyDescriptor("scale", "Scale", [1.0, 1.0, 1.0], "World scale."), AssetPropertyDescriptor("layers", "Layers", [], "Weight and mask layers.")),
+    "tc.cad_model": _SPECIALIST_GEOMETRY_COMMON + (AssetPropertyDescriptor("bodies", "Bodies", [], "B-Rep bodies, shells, faces and metadata."), AssetPropertyDescriptor("tessellation", "Tessellation", {"chord_tolerance": 0.1, "angle_tolerance": 15.0}, "Deterministic tessellation settings."), AssetPropertyDescriptor("preserve_hierarchy", "Preserve Hierarchy", True, "Preserve CAD assembly hierarchy.")),
+    "tc.photogrammetry_source": _SPECIALIST_GEOMETRY_COMMON + (AssetPropertyDescriptor("images", "Images", [], "Calibrated source images."), AssetPropertyDescriptor("cameras", "Cameras", [], "Camera solves and calibration."), AssetPropertyDescriptor("control_points", "Control Points", [], "Survey/control points."), AssetPropertyDescriptor("reconstruction", "Reconstruction", {}, "Reconstruction parameters and products.")),
+    "tc.sculpt_layer_stack": _SPECIALIST_GEOMETRY_COMMON + (AssetPropertyDescriptor("base_mesh_asset_id", "Base Mesh", "", "Base topology."), AssetPropertyDescriptor("layers", "Layers", [], "Ordered sculpt displacement/mask layers."), AssetPropertyDescriptor("active_layer", "Active Layer", "", "Active editable layer."), AssetPropertyDescriptor("subdivision_levels", "Subdivision Levels", 0, "Multiresolution sculpt depth.")),
+    "tc.procedural_modeling_graph": _SPECIALIST_GEOMETRY_COMMON + (AssetPropertyDescriptor("output_node_id", "Output Node", "output", "Final geometry output."), AssetPropertyDescriptor("nodes", "Nodes", [{"id": "output", "kind": "output", "inputs": []}], "Modeling operators and connections."), AssetPropertyDescriptor("parameters", "Parameters", [], "Exposed typed graph parameters."), AssetPropertyDescriptor("seed", "Seed", 0, "Deterministic random seed.")),
+})
 
 
 def asset_property_schema(type_id: str) -> tuple[AssetPropertyDescriptor, ...]:

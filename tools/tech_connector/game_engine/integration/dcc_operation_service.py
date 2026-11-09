@@ -964,7 +964,11 @@ DESKTOP_OPERATIONS: dict[str, DccOperation] = {
 
 
 def dcc_operation_registry(host: str) -> dict[str, Any]:
-    """Return the authoritative operation registry for a supported host."""
+    """
+        Return the authoritative operation registry for a supported host.
+    :param host: host
+    :return: result
+    """
     normalized = str(host or "").strip().lower()
     if normalized == "unreal":
         try:
@@ -991,7 +995,12 @@ def dcc_operation_registry(host: str) -> dict[str, Any]:
 
 
 def registered_dcc_operation(host: str, operation: str) -> Any | None:
-    """Resolve an operation only when it exists in an authoritative registry."""
+    """
+        Resolve an operation only when it exists in an authoritative registry.
+    :param host: host
+    :param operation: operation
+    :return: result
+    """
     return dcc_operation_registry(host).get(str(operation or "").strip())
 
 
@@ -1002,6 +1011,9 @@ def resolve_registered_dcc_operation_key(host: str, operation: str) -> str:
     ``move``. A unique registry leaf is safe to canonicalize; ambiguous or
     unknown names remain unresolved so capability acquisition still blocks
     guessed operations.
+    :param host: host
+    :param operation: operation
+    :return: result
     """
     requested = str(operation or "").strip()
     registry = dcc_operation_registry(host)
@@ -1019,7 +1031,13 @@ def build_dcc_capability_gap_plan(
     *,
     original_request: str = "",
 ) -> dict[str, Any]:
-    """Describe the required acquisition path for an unregistered DCC call."""
+    """
+        Describe the required acquisition path for an unregistered DCC call.
+    :param host: host
+    :param requested_operation: requested operation
+    :param original_request: original request
+    :return: result
+    """
     host_name = str(host or "DCC").strip().lower()
     operation = str(requested_operation or "requested_operation").strip()
     return {
@@ -1186,6 +1204,11 @@ FEATURE_ALIASES = {
 
 
 def detect_dcc_host(text: str) -> str:
+    """
+        Detects dcc host.
+    :param text: text
+    :return: result
+    """
     q = (text or "").lower()
     for host, aliases in DCC_HOST_ALIASES.items():
         if any(alias in q for alias in aliases):
@@ -1194,6 +1217,12 @@ def detect_dcc_host(text: str) -> str:
 
 
 def is_dcc_prototype_request(text: str, host: str = "") -> bool:
+    """
+        Is dcc prototype request.
+    :param text: text
+    :param host: host
+    :return: result
+    """
     q = (text or "").lower()
     if not host:
         host = detect_dcc_host(text)
@@ -1211,6 +1240,12 @@ def is_dcc_prototype_request(text: str, host: str = "") -> bool:
 
 
 def is_dcc_debug_request(text: str, host: str = "") -> bool:
+    """
+        Is dcc debug request.
+    :param text: text
+    :param host: host
+    :return: result
+    """
     q = (text or "").lower()
     if not host:
         host = detect_dcc_host(text)
@@ -1220,6 +1255,11 @@ def is_dcc_debug_request(text: str, host: str = "") -> bool:
 
 
 def infer_dcc_template(text: str) -> str:
+    """
+        Infer dcc template.
+    :param text: text
+    :return: result
+    """
     q = (text or "").lower()
     for template, aliases in FEATURE_ALIASES.items():
         if any(alias in q for alias in aliases):
@@ -1235,6 +1275,13 @@ def infer_dcc_template(text: str) -> str:
 
 
 def build_dcc_prototype_params(host: str, text: str, context: str = "") -> dict[str, Any]:
+    """
+        Builds dcc prototype params.
+    :param host: host
+    :param text: text
+    :param context: context
+    :return: result
+    """
     template = infer_dcc_template(text)
     return {
         "host": host,
@@ -1273,7 +1320,13 @@ def attach_operation_context(
     previous_work_context: str = "",
     research_mode: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Attach optional shared planning context to a DCC operation payload."""
+    """
+        Attach optional shared planning context to a DCC operation payload.
+    :param params: list of params
+    :param previous_work_context: previous work context
+    :param research_mode: research mode
+    :return: result
+    """
     updated = dict(params or {})
     parameters = dict(updated.get("parameters") or {})
     parameters["previous_ai_work_context"] = (previous_work_context or "")[:8000]
@@ -1283,6 +1336,13 @@ def attach_operation_context(
 
 
 def build_dcc_debug_params(host: str, text: str, context: str = "") -> dict[str, Any]:
+    """
+        Builds dcc debug params.
+    :param host: host
+    :param text: text
+    :param context: context
+    :return: result
+    """
     q = (text or "").lower()
     return {
         "host": host,
@@ -1307,13 +1367,23 @@ def build_dcc_debug_params(host: str, text: str, context: str = "") -> dict[str,
 
 
 def dcc_operation_function(host: str, mode: str) -> str:
+    """
+        Dcc operation function.
+    :param host: host
+    :param mode: mode
+    :return: result
+    """
     domain = DCC_TOOL_DOMAINS.get(host, f"{host}_tools")
     function_name = "prototype_from_template" if mode == "prototype" else "debug_project"
     return f"{domain}.ai_studio.{function_name}"
 
 
 def is_painter_multi_operation_prompt(prompt: str) -> bool:
-    """Recognize an ordered Painter authoring request before single-op routing."""
+    """
+        Recognize an ordered Painter authoring request before single-op routing.
+    :param prompt: prompt
+    :return: result
+    """
     lower = str(prompt or "").lower()
     if not re.search(r"\b(?:substance\s+painter|substance_painter)\b", lower):
         return False
@@ -1324,7 +1394,11 @@ def is_painter_multi_operation_prompt(prompt: str) -> bool:
 
 
 def is_blender_process_export_prompt(prompt: str) -> bool:
-    """Recognize a scene-preparation plus FBX-export request in Blender."""
+    """
+        Recognize a scene-preparation plus FBX-export request in Blender.
+    :param prompt: prompt
+    :return: result
+    """
     lower = str(prompt or "").lower()
     return bool(
         re.search(r"\bblender\b", lower)
@@ -1346,6 +1420,11 @@ def dcc_prompt_to_operation(
     Source-code questions such as "what file creates rig" must never become a
     live rig-creation operation merely because they contain the words
     "create rig".
+    :param host: host
+    :param text: text
+    :param decision: decision
+    :param problem_formulation: problem formulation
+    :return: result
     """
     q = (text or "").lower()
     decision = dict(decision or {})
@@ -1592,6 +1671,13 @@ def dcc_prompt_to_operation(
 
 
 def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str, Any]:
+    """
+        Builds dcc operation params.
+    :param host: host
+    :param operation: operation
+    :param text: text
+    :return: result
+    """
     q = (text or "").lower()
     params = {}
     if host == "blender" and operation == "animation.set_key":
@@ -1821,10 +1907,20 @@ def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str
 
 
 def _strip_quotes(value: str) -> str:
+    """
+        Strip quotes.
+    :param value: value
+    :return: result
+    """
     return str(value or "").strip().strip("'\"`")
 
 
 def _split_maya_names(raw: str) -> list[str]:
+    """
+        Split maya names.
+    :param raw: raw
+    :return: result
+    """
     raw = re.split(
         r"\b(?:so|to verify|to check|if|only if|when|while|because|and report|report|but|then)\b",
         raw or "",
@@ -1852,10 +1948,20 @@ def _split_maya_names(raw: str) -> list[str]:
 
 
 def _extract_maya_plugs(text: str) -> list[str]:
+    """
+        Extract maya plugs.
+    :param text: text
+    :return: result
+    """
     return re.findall(r"\b[A-Za-z_][A-Za-z0-9_:|.-]*\.[A-Za-z_][A-Za-z0-9_]*\b", text or "")
 
 
 def _extract_json_tail(text: str) -> dict[str, Any]:
+    """
+        Extract json tail.
+    :param text: text
+    :return: result
+    """
     raw = (text or "").strip()
     start = raw.find("{")
     if start < 0:
@@ -1868,7 +1974,13 @@ def _extract_json_tail(text: str) -> dict[str, Any]:
 
 
 def _labeled_maya_file(text: str, label: str, suffixes: str) -> str | None:
-    """Extract only a file explicitly paired with a role; never guess by path order."""
+    """
+        Extract only a file explicitly paired with a role; never guess by path order.
+    :param text: text
+    :param label: label
+    :param suffixes: list of suffixes
+    :return: result
+    """
     matches = re.finditer(
         rf"\b(?:{label})\b\s*(?:file\s*)?(?:=|:|from\s+|at\s+|to\s+)?"
         rf"(?:\"([^\"\r\n]+\.(?:{suffixes}))\"|'([^'\r\n]+\.(?:{suffixes}))'|"
@@ -1881,7 +1993,13 @@ def _labeled_maya_file(text: str, label: str, suffixes: str) -> str | None:
 
 
 def _maya_file_as_role(text: str, label: str, suffixes: str) -> str | None:
-    """Accept an explicit `path.fbx as target/source HIK` role, if unambiguous."""
+    """
+        Accept an explicit `path.fbx as target/source HIK` role, if unambiguous.
+    :param text: text
+    :param label: label
+    :param suffixes: list of suffixes
+    :return: result
+    """
     matches = re.finditer(
         rf"(?:\"([^\"\r\n]+\.(?:{suffixes}))\"|'([^'\r\n]+\.(?:{suffixes}))'|"
         rf"([^\s,;]+\.(?:{suffixes})))\s+as\s+(?:{label})\b",
@@ -1893,6 +2011,11 @@ def _maya_file_as_role(text: str, label: str, suffixes: str) -> str | None:
 
 
 def _parse_scalar(value: str) -> Any:
+    """
+        Parses scalar.
+    :param value: value
+    :return: result
+    """
     raw = _strip_quotes(value)
     if re.fullmatch(r"-?\d+", raw):
         return int(raw)
@@ -1904,6 +2027,11 @@ def _parse_scalar(value: str) -> Any:
 
 
 def _extract_arg_list(text: str) -> list[Any]:
+    """
+        Extract arg list.
+    :param text: text
+    :return: result
+    """
     match = re.search(r"\b(?:args?|with args?)\s*[:=]\s*(\[[^\]]*\])", text or "", re.IGNORECASE)
     if match:
         try:
@@ -1916,6 +2044,11 @@ def _extract_arg_list(text: str) -> list[Any]:
 
 
 def _extract_kwargs(text: str) -> dict[str, Any]:
+    """
+        Extract kwargs.
+    :param text: text
+    :return: result
+    """
     match = re.search(r"\b(?:kwargs?|with kwargs?)\s*[:=]\s*(\{[^}]*\})", text or "", re.IGNORECASE)
     if match:
         try:
@@ -1932,6 +2065,11 @@ def _extract_kwargs(text: str) -> dict[str, Any]:
 
 
 def _extract_function_path(text: str) -> str:
+    """
+        Extract function path.
+    :param text: text
+    :return: result
+    """
     patterns = [
         r"\b((?:maya\.cmds|cmds|maya\.api\.OpenMaya(?:Anim|UI)?|maya\.OpenMaya|om2?|maya_tools)(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\b",
         r"\b(?:call|run|execute)\s+([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\b",
@@ -1951,6 +2089,11 @@ def _extract_function_path(text: str) -> str:
 
 
 def _extract_color(text: str) -> Any:
+    """
+        Extract color.
+    :param text: text
+    :return: result
+    """
     lower = (text or "").lower()
     named = {
         "red": (1.0, 0.0, 0.0),
@@ -1981,10 +2124,22 @@ def _extract_color(text: str) -> Any:
 
 
 def _word_in_text(text: str, word: str) -> bool:
+    """
+        Word in text.
+    :param text: text
+    :param word: word
+    :return: result
+    """
     return bool(re.search(rf"(?<![A-Za-z0-9_]){re.escape(word)}(?![A-Za-z0-9_])", text or ""))
 
 
 def _build_maya_operation_params(operation: str, text: str) -> dict[str, Any]:
+    """
+        Builds maya operation params.
+    :param operation: operation
+    :param text: text
+    :return: result
+    """
     params: dict[str, Any] = {}
     json_payload = _extract_json_tail(text)
     if json_payload:
@@ -2226,7 +2381,12 @@ def _build_maya_operation_params(operation: str, text: str) -> dict[str, Any]:
 
 
 def maya_operation_code(operation: str, params: dict[str, Any]) -> str:
-    """Generate reviewed Maya Python for built-in Tech Connector Maya operations."""
+    """
+        Generate reviewed Maya Python for built-in Tech Connector Maya operations.
+    :param operation: operation
+    :param params: list of params
+    :return: result
+    """
     params = dict(params or {})
     payload = json.dumps(params, default=str)
     return f"""
@@ -2700,6 +2860,12 @@ except Exception:
 
 
 def _build_blender_operation_params(operation: str, text: str) -> dict[str, Any]:
+    """
+        Builds blender operation params.
+    :param operation: operation
+    :param text: text
+    :return: result
+    """
     params: dict[str, Any] = {}
     json_payload = _extract_json_tail(text)
     if json_payload:
@@ -2754,6 +2920,11 @@ def _build_blender_operation_params(operation: str, text: str) -> dict[str, Any]
 
 
 def _split_blender_names(raw: str) -> list[str]:
+    """
+        Split blender names.
+    :param raw: raw
+    :return: result
+    """
     cleaned = re.sub(r"\b(objects?|meshes?|nodes?)\b", "", raw or "", flags=re.IGNORECASE)
     cleaned = cleaned.replace(" and ", ",")
     names: list[str] = []
@@ -2778,12 +2949,22 @@ def _split_blender_names(raw: str) -> list[str]:
 
 
 def _extract_blender_function_path(text: str) -> str:
+    """
+        Extract blender function path.
+    :param text: text
+    :return: result
+    """
     match = re.search(r"\b(bpy(?:\.[A-Za-z_][A-Za-z0-9_]*)+)\b", text or "")
     return match.group(1) if match else ""
 
 
 def blender_operation_code(operation: str, params: dict[str, Any]) -> str:
-    """Generate reviewed Blender Python for built-in Tech Connector Blender operations."""
+    """
+        Generate reviewed Blender Python for built-in Tech Connector Blender operations.
+    :param operation: operation
+    :param params: list of params
+    :return: result
+    """
     params = dict(params or {})
     payload = json.dumps(params, default=str)
     return f"""

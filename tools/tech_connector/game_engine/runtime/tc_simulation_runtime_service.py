@@ -190,9 +190,26 @@ class SimulationRuntimeInstance:
             raise KeyError(f"Unknown runtime FX data channel: {channel_id}")
         return self.queue_parameter(f"data_channel.{channel_id}", dict(values), tick=tick)
 
-    def advance(self, elapsed_seconds: float) -> RuntimeFramePacket:
+    def advance(
+        self,
+        elapsed_seconds: float,
+        *,
+        materialize_streams: bool = True,
+        include_state_hash: bool = True,
+    ) -> RuntimeFramePacket:
+        """Advance the fixed-step runtime and optionally build a transport packet.
+
+        Garden renders the resident simulation world directly, so rebuilding a
+        Python dictionary for every particle (and hashing the entire world) is
+        pure duplicate work there.  Interop and replay callers retain the full
+        packet by default.
+        """
         if self.state == "paused":
-            return self.frame_packet(steps=0)
+            return self.frame_packet(
+                steps=0,
+                materialize_streams=materialize_streams,
+                include_state_hash=include_state_hash,
+            )
         if self.state == "error":
             raise RuntimeError("The simulation runtime is in an error state; reset it before advancing.")
         self.state = "running"
@@ -210,7 +227,11 @@ class SimulationRuntimeInstance:
                 raise
             self.accumulator = max(0.0, self.accumulator - self.fixed_dt)
             steps += 1
-        return self.frame_packet(steps=steps)
+        return self.frame_packet(
+            steps=steps,
+            materialize_streams=materialize_streams,
+            include_state_hash=include_state_hash,
+        )
 
     def pause(self) -> None:
         if self.state != "error":
@@ -267,43 +288,50 @@ class SimulationRuntimeInstance:
             )
         return self.cache
 
-    def frame_packet(self, *, steps: int = 0) -> RuntimeFramePacket:
+    def frame_packet(
+        self,
+        *,
+        steps: int = 0,
+        materialize_streams: bool = True,
+        include_state_hash: bool = True,
+    ) -> RuntimeFramePacket:
         alpha = min(1.0, max(0.0, self.accumulator / self.fixed_dt))
         streams: dict[str, list[dict[str, Any]]] = {}
         system = self.world.effect_system
         renderers = system.renderer_metadata if system is not None else {}
-        for index, particle in enumerate(self.world.particles):
-            if not particle.alive:
-                continue
-            particle_id = self._particle_id(particle, index)
-            previous = self._previous_particles.get(particle_id, particle.position)
-            position = tuple(
-                previous[axis] + (particle.position[axis] - previous[axis]) * alpha
-                for axis in range(3)
-            )
-            renderer = dict(renderers.get(particle.emitter_id, {"type": "particle"}))
-            material_mode = str(renderer.get("material_mode") or "").lower()
-            stream_id = material_mode if material_mode in {"refractive", "distortion"} else str(renderer.get("type") or "particle")
-            streams.setdefault(stream_id, []).append(
-                {
-                    "particle_id": particle_id,
-                    "emitter_id": particle.emitter_id,
-                    "position": position,
-                    "velocity": particle.velocity,
-                    "color": particle.color,
-                    "size": particle.size,
-                    "rotation": particle.rotation,
-                    "renderer": renderer,
-                }
-            )
-        for surface_id, mesh in sorted(
-            dict(getattr(self.world, "_native_surface_outputs", {}) or {}).items()
-        ):
-            streams.setdefault("ocean_surface", []).append({
-                "surface_id": str(surface_id),
-                "mesh": mesh,
-                "renderer": {"type": "mesh", "material_mode": "water"},
-            })
+        if materialize_streams:
+            for index, particle in enumerate(self.world.particles):
+                if not particle.alive:
+                    continue
+                particle_id = self._particle_id(particle, index)
+                previous = self._previous_particles.get(particle_id, particle.position)
+                position = tuple(
+                    previous[axis] + (particle.position[axis] - previous[axis]) * alpha
+                    for axis in range(3)
+                )
+                renderer = dict(renderers.get(particle.emitter_id, {"type": "particle"}))
+                material_mode = str(renderer.get("material_mode") or "").lower()
+                stream_id = material_mode if material_mode in {"refractive", "distortion"} else str(renderer.get("type") or "particle")
+                streams.setdefault(stream_id, []).append(
+                    {
+                        "particle_id": particle_id,
+                        "emitter_id": particle.emitter_id,
+                        "position": position,
+                        "velocity": particle.velocity,
+                        "color": particle.color,
+                        "size": particle.size,
+                        "rotation": particle.rotation,
+                        "renderer": renderer,
+                    }
+                )
+            for surface_id, mesh in sorted(
+                dict(getattr(self.world, "_native_surface_outputs", {}) or {}).items()
+            ):
+                streams.setdefault("ocean_surface", []).append({
+                    "surface_id": str(surface_id),
+                    "mesh": mesh,
+                    "renderer": {"type": "mesh", "material_mode": "water"},
+                })
         events, self._events = self._events, []
         return RuntimeFramePacket(
             self.tick_index,
@@ -318,7 +346,12 @@ class SimulationRuntimeInstance:
                 "execution_backend": self.compiled.metadata.get("execution_backend", "reference_cpu"),
                 "gpu_resident": bool(self.compiled.metadata.get("gpu_resident", False)),
                 "profile": self.compiled.profile.name,
-                "alive_particles": sum(len(items) for items in streams.values()),
+                "alive_particles": (
+                    sum(len(items) for items in streams.values())
+                    if materialize_streams else
+                    sum(1 for particle in self.world.particles if particle.alive)
+                ),
+                "streams_materialized": bool(materialize_streams),
                 "dropped_time": self.dropped_time,
                 "data_channels": {
                     key: value.statistics()
@@ -327,7 +360,7 @@ class SimulationRuntimeInstance:
                 "last_execution": dict(self.compiled.metadata.get("last_execution") or {}),
                 "runtime_state": self.state,
                 "asset_fingerprint": self.asset_fingerprint,
-                "state_hash": self.state_hash(),
+                "state_hash": self.state_hash() if include_state_hash else "",
                 "checkpoint_count": len(self._checkpoints),
                 "cached_frames": len(self.cache.frames) if self.cache is not None else 0,
             },

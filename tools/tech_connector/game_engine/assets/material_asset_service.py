@@ -22,6 +22,11 @@ MATERIAL_BLEND_MODES = ("opaque", "masked", "translucent", "additive", "modulate
 MATERIAL_SHADING_MODELS = ("pbr", "unlit", "subsurface", "clear_coat", "cloth", "hair", "thin_translucent")
 COLOR_TEXTURE_SLOTS = frozenset({"base_color", "emissive", "subsurface_color"})
 DATA_TEXTURE_SLOTS = frozenset({"normal", "roughness", "metalness", "ambient_occlusion", "opacity", "height", "mask"})
+TEXTURE_BINDING_TYPES = frozenset({
+    "tc.texture", "tc.image_project", "tc.video", "tc.texture_2d", "tc.texture_cube",
+    "tc.texture_array", "tc.volume_texture", "tc.virtual_texture", "tc.render_target",
+    "tc.texture_atlas", "tc.channel_pack", "tc.color_lut", "tc.environment_hdri",
+})
 
 NODE_COSTS: dict[str, tuple[int, int]] = {
     "constant": (0, 0), "parameter": (0, 0), "uv": (0, 0), "vertex_color": (0, 0),
@@ -192,8 +197,8 @@ class MaterialService:
         channel: str = "rgba", color_space: str = "auto", sampler: str = "linear_wrap", uv_set: int = 0,
     ) -> MaterialResolution:
         texture = self.database.asset(texture_asset_id)
-        if texture is None or texture.asset_type not in {"tc.texture", "tc.image_project", "tc.video"}:
-            raise ValueError(f"Texture binding requires a Texture, Image Project, or Video asset: {texture_asset_id}")
+        if texture is None or texture.asset_type not in TEXTURE_BINDING_TYPES:
+            raise ValueError(f"Texture binding requires a supported texture-like asset: {texture_asset_id}")
         record, properties = self._load(material_asset_id)
         key = "overrides" if record.asset_type == "tc.material_instance" else "texture_bindings"
         bindings = dict(properties.get(key) or {})

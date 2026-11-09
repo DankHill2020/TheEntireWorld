@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from copy import deepcopy
 import json
 import math
@@ -41,7 +42,7 @@ from tech_connector.game_engine.assets.animation_asset_service import evaluate_a
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import (
-    QColor, QKeySequence, QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient, QShortcut,
+    QBrush, QColor, QKeySequence, QPainter, QPainterPath, QPen, QPolygonF, QRadialGradient, QShortcut,
 )
 from PySide6.QtWidgets import (
     QAbstractItemView, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFormLayout,
@@ -177,6 +178,8 @@ GRAPH_NODE_LIBRARY: dict[str, tuple[dict[str, Any], ...]] = {
         {"title": "Read Input Axis", "opcode": "input.read_axis", "inputs": ["axis:string"], "outputs": ["result:vector2"], "parameters": {"axis": "Move"}},
         {"title": "Calculate Movement", "opcode": "movement.calculate_velocity", "inputs": ["direction:vector2", "speed:float", "acceleration:float", "target:string"], "outputs": ["result:vector3"], "parameters": {"speed": 6.0, "acceleration": 24.0, "target": "Self"}},
         {"title": "Set Actor Velocity", "opcode": "actor.set_velocity", "inputs": ["target:string", "velocity:vector3"], "outputs": ["result:any"], "parameters": {"target": "Self"}},
+        {"title": "Enter Ragdoll", "opcode": "character.ragdoll", "inputs": ["target:string", "skeleton:string", "blend_seconds:float", "muscle_strength:float"], "outputs": ["result:any"], "parameters": {"target": "Self", "skeleton": "", "blend_seconds": 0.15, "muscle_strength": 0.0}},
+        {"title": "Recover From Ragdoll", "opcode": "character.recover", "inputs": ["target:string", "skeleton:string", "recovery_seconds:float", "get_up_seconds:float", "face_up_clip:animation", "face_down_clip:animation"], "outputs": ["result:any"], "parameters": {"target": "Self", "skeleton": "", "recovery_seconds": 0.35, "get_up_seconds": 0.45, "face_up_clip": "", "face_down_clip": ""}},
         {"title": "Emit Gameplay Event", "opcode": "event.emit", "inputs": ["event:string", "payload:map"], "outputs": ["result:any"], "parameters": {"event": "Gameplay.Event", "payload": {}}},
         {"title": "Set Variable", "opcode": "variable.set", "inputs": ["name:string", "value:any"], "outputs": ["result:any"], "parameters": {"name": "Value", "value": 0}},
         {"title": "Add Variable", "opcode": "variable.add", "inputs": ["name:string", "amount:float"], "outputs": ["result:float"], "parameters": {"name": "Value", "amount": 1.0}},
@@ -3336,6 +3339,7 @@ class FxBudgetProfilerWidget(QWidget):
         self.summary.setStyleSheet("background:#0a121a; color:#9fb7c8; border:1px solid #1b3040; padding:10px;")
         root.addWidget(self.summary, 1)
         self._values: dict[str, Any] = {}
+        self._live_profile: dict[str, Any] = {}
         self.quality.currentIndexChanged.connect(self._quality_changed)
 
     def load_effect(self, values: dict[str, Any]) -> None:
@@ -3349,6 +3353,10 @@ class FxBudgetProfilerWidget(QWidget):
 
     def scalability(self) -> str:
         return str(self.quality.currentData() or "auto")
+
+    def load_runtime_profile(self, profile: dict[str, Any]) -> None:
+        self._live_profile = dict(profile or {})
+        self._refresh()
 
     def _quality_changed(self, *_args) -> None:
         self._values["scalability"] = self.scalability()
@@ -3367,15 +3375,30 @@ class FxBudgetProfilerWidget(QWidget):
             for emitter in emitters
         )
         recommendations = "\n".join(f"• {value}" for value in estimate.recommendations) or "No automatic optimization warnings."
+        live = self._live_profile
+        renderer = dict(live.get("renderer") or {})
+        live_summary = "No live Garden sample yet. Press Open Preview and play the effect in the existing viewport."
+        if live:
+            budget = live.get("within_budget")
+            budget_label = "WITHIN BUDGET" if budget is True else "OVER BUDGET" if budget is False else "UNRATED"
+            live_summary = (
+                f"LIVE GARDEN • {budget_label}\n"
+                f"{str(live.get('execution_backend') or 'unknown')} on {str(live.get('execution_device') or 'unknown')} • "
+                f"average {float(live.get('average_ms', 0.0) or 0.0):.2f} ms • P95 {float(live.get('p95_ms', 0.0) or 0.0):.2f} ms\n"
+                f"GPU resident {'yes' if live.get('gpu_resident') else 'no'} • readback-free {'yes' if live.get('readback_free') else 'no'} • "
+                f"{int(live.get('synchronization_points', 0) or 0)} sync point(s) • {float(live.get('memory_bytes', 0) or 0) / 1_048_576:.2f} MiB\n"
+                f"Renderer {float(renderer.get('total_upload_ms', 0.0) or 0.0):.2f} ms upload • "
+                f"{int(renderer.get('draw_calls', 0) or 0)} draw(s) • {int(renderer.get('total_rendered', 0) or 0):,} rendered"
+            )
         self.summary.setText(
+            f"{live_summary}\n\n"
             f"AUTHORED COST ESTIMATE • {status}\n\n"
             f"{len(emitters)} emitters • {estimate.estimated_live_particles:,} estimated live particles of {profile.max_particles:,}\n"
             f"{estimate.alu_operations_per_second:,} ALU ops/s • {estimate.texture_reads_per_second:,} texture reads/s • {estimate.estimated_memory_bytes / 1_048_576:.2f} MiB particle memory\n"
             f"{module_applications:,.0f} estimated module applications/second\n"
             f"{estimate.cpu_event_emitters} CPU event/data writers • {profile.target_frame_ms:g} ms FX target\n"
             f"Spawn scale {profile.spawn_scale:g}× • render scale {profile.render_scale:g}× • update stride {profile.update_stride}\n\n"
-            f"{recommendations}\n\n"
-            "Measured GPU/CPU timings appear here when a live play session supplies profiler samples."
+            f"{recommendations}"
         )
 
 
@@ -4757,13 +4780,30 @@ class EmitterStackEditorWidget(QWidget):
         self.spawn_rate.setRange(0.0, 10_000_000.0)
         self.spawn_rate.setDecimals(2)
         self.lifetime = QDoubleSpinBox(self); self.lifetime.setRange(0.001, 3600.0); self.lifetime.setDecimals(3)
-        self.renderer = QComboBox(self); self.renderer.addItems(list(RENDERER_TYPES))
         details.addRow("Simulation", self.simulation_target)
         details.addRow("Capacity", self.capacity)
         details.addRow("Spawn Rate", self.spawn_rate)
         details.addRow("Lifetime", self.lifetime)
-        details.addRow("Primary Renderer", self.renderer)
         right.addLayout(details)
+        right.addWidget(QLabel("Renderer Stack"))
+        renderer_row = QHBoxLayout()
+        self.renderers = QListWidget(self); self.renderers.setMinimumHeight(90)
+        renderer_row.addWidget(self.renderers, 1)
+        renderer_buttons = QVBoxLayout()
+        add_renderer = QPushButton("+ Renderer", self); remove_renderer = QPushButton("Remove", self)
+        renderer_buttons.addWidget(add_renderer); renderer_buttons.addWidget(remove_renderer); renderer_buttons.addStretch(1)
+        renderer_row.addLayout(renderer_buttons)
+        right.addLayout(renderer_row)
+        renderer_details = QFormLayout()
+        self.renderer = QComboBox(self); self.renderer.addItems(list(RENDERER_TYPES))
+        self.renderer_material = QLineEdit(self); self.renderer_material.setPlaceholderText("Optional material asset ID")
+        self.renderer_blend = QComboBox(self); self.renderer_blend.addItems(["additive", "alpha", "opaque", "masked", "refractive"])
+        self.renderer_enabled = QCheckBox("Render this layer", self); self.renderer_enabled.setChecked(True)
+        renderer_details.addRow("Selected Type", self.renderer)
+        renderer_details.addRow("Material", self.renderer_material)
+        renderer_details.addRow("Blend Mode", self.renderer_blend)
+        renderer_details.addRow("", self.renderer_enabled)
+        right.addLayout(renderer_details)
         self.modules = QListWidget(self); self.modules.setDragDropMode(QAbstractItemView.InternalMove)
         right.addWidget(QLabel("Modules execute top to bottom within their phase."))
         right.addWidget(self.modules, 1)
@@ -4777,6 +4817,23 @@ class EmitterStackEditorWidget(QWidget):
         right.addLayout(module_controls)
         self.module_help = QLabel(""); self.module_help.setWordWrap(True); self.module_help.setStyleSheet("color:#91a8b8;")
         right.addWidget(self.module_help)
+        parameter_heading = QLabel("Selected Module Parameters")
+        parameter_heading.setStyleSheet("font-weight:600;")
+        parameter_heading.setToolTip("Values accept numbers, true/false, strings, arrays, and objects.")
+        right.addWidget(parameter_heading)
+        self.module_parameters = QTableWidget(0, 2, self)
+        self.module_parameters.setHorizontalHeaderLabels(["Parameter", "Value"])
+        self.module_parameters.setToolTip(
+            "Edit the selected module without leaving the emitter stack. "
+            "Examples: lifetime = [0.5, 1.5], vector = [0, -9.81, 0], strength = 4.0"
+        )
+        self.module_parameters.setMinimumHeight(120)
+        right.addWidget(self.module_parameters)
+        parameter_controls = QHBoxLayout()
+        add_parameter = QPushButton("+ Parameter")
+        remove_parameter = QPushButton("Remove Parameter")
+        parameter_controls.addWidget(add_parameter); parameter_controls.addWidget(remove_parameter); parameter_controls.addStretch(1)
+        right.addLayout(parameter_controls)
         content.addLayout(right, 2)
         root.addLayout(content, 1)
         controls = QHBoxLayout()
@@ -4794,13 +4851,23 @@ class EmitterStackEditorWidget(QWidget):
         down.clicked.connect(lambda: self.move_selected(1))
         self.stack.model().rowsMoved.connect(self.changed)
         self.stack.currentRowChanged.connect(self._load_current)
-        for widget in (self.simulation_target, self.capacity, self.spawn_rate, self.lifetime, self.renderer):
+        for widget in (self.simulation_target, self.capacity, self.spawn_rate, self.lifetime):
             signal = widget.currentIndexChanged if isinstance(widget, QComboBox) else widget.valueChanged
             signal.connect(self._update_current)
+        self.renderers.currentRowChanged.connect(self._selected_renderer_changed)
+        self.renderer.currentIndexChanged.connect(self._renderer_edited)
+        self.renderer_material.editingFinished.connect(self._renderer_edited)
+        self.renderer_blend.currentIndexChanged.connect(self._renderer_edited)
+        self.renderer_enabled.toggled.connect(self._renderer_edited)
+        add_renderer.clicked.connect(self._add_renderer)
+        remove_renderer.clicked.connect(self._remove_renderer)
         self.modules.model().rowsMoved.connect(self._modules_changed)
         self.modules.currentRowChanged.connect(self._selected_module_changed)
         self.module_type.currentIndexChanged.connect(self._module_type_changed)
         add_module.clicked.connect(self._add_module); remove_module.clicked.connect(self._remove_module)
+        add_parameter.clicked.connect(self._add_module_parameter)
+        remove_parameter.clicked.connect(self._remove_module_parameter)
+        self.module_parameters.itemChanged.connect(self._module_parameters_changed)
         self._module_type_changed()
 
     def load_emitters(self, emitters: list[dict[str, Any]] | None) -> None:
@@ -4879,11 +4946,25 @@ class EmitterStackEditorWidget(QWidget):
         self.spawn_rate.setValue(float(payload.get("spawn_rate", 0.0)))
         self.lifetime.setValue(max(0.001, float(payload.get("lifetime") or payload.get("duration") or 1.0)))
         renderers = list(payload.get("renderers") or ([payload.get("renderer")] if payload.get("renderer") else []))
-        self.renderer.setCurrentText(str(dict(renderers[0]).get("type") if renderers else "sprite"))
+        self.renderers.clear()
+        for renderer in renderers:
+            data = dict(renderer or {})
+            data.setdefault("id", uuid.uuid4().hex)
+            data.setdefault("type", "sprite")
+            data.setdefault("enabled", True)
+            data.setdefault("material_asset_id", "")
+            data.setdefault("blend_mode", "additive")
+            renderer_item = QListWidgetItem(self._renderer_label(data)); renderer_item.setData(Qt.UserRole, data)
+            self.renderers.addItem(renderer_item)
         self.modules.clear()
+        self.module_parameters.setRowCount(0)
         for module in payload.get("modules") or []:
             row = dict(module); widget_item = QListWidgetItem(self._module_label(row)); widget_item.setData(Qt.UserRole, row); self.modules.addItem(widget_item)
         self._loading = False
+        if self.renderers.count():
+            self.renderers.setCurrentRow(0)
+        if self.modules.count():
+            self.modules.setCurrentRow(0)
 
     def _update_current(self, *_args) -> None:
         if self._loading: return
@@ -4900,11 +4981,71 @@ class EmitterStackEditorWidget(QWidget):
         payload["spawn_rate"] = float(self.spawn_rate.value())
         payload["lifetime"] = float(self.lifetime.value())
         payload["modules"] = [dict(self.modules.item(index).data(Qt.UserRole) or {}) for index in range(self.modules.count())]
-        renderers = list(payload.get("renderers") or [{}]); primary = dict(renderers[0] if renderers else {})
-        primary.setdefault("id", f"{payload.get('id', 'emitter')}_renderer"); primary["type"] = self.renderer.currentText(); renderers[0:1] = [primary]
-        payload["renderers"] = renderers
+        self._store_selected_renderer()
+        payload["renderers"] = [
+            dict(self.renderers.item(index).data(Qt.UserRole) or {})
+            for index in range(self.renderers.count())
+        ]
         item.setData(Qt.UserRole, payload)
         return True
+
+    @staticmethod
+    def _renderer_label(renderer: dict[str, Any]) -> str:
+        kind = str(renderer.get("type") or "sprite").replace("_", " ").title()
+        blend = str(renderer.get("blend_mode") or "additive").replace("_", " ").title()
+        return f"{kind} · {blend}" + ("" if renderer.get("enabled", True) else " · Disabled")
+
+    def _selected_renderer_changed(self, _row: int) -> None:
+        item = self.renderers.currentItem()
+        renderer = dict(item.data(Qt.UserRole) or {}) if item is not None else {}
+        self._loading = True
+        self.renderer.setCurrentText(str(renderer.get("type") or "sprite"))
+        self.renderer_material.setText(str(renderer.get("material_asset_id") or ""))
+        self.renderer_blend.setCurrentText(str(renderer.get("blend_mode") or "additive"))
+        self.renderer_enabled.setChecked(bool(renderer.get("enabled", True)))
+        for control in (self.renderer, self.renderer_material, self.renderer_blend, self.renderer_enabled):
+            control.setEnabled(item is not None)
+        self._loading = False
+
+    def _store_selected_renderer(self) -> bool:
+        item = self.renderers.currentItem()
+        if item is None:
+            return False
+        renderer = dict(item.data(Qt.UserRole) or {})
+        renderer.setdefault("id", uuid.uuid4().hex)
+        renderer["type"] = self.renderer.currentText()
+        renderer["material_asset_id"] = self.renderer_material.text().strip()
+        renderer["blend_mode"] = self.renderer_blend.currentText()
+        renderer["enabled"] = self.renderer_enabled.isChecked()
+        item.setData(Qt.UserRole, renderer)
+        item.setText(self._renderer_label(renderer))
+        return True
+
+    def _renderer_edited(self, *_args) -> None:
+        if self._loading:
+            return
+        if self._store_selected_renderer() and self._store_current():
+            self.changed.emit()
+
+    def _add_renderer(self) -> None:
+        renderer = {
+            "id": uuid.uuid4().hex,
+            "type": "sprite",
+            "enabled": True,
+            "material_asset_id": "",
+            "blend_mode": "additive",
+        }
+        item = QListWidgetItem(self._renderer_label(renderer)); item.setData(Qt.UserRole, renderer)
+        self.renderers.addItem(item); self.renderers.setCurrentItem(item)
+        if self._store_current(): self.changed.emit()
+
+    def _remove_renderer(self) -> None:
+        row = self.renderers.currentRow()
+        if row < 0:
+            return
+        self.renderers.takeItem(row)
+        if self.renderers.count(): self.renderers.setCurrentRow(min(row, self.renderers.count() - 1))
+        if self._store_current(): self.changed.emit()
 
     def _module_label(self, module: dict[str, Any]) -> str:
         return f"{str(module.get('phase') or 'particle_update').replace('_', ' ').title()}  ·  {str(module.get('type') or 'module').replace('_', ' ').title()}"
@@ -4930,11 +5071,61 @@ class EmitterStackEditorWidget(QWidget):
 
     def _selected_module_changed(self, _row: int) -> None:
         item = self.modules.currentItem()
-        if item is None: return
+        self._loading = True
+        self.module_parameters.setRowCount(0)
+        if item is None:
+            self._loading = False
+            return
         module = dict(item.data(Qt.UserRole) or {}); index = self.module_type.findData(str(module.get("type") or ""))
         if index >= 0: self.module_type.setCurrentIndex(index)
         phase_index = self.module_phase.findText(str(module.get("phase") or ""))
         if phase_index >= 0: self.module_phase.setCurrentIndex(phase_index)
+        for key, value in dict(module.get("parameters") or {}).items():
+            row = self.module_parameters.rowCount(); self.module_parameters.insertRow(row)
+            self.module_parameters.setItem(row, 0, QTableWidgetItem(str(key)))
+            self.module_parameters.setItem(row, 1, QTableWidgetItem(json.dumps(value, separators=(",", ":"))))
+        self._loading = False
+
+    def _add_module_parameter(self) -> None:
+        if self.modules.currentItem() is None:
+            return
+        row = self.module_parameters.rowCount(); self.module_parameters.insertRow(row)
+        self.module_parameters.setItem(row, 0, QTableWidgetItem("parameter"))
+        self.module_parameters.setItem(row, 1, QTableWidgetItem("0.0"))
+        self.module_parameters.setCurrentCell(row, 0)
+        self.module_parameters.editItem(self.module_parameters.item(row, 0))
+        self._module_parameters_changed()
+
+    def _remove_module_parameter(self) -> None:
+        rows = sorted({item.row() for item in self.module_parameters.selectedItems()}, reverse=True)
+        if not rows and self.module_parameters.currentRow() >= 0:
+            rows = [self.module_parameters.currentRow()]
+        for row in rows:
+            self.module_parameters.removeRow(row)
+        if rows:
+            self._module_parameters_changed()
+
+    def _module_parameters_changed(self, *_args) -> None:
+        if self._loading:
+            return
+        item = self.modules.currentItem()
+        if item is None:
+            return
+        parameters: dict[str, Any] = {}
+        for row in range(self.module_parameters.rowCount()):
+            key_item = self.module_parameters.item(row, 0); value_item = self.module_parameters.item(row, 1)
+            key = key_item.text().strip() if key_item is not None else ""
+            if not key:
+                continue
+            text = value_item.text().strip() if value_item is not None else ""
+            try:
+                parameters[key] = json.loads(text)
+            except json.JSONDecodeError:
+                parameters[key] = text
+        module = dict(item.data(Qt.UserRole) or {})
+        module["parameters"] = parameters
+        item.setData(Qt.UserRole, module)
+        self._modules_changed()
 
 
 class CollisionPreviewCanvas(QWidget):
@@ -5613,9 +5804,37 @@ class AnimationControllerTransitionsEditorWidget(QWidget):
 
 class EffectTimelineEditorWidget(QWidget):
     changed = Signal()
+    playbackRequested = Signal(str, dict)
 
     def __init__(self, parent=None) -> None:
-        super().__init__(parent); root = QVBoxLayout(self); form = QFormLayout()
+        super().__init__(parent); root = QVBoxLayout(self)
+        transport = QHBoxLayout()
+        self.play_button = QPushButton("Play in Garden", self)
+        self.pause_button = QPushButton("Pause", self)
+        self.step_button = QPushButton("Step", self)
+        self.reset_button = QPushButton("Reset", self)
+        self.record_cache_button = QPushButton("Record Cache", self)
+        self.stop_cache_button = QPushButton("Stop Recording", self)
+        for button in (
+            self.play_button, self.pause_button, self.step_button, self.reset_button,
+            self.record_cache_button, self.stop_cache_button,
+        ):
+            transport.addWidget(button)
+        transport.addStretch(1)
+        root.addLayout(transport)
+        playback_form = QFormLayout()
+        self.preview_fps = QDoubleSpinBox(self); self.preview_fps.setRange(1.0, 240.0); self.preview_fps.setValue(30.0); self.preview_fps.setSuffix(" FPS")
+        self.time_scale = QDoubleSpinBox(self); self.time_scale.setRange(0.01, 4.0); self.time_scale.setValue(1.0); self.time_scale.setSingleStep(0.25); self.time_scale.setSuffix("×")
+        self.deterministic = QCheckBox("Use a fixed simulation step", self); self.deterministic.setChecked(True)
+        playback_form.addRow("Preview Rate", self.preview_fps)
+        playback_form.addRow("Time Scale", self.time_scale)
+        playback_form.addRow("Deterministic Preview", self.deterministic)
+        root.addLayout(playback_form)
+        self.live_status = QLabel("Uses the existing Garden viewport. Play will open this effect there if needed.", self)
+        self.live_status.setWordWrap(True)
+        self.live_status.setStyleSheet("color:#91b9d1; padding:4px 0;")
+        root.addWidget(self.live_status)
+        form = QFormLayout()
         self.duration = QDoubleSpinBox(self); self.duration.setRange(0.01, 36000.0); self.duration.setDecimals(3)
         self.loop = QCheckBox("Loop the system")
         self.warmup = QDoubleSpinBox(self); self.warmup.setRange(0.0, 3600.0); self.warmup.setDecimals(3)
@@ -5625,6 +5844,15 @@ class EffectTimelineEditorWidget(QWidget):
         self._values: dict[str, Any] = {}; self._loading = False
         for widget in (self.duration, self.warmup, self.fixed_step): widget.valueChanged.connect(self._edited)
         self.loop.toggled.connect(self._edited); self.emitters.itemChanged.connect(self._edited)
+        self.play_button.clicked.connect(lambda: self._request_playback("play"))
+        self.pause_button.clicked.connect(lambda: self._request_playback("pause"))
+        self.step_button.clicked.connect(lambda: self._request_playback("step"))
+        self.reset_button.clicked.connect(lambda: self._request_playback("reset"))
+        self.record_cache_button.clicked.connect(lambda: self._request_playback("start_cache"))
+        self.stop_cache_button.clicked.connect(lambda: self._request_playback("stop_cache"))
+        self.preview_fps.valueChanged.connect(lambda _value: self._request_playback("configure"))
+        self.time_scale.valueChanged.connect(lambda _value: self._request_playback("configure"))
+        self.deterministic.toggled.connect(lambda _value: self._request_playback("configure"))
 
     def load_settings(self, values: dict[str, Any]) -> None:
         self._values = deepcopy(values); self._loading = True; self.duration.setValue(float(values.get("duration", 5.0))); self.loop.setChecked(bool(values.get("loop", False)))
@@ -5640,6 +5868,27 @@ class EffectTimelineEditorWidget(QWidget):
 
     def _edited(self, *_args) -> None:
         if not self._loading: self.changed.emit()
+
+    def playback_settings(self) -> dict[str, Any]:
+        return {
+            "frame_rate": float(self.preview_fps.value()),
+            "time_scale": float(self.time_scale.value()),
+            "fixed_step": bool(self.deterministic.isChecked()),
+        }
+
+    def _request_playback(self, action: str) -> None:
+        payload = self.playback_settings()
+        self.playbackRequested.emit(str(action), payload)
+        labels = {
+            "play": "Playing in the existing Garden viewport.",
+            "pause": "Garden FX preview paused.",
+            "step": "Advanced one deterministic FX frame.",
+            "reset": "Reset the Garden FX preview to its initial state.",
+            "start_cache": "Recording deterministic cache frames from the Garden preview.",
+            "stop_cache": "Stopped recording; captured frames remain available for bake/export.",
+            "configure": f"Preview: {payload['frame_rate']:g} FPS at {payload['time_scale']:g}×.",
+        }
+        self.live_status.setText(labels.get(action, "Garden FX preview updated."))
 
 
 class EffectScalabilityEditorWidget(QWidget):
@@ -6362,3 +6611,301 @@ def _decode_compressed_audio(path: str | Path) -> tuple[list[float], float]:
         for index in range(0, count, stride)
     ]
     return samples, count / 8000.0
+
+
+class RigAssetStructuredEditorWidget(QWidget):
+    """Guided structured editing for canonical and specialist rig assets."""
+
+    changed = Signal()
+    correctiveTransferRequested = Signal()
+
+    COLLECTIONS = {
+        "tc.rig_definition": ("joints", "controls", "custom_attributes", "unsupported_nodes"),
+        "tc.rig_mapping": ("roles", "unmapped_nodes"),
+        "tc.rig_module": ("nodes", "inputs", "outputs"),
+        "tc.control_shape_library": ("shapes",),
+        "tc.constraint_graph": ("constraints", "connections"),
+        "tc.deformer_graph": ("deformers", "connections"),
+        "tc.corrective_shape_set": ("shapes", "drivers"),
+        "tc.pose_library": ("poses",),
+        "tc.rig_test_pose_set": ("tests",),
+        "tc.rig_calibration_profile": ("measurements", "axis_conventions"),
+        "tc.blend_shape_rig": ("channels",),
+        "tc.pose_space_deformer": ("deformers",),
+        "tc.muscle_rig": ("muscles", "tissue_layers"),
+        "tc.facial_rig": ("controls", "poses"),
+        "tc.body_rig": ("controls", "modules", "spaces"),
+        "tc.retarget_profile": ("chain_mapping",),
+    }
+
+    def __init__(self, type_id: str, parent=None) -> None:
+        super().__init__(parent)
+        self.type_id = str(type_id)
+        self._values: dict[str, Any] = {}
+        layout = QVBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(6)
+        purpose = QLabel(
+            "Select a row to edit its stable name and kind. Add, duplicate, or remove entries here; "
+            "use the adjacent preview/graph pages to inspect relationships before Validate & Bake."
+        )
+        purpose.setWordWrap(True); purpose.setStyleSheet("color:#9fc6dd; padding:3px;")
+        layout.addWidget(purpose)
+        self.summary = QLabel("")
+        self.summary.setStyleSheet("color:#79d7a5; font-weight:600;")
+        layout.addWidget(self.summary)
+        self.tree = QTreeWidget(self)
+        self.tree.setHeaderLabels(["Name / Key", "Kind / Value", "Details"])
+        self.tree.setAlternatingRowColors(True); self.tree.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.tree.itemChanged.connect(self._item_changed)
+        layout.addWidget(self.tree, 1)
+        actions = QHBoxLayout()
+        self.add_button = QPushButton("Add Entry")
+        self.duplicate_button = QPushButton("Duplicate")
+        self.remove_button = QPushButton("Remove")
+        for button in (self.add_button, self.duplicate_button, self.remove_button): actions.addWidget(button)
+        self.transfer_button = QPushButton("Export Correctives…")
+        self.transfer_button.setToolTip(
+            "Build native mappings for Maya, Blender, Houdini, Unreal, Unity, USD, FBX, and glTF, with explicit bake fallbacks."
+        )
+        self.transfer_button.setVisible(self.type_id == "tc.blend_shape_rig")
+        actions.addWidget(self.transfer_button)
+        actions.addStretch(1); layout.addLayout(actions)
+        self.add_button.clicked.connect(self._add)
+        self.duplicate_button.clicked.connect(self._duplicate)
+        self.remove_button.clicked.connect(self._remove)
+        self.transfer_button.clicked.connect(self.correctiveTransferRequested)
+
+    def load_settings(self, values: dict[str, Any]) -> None:
+        self._values = deepcopy(dict(values or {})); blocker = QSignalBlocker(self.tree); self.tree.clear()
+        count = 0
+        for key in self.COLLECTIONS.get(self.type_id, ()):
+            section = QTreeWidgetItem([key.replace("_", " ").title(), "", ""])
+            section.setData(0, Qt.UserRole, {"section": key})
+            section.setFlags(section.flags() & ~Qt.ItemIsEditable)
+            self.tree.addTopLevelItem(section)
+            value = self._values.get(key)
+            if isinstance(value, Mapping):
+                rows = [{"name": str(name), "value": deepcopy(item)} for name, item in value.items()]
+            elif isinstance(value, (list, tuple)):
+                rows = [deepcopy(dict(item)) if isinstance(item, Mapping) else {"name": str(item)} for item in value]
+            else:
+                rows = []
+            for row in rows:
+                section.addChild(self._row_item(key, row)); count += 1
+            section.setExpanded(True)
+        del blocker
+        self.tree.resizeColumnToContents(0); self.tree.resizeColumnToContents(1)
+        self.summary.setText(f"{count} authored entries across {self.tree.topLevelItemCount()} structured sections")
+
+    def settings(self) -> dict[str, Any]:
+        values = deepcopy(self._values)
+        for index in range(self.tree.topLevelItemCount()):
+            section = self.tree.topLevelItem(index); meta = dict(section.data(0, Qt.UserRole) or {})
+            key = str(meta.get("section") or ""); original = self._values.get(key)
+            rows = []
+            for child_index in range(section.childCount()):
+                item = section.child(child_index); row = deepcopy(dict(item.data(0, Qt.UserRole) or {}))
+                row["name"] = item.text(0).strip(); kind = item.text(1).strip()
+                if "value" in row and len(row) <= 2:
+                    row["value"] = self._parse_scalar(kind)
+                elif kind:
+                    row["type"] = kind
+                rows.append(row)
+            if isinstance(original, Mapping):
+                values[key] = {str(row.pop("name")): row.pop("value", row) for row in rows if str(row.get("name") or "")}
+            else:
+                values[key] = rows
+        return values
+
+    def validation_issues(self) -> list[str]:
+        from tech_connector.game_engine.assets.rig_asset_service import validate_rig_asset
+        return [item.message for item in validate_rig_asset(self.type_id, self.settings()) if item.severity == "error"]
+
+    def _row_item(self, section: str, row: dict[str, Any]) -> QTreeWidgetItem:
+        name = str(row.get("name") or row.get("id") or "New Entry")
+        kind = str(row.get("type") or row.get("module_type") or row.get("value") or "")
+        details = ", ".join(sorted(key.replace("_", " ") for key in row if key not in {"name", "id", "type", "module_type", "value"})[:5])
+        item = QTreeWidgetItem([name, kind, details]); item.setData(0, Qt.UserRole, deepcopy(row))
+        item.setFlags(item.flags() | Qt.ItemIsEditable); item.setToolTip(2, "Fields preserved: " + (details or "name only"))
+        return item
+
+    def _selected_section(self) -> QTreeWidgetItem | None:
+        item = self.tree.currentItem()
+        if item is None:
+            return self.tree.topLevelItem(0)
+        return item if item.parent() is None else item.parent()
+
+    def _add(self) -> None:
+        section = self._selected_section()
+        if section is None: return
+        key = str(dict(section.data(0, Qt.UserRole) or {}).get("section") or "")
+        item = self._row_item(key, {"name": f"New {key.replace('_', ' ').title()}"})
+        section.addChild(item); section.setExpanded(True); self.tree.setCurrentItem(item); self.tree.editItem(item, 0)
+        self._emit_changed()
+
+    def _duplicate(self) -> None:
+        item = self.tree.currentItem()
+        if item is None or item.parent() is None: return
+        row = deepcopy(dict(item.data(0, Qt.UserRole) or {})); row["name"] = f"{item.text(0)} Copy"
+        copy_item = self._row_item(str(dict(item.parent().data(0, Qt.UserRole) or {}).get("section") or ""), row)
+        item.parent().addChild(copy_item); self.tree.setCurrentItem(copy_item); self._emit_changed()
+
+    def _remove(self) -> None:
+        item = self.tree.currentItem()
+        if item is None or item.parent() is None: return
+        item.parent().takeChild(item.parent().indexOfChild(item)); self._emit_changed()
+
+    def _item_changed(self, item: QTreeWidgetItem, _column: int) -> None:
+        if item.parent() is not None: self._emit_changed()
+
+    def _emit_changed(self) -> None:
+        count = sum(self.tree.topLevelItem(i).childCount() for i in range(self.tree.topLevelItemCount()))
+        self.summary.setText(f"{count} authored entries • unsaved changes")
+        self.changed.emit()
+
+    @staticmethod
+    def _parse_scalar(value: str) -> Any:
+        try: return json.loads(value)
+        except (TypeError, json.JSONDecodeError): return value
+
+
+class RigAssetRelationshipViewportWidget(QWidget):
+    """Rig-aware relationship viewport shared by every canonical rig asset editor."""
+
+    MAX_NODES = 180
+    CATEGORY_COLORS = {
+        "joints": "#2674a8", "controls": "#c69b27", "constraints": "#965bc4",
+        "deformers": "#c15f61", "modules": "#3b9b78", "mapping": "#4e88cb",
+        "poses": "#a76591", "specialist": "#d0783c", "source": "#687784",
+    }
+
+    def __init__(self, type_id: str, parent=None) -> None:
+        super().__init__(parent)
+        self.type_id = str(type_id)
+        self._values: dict[str, Any] = {}
+        self._node_count = 0
+        root = QVBoxLayout(self); root.setContentsMargins(0, 0, 0, 0); root.setSpacing(6)
+        toolbar = QHBoxLayout()
+        self.view_mode = QComboBox(self)
+        self.view_mode.addItems(["Authored Relationships", "Evaluation Order", "Source Compatibility"])
+        frame = QPushButton("Frame All", self)
+        self.labels = QCheckBox("Labels", self); self.labels.setChecked(True)
+        self.summary = QLabel("", self); self.summary.setStyleSheet("color:#8fd8ff; font-weight:600;")
+        toolbar.addWidget(QLabel("Rig View")); toolbar.addWidget(self.view_mode); toolbar.addWidget(frame)
+        toolbar.addWidget(self.labels); toolbar.addStretch(1); toolbar.addWidget(self.summary)
+        root.addLayout(toolbar)
+        self.scene = QGraphicsScene(self)
+        self.view = GraphView(self.scene, self)
+        self.view.setDragMode(QGraphicsView.ScrollHandDrag)
+        self.view.setRenderHint(QPainter.Antialiasing, True)
+        self.view.setStyleSheet("background:#071018; border:1px solid #1b3040;")
+        root.addWidget(self.view, 1)
+        self.selection = QLabel("Select a node to inspect its authored role and relationship count.", self)
+        self.selection.setStyleSheet("color:#9fc6dd; padding:3px;"); root.addWidget(self.selection)
+        frame.clicked.connect(self.frame_all)
+        self.view_mode.currentTextChanged.connect(lambda _value: self._rebuild())
+        self.labels.toggled.connect(lambda _value: self._rebuild())
+        self.scene.selectionChanged.connect(self._selection_changed)
+
+    def load_settings(self, values: dict[str, Any]) -> None:
+        self._values = deepcopy(dict(values or {})); self._rebuild()
+
+    @property
+    def node_count(self) -> int:
+        return int(self._node_count)
+
+    def frame_all(self) -> None:
+        bounds = self.scene.itemsBoundingRect()
+        if not bounds.isEmpty():
+            self.view.fitInView(bounds.adjusted(-30, -30, 30, 30), Qt.KeepAspectRatio)
+
+    def _relationship_data(self) -> tuple[list[dict[str, str]], list[tuple[str, str, str]]]:
+        nodes: dict[str, dict[str, str]] = {}
+        edges: list[tuple[str, str, str]] = []
+
+        def add_node(name: Any, category: str, detail: str = "") -> str:
+            identity = str(name or "").strip()
+            if identity and identity not in nodes and len(nodes) < self.MAX_NODES:
+                nodes[identity] = {"name": identity, "category": category, "detail": detail}
+            return identity
+
+        def add_edge(source: Any, target: Any, label: str) -> None:
+            left = add_node(source, "source"); right = add_node(target, "source")
+            if left and right and left != right and len(edges) < self.MAX_NODES * 3:
+                edges.append((left, right, label))
+
+        category_by_key = {
+            "joints": "joints", "controls": "controls", "constraints": "constraints",
+            "connections": "source", "deformers": "deformers", "modules": "modules",
+            "roles": "mapping", "chain_mapping": "mapping", "poses": "poses", "tests": "poses",
+            "measurements": "mapping", "axis_conventions": "mapping",
+            "shapes": "controls", "drivers": "constraints", "channels": "specialist",
+            "muscles": "specialist", "tissue_layers": "specialist", "spaces": "specialist",
+            "correctives": "specialist", "unmapped_nodes": "source", "unsupported_nodes": "source",
+        }
+        for key, category in category_by_key.items():
+            value = self._values.get(key)
+            if isinstance(value, Mapping):
+                rows = [{"name": name, "value": item} for name, item in value.items()]
+            elif isinstance(value, (list, tuple)):
+                rows = list(value)
+            else:
+                rows = []
+            for index, raw in enumerate(rows):
+                row = dict(raw) if isinstance(raw, Mapping) else {"name": str(raw)}
+                name = row.get("name") or row.get("id") or row.get("role") or f"{key} {index + 1}"
+                name = add_node(name, category, key)
+                parent = row.get("parent") or row.get("parent_name")
+                if parent: add_edge(parent, name, "parent")
+                driver = row.get("driver") or row.get("source") or row.get("source_node")
+                driven = row.get("driven") or row.get("target") or row.get("target_node")
+                if driver and driven: add_edge(driver, driven, str(row.get("type") or key))
+                elif driver and name: add_edge(driver, name, "drives")
+                elif driven and name: add_edge(name, driven, "targets")
+                children = row.get("nodes") or row.get("controls") or row.get("attachments") or ()
+                if isinstance(children, (list, tuple)):
+                    for child in children:
+                        child_name = child.get("name") if isinstance(child, Mapping) else child
+                        add_edge(name, child_name, "contains")
+                if key in {"roles", "chain_mapping"}:
+                    mapped = row.get("value") or row.get("node") or row.get("target")
+                    if mapped and not isinstance(mapped, (dict, list, tuple)): add_edge(name, mapped, "maps")
+        order = self._values.get("evaluation_order") or self._values.get("deformer_evaluation_order") or ()
+        if self.view_mode.currentIndex() == 1 and isinstance(order, (list, tuple)):
+            for left, right in zip(order, order[1:]): add_edge(left, right, "evaluates before")
+        return list(nodes.values()), edges
+
+    def _rebuild(self) -> None:
+        self.scene.clear(); nodes, edges = self._relationship_data(); self._node_count = len(nodes)
+        columns: dict[str, int] = {}; positions: dict[str, QPointF] = {}
+        ordered_categories = list(self.CATEGORY_COLORS)
+        for node in nodes:
+            category = node["category"] if node["category"] in self.CATEGORY_COLORS else "source"
+            column = ordered_categories.index(category); row = columns.get(category, 0); columns[category] = row + 1
+            positions[node["name"]] = QPointF(column * 190.0, row * 76.0)
+        edge_pen = QPen(QColor("#476579"), 1.5)
+        for source, target, _label in edges:
+            if source not in positions or target not in positions: continue
+            start = positions[source] + QPointF(150.0, 25.0); end = positions[target] + QPointF(0.0, 25.0)
+            path = QPainterPath(start); midpoint = (start.x() + end.x()) / 2.0
+            path.cubicTo(midpoint, start.y(), midpoint, end.y(), end.x(), end.y())
+            self.scene.addPath(path, edge_pen)
+        for node in nodes:
+            point = positions[node["name"]]; category = node["category"] if node["category"] in self.CATEGORY_COLORS else "source"
+            item = self.scene.addRect(QRectF(point.x(), point.y(), 150.0, 50.0), QPen(QColor("#8fd8ff"), 1.0), QBrush(QColor(self.CATEGORY_COLORS[category])))
+            item.setFlag(QGraphicsItem.ItemIsSelectable, True); item.setData(0, deepcopy(node))
+            if self.labels.isChecked():
+                label = self.scene.addSimpleText(node["name"][:24]); label.setBrush(QBrush(QColor("#f2f7fa")))
+                label.setPos(point + QPointF(8.0, 7.0)); label.setAcceptedMouseButtons(Qt.NoButton)
+                kind = self.scene.addSimpleText(category.replace("_", " ").title()); kind.setBrush(QBrush(QColor("#c4d5df")))
+                kind.setPos(point + QPointF(8.0, 27.0)); kind.setAcceptedMouseButtons(Qt.NoButton)
+        suffix = "" if len(nodes) < self.MAX_NODES else f" • preview capped at {self.MAX_NODES}"
+        self.summary.setText(f"{len(nodes)} nodes • {len(edges)} relationships{suffix}")
+        QTimer.singleShot(0, self.frame_all)
+
+    def _selection_changed(self) -> None:
+        selected = [item for item in self.scene.selectedItems() if isinstance(item.data(0), Mapping)]
+        if not selected: return
+        node = dict(selected[0].data(0) or {})
+        name = str(node.get("name") or "Node")
+        connections = sum(1 for source, target, _label in self._relationship_data()[1] if name in {source, target})
+        self.selection.setText(f"{name} • {str(node.get('category') or 'source').replace('_', ' ').title()} • {connections} relationship(s)")

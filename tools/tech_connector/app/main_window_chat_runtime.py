@@ -897,6 +897,44 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                     )
             except Exception as e:
                 print(f"Error copying snippet: {e}")
+        elif href.startswith("action://open_snippet_"):
+            try:
+                idx = int(href.split("_")[-1])
+                if not 0 <= idx < len(self.code_snippets):
+                    return
+                snippet = self.code_snippets[idx]
+                if isinstance(snippet, (tuple, list)) and len(snippet) >= 2:
+                    lang = str(snippet[0] or "text").casefold()
+                    code = str(snippet[1] or "")
+                    from tech_connector.models.constants import CODE_SNIPPETS_DIR
+
+                    suffixes = {
+                        "c": ".c",
+                        "cpp": ".cpp",
+                        "csharp": ".cs",
+                        "cs": ".cs",
+                        "javascript": ".js",
+                        "js": ".js",
+                        "json": ".json",
+                        "py": ".py",
+                        "python": ".py",
+                        "typescript": ".ts",
+                        "ts": ".ts",
+                    }
+                    suffix = suffixes.get(lang, ".txt")
+                    CODE_SNIPPETS_DIR.mkdir(parents=True, exist_ok=True)
+                    snippet_path = CODE_SNIPPETS_DIR / (
+                        f"chat_snippet_{time.time_ns()}_{idx + 1}{suffix}"
+                    )
+                    snippet_path.write_text(code, encoding="utf-8")
+                    path = str(snippet_path.resolve())
+                else:
+                    path = str(snippet)
+                if path:
+                    self.workspace_tabs.setCurrentIndex(1)
+                    self.open_code_file(path)
+            except Exception as exc:
+                self.append(f"\n[Status] Could not open code in the Editor: {exc}\n")
         elif href == "action://copy_thread":
             self.copy_full_log()
         elif href.startswith("action://copy_block_"):

@@ -802,6 +802,32 @@ for _definition in (
         required_capabilities=("movement",), keywords=("move", "locomotion", "speed"),
     ),
     GraphOperationDefinition(
+        "character.ragdoll", "Enter Ragdoll", "Blend a physical-animation character into partial or full ragdoll and lock ordinary movement.", "Character Physics",
+        (
+            _property("target", "Character", "Character root that owns movement and recovery alignment.", "Entity", "Self", aliases=("actor", "owner")),
+            _property("skeleton", "Skeleton", "Skeleton whose physical-animation bodies should enter ragdoll.", "str", required=True),
+            _property("blend_seconds", "Entry Blend", "Time used to blend from authored drive into physics.", "float", 0.15, units="s", minimum=0.0),
+            _property("muscle_strength", "Retained Muscle", "Zero is full ragdoll; higher values retain partial physical-animation drive.", "float", 0.0, minimum=0.0, maximum=1.0),
+        ), "", "None",
+        graph_kinds=("gameplay", "animation"), owner_types=("Character", "Pawn"),
+        required_capabilities=("movement", "physics", "animation"),
+        authorities=("local", "owner", "server"), keywords=("physics", "fall", "hit reaction", "physical animation"),
+    ),
+    GraphOperationDefinition(
+        "character.recover", "Recover From Ragdoll", "Align to the simulated body, choose a get-up direction, and return control after the recovery blend.", "Character Physics",
+        (
+            _property("target", "Character", "Character root that receives movement after recovery.", "Entity", "Self", aliases=("actor", "owner")),
+            _property("skeleton", "Skeleton", "Skeleton currently using the ragdoll lifecycle.", "str", required=True),
+            _property("recovery_seconds", "Pose Recovery", "Time used to restore muscle drive before get-up.", "float", 0.35, units="s", minimum=0.0),
+            _property("get_up_seconds", "Get-Up Blend", "Time used to blend physics out before movement unlocks.", "float", 0.45, units="s", minimum=0.0),
+            _property("face_up_clip", "Face-Up Get-Up", "Optional authored get-up clip used when the simulated body is face up.", "AnimationClip", ""),
+            _property("face_down_clip", "Face-Down Get-Up", "Optional authored get-up clip used when the simulated body is face down.", "AnimationClip", ""),
+        ), "", "None",
+        graph_kinds=("gameplay", "animation"), owner_types=("Character", "Pawn"),
+        required_capabilities=("movement", "physics", "animation"),
+        authorities=("local", "owner", "server"), keywords=("stand", "get up", "recover", "physical animation"),
+    ),
+    GraphOperationDefinition(
         "actor.set_velocity", "Set Actor Movement", "Apply a velocity to an actor through the active movement system.", "Actor",
         (
             _property("target", "Actor", "The actor whose movement should change.", "Entity", "Self", aliases=("actor", "owner")),

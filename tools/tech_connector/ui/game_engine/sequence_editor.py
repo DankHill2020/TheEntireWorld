@@ -16,7 +16,7 @@ from PySide6.QtWidgets import (
 from tech_connector.game_engine.assets.sequence_asset_service import (
     RENDER_FORMATS, TRACK_DEFINITIONS, TRACK_TYPES, build_render_jobs, evaluate_sequence, new_binding,
     new_level_blend_section, new_section, new_sequence_folder, new_track, sequence_defaults,
-    track_preset, validate_sequence,
+    duplicate_section, split_section, trim_section, track_preset, validate_sequence,
 )
 
 
@@ -25,6 +25,10 @@ TRACK_COLORS = {
     "audio": "#ff75ae", "event": "#ffd166", "visibility": "#74d7e8",
     "property": "#8eb5d0", "material": "#efb366", "effect": "#54dfd6",
     "spawn": "#80df91", "sub_sequence": "#d98eff", "time_dilation": "#ef8d6d",
+    "level_visibility": "#58a9d6", "level_blend": "#46c1c9", "fade": "#e08b70",
+    "animation_events": "#ffd166", "animation_curves": "#cf8cff",
+    "motion_trajectory": "#63d6b3", "sync_markers": "#f2c35d",
+    "simulation_cache": "#39c1b7",
 }
 
 
@@ -210,12 +214,17 @@ class SequenceEditorWidget(QWidget):
         self.add_track_button = QPushButton("+ Track", self)
         self.add_section_button = QPushButton("+ Section", self)
         self.duplicate_button = QPushButton("Duplicate", self)
+        self.split_button = QPushButton("Split at Playhead", self)
+        self.trim_in_button = QPushButton("Trim In", self); self.trim_out_button = QPushButton("Trim Out", self)
+        self.ripple_back_button = QPushButton("Ripple −", self); self.ripple_forward_button = QPushButton("Ripple +", self)
         self.delete_button = QPushButton("Delete", self)
         self.hierarchy_parent = QComboBox(self); self.hierarchy_parent.setMinimumWidth(130)
         self.set_parent_button = QPushButton("Set Parent", self)
         for widget in (self.search, self.add_folder_button, self.add_binding_button, self.track_type,
                        self.add_track_button, self.add_section_button, self.hierarchy_parent,
-                       self.set_parent_button, self.duplicate_button, self.delete_button): authoring.addWidget(widget)
+                       self.set_parent_button, self.duplicate_button, self.split_button,
+                       self.trim_in_button, self.trim_out_button, self.ripple_back_button,
+                       self.ripple_forward_button, self.delete_button): authoring.addWidget(widget)
         self._add_controls_row(root, authoring, "Sequence authoring controls")
 
         splitter = QSplitter(Qt.Horizontal, self)
@@ -254,6 +263,19 @@ class SequenceEditorWidget(QWidget):
         for widget in (self.section_blend, self.section_ease_in, self.section_ease_out, self.section_pre_roll, self.blend_lighting, self.blend_audio, self.blend_post, self.blend_gameplay, self.preserve_player): blend_form.addWidget(widget)
         blend_form.addStretch(1); self._add_controls_row(root, blend_form, "Sequence blend controls")
 
+        streaming_form = QHBoxLayout()
+        self.level_streaming = QComboBox(self); self.level_streaming.addItems(["async", "preloaded", "blocking"])
+        self.level_streaming.setToolTip("Async streams without blocking; preloaded requires a ready level; blocking is for explicit hard transitions.")
+        self.level_data_layers = QLineEdit(self); self.level_data_layers.setPlaceholderText("Data layers (comma separated)")
+        self.level_world_partition = QCheckBox("World Partition", self)
+        self.level_preserve_persistent = QCheckBox("Preserve Persistent Actors", self)
+        self.level_unload_inactive = QCheckBox("Unload Inactive Level", self)
+        streaming_form.addWidget(QLabel("Level Streaming")); streaming_form.addWidget(self.level_streaming)
+        streaming_form.addWidget(self.level_data_layers)
+        for widget in (self.level_world_partition, self.level_preserve_persistent, self.level_unload_inactive): streaming_form.addWidget(widget)
+        streaming_form.addStretch(1)
+        self._add_controls_row(root, streaming_form, "Level transition controls")
+
         range_row = QHBoxLayout()
         self.start = QSpinBox(self); self.start.setRange(-1_000_000, 1_000_000); self.start.setPrefix("Start ")
         self.end = QSpinBox(self); self.end.setRange(-999_999, 1_000_000); self.end.setPrefix("End ")
@@ -278,6 +300,9 @@ class SequenceEditorWidget(QWidget):
         self.add_folder_button.clicked.connect(self.add_folder); self.add_binding_button.clicked.connect(self.add_binding)
         self.add_track_button.clicked.connect(self.add_track); self.set_parent_button.clicked.connect(self.set_selected_parent)
         self.add_section_button.clicked.connect(self.add_section); self.duplicate_button.clicked.connect(self.duplicate_selected)
+        self.split_button.clicked.connect(self.split_selected); self.trim_in_button.clicked.connect(lambda: self.trim_selected("in"))
+        self.trim_out_button.clicked.connect(lambda: self.trim_selected("out")); self.ripple_back_button.clicked.connect(lambda: self.ripple_from_playhead(-self.snap.value()))
+        self.ripple_forward_button.clicked.connect(lambda: self.ripple_from_playhead(self.snap.value()))
         self.delete_button.clicked.connect(self.delete_selected); self.outliner.itemChanged.connect(self._outliner_changed)
         self.outliner.itemClicked.connect(self._outliner_clicked)
         self.section_name.editingFinished.connect(self._section_details_changed)
@@ -285,6 +310,9 @@ class SequenceEditorWidget(QWidget):
         self.section_scale.valueChanged.connect(self._section_details_changed); self.section_asset.currentTextChanged.connect(self._section_details_changed)
         self.section_blend.currentTextChanged.connect(self._section_details_changed); self.section_ease_in.valueChanged.connect(self._section_details_changed); self.section_ease_out.valueChanged.connect(self._section_details_changed); self.section_pre_roll.valueChanged.connect(self._section_details_changed)
         for checkbox in (self.blend_lighting, self.blend_audio, self.blend_post, self.blend_gameplay, self.preserve_player): checkbox.toggled.connect(self._section_details_changed)
+        self.level_streaming.currentTextChanged.connect(self._section_details_changed)
+        self.level_data_layers.editingFinished.connect(self._section_details_changed)
+        for checkbox in (self.level_world_partition, self.level_preserve_persistent, self.level_unload_inactive): checkbox.toggled.connect(self._section_details_changed)
         self._selected_section: tuple[str, str] = ("", "")
 
     def load_settings(self, values: dict[str, Any] | None) -> None:
@@ -346,11 +374,44 @@ class SequenceEditorWidget(QWidget):
         track.setdefault("sections", []).append(section); self._rebuild(); self._select_section(str(track["id"]), str(section["id"])); self._emit_changed(); return str(section["id"])
 
     def duplicate_selected(self) -> None:
+        track_id, section_id = self._selected_section
+        section = self._section(track_id, section_id)
+        if section is not None:
+            track = next((row for row in self._values.get("tracks") or () if str(row.get("id") or "") == track_id), None)
+            if track is not None:
+                clone = duplicate_section(section, frame_offset=self.snap.value())
+                track.setdefault("sections", []).append(clone); self._rebuild(); self._select_section(track_id, str(clone["id"])); self._emit_changed(); return
         track = self._selected_track()
         if track is None: return
         clone = deepcopy(track); clone["id"] = new_track(str(track["type"]))["id"]; clone["name"] = f"{track['name']} Copy"
         for section in clone.get("sections") or (): section["id"] = new_section("x", 0, 1)["id"]
         self._values["tracks"].append(clone); self._rebuild(); self._select_track(str(clone["id"])); self._emit_changed()
+
+    def split_selected(self) -> None:
+        track_id, section_id = self._selected_section; section = self._section(track_id, section_id)
+        if section is None: self.status.setText("Select a section to split."); return
+        try: left, right = split_section(section, self.frame.value())
+        except ValueError as exc: self.status.setText(str(exc)); return
+        track = next(row for row in self._values.get("tracks") or () if str(row.get("id") or "") == track_id)
+        index = next(i for i, row in enumerate(track.get("sections") or ()) if str(row.get("id") or "") == section_id)
+        track["sections"][index:index + 1] = [left, right]; self._rebuild(); self._select_section(track_id, str(right["id"])); self._emit_changed()
+
+    def trim_selected(self, edge: str) -> None:
+        track_id, section_id = self._selected_section; section = self._section(track_id, section_id)
+        if section is None: self.status.setText("Select a section to trim."); return
+        try: replacement = trim_section(section, start_frame=self.frame.value() if edge == "in" else None, end_frame=self.frame.value() if edge == "out" else None)
+        except ValueError as exc: self.status.setText(str(exc)); return
+        section.clear(); section.update(replacement); self._rebuild(); self._select_section(track_id, section_id); self._emit_changed()
+
+    def ripple_from_playhead(self, delta_frames: int) -> None:
+        moved = 0
+        for track in self._values.get("tracks") or ():
+            for section in track.get("sections") or ():
+                if int(section.get("start_frame") or 0) >= self.frame.value():
+                    section["start_frame"] = int(section.get("start_frame") or 0) + int(delta_frames)
+                    section["end_frame"] = int(section.get("end_frame") or 0) + int(delta_frames); moved += 1
+        self.status.setText(f"Ripple moved {moved} section(s).")
+        if moved: self._rebuild(); self._emit_changed()
 
     def delete_selected(self) -> None:
         item = self.outliner.currentItem()
@@ -458,6 +519,11 @@ class SequenceEditorWidget(QWidget):
             self._populate_asset_picker(track_id, str(section.get("asset_id") or ""))
             transition = dict(section.get("level_transition") or {})
             self.section_name.setText(str(section.get("name") or "Section")); self.section_start.setValue(int(section.get("start_frame") or 0)); self.section_end.setValue(int(section.get("end_frame") or 1)); self.section_scale.setValue(float(section.get("time_scale") or 1.0)); self.section_blend.setCurrentText(str(section.get("blend_type") or "absolute")); self.section_ease_in.setValue(int(section.get("ease_in") or 0)); self.section_ease_out.setValue(int(section.get("ease_out") or 0)); self.section_pre_roll.setValue(int(section.get("pre_roll") or 0)); self.blend_lighting.setChecked(bool(transition.get("blend_lighting", True))); self.blend_audio.setChecked(bool(transition.get("blend_audio", True))); self.blend_post.setChecked(bool(transition.get("blend_post_process", True))); self.blend_gameplay.setChecked(bool(transition.get("blend_gameplay", False))); self.preserve_player.setChecked(bool(transition.get("preserve_player_state", True)))
+            self.level_streaming.setCurrentText(str(transition.get("streaming") or "async"))
+            self.level_data_layers.setText(", ".join(str(value) for value in transition.get("data_layers") or ()))
+            self.level_world_partition.setChecked(bool(transition.get("world_partition", True)))
+            self.level_preserve_persistent.setChecked(bool(transition.get("preserve_persistent_actors", True)))
+            self.level_unload_inactive.setChecked(bool(transition.get("unload_when_inactive", True)))
             self._loading = False
 
     def _section_edited(self, track_id: str, section_id: str, start: int, end: int) -> None:
@@ -484,7 +550,7 @@ class SequenceEditorWidget(QWidget):
         if end != self.section_end.value():
             self._loading = True; self.section_end.setValue(end); self._loading = False
         transition = dict(section.get("level_transition") or {})
-        transition.update({"blend_lighting": self.blend_lighting.isChecked(), "blend_audio": self.blend_audio.isChecked(), "blend_post_process": self.blend_post.isChecked(), "blend_gameplay": self.blend_gameplay.isChecked(), "preserve_player_state": self.preserve_player.isChecked()})
+        transition.update({"streaming": self.level_streaming.currentText(), "data_layers": [value.strip() for value in self.level_data_layers.text().split(",") if value.strip()], "world_partition": self.level_world_partition.isChecked(), "blend_lighting": self.blend_lighting.isChecked(), "blend_audio": self.blend_audio.isChecked(), "blend_post_process": self.blend_post.isChecked(), "blend_gameplay": self.blend_gameplay.isChecked(), "preserve_player_state": self.preserve_player.isChecked(), "preserve_persistent_actors": self.level_preserve_persistent.isChecked(), "unload_when_inactive": self.level_unload_inactive.isChecked()})
         section.update({"name": self.section_name.text().strip() or "Section", "start_frame": self.section_start.value(), "end_frame": end, "time_scale": self.section_scale.value(), "asset_id": self._selected_asset_id(), "blend_type": self.section_blend.currentText(), "ease_in": self.section_ease_in.value(), "ease_out": self.section_ease_out.value(), "pre_roll": self.section_pre_roll.value(), "level_transition": transition})
         self._rebuild(); self.canvas.selected_section_id = self._selected_section[1]; self._emit_changed()
 

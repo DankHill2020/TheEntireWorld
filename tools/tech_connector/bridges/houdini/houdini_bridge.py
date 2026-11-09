@@ -336,6 +336,7 @@ print(json.dumps({
         binary_path: str,
         frame: float | None = None,
         include_cameras: bool = True,
+        include_geometry: bool = True,
         max_vertices_per_object: int = 1000000,
     ) -> str:
         targets_json = json.dumps([str(item) for item in target_native_ids if str(item)])
@@ -348,6 +349,7 @@ targets = json.loads({targets_json!r})
 binary_path = {str(binary_path)!r}
 frame = {frame!r}
 include_cameras = {bool(include_cameras)!r}
+include_geometry = {bool(include_geometry)!r}
 max_vertices_per_object = int({int(max_vertices_per_object)!r})
 if frame is not None:
     hou.setFrame(float(frame))
@@ -379,13 +381,14 @@ for native_id in targets:
         "name": node.name(),
         "type": node.type().name(),
         "visible": not node.isHidden(),
+        "parent_native_id": _object_node(node).parent().path() if _object_node(node) is not None and _object_node(node).parent() is not None else "",
         "world_matrix": _world_matrix(node),
     }}
     try:
         geometry = node.geometry()
     except Exception:
         geometry = None
-    if geometry is not None:
+    if include_geometry and geometry is not None:
         point_count = len(geometry.points())
         if 0 < point_count <= max_vertices_per_object:
             try:
@@ -444,7 +447,7 @@ payload = {{
     "cameras": cameras,
     "active_camera": "",
     "isolation": {{
-        "include_geometry": True,
+        "include_geometry": include_geometry,
         "include_cameras": include_cameras,
         "include_materials": False,
         "target_native_ids": targets,
@@ -459,6 +462,7 @@ print(json.dumps(payload, separators=(",", ":")))
         target_native_ids: list[str] | tuple[str, ...],
         frame: float | None = None,
         include_cameras: bool = True,
+        include_geometry: bool = True,
         max_vertices_per_object: int = 1000000,
         timeout: float = 10.0,
         port: int | None = None,
@@ -472,6 +476,7 @@ print(json.dumps(payload, separators=(",", ":")))
                 binary_path=binary_path,
                 frame=frame,
                 include_cameras=include_cameras,
+                include_geometry=include_geometry,
                 max_vertices_per_object=max_vertices_per_object,
             )
             if port is None:

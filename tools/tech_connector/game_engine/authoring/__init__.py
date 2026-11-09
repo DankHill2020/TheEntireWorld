@@ -1,254 +1,39 @@
-"""Headless modeling, animation, and rig-authoring systems."""
+"""Game authoring services with lazy compatibility exports."""
 
-from tech_connector.game_engine.authoring.tc_animation_take_service import create_take, set_keyframe
-from tech_connector.game_engine.authoring.tc_mesh_modeling_service import MeshTopology
-from tech_connector.game_engine.authoring.tc_rig_template_service import instantiate_tc_rig_template
-from tech_connector.game_engine.authoring.character_intelligence_service import (
-    CharacterMemory,
-    CharacterObjective,
-    CharacterParameterSpec,
-    CharacterProfile,
-    CharacterRule,
-    CharacterState,
-    CharacterWorldAsset,
-    FactCondition,
-    NarrativeBeat,
-    RelationshipState,
-    attach_character_world,
-)
-from tech_connector.game_engine.authoring.world_intelligence_service import (
-    AuthorityPolicy,
-    BehaviorGraph,
-    BehaviorNode,
-    CharacterGroup,
-    DialogueAct,
-    DialogueSet,
-    NavEdge,
-    NavigationGraph,
-    NavNode,
-    PerceptionSensor,
-    SmartObjectDefinition,
-    SmartObjectSlot,
-    WorldIntelligenceAsset,
-)
-from tech_connector.game_engine.authoring.game_experience_service import (
-    ExperienceAxes,
-    GameExperienceProfile,
-    GameplayModule,
-    LearningObjective,
-    SimulationPolicy,
-    attach_game_experience,
-    available_game_types,
-    build_gameplay_runtime_budget,
-    create_game_experience_profile,
-    validate_game_experience,
-)
-from tech_connector.game_engine.authoring.game_template_service import (
-    GAME_TEMPLATE_RECEIPT_SCHEMA,
-    GAME_TEMPLATE_SCHEMA,
-    PLAY_READINESS_SCHEMA,
-    GameTemplateReceipt,
-    GameTemplateService,
-    GameTemplateVariant,
-    available_game_templates,
-    resolve_game_template,
-)
-from tech_connector.game_engine.authoring.presentation_profile_service import (
-    CameraPresentationPolicy,
-    PresentationProfile,
-    ResolutionPolicy,
-    VISUAL_STYLE_LABELS,
-    available_visual_styles,
-    compile_presentation_plan,
-    create_presentation_profile,
-    presentation_controls,
-    presentation_summary,
-    update_presentation_control,
-    validate_presentation_profile,
-)
-from tech_connector.game_engine.authoring.engine_graph_program_service import (
-    ENGINE_GRAPH_SCHEMA,
-    GraphAuthoringContext,
-    EngineGraphNode,
-    EngineGraphProgram,
-    GraphCodeSyncResult,
-    GraphInputBinding,
-    GraphOperationDefinition,
-    GraphPropertyDefinition,
-    attach_engine_graph_program,
-    available_graph_operations,
-    compile_engine_graph_manifest,
-    engine_graph_programs_from_scene,
-    find_graph_actions,
-    generate_engine_graph_python,
-    graph_action_availability,
-    graph_node_controls,
-    parse_engine_graph_python,
-    register_graph_operation,
-    unregister_graph_operation,
-    validate_engine_graph_program,
-)
-from tech_connector.game_engine.authoring.procedural_generation_service import (
-    ProceduralGraph,
-    ProceduralGraphCooker,
-    ProceduralBuildQueue,
-    create_scatter_graph,
-)
-from tech_connector.game_engine.authoring.procedural_spatial_service import (
-    HeightField,
-    PolygonMask2D,
-    create_heightfield,
-)
-from tech_connector.game_engine.authoring.procedural_biome_service import (
-    BiomeDefinition,
-    BiomeSpecies,
-    generate_noise_heightfield,
-    hydraulic_erode_heightfield,
-    scatter_biome,
-    thermal_erode_heightfield,
-)
-from tech_connector.game_engine.authoring.procedural_layout_service import (
-    GrammarModule,
-    ShapeGrammar,
-    SplinePath,
-    create_road_layout,
-    place_shape_grammar_on_spline,
-)
-from tech_connector.game_engine.authoring.procedural_task_graph_service import (
-    ProceduralTaskCooker,
-    ProceduralTaskGraph,
-    wedge_parameters,
-)
-from tech_connector.game_engine.authoring.procedural_mesh_service import (
-    create_cube_mesh,
-    create_grid_mesh,
-    mesh_from_data,
-    mesh_to_data,
-    transform_mesh,
-)
-from tech_connector.game_engine.authoring.procedural_geometry_advanced_service import (
-    FIELD_TYPES, GEOMETRY_DOMAINS, GeometryField, domain_size, mesh_edges,
-)
-from tech_connector.game_engine.authoring.procedural_graph_tooling_service import (
-    GPU_CAPABLE_OPERATIONS, ProceduralExecutionPlan, ProceduralExecutionStage,
-    ProceduralNodeGroup, ProceduralSimulationSession, build_procedural_execution_plan,
-    instantiate_node_group,
-)
+from __future__ import annotations
+from importlib import import_module
+from typing import Any
 
-__all__ = [
-    "CharacterMemory",
-    "CharacterObjective",
-    "CharacterParameterSpec",
-    "CharacterProfile",
-    "CharacterRule",
-    "CharacterState",
-    "CharacterWorldAsset",
-    "FactCondition",
-    "NarrativeBeat",
-    "RelationshipState",
-    "AuthorityPolicy",
-    "BehaviorGraph",
-    "BehaviorNode",
-    "CharacterGroup",
-    "DialogueAct",
-    "DialogueSet",
-    "NavEdge",
-    "NavigationGraph",
-    "NavNode",
-    "PerceptionSensor",
-    "SmartObjectDefinition",
-    "SmartObjectSlot",
-    "WorldIntelligenceAsset",
-    "ExperienceAxes",
-    "GameExperienceProfile",
-    "GameTemplateReceipt",
-    "GameTemplateService",
-    "GameTemplateVariant",
-    "GAME_TEMPLATE_RECEIPT_SCHEMA",
-    "GAME_TEMPLATE_SCHEMA",
-    "PLAY_READINESS_SCHEMA",
-    "GameplayModule",
-    "LearningObjective",
-    "SimulationPolicy",
-    "CameraPresentationPolicy",
-    "PresentationProfile",
-    "ResolutionPolicy",
-    "VISUAL_STYLE_LABELS",
-    "ENGINE_GRAPH_SCHEMA",
-    "GraphAuthoringContext",
-    "EngineGraphNode",
-    "EngineGraphProgram",
-    "GraphCodeSyncResult",
-    "GraphInputBinding",
-    "GraphOperationDefinition",
-    "GraphPropertyDefinition",
-    "MeshTopology",
-    "HeightField",
-    "BiomeDefinition",
-    "BiomeSpecies",
-    "PolygonMask2D",
-    "GrammarModule",
-    "ShapeGrammar",
-    "SplinePath",
-    "ProceduralGraph",
-    "ProceduralGraphCooker",
-    "ProceduralBuildQueue",
-    "ProceduralTaskCooker",
-    "ProceduralTaskGraph",
-    "FIELD_TYPES",
-    "GEOMETRY_DOMAINS",
-    "GeometryField",
-    "domain_size",
-    "mesh_edges",
-    "GPU_CAPABLE_OPERATIONS",
-    "ProceduralExecutionPlan",
-    "ProceduralExecutionStage",
-    "ProceduralNodeGroup",
-    "ProceduralSimulationSession",
-    "build_procedural_execution_plan",
-    "instantiate_node_group",
-    "create_take",
-    "attach_character_world",
-    "attach_engine_graph_program",
-    "attach_game_experience",
-    "available_game_types",
-    "available_game_templates",
-    "available_visual_styles",
-    "available_graph_operations",
-    "build_gameplay_runtime_budget",
-    "create_game_experience_profile",
-    "compile_presentation_plan",
-    "compile_engine_graph_manifest",
-    "create_presentation_profile",
-    "engine_graph_programs_from_scene",
-    "find_graph_actions",
-    "generate_engine_graph_python",
-    "graph_action_availability",
-    "graph_node_controls",
-    "parse_engine_graph_python",
-    "register_graph_operation",
-    "unregister_graph_operation",
-    "presentation_controls",
-    "presentation_summary",
-    "update_presentation_control",
-    "validate_game_experience",
-    "resolve_game_template",
-    "validate_presentation_profile",
-    "validate_engine_graph_program",
-    "create_scatter_graph",
-    "create_heightfield",
-    "create_cube_mesh",
-    "create_grid_mesh",
-    "create_road_layout",
-    "generate_noise_heightfield",
-    "hydraulic_erode_heightfield",
-    "scatter_biome",
-    "place_shape_grammar_on_spline",
-    "thermal_erode_heightfield",
-    "mesh_from_data",
-    "mesh_to_data",
-    "transform_mesh",
-    "wedge_parameters",
-    "instantiate_tc_rig_template",
-    "set_keyframe",
-]
+_MODULES = (
+    "character_intelligence_service", "character_rig_manifest_service", "engine_graph_program_service",
+    "game_experience_service", "game_template_service", "level_actor_authoring_service",
+    "mechanical_rig_service", "presentation_profile_service", "procedural_biome_service",
+    "procedural_generation_service", "procedural_geometry_advanced_service",
+    "procedural_graph_tooling_service", "procedural_layout_service", "procedural_mesh_service",
+    "procedural_spatial_service", "procedural_task_graph_service", "procedural_workspace_service",
+    "quadruped_leg_rig_service", "rig_evaluation_service", "rig_topology_contract",
+    "rigging_workspace_service", "surface_attachment_service", "tc_animation_take_service",
+    "tc_mesh_modeling_service", "tc_physics_joint_editor_service", "tc_physics_joint_service",
+    "tc_ragdoll_service", "tc_rig_template_service", "world_intelligence_service",
+)
+_OWNERS: dict[str, str] = {}
+
+def __getattr__(name: str) -> Any:
+    owner = _OWNERS.get(name)
+    if owner is not None:
+        value = getattr(import_module(f"{__name__}.{owner}"), name)
+        globals()[name] = value
+        return value
+    for module_name in _MODULES:
+        module = import_module(f"{__name__}.{module_name}")
+        if hasattr(module, name):
+            value = getattr(module, name)
+            _OWNERS[name] = module_name
+            globals()[name] = value
+            return value
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(_OWNERS))
+
+__all__: list[str] = []

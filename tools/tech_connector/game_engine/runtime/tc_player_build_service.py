@@ -33,6 +33,8 @@ SUPPORTED_RUNTIME_GRAPH_OPERATIONS = frozenset({
     "input.move",
     "character.move",
     "character.jump",
+    "character.ragdoll",
+    "character.recover",
     "camera.follow",
     "input.read_axis",
     "movement.calculate_velocity",
@@ -316,7 +318,7 @@ def _physical_animation_records(
             "PHYSANIM", _encode(skeleton_id), _encode(joint_id), _encode(str(entity.get("name") or "")),
             _real(settings.get("pose_drive_strength", 0.8)), _real(settings.get("damping", 0.5)),
             _real(settings.get("maximum_force", 10000.0)), _real(settings.get("physics_blend", 1.0)),
-            _real(settings.get("muscle_strength", 1.0)),
+            _real(settings.get("muscle_strength", 1.0)), _real(settings.get("ragdoll_weight", 1.0)),
         )))
     return records
 
@@ -680,7 +682,7 @@ def validate_player_package(output_directory: str | Path, *, frames: int = 2, ti
 
 def validate_windowed_player(
     output_directory: str | Path, *, frames: int = 30, timeout: float = 60.0,
-    scripted_input: bool = False,
+    scripted_input: bool = False, scripted_ragdoll: bool = False,
 ) -> dict[str, Any]:
     """Require a rendered D3D11 frame from the packaged Windows player."""
     output = Path(output_directory).expanduser().resolve()
@@ -700,11 +702,13 @@ def validate_windowed_player(
     arguments = [
         str(executable), "--scene", str(manifest), "--renderer", "d3d11", "--require-renderer",
         "--frames", str(frame_count), "--log", str(profile), "--screenshot", str(screenshot),
-        "--screenshot-frame", "2",
+        "--screenshot-frame", str(max(2, frame_count // 3) if scripted_ragdoll else 2),
         "--debug-snapshot", str(debug_snapshot),
     ]
     if scripted_input:
         arguments.append("--scripted-input")
+    if scripted_ragdoll:
+        arguments.append("--scripted-ragdoll")
     completed = subprocess.run(
         arguments,
         cwd=output, capture_output=True, text=True, timeout=max(1.0, float(timeout)), check=False,
@@ -726,8 +730,11 @@ def validate_windowed_player(
     return {
         "status": "passed", "renderer": "d3d11", "frames": len(rows),
         "scripted_input": bool(scripted_input),
+        "scripted_ragdoll": bool(scripted_ragdoll),
         "ui_activations": [line for line in completed.stdout.splitlines() if line.startswith("TC_UI_ACTIVATED ")],
         "input_bindings_used": [line for line in completed.stdout.splitlines() if line.startswith("TC_INPUT_BINDING_USED ")],
+        "ragdoll_events": [line.removeprefix("TC_RAGDOLL_EVENT ") for line in completed.stdout.splitlines()
+                            if line.startswith("TC_RAGDOLL_EVENT ")],
         "debug_snapshot_written": "TC_DEBUG_SNAPSHOT_OK" in completed.stdout and debug_snapshot.is_file(),
         "debug_snapshot": "Content/windowed-debug-snapshot.json",
         "skinned_draws_min": min(
@@ -1137,6 +1144,8 @@ def _graph_arguments(operation: str, instruction: dict[str, Any]) -> list[Any]:
         "component.get_position": ("target", "variable"), "input.move": ("target", "speed"),
         "character.move": ("target", "speed", "acceleration", "deceleration", "air_control", "movement_mode"),
         "character.jump": ("target", "impulse", "coyote_time", "jump_buffer"),
+        "character.ragdoll": ("target", "skeleton", "blend_seconds", "muscle_strength"),
+        "character.recover": ("target", "skeleton", "recovery_seconds", "get_up_seconds", "face_up_clip", "face_down_clip"),
         "camera.follow": ("camera", "target", "offset_x", "offset_y", "offset_z", "look_height", "look_distance", "smoothing"),
         "input.read_axis": ("axis",),
         "movement.calculate_velocity": ("direction", "speed", "acceleration", "target"),

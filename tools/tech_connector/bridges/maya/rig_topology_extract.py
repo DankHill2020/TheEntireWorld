@@ -95,6 +95,12 @@ def _dag_root_path(native_id: str) -> str:
     return "|" + parts[0] if parts else ""
 
 
+def _namespace_token(native_id: str) -> str:
+    """Return the complete Maya namespace prefix for a DAG or DG node."""
+    leaf = str(native_id or "").rsplit("|", 1)[-1]
+    return leaf.rsplit(":", 1)[0] + ":" if ":" in leaf else ""
+
+
 def extract_rig_topology(
     target_native_ids: list[str] | tuple[str, ...],
     *,
@@ -265,6 +271,7 @@ def extract_rig_topology(
             return result
 
     target_dag_roots: set[str] = set()
+    target_namespaces: set[str] = set()
     for target in target_native_ids:
         if not target or not cmds.objExists(target):
             continue
@@ -272,6 +279,9 @@ def extract_rig_topology(
         target_root = _dag_root_path(target)
         if target_root:
             target_dag_roots.add(target_root)
+        target_namespace = _namespace_token(target)
+        if target_namespace:
+            target_namespaces.add(target_namespace)
         add_node(target)
         add_ancestors(target)
         for shape in cmds.listRelatives(target, shapes=True, fullPath=True) or []:
@@ -281,8 +291,12 @@ def extract_rig_topology(
             try:
                 if source_type(history_node) == "skinCluster":
                     for joint in cmds.skinCluster(history_node, q=True, influence=True) or []:
+                        joint = canonical(joint)
                         add_node(joint)
                         add_ancestors(joint)
+                        joint_namespace = _namespace_token(joint)
+                        if joint_namespace:
+                            target_namespaces.add(joint_namespace)
             except Exception:
                 pass
     mark_phase("seed")
@@ -316,7 +330,12 @@ def extract_rig_topology(
     for shape in curve_shapes:
         full_shape = canonical(shape)
         parent = full_shape.rsplit("|", 1)[0] if full_shape.startswith("|") else ""
-        if parent in nodes or _dag_root_path(full_shape) in target_dag_roots:
+        curve_namespace = _namespace_token(full_shape) or _namespace_token(parent)
+        if (
+            parent in nodes
+            or _dag_root_path(full_shape) in target_dag_roots
+            or bool(curve_namespace and curve_namespace in target_namespaces)
+        ):
             add_node(parent)
             add_ancestors(parent)
             add_node(full_shape)
@@ -641,10 +660,50 @@ def _node_payload(
         payload["curve_paths"] = _curve_paths_payload(cmds, node)
         payload["display_color"] = _curve_display_color(cmds, node)
         payload["evaluation_mode"] = "local"
+    elif source_type == "blendShape":
+        payload["blend_shape_channels"] = _blend_shape_channels(cmds, node)
     elif control_shapes:
         payload["control_shape_native_ids"] = list(control_shapes)
         payload["evaluation_mode"] = "local"
     return payload
+
+
+def _blend_shape_channels(cmds: Any, node: str) -> list[dict[str, Any]]:
+    """Capture Maya blendShape aliases, indices, values, and in-between targets."""
+    try:
+        aliases = list(cmds.aliasAttr(node, query=True) or [])
+    except Exception:
+        aliases = []
+    alias_by_index: dict[int, str] = {}
+    for offset in range(0, len(aliases) - 1, 2):
+        alias = str(aliases[offset] or "")
+        plug = str(aliases[offset + 1] or "")
+        try:
+            index = int(plug.rsplit("[", 1)[-1].split("]", 1)[0])
+        except (TypeError, ValueError):
+            continue
+        alias_by_index[index] = alias
+    try:
+        indices = [int(value) for value in (cmds.getAttr(node + ".weight", multiIndices=True) or [])]
+    except Exception:
+        indices = sorted(alias_by_index)
+    channels: list[dict[str, Any]] = []
+    for index in sorted(set(indices) | set(alias_by_index)):
+        plug = f"{node}.weight[{index}]"
+        try:
+            value = float(cmds.getAttr(plug) or 0.0)
+        except Exception:
+            value = 0.0
+        try:
+            targets = [str(item) for item in (cmds.listConnections(plug, source=True, destination=False) or [])]
+        except Exception:
+            targets = []
+        channels.append({
+            "name": alias_by_index.get(index) or f"weight_{index}",
+            "index": index, "weight": value, "plug": plug,
+            "targets": targets, "in_betweens": [],
+        })
+    return channels
 
 
 def _animation_curve_attributes(cmds: Any, node: str) -> dict[str, Any]:

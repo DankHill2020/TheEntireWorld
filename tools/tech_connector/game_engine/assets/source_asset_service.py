@@ -21,9 +21,13 @@ SOURCE_ASSET_SCHEMA = "tech_connector.source_asset.v1"
 SOURCE_MANIFEST_SCHEMA = "tech_connector.source_manifest.v1"
 SOURCE_ASSET_TYPES = frozenset({
     "tc.dcc_scene", "tc.dcc_reference", "tc.usd_stage", "tc.geometry_cache",
-    "tc.volume_cache", "tc.dependency_manifest",
+    "tc.volume_cache", "tc.dependency_manifest", "tc.usd_layer", "tc.asset_variant_set",
+    "tc.point_cache", "tc.material_exchange_package", "tc.animation_take_package",
+    "tc.dcc_publish_package",
 })
-INGESTIBLE_SOURCE_TYPES = SOURCE_ASSET_TYPES - {"tc.dcc_reference", "tc.dependency_manifest"}
+INGESTIBLE_SOURCE_TYPES = SOURCE_ASSET_TYPES - {
+    "tc.dcc_reference", "tc.dependency_manifest", "tc.asset_variant_set", "tc.dcc_publish_package",
+}
 
 
 @dataclass(frozen=True)
@@ -51,6 +55,8 @@ class SourceIngestReceipt:
 
 def infer_source_type(path: str | Path) -> str:
     extension = Path(path).suffix.casefold()
+    if extension == ".mtlx":
+        return "tc.material_exchange_package"
     if extension in {".usd", ".usda", ".usdc", ".usdz"}:
         return "tc.usd_stage"
     if extension in {".abc", ".mdd", ".pc2", ".mc", ".mcx"}:
@@ -177,6 +183,43 @@ class SourceAssetService:
         self.refresh_manifest(receipt.asset_id)
         return receipt
 
+    def create_variant_set(
+        self, name: str, source_asset_id: str, variants: Sequence[Mapping[str, Any]], *,
+        selection: str = "", fallback: str = "", folder: str | Path = "Assets/Source/Variants",
+    ):
+        self._require(source_asset_id)
+        rows = [deepcopy(dict(row)) for row in variants]
+        names = [str(row.get("name") or "") for row in rows]
+        if not rows or any(not value for value in names) or len(names) != len(set(names)):
+            raise ValueError("Variants require unique non-empty names.")
+        active = str(selection or names[0])
+        if active not in names:
+            raise ValueError(f"Unknown active variant: {active}")
+        receipt = self.operations.create_asset("tc.asset_variant_set", name, folder=folder, properties={
+            "source_asset_id": source_asset_id, "selection": active,
+            "variants": rows, "fallback": str(fallback or active),
+        })
+        self.rebuild_dependencies(receipt.asset_id)
+        return receipt
+
+    def create_publish_package(
+        self, name: str, root_asset_ids: Sequence[str], *, version: str = "1.0.0",
+        status: str = "draft", validation_rule_set_asset_id: str = "",
+        folder: str | Path = "Assets/Source/Publishes",
+    ):
+        roots = list(dict.fromkeys(str(value) for value in root_asset_ids if str(value)))
+        if not roots:
+            raise ValueError("A publish package requires at least one root asset.")
+        missing = [value for value in roots if self.database.asset(value) is None]
+        if missing:
+            raise KeyError("Unknown publish root asset(s): " + ", ".join(missing))
+        receipt = self.operations.create_asset("tc.dcc_publish_package", name, folder=folder, properties={
+            "root_asset_ids": roots, "version": str(version), "status": str(status),
+            "validation_rule_set_asset_id": str(validation_rule_set_asset_id),
+        })
+        self.rebuild_dependencies(receipt.asset_id)
+        return receipt
+
     def properties(self, asset_id: str) -> dict[str, Any]:
         record = self._require(asset_id)
         try:
@@ -258,6 +301,15 @@ class SourceAssetService:
             issues.append(SourceAssetIssue("error", "missing_reference_target", "Reference target is required.", "target_source_asset_id"))
         if record.asset_type == "tc.dependency_manifest" and not list(values.get("root_asset_ids") or ()):
             issues.append(SourceAssetIssue("error", "missing_manifest_roots", "Dependency manifest requires at least one root asset.", "root_asset_ids"))
+        if record.asset_type == "tc.asset_variant_set":
+            variants = list(values.get("variants") or ())
+            names = [str(row.get("name") or "") for row in variants if isinstance(row, Mapping)]
+            if not variants or len(names) != len(variants) or any(not value for value in names):
+                issues.append(SourceAssetIssue("error", "invalid_variants", "Variant set requires named variants.", "variants"))
+            if str(values.get("selection") or "") not in names:
+                issues.append(SourceAssetIssue("error", "invalid_selection", "Active selection must name a variant.", "selection"))
+        if record.asset_type == "tc.dcc_publish_package" and not list(values.get("root_asset_ids") or ()):
+            issues.append(SourceAssetIssue("error", "missing_publish_roots", "Publish package requires at least one root asset.", "root_asset_ids"))
         return issues
 
     def cook_manifest(self, asset_id: str, *, platform: str = "editor", quality: str = "source") -> DerivedArtifact:
@@ -301,6 +353,14 @@ class SourceAssetService:
             candidates.append((str(values.get("target_source_asset_id") or ""), "source_reference"))
         if record.asset_type == "tc.dependency_manifest":
             candidates.extend((str(value), "manifest_root") for value in values.get("root_asset_ids") or ())
+        if record.asset_type == "tc.asset_variant_set":
+            candidates.append((str(values.get("source_asset_id") or ""), "variant_source"))
+            for row in values.get("variants") or ():
+                if isinstance(row, Mapping):
+                    candidates.append((str(row.get("asset_id") or ""), "variant_option"))
+        if record.asset_type == "tc.dcc_publish_package":
+            candidates.extend((str(value), "publish_root") for value in values.get("root_asset_ids") or ())
+            candidates.append((str(values.get("validation_rule_set_asset_id") or ""), "validation_rules"))
         for row in values.get("references") or ():
             if isinstance(row, Mapping):
                 candidates.append((str(row.get("asset_id") or row.get("source_asset_id") or ""), str(row.get("kind") or "source_reference")))
@@ -310,11 +370,10 @@ class SourceAssetService:
             candidate = str((value.get("asset_id") or "") if isinstance(value, Mapping) else value)
             candidates.append((candidate, "canonical_derivative"))
         result: list[tuple[str, str]] = []
-        seen: set[tuple[str, str]] = set()
+        seen: set[str] = set()
         for dependency, kind in candidates:
-            edge = (dependency, kind)
-            if dependency and dependency != asset_id and edge not in seen:
-                seen.add(edge); result.append(edge)
+            if dependency and dependency != asset_id and dependency not in seen:
+                seen.add(dependency); result.append((dependency, kind))
         return result
 
     def _registered_edges(self, asset_id: str, values: Mapping[str, Any]) -> list[tuple[str, str]]:

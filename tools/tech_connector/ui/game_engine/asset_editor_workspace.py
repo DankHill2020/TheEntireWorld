@@ -10,7 +10,7 @@ from typing import Any
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizePolicy, QSplitter, QTabWidget, QToolBar,
+    QFileDialog, QFrame, QHBoxLayout, QLabel, QMessageBox, QPushButton, QSizePolicy, QSplitter, QTabWidget, QToolBar,
     QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -53,6 +53,7 @@ from tech_connector.ui.game_engine.asset_specialized_editors import (
     PrefabHierarchyEditorWidget,
     BlendSpaceEditorWidget,
     ProceduralGeometryPreviewWidget, ProceduralDiagnosticsWidget,
+    RigAssetRelationshipViewportWidget, RigAssetStructuredEditorWidget,
 )
 from tech_connector.ui.game_engine.asset_editor_session import AssetEditorSession
 from tech_connector.ui.game_engine.asset_structure_view import AssetStructureViewerWidget, has_structure
@@ -66,6 +67,12 @@ from tech_connector.game_engine.assets.ui_document_asset_service import UIDocume
 from tech_connector.game_engine.assets.source_asset_service import SOURCE_ASSET_TYPES, SourceAssetService
 from tech_connector.game_engine.assets.canonical_geometry_service import CANONICAL_GEOMETRY_TYPES, CanonicalGeometryService, validate_canonical_geometry
 from tech_connector.game_engine.assets.rig_asset_service import RIG_ASSET_TYPES, RigAssetService, validate_rig_asset
+from tech_connector.game_engine.assets.simulation_asset_service import SIMULATION_ASSET_TYPES, SimulationAssetService
+from tech_connector.game_engine.assets.physics_product_service import PHYSICS_PRODUCT_TYPES, PhysicsProductService
+from tech_connector.game_engine.assets.gameplay_system_asset_service import GAMEPLAY_SYSTEM_TYPES, GameplaySystemAssetService
+from tech_connector.game_engine.assets.ui_2d_asset_service import UI_2D_ASSET_TYPES, UI2DAssetService
+from tech_connector.game_engine.assets.audio_production_asset_service import AUDIO_PRODUCTION_TYPES, AudioProductionAssetService
+from tech_connector.game_engine.assets.media_production_asset_service import MEDIA_PRODUCTION_TYPES, MediaProductionAssetService
 
 
 EDITOR_PAGES: dict[str, tuple[str, ...]] = {
@@ -76,7 +83,42 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.geometry_cache": ("Cache Preview", "Timing", "Topology & Materials", "Streaming", "Derived Assets", "Validation"),
     "tc.volume_cache": ("Volume Preview", "Grids", "Timing", "Streaming", "Derived Assets", "Validation"),
     "tc.dependency_manifest": ("Roots", "Dependency Closure", "Pinned Versions", "Validation"),
+    "tc.usd_layer": ("Layer Overview", "Composition", "References & Payloads", "Variants", "Validation & Flatten"),
+    "tc.asset_variant_set": ("Variant Preview", "Variants", "Overrides", "Fallback", "Validation"),
+    "tc.point_cache": ("Cache Preview", "Timeline", "Point Mapping", "Streaming", "Validate & Bake"),
+    "tc.material_exchange_package": ("Material Preview", "Documents", "Textures", "Target Mapping", "Validate & Convert"),
+    "tc.animation_take_package": ("Take Preview", "Takes", "Skeleton Mapping", "Curves & Events", "Validate & Convert"),
+    "tc.dcc_publish_package": ("Publish Summary", "Contents", "Dependency Closure", "Validation", "Release"),
     "tc.ui_document": ("Layout & Hierarchy", "Validation"),
+    "tc.ui_component": ("Component Canvas", "Hierarchy", "Parameters", "Styles", "Responsive Preview", "Validation"),
+    "tc.ui_style": ("Style Preview", "Selector & States", "Visual Properties", "Typography & Spacing", "Validation"),
+    "tc.ui_theme": ("Theme Preview", "Design Tokens", "Styles", "Inheritance", "Accessibility", "Validation"),
+    "tc.ui_animation": ("Animation Preview", "Timeline", "Tracks & Keys", "Events", "Motion Accessibility", "Validation"),
+    "tc.font_family": ("Font Preview", "Faces & Weights", "Locale Fallbacks", "Coverage", "Validation"),
+    "tc.font_atlas": ("Atlas Preview", "Glyph Ranges", "Packing", "Distance Field", "Build & Validation"),
+    "tc.localization_table": ("String Table", "Locales", "Translation Coverage", "Import & Export", "Preview", "Validation"),
+    "tc.localization_target": ("Target Summary", "Cultures", "Tables & Gather Paths", "Coverage", "Compile & Validation"),
+    "tc.sprite": ("Sprite Preview", "Source Region", "Pivot & Scale", "Collision", "Validation"),
+    "tc.sprite_atlas": ("Atlas Preview", "Sprites", "Packing", "Platform Settings", "Build & Validation"),
+    "tc.tile_set": ("Tile Set Preview", "Tiles", "Terrain Rules", "Collision", "Metadata", "Validation"),
+    "tc.tile_map": ("Tile Map Canvas", "Layers", "Paint & Objects", "Collision & Navigation", "Runtime Preview", "Validation"),
+    "tc.sprite_animation": ("Animation Preview", "Frames", "Timing", "Events", "Validation"),
+    "tc.vector_image": ("Vector Preview", "Paths & View Box", "Paint", "Tessellation", "Validation"),
+    "tc.cursor": ("Cursor Preview", "Sprite", "Hotspot", "Scaling", "Validation"),
+    "tc.accessibility_profile": ("Accessibility Preview", "Touch & Focus", "Contrast & Text", "Motion & Screen Reader", "Audit", "Validation"),
+    "tc.input_glyph_set": ("Glyph Preview", "Device Mapping", "Glyphs", "Fallbacks", "Validation"),
+    "tc.audio_graph": ("Graph", "Sources & Generators", "Processing", "Routing", "Parameters", "Profiler & Validation"),
+    "tc.audio_submix": ("Mixer", "Routing", "Sends", "DSP Chain", "Meters", "Validation"),
+    "tc.dsp_effect_chain": ("Chain Preview", "Effects", "Parameters", "Bypass & A/B", "Profiler", "Validation"),
+    "tc.audio_modulation_patch": ("Modulation Graph", "Inputs", "Operators", "Destinations", "Preview", "Validation"),
+    "tc.audio_parameter_collection": ("Parameters", "Defaults & Ranges", "References", "Live Monitor", "Validation"),
+    "tc.audio_concurrency_profile": ("Voice Preview", "Limits", "Resolution", "Virtualization", "Profiler", "Validation"),
+    "tc.dialogue_wave": ("Waveform", "Speaker & Context", "Localized Takes", "Subtitles", "Preview", "Validation"),
+    "tc.voice_profile": ("Speaker", "Language & Identity", "Processing", "Dialogue Uses", "Preview", "Validation"),
+    "tc.music_sequence": ("Music Timeline", "Tempo & Meter", "Stems & Sections", "Transitions", "Preview", "Validation"),
+    "tc.impulse_response": ("Impulse Preview", "Source", "Channels & Length", "Convolution", "Build & Validation"),
+    "tc.audio_bus": ("Bus Monitor", "Format & Channels", "Routing", "Gain", "Profiler", "Validation"),
+    "tc.audio_capture_profile": ("Capture Monitor", "Device", "Format & Buffer", "Gate & Monitoring", "Latency", "Validation"),
     "tc.procedural_graph": ("Graph", "Parameters", "Geometry Preview", "Cook & Cache", "Runtime Generation", "Interchange", "Diagnostics"),
     "tc.terrain": ("Sculpt", "Paint", "Layers", "Erosion", "LODs & Collision", "Build & Validate"),
     "tc.foliage_type": ("Placement", "Terrain Rules", "Instance LODs", "Collision & Navigation", "Wind", "Validation"),
@@ -86,7 +128,36 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.data_layer": ("Layer Contents", "Hierarchy", "Runtime State", "Outliner", "Validation"),
     "tc.hlod_layer": ("Clustering", "Proxy Generation", "Material Baking", "Transitions", "Build Report"),
     "tc.world_partition": ("World Grid", "Data Layers", "HLOD", "Streaming Sources", "Budgets", "Diagnostics"),
-    "tc.level_sequence": ("Sequence", "Curve Editor", "Bindings", "Render & Export", "Validation"),
+    "tc.level_instance": ("Instance Preview", "Source Level", "Transform", "Data Layers", "Packing", "Validation"),
+    "tc.world_template": ("Template Preview", "Root Level", "Default Systems", "Creation Rules", "Validation"),
+    "tc.spline_asset": ("Spline Viewport", "Points & Tangents", "Metadata", "Uses", "Validation"),
+    "tc.landscape_layer": ("Layer Preview", "Data", "Blend", "Masks", "Validation"),
+    "tc.landscape_material_layer": ("Layer Preview", "Material", "Mapping", "Physical Surface", "Validation"),
+    "tc.water_body": ("Water Preview", "Shape & Spline", "Flow", "Material", "Physics", "Validation"),
+    "tc.sky_atmosphere_profile": ("Sky Preview", "Planet", "Scattering", "Sun & Clouds", "Validation"),
+    "tc.navigation_query_filter": ("Query Preview", "Area Costs", "Exclusions", "Agents", "Validation"),
+    "tc.navigation_link_set": ("Link Preview", "Links", "Agents", "Smart Links", "Validation"),
+    "tc.spawn_set": ("Spawn Preview", "Entries", "Rules & Weights", "Pooling", "Validation"),
+    "tc.streaming_source_profile": ("Streaming Preview", "Shape", "Range & Priority", "Budgets", "Validation"),
+    "tc.world_data_registry": ("Registry", "Entries", "Lookup Policy", "References", "Validation"),
+    "tc.procedural_content_rule_set": ("Rule Graph", "Parameters", "Preview", "Outputs & Bake", "Profiler", "Validation"),
+    "tc.level_sequence": ("Sequence", "Curve Editor", "Bindings", "Shots & Levels", "Render & Export", "Validation"),
+    "tc.shot_sequence": ("Shots", "Nested Sequences", "Cameras", "Level Transitions", "Render Queue", "Validation"),
+    "tc.cinematic_camera": ("Camera", "Filmback & Lens", "Focus", "Post Process", "Validation"),
+    "tc.lens_calibration": ("Calibration", "Distortion", "Nodal Offset", "Validation"),
+    "tc.render_queue_preset": ("Output", "Quality", "Audio", "Overrides", "Validation"),
+    "tc.animation_take": ("Timeline", "Channels", "Skeleton", "Events", "Validation"),
+    "tc.animation_layer_stack": ("Layers", "Weights", "Skeleton", "Preview", "Validation"),
+    "tc.pose_asset": ("Poses", "Skeleton", "Curves", "Preview", "Validation"),
+    "tc.animation_montage": ("Montage", "Slots", "Sections", "Events", "Validation"),
+    "tc.additive_animation": ("Source & Base", "Channels", "Preview", "Validation"),
+    "tc.motion_matching_database": ("Animations", "Feature Schema", "Search Debug", "Validation"),
+    "tc.motion_trajectory": ("Trajectory", "Curves", "Preview", "Validation"),
+    "tc.sync_marker_set": ("Markers", "Preview", "Validation"),
+    "tc.animation_event_track": ("Events", "Payloads", "Preview", "Validation"),
+    "tc.root_motion_profile": ("Extraction", "Axes", "Preview", "Validation"),
+    "tc.curve_set": ("Curves", "Curve Editor", "Preview", "Validation"),
+    "tc.camera_animation": ("Timeline", "Transform", "Lens & Focus", "Preview", "Validation"),
     "tc.project_settings": ("Project", "Startup", "Gameplay", "Rendering", "Physics", "Audio", "Build", "Platforms", "Validation"),
     "tc.static_mesh": ("Viewport", "Geometry", "LODs", "Materials", "Collision", "Import"),
     "tc.skeletal_mesh": ("Viewport", "Skeleton", "Skin", "Morphs", "LODs & Bone LODs", "Materials", "Import"),
@@ -100,6 +171,15 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.mesh_lod_set": ("LOD Preview", "Levels", "Reduction", "Transitions", "Platform Overrides", "Validate & Bake"),
     "tc.instancer_set": ("Instance Preview", "Prototypes", "Transforms", "Attributes", "Culling", "Validate & Bake"),
     "tc.mesh_deformer_stack": ("Deformation Preview", "Stack", "Weights & Masks", "Source Compatibility", "Bake Policy", "Validate & Bake"),
+    "tc.mesh_collection": ("Collection Preview", "Meshes", "Transforms", "Merge & Instance Policy", "LOD & Materials", "Validate & Cook"),
+    "tc.subdivision_surface": ("Subdivision Preview", "Control Cage", "Scheme & Levels", "Creases", "UV & Attributes", "Validate & Bake"),
+    "tc.point_cloud": ("Point Preview", "Streaming", "Attributes", "Filtering & Classification", "Reconstruction", "Validate & Cook"),
+    "tc.volume_geometry": ("Volume Preview", "Grids", "Voxel & Bounds", "Filtering", "Meshing", "Validate & Cook"),
+    "tc.heightfield": ("Heightfield Preview", "Dimensions & Scale", "Sculpt & Filters", "Layers", "Terrain & Collision", "Validate & Cook"),
+    "tc.cad_model": ("CAD Preview", "Assembly & Bodies", "B-Rep Metadata", "Tessellation", "Materials", "Validate & Cook"),
+    "tc.photogrammetry_source": ("Reconstruction Preview", "Images", "Cameras & Control Points", "Solve", "Mesh & Texture Products", "Validate & Cook"),
+    "tc.sculpt_layer_stack": ("Sculpt Preview", "Layers", "Masks & Blending", "Multiresolution", "Displacement", "Validate & Bake"),
+    "tc.procedural_modeling_graph": ("Modeling Graph", "Parameters", "Geometry Preview", "Attributes & Materials", "Cache & Bake", "Diagnostics"),
     "tc.rig_definition": ("Rig Overview", "Hierarchy", "Controls", "Modules", "Custom Channels", "Evaluation", "Source Compatibility", "Validate & Bake"),
     "tc.rig_mapping": ("Mapping Overview", "Body Roles", "Face & Custom Roles", "Unmapped Nodes", "Validation"),
     "tc.rig_module": ("Module Preview", "Nodes", "Inputs & Outputs", "Settings", "Validation"),
@@ -110,6 +190,12 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.pose_library": ("Pose Preview", "Poses", "Blend & Mirror", "Tags & Thumbnails", "Validation"),
     "tc.rig_test_pose_set": ("Test Runner", "Test Poses", "Expected Results", "Report"),
     "tc.rig_calibration_profile": ("Calibration Preview", "Neutral Pose", "Measurements", "Axes & Mirroring", "Validation"),
+    "tc.blend_shape_rig": ("Blend Shape Preview", "Channels", "In-Betweens", "Masks & Drivers", "Evaluation", "Validate & Bake"),
+    "tc.pose_space_deformer": ("Pose-Space Preview", "Drivers", "Correctives", "RBF & Falloff", "Masks", "Validate & Bake"),
+    "tc.muscle_rig": ("Muscle Preview", "Muscles", "Attachments & Fibers", "Activation", "Tissue Layers", "Collision", "Validate & Bake"),
+    "tc.facial_rig": ("Face Preview", "Controls", "Solver", "Expressions & Visemes", "Correctives", "Source Compatibility", "Validate & Bake"),
+    "tc.body_rig": ("Body Preview", "Controls", "Modules", "Spaces", "IK & FK", "Source Compatibility", "Validate & Bake"),
+    "tc.retarget_profile": ("Retarget Preview", "Chain Mapping", "Source Pose", "Target Pose", "Root Motion", "Validation"),
     "tc.skeleton": ("Hierarchy", "Sockets", "Retarget Pose", "Validation"),
     "tc.skin_binding": ("Weights", "Deformers", "Transfer", "Export"),
     "tc.cloth": ("Setup & Paint", "Fabric Regions", "Seams", "Collision", "Simulation LODs", "Validate & Bake"),
@@ -131,12 +217,83 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.material_instance": ("Preview", "Parent & Overrides", "Permutation Cost"),
     "tc.shader_graph": ("Preview", "Shader Graph", "Generated Code", "Compile Targets", "Errors"),
     "tc.texture": ("Preview & Import", "Channels", "Mips", "Compression", "Usage"),
+    "tc.material_function": ("Function Graph", "Inputs & Outputs", "Preview", "Usage", "Validate & Compile"),
+    "tc.shader_function": ("Function Graph", "Signature", "Stage Compatibility", "Generated Code", "Validate & Compile"),
+    "tc.material_parameter_collection": ("Parameters", "Live Values", "Packing", "Usage", "Validation"),
+    "tc.texture_2d": ("Preview", "Source & Channels", "Mips & Streaming", "Compression", "Platform Overrides", "Validate & Cook"),
+    "tc.texture_cube": ("Cube Preview", "Source & Faces", "Irradiance", "Reflections", "Compression", "Validate & Cook"),
+    "tc.texture_array": ("Array Preview", "Layers", "Compatibility", "Mips & Streaming", "Validate & Cook"),
+    "tc.volume_texture": ("Volume Preview", "Source & Slices", "Format", "Streaming", "Validate & Cook"),
+    "tc.virtual_texture": ("Virtual Texture Preview", "Source & Layers", "Pages & Borders", "Cache Budget", "Validate & Build"),
+    "tc.render_target": ("Preview", "Dimensions & Format", "Usage", "Clear & Sampling", "Platform Validation"),
+    "tc.texture_atlas": ("Atlas Preview", "Entries", "Packing", "UV Regions", "Validate & Build"),
+    "tc.channel_pack": ("Packed Preview", "R / G / B / A", "Output", "Usage", "Validate & Build"),
+    "tc.color_lut": ("LUT Preview", "Source", "Color Spaces", "Values", "Validate & Cook"),
+    "tc.environment_hdri": ("Environment Preview", "Source & Projection", "Lighting", "Reflection", "Validate & Build"),
+    "tc.light_profile": ("Photometric Preview", "IES Source", "Intensity", "Sampling", "Validate & Cook"),
+    "tc.decal_material": ("Decal Preview", "Material Graph", "Blend & Fade", "Parameters", "Validate & Compile"),
+    "tc.post_process_material": ("Viewport Preview", "Post Process Graph", "Stage & Priority", "Parameters", "Validate & Compile"),
+    "tc.light_function": ("Light Preview", "Function Graph", "Projection", "Compatibility", "Validate & Compile"),
+    "tc.render_pipeline_profile": ("Pipeline Overview", "Pass Graph", "Features", "Platform Overrides", "Validate & Compile"),
+    "tc.color_management_profile": ("Color Pipeline", "Working Space", "Display & View", "Looks", "Validation"),
+    "tc.shader_library": ("Library Summary", "Shader Roots", "Permutations", "Platforms", "Validate & Build"),
+    "tc.bake_set": ("Bake Preview", "Inputs", "Outputs", "Sampling & Padding", "Queue & Validate"),
     "tc.effect_system": ("Viewport", "System Timeline", "Emitter Stack", "Modules", "Scalability", "Profiler"),
     "tc.simulation_profile": ("Viewport", "Solver Graph", "Domains", "Fields", "Cache", "Profiler"),
+    "tc.particle_system": ("System Preview", "Emitters", "Parameters", "Events", "Scalability", "Validate & Bake"),
+    "tc.emitter": ("Emitter Preview", "Spawn", "Update", "Events", "Renderers", "Performance", "Validation"),
+    "tc.fx_module": ("Module Graph", "Inputs & Outputs", "Parameters", "Compatibility", "Validation"),
+    "tc.fx_parameter_collection": ("Parameters", "References", "Live Preview", "Validation"),
+    "tc.simulation_cache": ("Cache Preview", "Timing", "Channels", "Streaming", "Source & Fallback", "Validation"),
+    "tc.cloth_cache": ("Cloth Preview", "Timing", "Channels", "Streaming", "Source & Fallback", "Validation"),
+    "tc.groom_cache": ("Groom Preview", "Timing", "Channels", "Streaming", "Source & Fallback", "Validation"),
+    "tc.rigid_body_simulation": ("Simulation Preview", "Bodies", "Constraints", "Solver", "Cache", "Validation"),
+    "tc.soft_body_simulation": ("Simulation Preview", "Mesh & Constraints", "Solver", "Collision", "Cache", "Validation"),
+    "tc.rope_cable": ("Simulation Preview", "Points & Attachments", "Solver", "Collision", "Cache", "Validation"),
+    "tc.fluid_simulation": ("Volume Preview", "Domain", "Sources & Colliders", "Solver", "Meshing & Cache", "Validation"),
+    "tc.pyro_simulation": ("Volume Preview", "Domain", "Sources", "Solver", "Shading", "Cache & Flipbook", "Validation"),
+    "tc.ocean_simulation": ("Ocean Preview", "Spectrum", "Interactions", "Foam & Shore", "Cache & Maps", "Validation"),
+    "tc.destruction_fracture": ("Fracture Preview", "Pieces", "Clusters", "Damage & Fields", "Cache", "Validation"),
+    "tc.crowd_simulation": ("Crowd Preview", "Agents", "Behaviors", "Zones & Navigation", "Cache & Clips", "Validation"),
+    "tc.force_field": ("Field Preview", "Shape & Falloff", "Parameters", "Affectors", "Validation"),
+    "tc.vector_field": ("Field Preview", "Grid", "Vectors", "Import & Bake", "Validation"),
+    "tc.flipbook": ("Flipbook Preview", "Frames", "Channels", "Material Mapping", "Validation"),
+    "tc.vertex_animation_texture": ("VAT Preview", "Mesh", "Textures", "Encoding", "Material Decode", "Validation"),
+    "tc.procedural_simulation_graph": ("Simulation Graph", "Parameters", "Preview", "Outputs & Cache", "Profiler", "Validation"),
     "tc.physical_material": ("Surface Response", "Collision Preview", "Usage"),
     "tc.collision": ("Collision Preview", "Shapes", "Materials", "Queries", "Validate & Cook"),
     "tc.physics_scene": ("World Physics", "Gravity & Fields", "Collision Layers", "Solver", "Profiler"),
     "tc.vehicle_rig": ("Vehicle Preview", "Wheel Setup", "Suspension", "Steering & Drive", "Tire Response", "Runtime Debug"),
+    "tc.behavior_tree": ("Behavior Tree", "Tasks & Decorators", "Blackboard", "Runtime Debug", "Validation"),
+    "tc.blackboard": ("Keys", "Types & Defaults", "References", "Runtime Debug", "Validation"),
+    "tc.state_tree": ("State Tree", "Tasks & Evaluators", "Transitions", "Runtime Debug", "Validation"),
+    "tc.environment_query": ("Query Graph", "Generators", "Tests & Scoring", "Preview", "Validation"),
+    "tc.ai_perception_profile": ("Perception Preview", "Senses", "Affiliation", "Runtime Debug", "Validation"),
+    "tc.gameplay_ability": ("Ability Graph", "Activation & Tags", "Costs & Cooldowns", "Effects", "Runtime Debug", "Validation"),
+    "tc.gameplay_effect": ("Effect", "Duration & Stacking", "Modifiers", "Granted Tags", "Validation"),
+    "tc.attribute_set": ("Attributes", "Defaults & Bounds", "Replication", "Runtime Debug", "Validation"),
+    "tc.gameplay_tag_dictionary": ("Tag Hierarchy", "Definitions", "References", "Redirects", "Validation"),
+    "tc.dialogue": ("Dialogue Graph", "Speakers & Lines", "Choices & Conditions", "Localization", "Preview", "Validation"),
+    "tc.quest": ("Quest Graph", "Stages & Objectives", "Conditions", "Rewards", "Runtime Debug", "Validation"),
+    "tc.inventory_definition": ("Inventory Preview", "Capacity & Slots", "Item Rules", "Runtime Debug", "Validation"),
+    "tc.item_definition": ("Item", "Presentation", "Tags & Stacking", "Actions", "Validation"),
+    "tc.loot_table": ("Loot Table", "Entries & Weights", "Nested Tables", "Simulation", "Validation"),
+    "tc.save_game_schema": ("Save Schema", "Fields & Defaults", "Versions & Migrations", "Recovery Test", "Validation"),
+    "tc.difficulty_profile": ("Difficulty", "Global Scaling", "Subsystem Overrides", "Preview", "Validation"),
+    "tc.camera_mode": ("Camera Preview", "Projection & Lens", "Offsets", "Blending", "Validation"),
+    "tc.interaction_definition": ("Interaction Preview", "Prompt & Requirements", "Actions", "Timing", "Validation"),
+    "tc.damage_type": ("Damage Preview", "Inheritance", "Tags & Resistances", "Impulse", "Validation"),
+    "tc.localization_data_table": ("String Table", "Locales", "Translation Coverage", "Import & Export", "Preview", "Validation"),
+    "tc.collision_profile": ("Collision Preview", "Channels", "Responses", "Query & Simulation", "Usage", "Validation"),
+    "tc.collision_channel_set": ("Channel Matrix", "Channels", "Presets", "Migration", "Validation"),
+    "tc.physical_material_mask": ("Mask Preview", "Texture", "Material Mapping", "UV & Sampling", "Validation"),
+    "tc.joint_profile": ("Joint Preview", "Limits", "Drive", "Breakability", "Validation"),
+    "tc.destructible_asset": ("Destruction Preview", "Fracture Collection", "Damage", "Collision", "Fallback & Cache", "Validation"),
+    "tc.fracture_collection": ("Fracture Preview", "Pieces", "Clusters", "Connectivity", "Bake", "Validation"),
+    "tc.physics_field": ("Field Preview", "Shape", "Magnitude & Falloff", "Targets", "Validation"),
+    "tc.vehicle_tire": ("Tire Preview", "Dimensions", "Friction Curve", "Load Response", "Validation"),
+    "tc.vehicle_drive_profile": ("Vehicle Preview", "Engine", "Transmission", "Differential", "Steering & Tires", "Validation"),
+    "tc.buoyancy_profile": ("Buoyancy Preview", "Pontoons", "Density & Drag", "Water Binding", "Validation"),
     "tc.audio_clip": ("Waveform", "Playback", "Loop & Trim", "Compression", "Spatial Preview"),
     "tc.sound_cue": ("Sound Graph", "Parameters", "Attenuation", "Concurrency", "Source Effects", "Profiler"),
     "tc.audio_mixer": ("Mixer", "DSP Chains", "Sends", "Snapshots", "Meters", "Profiler"),
@@ -155,10 +312,35 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.character_definition": ("Character", "Component Setup", "Movement", "Animation", "Input & Camera", "Abilities & Attributes", "Networking", "Validation"),
     "tc.game_ruleset": ("Game Setup", "Player & Spawn", "Input", "Physics", "Validation"),
     "tc.build_profile": ("Target", "Included Levels", "Quality", "Validation", "Package Output"),
+    "tc.platform_profile": ("Platform", "Architectures", "Capabilities", "Overrides", "Validation"),
+    "tc.device_profile": ("Device Match", "Inheritance", "Runtime Overrides", "Preview", "Validation"),
+    "tc.quality_profile": ("Quality Tier", "Rendering", "Simulation", "Streaming & Memory", "Validation"),
+    "tc.asset_bundle": ("Bundle Contents", "Dependency Closure", "Delivery", "Size Estimate", "Validation"),
+    "tc.asset_label": ("Label", "Explicit Assets", "Dynamic Query", "Resolved Assets", "Validation"),
+    "tc.cook_manifest": ("Cook Roots", "Target Profiles", "Dependency Plan", "Incremental Cache", "Validate & Cook"),
+    "tc.packaging_manifest": ("Package Summary", "Cook Input", "Bundles & Chunks", "Signing", "Validate & Package"),
+    "tc.patch_definition": ("Versions", "Changed Content", "Diff Preview", "Compatibility", "Validate & Build Patch"),
+    "tc.localization_build_target": ("Cultures", "Sources", "Fallbacks", "Coverage", "Validate & Build"),
+    "tc.automated_test": ("Test Overview", "Steps", "Assertions", "Run History", "Run Test"),
+    "tc.performance_budget": ("Budget Dashboard", "Metrics", "Scope", "Trend", "Validate"),
+    "tc.import_preset": ("Source Match", "Destination Type", "Settings", "Preview", "Validation"),
+    "tc.export_preset": ("Target", "Supported Assets", "Settings", "Preview", "Validation"),
+    "tc.validation_rule_set": ("Rule Summary", "Rules", "Scope", "Safe Fixes", "Run Validation"),
+    "tc.plugin_manifest": ("Plugin Overview", "Modules", "Dependencies", "Entry Points", "Compatibility & Validation"),
     "tc.prefab": ("Prefab Viewport", "Hierarchy", "Components", "Exposed Properties", "Overrides"),
     "tc.font": ("Glyph Preview", "Font Faces", "Character Sets", "Atlas", "Fallbacks", "Validate & Cook"),
     "tc.image_project": ("Canvas", "Layers", "Adjustments", "Color Management", "Export"),
     "tc.video": ("Preview", "Timeline", "Tracks", "Encoding", "Streaming", "Usage", "Validation"),
+    "tc.media_source": ("Source Preview", "URI & Type", "Timing", "Color & Audio", "Streaming", "Validation"),
+    "tc.media_playlist": ("Playlist Preview", "Items", "Transitions", "Loop & Shuffle", "Validation"),
+    "tc.media_proxy_set": ("Proxy Preview", "Master Source", "Proxy Tiers", "Selection Rules", "Build & Validation"),
+    "tc.subtitle_track": ("Caption Timeline", "Cues", "Speaker & Accessibility", "Import & Export", "Preview", "Validation"),
+    "tc.image_sequence": ("Sequence Preview", "Frame Pattern", "Range & Timing", "Missing Frames", "Streaming", "Validation"),
+    "tc.capture_profile": ("Capture Preview", "Source", "Resolution & Rate", "Codec & Container", "Audio", "Latency & Validation"),
+    "tc.compositing_graph": ("Composite Graph", "Sources", "Transforms & Mattes", "Color & Effects", "Output Preview", "Validation"),
+    "tc.camera_profile": ("Camera Preview", "Sensor & Lens", "Focus & Exposure", "Distortion", "Color", "Validation"),
+    "tc.lens_distortion_profile": ("Distortion Preview", "Model", "Coefficients", "Calibration", "Map Bake", "Validation"),
+    "tc.color_transform": ("Color Preview", "Input & Output Spaces", "Matrix & Offset", "LUT", "Scopes", "Validation"),
 }
 
 
@@ -331,6 +513,8 @@ class AssetWorkflowGuide(QFrame):
 
 class DedicatedAssetEditor(QWidget):
     previewRequested = Signal(str, str, str)
+    effectPlaybackRequested = Signal(str, dict)
+    assetSaved = Signal(str, str, str)
     locateRequested = Signal(str)
     statusMessage = Signal(str)
     worldVisualizationRequested = Signal(dict)
@@ -572,6 +756,29 @@ class DedicatedAssetEditor(QWidget):
             return {}
 
     def _specialized_page(self, record, page_name: str, values: dict[str, Any]) -> QWidget | None:
+        rig_pages = {
+            "tc.rig_definition": "Hierarchy", "tc.rig_mapping": "Body Roles", "tc.rig_module": "Nodes",
+            "tc.control_shape_library": "Shapes", "tc.constraint_graph": "Constraints",
+            "tc.deformer_graph": "Deformer Graph", "tc.corrective_shape_set": "Shapes",
+            "tc.pose_library": "Poses", "tc.rig_test_pose_set": "Test Poses",
+            "tc.rig_calibration_profile": "Measurements", "tc.blend_shape_rig": "Channels",
+            "tc.pose_space_deformer": "Drivers", "tc.muscle_rig": "Muscles",
+            "tc.facial_rig": "Controls", "tc.body_rig": "Controls",
+            "tc.retarget_profile": "Chain Mapping",
+        }
+        if record.asset_type in RIG_ASSET_TYPES and page_name == rig_pages.get(record.asset_type):
+            widget = RigAssetStructuredEditorWidget(record.asset_type, self)
+            widget.load_settings(values)
+            widget.changed.connect(self._mark_specialized_dirty)
+            widget.correctiveTransferRequested.connect(self.export_corrective_transfer_package)
+            self._specialized_widgets.append(("__rig_asset__", widget))
+            return widget
+        rig_editor_pages = EDITOR_PAGES.get(record.asset_type, ())
+        if record.asset_type in RIG_ASSET_TYPES and rig_editor_pages and page_name == rig_editor_pages[0]:
+            widget = RigAssetRelationshipViewportWidget(record.asset_type, self)
+            widget.load_settings(values)
+            self._specialized_widgets.append(("__rig_relationship_view__", widget))
+            return widget
         if page_name == "Structure":
             widget = AssetStructureViewerWidget(self)
             widget.load_structure(values, self._linked_skeleton_bones(values))
@@ -869,7 +1076,9 @@ class DedicatedAssetEditor(QWidget):
             self._specialized_widgets.append(("__animation_debugger__", widget)); return widget
         if page_name == "System Timeline" and record.asset_type == "tc.effect_system":
             widget = EffectTimelineEditorWidget(self); widget.load_settings(values)
-            self._specialized_widgets.append(("__effect_timeline__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
+            self._specialized_widgets.append(("__effect_timeline__", widget)); widget.changed.connect(self._mark_specialized_dirty)
+            widget.playbackRequested.connect(self.effectPlaybackRequested)
+            return widget
         if page_name == "Scalability" and record.asset_type == "tc.effect_system":
             widget = EffectScalabilityEditorWidget(self); widget.load_settings(values)
             self._specialized_widgets.append(("__effect_scalability__", widget)); widget.changed.connect(self._mark_specialized_dirty); return widget
@@ -1203,6 +1412,8 @@ class DedicatedAssetEditor(QWidget):
                 EffectTimelineEditorWidget, EffectScalabilityEditorWidget,
             )):
                 values.update(widget.settings())
+            elif isinstance(widget, RigAssetStructuredEditorWidget):
+                values.update(widget.settings())
         return values
 
     def _property_tree_values(self) -> dict[str, Any]:
@@ -1327,6 +1538,8 @@ class DedicatedAssetEditor(QWidget):
                 SkinDeformerStackEditorWidget, SkinTransferEditorWidget, SkinExportEditorWidget,
             )):
                 widget.load_settings(values)
+            elif isinstance(widget, RigAssetStructuredEditorWidget):
+                widget.load_settings(values)
             elif isinstance(widget, (AnimationStateMachineEditorWidget, AnimationControllerDebuggerWidget)):
                 widget.load_settings(values)
             elif isinstance(widget, (
@@ -1416,7 +1629,7 @@ class DedicatedAssetEditor(QWidget):
 
     def _update_actions(self, record) -> None:
         self.save_button.setEnabled(self._mode in {"authored", "import"})
-        compilable = record.asset_type in GRAPH_ASSET_TYPES | {"tc.effect_system", "tc.animation_clip", "tc.prefab", "tc.gameplay_class", "tc.procedural_graph"} | WORLD_ASSET_TYPES | RIG_ASSET_TYPES
+        compilable = record.asset_type in GRAPH_ASSET_TYPES | {"tc.effect_system", "tc.animation_clip", "tc.prefab", "tc.gameplay_class", "tc.procedural_graph"} | WORLD_ASSET_TYPES | RIG_ASSET_TYPES | SIMULATION_ASSET_TYPES | PHYSICS_PRODUCT_TYPES | GAMEPLAY_SYSTEM_TYPES | UI_2D_ASSET_TYPES | AUDIO_PRODUCTION_TYPES | MEDIA_PRODUCTION_TYPES
         self.compile_button.setEnabled(self._mode == "authored" and compilable)
         source = str(record.metadata.get("import_source") or "")
         self.reimport_button.setEnabled(bool(source and Path(source).is_file()))
@@ -1588,6 +1801,21 @@ class DedicatedAssetEditor(QWidget):
         if updated.asset_type in WORLD_ASSET_TYPES:
             WorldAssetService(self.project_root, self.database).update(updated.asset_id, values, replace=True)
             updated = self.database.asset(updated.asset_id) or updated
+        if updated.asset_type in PHYSICS_PRODUCT_TYPES:
+            PhysicsProductService(self.project_root, self.database).update(updated.asset_id, values)
+            updated = self.database.asset(updated.asset_id) or updated
+        if updated.asset_type in GAMEPLAY_SYSTEM_TYPES:
+            GameplaySystemAssetService(self.project_root, self.database).update(updated.asset_id, values)
+            updated = self.database.asset(updated.asset_id) or updated
+        if updated.asset_type in UI_2D_ASSET_TYPES:
+            UI2DAssetService(self.project_root, self.database).update(updated.asset_id, values)
+            updated = self.database.asset(updated.asset_id) or updated
+        if updated.asset_type in AUDIO_PRODUCTION_TYPES:
+            AudioProductionAssetService(self.project_root, self.database).update(updated.asset_id, values)
+            updated = self.database.asset(updated.asset_id) or updated
+        if updated.asset_type in MEDIA_PRODUCTION_TYPES:
+            MediaProductionAssetService(self.project_root, self.database).update(updated.asset_id, values)
+            updated = self.database.asset(updated.asset_id) or updated
         if updated.asset_type == "tc.procedural_graph":
             ProceduralGraphAssetService(self.project_root, self.database).update(updated.asset_id, values, replace=True)
             updated = self.database.asset(updated.asset_id) or updated
@@ -1597,8 +1825,9 @@ class DedicatedAssetEditor(QWidget):
         self._specialized_dirty = False
         self._update_session_actions()
         self.validate(silent=True)
-        if compile_after and updated.asset_type in GRAPH_ASSET_TYPES | {"tc.effect_system", "tc.animation_clip", "tc.prefab", "tc.gameplay_class", "tc.procedural_graph"} | WORLD_ASSET_TYPES | RIG_ASSET_TYPES:
+        if compile_after and updated.asset_type in GRAPH_ASSET_TYPES | {"tc.effect_system", "tc.animation_clip", "tc.prefab", "tc.gameplay_class", "tc.procedural_graph"} | WORLD_ASSET_TYPES | RIG_ASSET_TYPES | SIMULATION_ASSET_TYPES | PHYSICS_PRODUCT_TYPES | GAMEPLAY_SYSTEM_TYPES | UI_2D_ASSET_TYPES | AUDIO_PRODUCTION_TYPES | MEDIA_PRODUCTION_TYPES:
             self.compile(auto_save=False, silent=True)
+        self.assetSaved.emit(str(updated.source_path), updated.asset_type, updated.asset_id)
         return True
 
     def compile(
@@ -1663,6 +1892,51 @@ class DedicatedAssetEditor(QWidget):
             self.diagnostics.setText(f"BUILT • {self.registry.require(record.asset_type).display_name} runtime • {artifact.path.name}{backend}")
             self.statusMessage.emit(f"Built {record.source_path.name}: validated world-production data is runtime ready.")
             return True
+        if record is not None and record.asset_type in PHYSICS_PRODUCT_TYPES:
+            try:
+                artifact = PhysicsProductService(self.project_root, self.database).cook(self.asset_id)
+            except Exception as exc:
+                self._show_error(str(exc))
+                return False
+            self.diagnostics.setText(f"BUILT • Physics product runtime • {artifact.path.name}")
+            self.statusMessage.emit(f"Built {record.source_path.name}: reusable physics data is runtime ready.")
+            return True
+        if record is not None and record.asset_type in GAMEPLAY_SYSTEM_TYPES:
+            try:
+                artifact = GameplaySystemAssetService(self.project_root, self.database).cook(self.asset_id)
+            except Exception as exc:
+                self._show_error(str(exc))
+                return False
+            self.diagnostics.setText(f"BUILT • Gameplay runtime • {artifact.path.name}")
+            self.statusMessage.emit(f"Built {record.source_path.name}: validated gameplay data is runtime ready.")
+            return True
+        if record is not None and record.asset_type in UI_2D_ASSET_TYPES:
+            try:
+                artifact = UI2DAssetService(self.project_root, self.database).cook(self.asset_id)
+            except Exception as exc:
+                self._show_error(str(exc))
+                return False
+            self.diagnostics.setText(f"BUILT • UI/2D runtime • {artifact.path.name}")
+            self.statusMessage.emit(f"Built {record.source_path.name}: validated UI/2D data is runtime ready.")
+            return True
+        if record is not None and record.asset_type in AUDIO_PRODUCTION_TYPES:
+            try:
+                artifact = AudioProductionAssetService(self.project_root, self.database).cook(self.asset_id)
+            except Exception as exc:
+                self._show_error(str(exc))
+                return False
+            self.diagnostics.setText(f"BUILT • Audio production runtime • {artifact.path.name}")
+            self.statusMessage.emit(f"Built {record.source_path.name}: audio production data is packaged for runtime qualification.")
+            return True
+        if record is not None and record.asset_type in MEDIA_PRODUCTION_TYPES:
+            try:
+                artifact = MediaProductionAssetService(self.project_root, self.database).cook(self.asset_id)
+            except Exception as exc:
+                self._show_error(str(exc))
+                return False
+            self.diagnostics.setText(f"BUILT • Media production runtime • {artifact.path.name}")
+            self.statusMessage.emit(f"Built {record.source_path.name}: media data is packaged for backend qualification.")
+            return True
         if record is not None and record.asset_type == "tc.procedural_graph":
             try:
                 artifact = ProceduralGraphAssetService(self.project_root, self.database).cook(self.asset_id)
@@ -1693,6 +1967,41 @@ class DedicatedAssetEditor(QWidget):
             QMessageBox.warning(self, "Asset Compile Failed", self.diagnostics.text())
         return receipt.succeeded
 
+    def export_corrective_transfer_package(self) -> bool:
+        """Save one audited corrective package containing every supported host mapping."""
+        record = self.database.asset(self.asset_id) if self.asset_id else None
+        if record is None or record.asset_type != "tc.blend_shape_rig":
+            return False
+        if self._specialized_dirty and not self.save(compile_after=False):
+            return False
+        output_dir = self.project_root / "Build" / "RigTransfers"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        default_path = output_dir / f"{record.source_path.name.split('.', 1)[0]}_correctives.tccorrectives.json"
+        output_path, _selected_filter = QFileDialog.getSaveFileName(
+            self, "Export Corrective Blend Shapes", str(default_path),
+            "TC Corrective Transfer (*.tccorrectives.json);;JSON (*.json)",
+        )
+        if not output_path:
+            return False
+        try:
+            package = RigAssetService(self.project_root, self.database).build_corrective_transfer_package(
+                record.asset_id,
+                destinations=("maya", "blender", "houdini", "unreal", "unity", "usd", "fbx", "gltf"),
+            )
+            destination = Path(output_path).expanduser().resolve()
+            temporary = destination.with_name(f".{destination.name}.tmp")
+            temporary.write_text(json.dumps(package, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+            temporary.replace(destination)
+        except Exception as exc:
+            self._show_error(str(exc))
+            return False
+        self.diagnostics.setText(
+            f"EXPORTED • {package['target_count']} corrective target(s) • "
+            f"{len(package['destinations'])} destination mappings • {destination.name}"
+        )
+        self.statusMessage.emit(f"Corrective transfer package ready: {destination.name}")
+        return True
+
     def reimport(self) -> bool:
         try:
             receipt = self.operations.reimport_asset(self.asset_id)
@@ -1711,6 +2020,36 @@ class DedicatedAssetEditor(QWidget):
         if record is not None and record.asset_type == "tc.gameplay_class":
             specialized_issues.extend(
                 item.message for item in GameplayClassService(self.project_root, self.database).validate(self.asset_id)
+                if item.severity == "error"
+            )
+        if record is not None and record.asset_type in SIMULATION_ASSET_TYPES:
+            specialized_issues.extend(
+                item.message for item in SimulationAssetService(self.project_root, self.database).validate(self.asset_id)
+                if item.severity == "error"
+            )
+        if record is not None and record.asset_type in PHYSICS_PRODUCT_TYPES:
+            specialized_issues.extend(
+                item.message for item in PhysicsProductService(self.project_root, self.database).validate(self.asset_id)
+                if item.severity == "error"
+            )
+        if record is not None and record.asset_type in GAMEPLAY_SYSTEM_TYPES:
+            specialized_issues.extend(
+                item.message for item in GameplaySystemAssetService(self.project_root, self.database).validate(self.asset_id)
+                if item.severity == "error"
+            )
+        if record is not None and record.asset_type in UI_2D_ASSET_TYPES:
+            specialized_issues.extend(
+                item.message for item in UI2DAssetService(self.project_root, self.database).validate(self.asset_id)
+                if item.severity == "error"
+            )
+        if record is not None and record.asset_type in AUDIO_PRODUCTION_TYPES:
+            specialized_issues.extend(
+                item.message for item in AudioProductionAssetService(self.project_root, self.database).validate(self.asset_id)
+                if item.severity == "error"
+            )
+        if record is not None and record.asset_type in MEDIA_PRODUCTION_TYPES:
+            specialized_issues.extend(
+                item.message for item in MediaProductionAssetService(self.project_root, self.database).validate(self.asset_id)
                 if item.severity == "error"
             )
         if record is not None and record.asset_type in RIG_ASSET_TYPES:
@@ -1752,6 +2091,15 @@ class DedicatedAssetEditor(QWidget):
             return
         if record is not None:
             self.previewRequested.emit(str(record.source_path), record.asset_type, record.asset_id)
+
+    def update_live_fx_profile(self, profile: dict[str, Any]) -> None:
+        """Forward throttled Garden measurements to the open Effect profiler."""
+        record = self.database.asset(self.asset_id) if self.asset_id else None
+        if record is None or record.asset_type != "tc.effect_system":
+            return
+        for _key, widget in self._specialized_widgets:
+            if isinstance(widget, FxBudgetProfilerWidget):
+                widget.load_runtime_profile(profile)
 
     def _show_empty_state(self) -> None:
         self.title_label.setText("Asset Editor")

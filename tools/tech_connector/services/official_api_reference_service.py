@@ -20,6 +20,55 @@ _PYTHON_BRIDGE_HOSTS = frozenset({
 })
 
 
+@lru_cache(maxsize=1)
+def official_api_index_status() -> dict[str, Any]:
+    """Describe the bundled multi-DCC vendor API reference index."""
+    payload = json.loads(INDEX_PATH.read_text(encoding="utf-8"))
+    if payload.get("schema") != "tech_connector.official_api_name_index.v1":
+        raise ValueError("Unsupported official API reference index")
+    hosts: dict[str, dict[str, Any]] = {}
+    for item in payload.get("entries") or []:
+        if not isinstance(item, dict):
+            continue
+        host = str(item.get("host") or "").strip().lower()
+        if not host:
+            continue
+        row = hosts.setdefault(host, {
+            "host": host,
+            "reference_count": 0,
+            "detailed_reference_count": 0,
+            "entry_point_count": 0,
+            "families": set(),
+            "versions": set(),
+        })
+        family = str(item.get("family") or "")
+        row["reference_count"] += 1
+        row["families"].add(family)
+        row["versions"].add(str(item.get("version") or ""))
+        if family == "official API entry point":
+            row["entry_point_count"] += 1
+        else:
+            row["detailed_reference_count"] += 1
+    normalized = {}
+    for host, row in hosts.items():
+        normalized[host] = {
+            **row,
+            "families": sorted(row["families"]),
+            "versions": sorted(row["versions"]),
+            "detailed_index_available": bool(row["detailed_reference_count"]),
+            "entry_point_available": bool(row["entry_point_count"]),
+        }
+    return {
+        "available": bool(normalized),
+        "schema": payload.get("schema"),
+        "generated_utc": payload.get("generated_utc"),
+        "index_file": str(INDEX_PATH),
+        "reference_count": sum(row["reference_count"] for row in normalized.values()),
+        "hosts": normalized,
+        "sources": list(payload.get("sources") or []),
+    }
+
+
 def reference_execution_hint(host: str, name: str) -> dict[str, str]:
     """Explain how a vendor reference relates to a real Tech Connector bridge.
 

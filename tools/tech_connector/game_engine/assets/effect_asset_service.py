@@ -12,7 +12,21 @@ from typing import Any, Mapping, Sequence
 
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
-from tech_connector.game_engine.runtime.tc_effect_system_service import QUALITY_PROFILES, create_effect_preset, effect_preset_names
+from tech_connector.game_engine.runtime.tc_effect_system_service import (
+    QUALITY_PROFILES,
+    EffectEmitter,
+    EffectEventBinding,
+    EffectModule,
+    EffectSystem,
+    create_effect_preset,
+    effect_preset_names,
+)
+from tech_connector.game_engine.runtime.tc_fx_workflow_service import (
+    FxPerformanceContract,
+    build_fx_workflow_plan,
+    solver_profile_for_preset,
+)
+from tech_connector.game_engine.runtime.tc_simulation_service import PlaneCollider, SimulationWorld
 
 
 EFFECT_SYSTEM_SCHEMA = "tech_connector.asset.effect_system.v2"
@@ -135,6 +149,130 @@ def normalize_effect_properties(properties: Mapping[str, Any]) -> dict[str, Any]
     defaults["effect_version"] = 2
     defaults["emitters"] = [_normalize_emitter(row, index) for index, row in enumerate(values.get("emitters") or [])]
     return defaults
+
+
+def effect_world_from_properties(
+    properties: Mapping[str, Any],
+    *,
+    system_id: str = "tcfx.authored",
+    name: str = "Authored Effect",
+) -> SimulationWorld:
+    """Build the Garden runtime world from an authored Effect System asset.
+
+    The asset schema uses explicit execution phases while the compact runtime
+    uses spawn/update phase names.  Keeping that translation here gives asset
+    preview, level playback, and cooking one canonical handoff instead of
+    silently replacing authored content with a preset or placeholder.
+    """
+    values = normalize_effect_properties(properties)
+    quality = str(values.get("scalability") or "high").casefold()
+    if quality not in QUALITY_PROFILES:
+        quality = "high"
+    simulation = dict(values.get("simulation") or {})
+    seed = int(simulation.get("seed", 1) or 1)
+    duration = max(0.001, float(values.get("duration", 5.0) or 5.0))
+    loop_system = bool(values.get("loop", True))
+
+    phase_aliases = {
+        "system_spawn": "spawn",
+        "emitter_spawn": "spawn",
+        "particle_spawn": "spawn",
+        "system_update": "update",
+        "emitter_update": "update",
+        "particle_update": "update",
+        "event_handler": "event",
+        "render": "render",
+    }
+    emitters: list[EffectEmitter] = []
+    for index, authored in enumerate(values.get("emitters") or []):
+        row = dict(authored)
+        emitter_id = str(row.get("id") or f"emitter_{index + 1}")
+        modules = [
+            EffectModule(
+                str(dict(item).get("type") or dict(item).get("module_type") or "module"),
+                phase_aliases.get(
+                    str(dict(item).get("phase") or "particle_update"),
+                    str(dict(item).get("phase") or "update"),
+                ),
+                bool(dict(item).get("enabled", True)),
+                deepcopy(dict(dict(item).get("parameters") or {})),
+            )
+            for item in row.get("modules") or []
+            if isinstance(item, Mapping)
+        ]
+        renderer_rows = [dict(item) for item in row.get("renderers") or [] if isinstance(item, Mapping)]
+        renderer = deepcopy(renderer_rows[0] if renderer_rows else {"type": "sprite", "blend_mode": "additive"})
+        if "blend_mode" in renderer and "blend" not in renderer:
+            renderer["blend"] = renderer["blend_mode"]
+        bursts = [dict(item) for item in row.get("bursts") or [] if isinstance(item, Mapping)]
+        initial_burst = sum(
+            max(0, int(item.get("count", 0) or 0))
+            for item in bursts
+            if float(item.get("time", 0.0) or 0.0) <= 1.0e-6
+        )
+        emitters.append(EffectEmitter(
+            emitter_id=emitter_id,
+            name=str(row.get("name") or f"Emitter {index + 1}"),
+            spawn_rate=max(0.0, float(row.get("spawn_rate", 0.0) or 0.0)),
+            burst_count=initial_burst,
+            max_particles=max(1, int(row.get("capacity", 1024) or 1024)),
+            update_rate_divisor=max(1, int(row.get("update_rate_divisor", 1) or 1)),
+            duration=duration,
+            looping=bool(row.get("loop", loop_system)),
+            event_only=bool(row.get("event_only", False)),
+            spawn_shape=deepcopy(dict(row.get("spawn_shape") or {"type": "point"})),
+            modules=modules,
+            renderer=renderer,
+            enabled=bool(row.get("enabled", True)),
+        ))
+
+    bindings = []
+    for authored in values.get("event_bindings") or []:
+        row = dict(authored)
+        bindings.append(EffectEventBinding(
+            str(row.get("source_emitter") or ""),
+            str(row.get("event_type") or "death"),
+            str(row.get("target_emitter") or ""),
+            max(0, int(row.get("spawn_count", 1) or 1)),
+            float(row.get("inherit_velocity", 0.0) or 0.0),
+        ))
+
+    preset = str(values.get("preset") or "custom").casefold()
+    solver = solver_profile_for_preset(preset)
+    profile = QUALITY_PROFILES[quality]
+    contract = FxPerformanceContract(
+        target_frame_ms=profile.target_frame_ms,
+        maximum_particles=profile.max_particles,
+    ).normalized()
+    backend = str(simulation.get("backend") or "auto")
+    system = EffectSystem(
+        system_id=str(system_id or "tcfx.authored"),
+        name=str(name or values.get("name") or "Authored Effect"),
+        emitters=emitters,
+        event_bindings=bindings,
+        parameters=deepcopy(dict(values.get("parameters") or {})),
+        quality=quality,
+        deterministic_seed=seed,
+        renderer_metadata={item.emitter_id: deepcopy(item.renderer) for item in emitters},
+        solver_profile=solver.profile_id,
+        backend_preference=backend,
+        performance_contract=asdict(contract),
+    )
+    system.workflow = build_fx_workflow_plan(
+        system.solver_profile,
+        quality=quality,
+        requested_backend=backend,
+        performance=contract,
+    ).to_dict()
+    world = SimulationWorld(
+        fields=[],
+        substeps=max(1, int(profile.solver_substeps)),
+        constraint_iterations=1,
+        self_collision=False,
+    )
+    world.plane_colliders.append(PlaneCollider())
+    world.effect_system = system
+    return world
 
 
 class EffectAssetService:
@@ -410,4 +548,4 @@ def _safe_effect_name(value: str) -> str:
     return cleaned or "ConvertedEffect"
 
 
-__all__ = ["EFFECT_SYSTEM_SCHEMA", "EFFECT_RUNTIME_SCHEMA", "EFFECT_PHASES", "SIMULATION_TARGETS", "RENDERER_TYPES", "MODULE_LIBRARY", "EffectIssue", "EffectCostEstimate", "EffectConversionReceipt", "EffectAssetService", "effect_system_defaults", "normalize_effect_properties", "validate_effect_properties", "estimate_effect_cost", "compile_effect_payload"]
+__all__ = ["EFFECT_SYSTEM_SCHEMA", "EFFECT_RUNTIME_SCHEMA", "EFFECT_PHASES", "SIMULATION_TARGETS", "RENDERER_TYPES", "MODULE_LIBRARY", "EffectIssue", "EffectCostEstimate", "EffectConversionReceipt", "EffectAssetService", "effect_system_defaults", "normalize_effect_properties", "effect_world_from_properties", "validate_effect_properties", "estimate_effect_cost", "compile_effect_payload"]

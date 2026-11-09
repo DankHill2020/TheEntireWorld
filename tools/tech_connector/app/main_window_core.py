@@ -1438,7 +1438,24 @@ class MainWindowCoreMixin:
             self.set_card("unreal", "ok", f"API {api_count}/{function_count}")
         else:
             error = (result or {}).get("error") or "Unknown reflection indexing error."
-            self.append(f"[Unreal Reflection] Indexing skipped or failed: {error}\n")
+            from tech_connector.services.unreal.unreal_api_index_service import (
+                unreal_api_index_status,
+            )
+
+            cached = unreal_api_index_status()
+            if cached.get("available"):
+                self.set_card(
+                    "unreal",
+                    "warn",
+                    f"API cache {cached.get('record_count', 0)}; live reflection unavailable",
+                )
+                self.append(
+                    "[Unreal Reflection] Live enrichment skipped or failed, but the "
+                    f"canonical Unreal {cached.get('version')} API cache remains available "
+                    f"with {cached.get('record_count', 0)} records. Error: {error}\n"
+                )
+            else:
+                self.append(f"[Unreal Reflection] Indexing skipped or failed: {error}\n")
 
     def install_blender_bridge_from_menu(self):
         from tech_connector.game_engine.integration.dcc_bridge_setup import install_blender_startup_bridge

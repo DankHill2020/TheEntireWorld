@@ -15,6 +15,44 @@ SUPPORTED_VERTEX_ENCODINGS = {
     "f32-zlib-base64",
 }
 SUPPORTED_COORDINATE_SPACES = {"object", "world", "shared"}
+SEMANTIC_UPDATE_KINDS = {
+    "transform",
+    "hierarchy",
+    "visibility",
+    "material_parameters",
+    "skeleton_pose",
+    "morph_weights",
+    "camera",
+    "deformation_points",
+    "topology",
+    "structure",
+}
+
+
+def object_update_kinds(item: dict[str, Any]) -> tuple[str, ...]:
+    """Classify an object delta without inspecting or copying large buffers."""
+    raw_explicit = item.get("update_kinds") or ()
+    if isinstance(raw_explicit, str):
+        raw_explicit = (raw_explicit,)
+    explicit = [str(value) for value in raw_explicit]
+    kinds = {value for value in explicit if value in SEMANTIC_UPDATE_KINDS}
+    if any(key in item for key in ("translation", "rotation", "scale", "world_matrix", "rotate_pivot")):
+        kinds.add("transform")
+    if any(key in item for key in ("parent_native_id", "dag_parent_native_id")):
+        kinds.add("hierarchy")
+    if "visible" in item:
+        kinds.add("visibility")
+    if any(key in item for key in ("material", "material_parameters", "display_color")):
+        kinds.add("material_parameters")
+    if any(key in item for key in ("blend_shape_weights", "morph_weights")):
+        kinds.add("morph_weights")
+    geometry = item.get("geometry")
+    if isinstance(geometry, dict):
+        if bool(geometry.get("topology_included")):
+            kinds.add("topology")
+        elif geometry.get("vertices_f32") is not None or geometry.get("vertices") is not None:
+            kinds.add("deformation_points")
+    return tuple(sorted(kinds))
 
 
 def normalize_frame_delta(snapshot: dict[str, Any], provider_id: str = "") -> dict[str, Any]:
@@ -45,8 +83,21 @@ def normalize_frame_delta(snapshot: dict[str, Any], provider_id: str = "") -> di
             geometry.setdefault("coordinate_space", "world")
             geometry.setdefault("topology_included", False)
             item["geometry"] = geometry
+        item["update_kinds"] = list(object_update_kinds(item))
         objects.append(item)
     packet["objects"] = objects
+    packet_kinds = {
+        kind for item in objects for kind in item.get("update_kinds") or ()
+    }
+    if packet.get("deformation_pose"):
+        packet_kinds.add("skeleton_pose")
+    if packet.get("structure_changed"):
+        packet_kinds.add("structure")
+    if packet.get("topology_changed_native_ids"):
+        packet_kinds.add("topology")
+    if packet.get("cameras"):
+        packet_kinds.add("camera")
+    packet["update_kinds"] = sorted(packet_kinds)
     packet["contract_errors"] = validate_frame_delta(packet)
     return packet
 

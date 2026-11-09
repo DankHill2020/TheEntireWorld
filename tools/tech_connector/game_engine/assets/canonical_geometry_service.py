@@ -23,6 +23,9 @@ CANONICAL_GEOMETRY_TYPES = frozenset({
     "tc.editable_mesh", "tc.curve", "tc.nurbs_surface", "tc.morph_target_set",
     "tc.vertex_attribute_set", "tc.uv_layout", "tc.mesh_lod_set", "tc.instancer_set",
     "tc.mesh_deformer_stack",
+    "tc.mesh_collection", "tc.subdivision_surface", "tc.point_cloud", "tc.volume_geometry",
+    "tc.heightfield", "tc.cad_model", "tc.photogrammetry_source", "tc.sculpt_layer_stack",
+    "tc.procedural_modeling_graph",
 })
 PORTABLE_DEFORMERS = frozenset({
     "blend_shape", "skin", "lattice", "delta_mush", "smooth", "wrap", "wire",
@@ -188,10 +191,13 @@ class CanonicalGeometryService:
             "source_asset_id": "source", "uv_layout_asset_id": "uv_layout",
             "attribute_set_asset_id": "attributes", "morph_target_set_asset_id": "morph_targets",
             "deformer_stack_asset_id": "deformers", "lod_set_asset_id": "lods",
+            "control_mesh_asset_id": "control_mesh",
+            "sprite_atlas_asset_id": "atlas",
         }
         candidates = [(str(values.get(key) or ""), kind) for key, kind in fields.items()]
         candidates.extend((str(value), "material") for value in values.get("material_asset_ids") or ())
         candidates.extend((str(value), "prototype") for value in values.get("prototype_asset_ids") or ())
+        candidates.extend((str(value), "mesh") for value in values.get("mesh_asset_ids") or ())
         for row in values.get("levels") or ():
             if isinstance(row, Mapping): candidates.append((str(row.get("mesh_asset_id") or ""), "lod_mesh"))
         result = []; seen = set()
@@ -263,8 +269,28 @@ def validate_canonical_geometry(type_id: str, values: Mapping[str, Any], databas
             if not kind: issues.append(GeometryIssue("error", "deformer_type", "Deformer type is required.", f"deformers[{index}]"))
             elif kind not in PORTABLE_DEFORMERS and not (item.get("source_owned") or item.get("bake_policy")): issues.append(GeometryIssue("error", "unsupported_deformer_policy", f"Unsupported deformer '{kind}' requires source_owned or bake_policy.", f"deformers[{index}]"))
             elif kind not in PORTABLE_DEFORMERS: issues.append(GeometryIssue("warning", "source_proxy_deformer", f"Deformer '{kind}' requires source evaluation or baking.", f"deformers[{index}]"))
+    elif resolved == "tc.subdivision_surface":
+        if int(values.get("levels", -1)) < 0: issues.append(GeometryIssue("error", "subdivision_levels", "Subdivision levels cannot be negative.", "levels"))
+        if str(values.get("scheme") or "") not in {"catmull_clark", "loop", "bilinear"}: issues.append(GeometryIssue("error", "subdivision_scheme", "Choose Catmull-Clark, Loop, or bilinear subdivision.", "scheme"))
+    elif resolved == "tc.point_cloud":
+        if int(values.get("point_count", 0)) < 0: issues.append(GeometryIssue("error", "point_count", "Point count cannot be negative.", "point_count"))
+    elif resolved == "tc.volume_geometry":
+        voxel = values.get("voxel_size") or ()
+        if len(voxel) != 3 or any(float(value) <= 0 for value in voxel): issues.append(GeometryIssue("error", "voxel_size", "Voxel size must contain three positive values.", "voxel_size"))
+    elif resolved == "tc.heightfield":
+        dimensions = values.get("dimensions") or ()
+        if len(dimensions) != 2 or any(int(value) < 1 for value in dimensions): issues.append(GeometryIssue("error", "heightfield_dimensions", "Heightfield dimensions must be positive.", "dimensions"))
+    elif resolved == "tc.cad_model":
+        tessellation = dict(values.get("tessellation") or {})
+        if float(tessellation.get("chord_tolerance", 0)) <= 0: issues.append(GeometryIssue("error", "cad_tolerance", "CAD chord tolerance must be positive.", "tessellation"))
+    elif resolved == "tc.sculpt_layer_stack":
+        if int(values.get("subdivision_levels", -1)) < 0: issues.append(GeometryIssue("error", "sculpt_levels", "Sculpt subdivision levels cannot be negative.", "subdivision_levels"))
+    elif resolved == "tc.procedural_modeling_graph":
+        ids = [str(dict(row).get("id") or "") for row in values.get("nodes") or ()]
+        if any(not item for item in ids) or len(ids) != len(set(ids)): issues.append(GeometryIssue("error", "node_ids", "Modeling node IDs must be unique and non-empty.", "nodes"))
+        if str(values.get("output_node_id") or "") not in ids: issues.append(GeometryIssue("error", "output_node", "Output node must reference a graph node.", "output_node_id"))
     if database is not None:
-        reference_keys = ("source_asset_id", "base_mesh_asset_id", "mesh_asset_id", "source_mesh_asset_id")
+        reference_keys = ("source_asset_id", "base_mesh_asset_id", "mesh_asset_id", "source_mesh_asset_id", "control_mesh_asset_id")
         for key in reference_keys:
             reference = str(values.get(key) or "")
             if reference and database.asset(reference) is None: issues.append(GeometryIssue("error", "missing_reference", f"Referenced asset does not exist: {reference}", key))

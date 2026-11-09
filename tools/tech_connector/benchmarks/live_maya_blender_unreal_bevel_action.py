@@ -13,6 +13,7 @@ import time
 from tech_connector.bridges.session_authorization import bridge_session_token
 from tech_connector.services.action_execution_engine import ActionExecutionEngine, ExecutionContext
 from tech_connector.services.action_planner_service import plan_prompt_to_action_graph
+from tech_connector.game_engine.scene.offline_scene_conversion_service import find_unreal_command_executable
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -20,10 +21,7 @@ PROOF = Path(os.environ["TC_BEVEL_ACTION_ROOT"]).resolve()
 PROJECT = Path(os.environ["TC_BEVEL_ACTION_PROJECT"]).resolve()
 MAYAPY = Path(r"C:\Program Files\Autodesk\Maya2023\bin\mayapy.exe")
 BLENDER = Path(r"C:\Program Files\Blender Foundation\Blender 5.1\blender.exe")
-UNREAL = Path(os.environ.get(
-    "TC_BEVEL_ACTION_UNREAL_EXE",
-    r"C:\Program Files\Epic Games\UE_5.7\Engine\Binaries\Win64\UnrealEditor-Cmd.exe",
-))
+UNREAL = Path(os.environ["TC_BEVEL_ACTION_UNREAL_EXE"]).resolve() if os.environ.get("TC_BEVEL_ACTION_UNREAL_EXE") else (find_unreal_command_executable() or Path("UnrealEditor-Cmd.exe"))
 PORTS = {"maya": 17031, "blender": 17032, "unreal": 17033}
 
 

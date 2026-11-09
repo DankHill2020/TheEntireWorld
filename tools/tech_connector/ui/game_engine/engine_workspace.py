@@ -21,6 +21,7 @@ from tech_connector.game_engine.assets.sequence_asset_service import SequenceAss
 from tech_connector.game_engine.runtime.level_sequence_runtime_service import LevelSequenceRuntimeDirector, SequenceRuntimeCommand
 from tech_connector.ui.game_engine.asset_browser import AssetBrowserWidget, TC_ASSET_MIME_TYPE
 from tech_connector.ui.game_engine.asset_picker import AssetPickerDialog
+from tech_connector.ui.game_engine.animation_physics_qualification_dialog import AnimationPhysicsQualificationDialog
 from tech_connector.ui.game_engine.asset_insights import AssetAuditDashboard, AssetDependencyExplorer
 from tech_connector.ui.game_engine.editor_state import EngineEditorState
 from tech_connector.ui.game_engine.asset_editor_workspace import DedicatedAssetEditor
@@ -58,6 +59,11 @@ GARDEN_FEATURE_CAPABILITIES = {
     "camera_and_shots": ("save_camera_bookmark", "capture_current_shot_take_profile", "set_drive_dcc_camera_enabled"),
     "markup": ("toggle_syncsketch_markup_mode",),
     "materials_and_textures": ("bind_texture_to_selected_proxy", "bake_and_sync_textures"),
+    "effects": (
+        "preview_effect_asset", "configure_simulation_playback", "set_simulation_playing",
+        "step_simulation", "reset_simulation", "start_simulation_cache_capture",
+        "stop_simulation_cache_capture",
+    ),
     "dcc_conversion": ("promote_selected_dcc_object_to_tc_asset", "convert_loaded_dcc_scene_to_tc"),
     "level_and_runtime": ("place_asset_from_browser", "create_level_actor", "save_federated_scene_dialog"),
 }
@@ -632,6 +638,7 @@ class EngineWorkspaceWindow(QMainWindow):
         self._asset_editor_base_title = "Asset Editor"
         self._mode = "edit"
         self._authoring_context = "all"
+        self._applied_authoring_context: str | None = None
         self._paused = False
         self._embedded = bool(embedded)
         self._viewport_focus_state: bytes | None = None
@@ -639,6 +646,9 @@ class EngineWorkspaceWindow(QMainWindow):
         self._asset_editor_dock_sized = False
         self._responsive_auto_hidden_docks: set[str] = set()
         self._content_browser_requested = False
+        self._responsive_layout_timer = QTimer(self)
+        self._responsive_layout_timer.setSingleShot(True)
+        self._responsive_layout_timer.timeout.connect(self._apply_responsive_layout)
         self._sequence_timer = QTimer(self); self._sequence_timer.timeout.connect(self._advance_sequence)
         self._build(viewport_factory)
         # An embedded Garden must never present a second top-level recovery
@@ -664,6 +674,58 @@ class EngineWorkspaceWindow(QMainWindow):
             "groups": groups,
             "complete": all(group["complete"] for group in groups.values()),
         }
+
+    def prepare_for_tab_reparent(self) -> None:
+        """Quiesce native viewport activity before the tab changes windows."""
+        if getattr(self, "_tab_reparent_in_progress", False):
+            return
+        self._tab_reparent_in_progress = True
+        self._document_state_timer.stop()
+        self._responsive_layout_timer.stop()
+        self.setUpdatesEnabled(False)
+        viewport = getattr(self, "viewport", None)
+        if viewport is None:
+            return
+        viewport.setUpdatesEnabled(False)
+        release_gpu = getattr(viewport, "prepare_gpu_viewport_for_reparent", None)
+        if callable(release_gpu):
+            release_gpu()
+        for name in (
+            "_suspend_async_dcc_camera_drive",
+            "_suspend_async_dcc_scene_refresh",
+            "_suspend_async_full_dcc_scene_refresh",
+            "stop_dcc_viewport_stream",
+        ):
+            operation = getattr(viewport, name, None)
+            if callable(operation):
+                operation()
+
+    def finish_tab_reparent(self) -> None:
+        """Resume Garden painting after Qt has completed the reparent event."""
+        viewport = getattr(self, "viewport", None)
+        if viewport is not None:
+            viewport.setUpdatesEnabled(True)
+            viewport.updateGeometry()
+            viewport.update()
+        self.setUpdatesEnabled(True)
+        self._document_state_timer.start()
+        self._responsive_layout_timer.start(0)
+        self._tab_reparent_in_progress = False
+        self.update()
+        # Let the detached shell and CPU overlay paint before rebuilding the
+        # Quick 3D scene graph. This preserves the crash-safe teardown while
+        # making the window handoff visibly immediate.
+        self._tab_reparent_generation = int(getattr(self, "_tab_reparent_generation", 0)) + 1
+        generation = self._tab_reparent_generation
+        QTimer.singleShot(75, lambda: self._finish_gpu_reparent(generation))
+
+    def _finish_gpu_reparent(self, generation: int) -> None:
+        if generation != int(getattr(self, "_tab_reparent_generation", 0)):
+            return
+        viewport = getattr(self, "viewport", None)
+        restore_gpu = getattr(viewport, "restore_gpu_viewport_after_reparent", None)
+        if callable(restore_gpu) and self.isVisible():
+            restore_gpu()
 
     def _build(self, viewport_factory: Callable[..., QWidget] | None) -> None:
         self.setObjectName("TechConnectorEngineWorkspace")
@@ -691,7 +753,10 @@ class EngineWorkspaceWindow(QMainWindow):
         scene_load_finished = getattr(self.viewport, "scene_load_finished", None)
         if scene_load_finished is not None:
             scene_load_finished.connect(self._on_async_level_loaded)
-        self._document_state_timer = QTimer(self); self._document_state_timer.setInterval(250); self._document_state_timer.timeout.connect(self._update_document_state_indicators); self._document_state_timer.start(); self._update_document_state_indicators()
+        fx_profile_updated = getattr(self.viewport, "fx_profile_updated", None)
+        if fx_profile_updated is not None:
+            fx_profile_updated.connect(self.asset_editor.update_live_fx_profile)
+        self._document_state_timer = QTimer(self); self._document_state_timer.setInterval(1000); self._document_state_timer.timeout.connect(self._update_document_state_indicators); self._document_state_timer.start(); self._update_document_state_indicators()
 
     def _build_main_toolbar(self) -> None:
         toolbar = QToolBar("Level Editor", self); toolbar.setObjectName("EngineLevelToolbar"); toolbar.setMovable(False); self.addToolBar(toolbar)
@@ -786,14 +851,16 @@ class EngineWorkspaceWindow(QMainWindow):
             index = combo.findData(value)
             if index >= 0 and combo.currentIndex() != index:
                 combo.blockSignals(True); combo.setCurrentIndex(index); combo.blockSignals(False)
+        if self._applied_authoring_context == value:
+            return value
         viewport = getattr(self, "viewport", None)
         expand_dcc = getattr(viewport, "set_dcc_toolbar_expanded", None)
         if callable(expand_dcc):
             expand_dcc(value != "engine")
-        if hasattr(self, "details_dock"):
-            self.details_dock.show()
-        if hasattr(self, "world_outliner_dock"):
-            self.world_outliner_dock.show()
+        # Tool context must never force hidden docks back into layout. Doing so
+        # triggered a full dock/viewport resize followed by responsive layout
+        # hiding the same docks again on narrow windows.
+        self._applied_authoring_context = value
         label = {"all": "ALL TOOLS", "engine": "ENGINE TOOLS", "dcc": "DCC TOOLS"}[value]
         if hasattr(self, "status_label"):
             self.status_label.setText(
@@ -862,6 +929,8 @@ class EngineWorkspaceWindow(QMainWindow):
         self.content_dock.visibilityChanged.connect(self._content_browser_visibility_changed)
         self.asset_editor = DedicatedAssetEditor(self.project_root, self.database, self.registry, parent=self)
         self.asset_editor.previewRequested.connect(self._preview_asset); self.asset_editor.locateRequested.connect(self.locate_asset)
+        self.asset_editor.effectPlaybackRequested.connect(self._control_effect_preview)
+        self.asset_editor.assetSaved.connect(self._refresh_active_asset_preview)
         self.asset_editor.worldVisualizationRequested.connect(self._show_world_visualization)
         self.asset_editor_dock = self._dock("Asset Editor", self.asset_editor, Qt.RightDockWidgetArea, "EngineAssetEditor"); self.asset_editor_dock.hide()
         self.tabifyDockWidget(self.details_dock, self.asset_editor_dock)
@@ -939,6 +1008,60 @@ class EngineWorkspaceWindow(QMainWindow):
         run_menu = self.menuBar().addMenu("Run")
         for action in (self.edit_action, self.simulate_action, self.play_action, self.pause_action, self.step_action, self.stop_action, self.eject_action, self.reset_action, self.sequence_play_action):
             run_menu.addAction(action)
+        animation_menu = self.menuBar().addMenu("Animation")
+        open_animation = animation_menu.addAction("Open Animation Asset…", lambda: self.open_asset_types(
+            "Open Animation Asset",
+            tuple(descriptor.type_id for descriptor in self.registry.all(family="Animation")),
+        ))
+        open_animation.setStatusTip("Find and open an animation clip, blend space, montage, layer stack, take, or controller")
+        animation_new = animation_menu.addMenu("Create")
+        for label, type_id in (
+            ("Animation Clip…", "tc.animation_clip"), ("Animation Take…", "tc.animation_take"),
+            ("Blend Space…", "tc.blend_space"), ("Animation Controller…", "tc.animation_controller"),
+            ("Animation Montage…", "tc.animation_montage"), ("Additive Animation…", "tc.additive_animation"),
+            ("Pose Asset…", "tc.pose_asset"), ("Motion Matching Database…", "tc.motion_matching_database"),
+            ("Motion Trajectory…", "tc.motion_trajectory"), ("Root Motion Profile…", "tc.root_motion_profile"),
+            ("Procedural Animation Profile…", "tc.procedural_animation_profile"),
+        ):
+            animation_new.addAction(label, lambda _checked=False, value=type_id: self.asset_browser.create_asset(value))
+        rig_menu = animation_menu.addMenu("Rigging & Retargeting")
+        for label, type_id in (
+            ("Open IK / Control Rig…", ""), ("Create IK Rig…", "tc.ik_rig"),
+            ("Create IK Retargeter…", "tc.ik_retargeter"), ("Create Control Rig…", "tc.control_rig"),
+        ):
+            if type_id:
+                rig_menu.addAction(label, lambda _checked=False, value=type_id: self.asset_browser.create_asset(value))
+            else:
+                rig_menu.addAction(label, lambda: self.open_asset_types(
+                    "Open IK / Control Rig", ("tc.ik_rig", "tc.ik_retargeter", "tc.control_rig", "tc.skeleton"),
+                ))
+        animation_menu.addSeparator()
+        animation_menu.addAction("Open Motion Matching Database…", lambda: self.open_asset_types(
+            "Open Motion Matching Database", ("tc.motion_matching_database", "tc.motion_trajectory"),
+        ))
+        animation_menu.addAction("Open Root Motion / Procedural Animation…", lambda: self.open_asset_types(
+            "Open Root Motion / Procedural Animation", ("tc.root_motion_profile", "tc.procedural_animation_profile"),
+        ))
+        animation_menu.addAction("Open Sequence Editor", lambda: (self.sequence_dock.show(), self.sequence_dock.raise_()))
+        animation_menu.addAction("Animation & Physics Qualification…", self.show_animation_physics_qualification)
+
+        physics_menu = self.menuBar().addMenu("Physics")
+        physics_menu.addAction("Open Physics Asset…", lambda: self.open_asset_types(
+            "Open Physics Asset", tuple(descriptor.type_id for descriptor in self.registry.all(family="Physics")),
+        ))
+        physics_new = physics_menu.addMenu("Create")
+        for label, type_id in (
+            ("Physics Asset / Ragdoll…", "tc.physics_asset"), ("Physics Constraint…", "tc.physics_constraint"),
+            ("Physics Scene…", "tc.physics_scene"), ("Physics Field…", "tc.physics_field"),
+            ("Collision Profile…", "tc.collision_profile"), ("Physical Material…", "tc.physical_material"),
+            ("Destructible Asset…", "tc.destructible_asset"), ("Vehicle Rig…", "tc.vehicle_rig"),
+            ("Vehicle Tire…", "tc.vehicle_tire"), ("Vehicle Drive Profile…", "tc.vehicle_drive_profile"),
+            ("Buoyancy Profile…", "tc.buoyancy_profile"),
+        ):
+            physics_new.addAction(label, lambda _checked=False, value=type_id: self.asset_browser.create_asset(value))
+        physics_menu.addSeparator(); physics_menu.addAction(self.simulate_action)
+        physics_menu.addAction("Open Runtime Profiler", lambda: (self.profiler_dock.show(), self.profiler_dock.raise_()))
+        physics_menu.addAction("Animation & Physics Qualification…", self.show_animation_physics_qualification)
         bookmarks = view_menu.addMenu("Camera Bookmarks")
         save_bookmark = bookmarks.addMenu("Save Bookmark")
         recall_bookmark = bookmarks.addMenu("Recall Bookmark")
@@ -1067,6 +1190,25 @@ class EngineWorkspaceWindow(QMainWindow):
         record = self.database.asset(asset_id)
         return self.open_asset(str(record.source_path), record.asset_type, record.asset_id) if record is not None else False
 
+    def open_asset_types(self, title: str, type_ids: tuple[str, ...]) -> bool:
+        """Open a focused picker so tool menus remain useful on large projects."""
+        picker = AssetPickerDialog(
+            self.project_root, self.database, registry=self.registry, allowed_types=type_ids,
+            recent_asset_ids=self.editor_state.recent_assets,
+            context_asset_id=self.asset_browser._selected_asset_id(), title=title, parent=self,
+        )
+        picker.locateRequested.connect(self.locate_asset); picker.inspectRequested.connect(self.open_asset_id)
+        if picker.exec() != QDialog.Accepted or not picker.selected_asset_id:
+            return False
+        return self.open_asset_id(picker.selected_asset_id)
+
+    def show_animation_physics_qualification(self) -> None:
+        dialog = getattr(self, "_animation_physics_qualification_dialog", None)
+        if dialog is None:
+            dialog = AnimationPhysicsQualificationDialog(self.project_root, self)
+            self._animation_physics_qualification_dialog = dialog
+        dialog.show(); dialog.raise_(); dialog.activateWindow()
+
     def quick_open_asset(self) -> bool:
         picker = AssetPickerDialog(
             self.project_root, self.database, registry=self.registry,
@@ -1138,8 +1280,88 @@ class EngineWorkspaceWindow(QMainWindow):
         return True
 
     def _preview_asset(self, path: str, type_id: str, asset_id: str) -> None:
+        if type_id == "tc.effect_system":
+            previewer = getattr(self.viewport, "preview_effect_asset", None)
+            if callable(previewer):
+                try:
+                    result = dict(previewer(path, asset_id) or {})
+                except (OSError, TypeError, ValueError) as exc:
+                    self._status(f"Could not preview Effect System: {exc}")
+                    return
+                self._status(str(result.get("message") or f"Previewing {Path(path).name} in Garden."))
+                return
         if type_id in PLACEABLE_TYPES: self.place_asset(path, type_id, asset_id)
         else: self.open_asset(path, type_id, asset_id)
+
+    def _control_effect_preview(self, action: str, payload: dict[str, Any]) -> None:
+        """Route Effect Timeline transport into the authoritative Garden viewport."""
+        record = self.database.asset(self.asset_editor.asset_id) if self.asset_editor.asset_id else None
+        if record is None or record.asset_type != "tc.effect_system":
+            self._status("Open an Effect System before using FX preview controls.")
+            return
+        active = dict(getattr(self.viewport, "_active_effect_asset", {}) or {})
+        needs_preview = str(active.get("asset_id") or "") != str(record.asset_id)
+        if needs_preview and action in {"play", "step", "reset", "start_cache"}:
+            self._preview_asset(str(record.source_path), record.asset_type, record.asset_id)
+        configure = getattr(self.viewport, "configure_simulation_playback", None)
+        if callable(configure):
+            configure(
+                frame_rate=payload.get("frame_rate"),
+                time_scale=payload.get("time_scale"),
+                fixed_step=payload.get("fixed_step"),
+            )
+        if action == "configure":
+            self._status(
+                f"FX preview set to {float(payload.get('frame_rate', 30.0)):g} FPS at "
+                f"{float(payload.get('time_scale', 1.0)):g}× in Garden."
+            )
+            return
+        if action == "play":
+            handler = getattr(self.viewport, "set_simulation_playing", None)
+            if callable(handler): handler(True)
+            self._status("Playing the Effect System in the existing Garden viewport.")
+        elif action == "pause":
+            handler = getattr(self.viewport, "set_simulation_playing", None)
+            if callable(handler): handler(False)
+            self._status("Effect preview paused.")
+        elif action == "step":
+            pause = getattr(self.viewport, "set_simulation_playing", None)
+            if callable(pause): pause(False)
+            handler = getattr(self.viewport, "step_simulation", None) or getattr(self.viewport, "step_active_simulation", None)
+            if callable(handler): handler()
+            self._status("Advanced the Effect System by one preview frame.")
+        elif action == "reset":
+            handler = getattr(self.viewport, "reset_simulation", None) or getattr(self.viewport, "reset_active_simulation", None)
+            if callable(handler): handler()
+            self._status("Reset the Effect System preview to its initial state.")
+        elif action == "start_cache":
+            handler = getattr(self.viewport, "start_simulation_cache_capture", None)
+            if callable(handler):
+                result = dict(handler(payload.get("frame_rate")) or {})
+                self._status(
+                    f"Recording the FX cache at {float(result.get('frame_rate', payload.get('frame_rate', 30.0))):g} FPS."
+                )
+        elif action == "stop_cache":
+            handler = getattr(self.viewport, "stop_simulation_cache_capture", None)
+            if callable(handler):
+                result = dict(handler() or {})
+                self._status(f"FX cache recording stopped with {int(result.get('frame_count', 0))} frame(s).")
+
+    def _refresh_active_asset_preview(self, path: str, type_id: str, asset_id: str) -> None:
+        if type_id != "tc.effect_system":
+            return
+        active = dict(getattr(self.viewport, "_active_effect_asset", {}) or {})
+        if str(active.get("asset_id") or "") != str(asset_id):
+            return
+        previewer = getattr(self.viewport, "preview_effect_asset", None)
+        if not callable(previewer):
+            return
+        try:
+            result = dict(previewer(path, asset_id) or {})
+        except (OSError, TypeError, ValueError) as exc:
+            self._status(f"Saved Effect System, but live refresh failed: {exc}")
+            return
+        self._status(str(result.get("message") or "Refreshed the active Effect System preview."))
 
     def _show_world_visualization(self, visualization: dict[str, Any]) -> None:
         handler = getattr(self.viewport, "set_world_production_visualization", None)
@@ -1667,11 +1889,13 @@ class EngineWorkspaceWindow(QMainWindow):
         if not self._default_docks_sized:
             self._default_docks_sized = True
             QTimer.singleShot(0, self._size_default_docks)
-        QTimer.singleShot(0, self._apply_responsive_layout)
+        self._responsive_layout_timer.start(0)
 
     def resizeEvent(self, event) -> None:
         super().resizeEvent(event)
-        QTimer.singleShot(0, self._apply_responsive_layout)
+        # A dock transition can emit several resize events in one event turn.
+        # Coalesce them so the viewport is laid out once instead of repeatedly.
+        self._responsive_layout_timer.start(0)
 
     def _apply_responsive_layout(self) -> None:
         """Keep the level viewport usable when Garden is embedded in a short tab."""

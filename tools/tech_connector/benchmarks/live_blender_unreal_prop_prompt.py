@@ -18,13 +18,14 @@ from tech_connector.bridges.session_authorization import bridge_session_token
 from tech_connector.services.action_execution_engine import ActionExecutionEngine, ExecutionContext
 from tech_connector.services.action_planner_service import plan_prompt_to_action_graph
 from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
+from tech_connector.game_engine.scene.offline_scene_conversion_service import find_unreal_command_executable
 
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRATCH = Path(os.environ["TC_BLENDER_UNREAL_PROOF_ROOT"]).resolve()
 PROJECT = Path(os.environ["TC_BLENDER_UNREAL_PROJECT"]).resolve()
 BLENDER = Path(r"C:\Program Files\Blender Foundation\Blender 5.1\blender.exe")
-UNREAL = Path(r"C:\Program Files\Epic Games\UE_5.7\Engine\Binaries\Win64\UnrealEditor-Cmd.exe")
+UNREAL = find_unreal_command_executable() or Path("UnrealEditor-Cmd.exe")
 BLENDER_PORT = 7032
 UNREAL_PORT = 12449
 

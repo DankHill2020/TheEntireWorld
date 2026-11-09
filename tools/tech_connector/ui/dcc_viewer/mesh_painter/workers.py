@@ -1687,6 +1687,7 @@ class DccSceneSnapshotWorker(QObject):
                         target_native_ids=blender_fast_targets,
                         frame=None,
                         include_cameras=True,
+                        include_geometry=False,
                         timeout=float(kwargs.get("timeout", 10.0) or 10.0),
                     )
                     if ok and isinstance(snapshot_or_error, dict):
@@ -1714,6 +1715,7 @@ class DccSceneSnapshotWorker(QObject):
                         target_native_ids=houdini_fast_targets,
                         frame=None,
                         include_cameras=True,
+                        include_geometry=False,
                         timeout=float(kwargs.get("timeout", 10.0) or 10.0),
                     )
                     if ok and isinstance(snapshot_or_error, dict):

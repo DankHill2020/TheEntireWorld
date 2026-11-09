@@ -51,6 +51,6 @@ For a pipeline demo, use the [save, test, run, and inspect sequence](../UI_USER_
 ## DCC, engine and conversion library
 
 - [DCC and connected-engine workflows](DCC_WORKFLOWS.md): Maya, Blender, MotionBuilder, Substance Painter, Houdini, Max, Unreal and Unity; cross-package verification.
-- [Engine asset editors](ENGINE_EDITORS.md): navigation, editor actions and the complete 65-type registry inventory.
+- [Engine asset editors](ENGINE_EDITORS.md): navigation, editor actions and the complete 265-type registry inventory.
 - [Animation, rigs and pose updates](ENGINE_ANIMATION.md): 1D/2D blends, controller debugger, reference/retarget updates and IK boundaries, with current UI captures.
 - [Conversion workflows and gaps](CONVERSION.md): file/scene routes, exported asset batches, characters, source archives and missing adapters.

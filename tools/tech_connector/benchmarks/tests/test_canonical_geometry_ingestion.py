@@ -14,11 +14,14 @@ from tech_connector.game_engine.authoring.tc_mesh_modeling_service import MeshTo
 class CanonicalGeometryIngestionTests(unittest.TestCase):
     def test_registry_exposes_geometry_authoring_types(self) -> None:
         registry = builtin_asset_type_registry()
-        self.assertEqual(len(registry.all()), 90)
+        self.assertEqual(len(registry.all()), 265)
         for type_id in (
             "tc.editable_mesh", "tc.curve", "tc.nurbs_surface", "tc.morph_target_set",
             "tc.vertex_attribute_set", "tc.uv_layout", "tc.mesh_lod_set", "tc.instancer_set",
             "tc.mesh_deformer_stack",
+            "tc.mesh_collection", "tc.subdivision_surface", "tc.point_cloud", "tc.volume_geometry",
+            "tc.heightfield", "tc.cad_model", "tc.photogrammetry_source", "tc.sculpt_layer_stack",
+            "tc.procedural_modeling_graph",
         ):
             descriptor = registry.require(type_id)
             self.assertEqual(descriptor.family, "Geometry")
@@ -78,6 +81,16 @@ class CanonicalGeometryIngestionTests(unittest.TestCase):
             service = CanonicalGeometryService(root, database)
             with self.assertRaisesRegex(ValueError, "degree"):
                 service.create("tc.curve", "Broken", properties={"degree": 3, "control_points": [[0, 0, 0, 1]]})
+
+    def test_specialist_geometry_graph_and_collection_cook(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory); database = AssetDatabase(root / ".tech_connector" / "assets.sqlite3")
+            service = CanonicalGeometryService(root, database)
+            graph = service.create("tc.procedural_modeling_graph", "Generator")
+            collection = service.create("tc.mesh_collection", "GeneratedSet", properties={"mesh_asset_ids": [graph.asset_id]})
+            self.assertIn((graph.asset_id, "mesh"), database.dependency_edges(collection.asset_id))
+            first, second = service.cook(collection.asset_id), service.cook(collection.asset_id)
+            self.assertEqual(first.content_hash, second.content_hash)
 
 
 if __name__ == "__main__":
