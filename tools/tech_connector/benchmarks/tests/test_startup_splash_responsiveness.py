@@ -21,6 +21,17 @@ class StartupSplashResponsivenessTests(unittest.TestCase):
                 eager_imports.append(node.lineno)
         self.assertEqual(eager_imports, [])
 
+    def test_application_does_not_eagerly_import_multimedia_backend(self) -> None:
+        application_path = Path(__file__).parents[2] / "app" / "application.py"
+        module = ast.parse(application_path.read_text(encoding="utf-8"))
+        eager_imports = [
+            node.lineno
+            for node in module.body
+            if isinstance(node, ast.ImportFrom)
+            and str(node.module or "").startswith("PySide6.QtMultimedia")
+        ]
+        self.assertEqual(eager_imports, [])
+
     def test_smoke_startup_reaches_first_event_turn_quickly(self) -> None:
         environment = dict(os.environ)
         environment["QT_QPA_PLATFORM"] = "offscreen"

@@ -13,8 +13,6 @@ normalize_current_process_environment()
 
 from PySide6.QtCore import QThread, QTimer, QUrl, Qt, Signal
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget, QVBoxLayout
-from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
-from PySide6.QtMultimediaWidgets import QVideoWidget
 from tech_connector.models.constants import TOOLS_ROOT, APP_ROOT
 
 class VideoSplashScreen(QWidget):
@@ -24,6 +22,9 @@ class VideoSplashScreen(QWidget):
 
     def __init__(self, video_path: str, parent=None):
         super().__init__(parent)
+
+        from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
+        from PySide6.QtMultimediaWidgets import QVideoWidget
 
         self.setWindowFlags(Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.Tool)
         self.setAttribute(Qt.WA_DeleteOnClose, True)
@@ -35,6 +36,7 @@ class VideoSplashScreen(QWidget):
         layout.addWidget(self.video_widget)
 
         self.player = QMediaPlayer(self)
+        self._end_of_media_status = QMediaPlayer.MediaStatus.EndOfMedia
         self.audio_output = QAudioOutput(self)
         self.player.setAudioOutput(self.audio_output)
         self.player.setVideoOutput(self.video_widget)
@@ -59,7 +61,7 @@ class VideoSplashScreen(QWidget):
         self.player.stop()
 
     def _on_status_changed(self, status):
-        if status == QMediaPlayer.MediaStatus.EndOfMedia:
+        if status == self._end_of_media_status:
             self.finished.emit()
 
 
