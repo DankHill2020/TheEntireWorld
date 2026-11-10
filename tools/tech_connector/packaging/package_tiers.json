@@ -39,6 +39,7 @@
         "tech_connector/models",
         "tech_connector/mobile_app",
         "tech_connector/mobile_apk",
+        "tech_connector/plugins",
         "tech_connector/project_analysis",
         "tech_connector/router",
         "tech_connector/scripts",
