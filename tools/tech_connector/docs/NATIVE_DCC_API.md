@@ -25,6 +25,7 @@ print(maya["readiness"])
 # The same view is available per host.
 maya_only = api.dcc.maya.capabilities()
 maya_workflows = api.dcc.maya.workflows()
+maya_offline_proof = api.dcc.maya.offline_qualification()
 ```
 
 Every supported creative host has a versioned production-workflow contract.
@@ -33,6 +34,12 @@ independently verified only when its integrity-bound receipt matches the exact
 workflow version and passes separate operation readback, artifact readback,
 and declared parity checks. Official documentation and API callability never
 become a production-readiness claim on their own.
+
+When a vendor application is unavailable, `api.dcc.offline_qualification()`
+tests all eleven integrations against the bundled official API snapshot,
+trusted vendor URLs, bridge routes, typed schemas, workflow versions,
+permission gates, and independent readback contracts. Its evidence class is
+`offline_official_api_contract` and `live_host_claim` is always false.
 
 ## Search the same index in Tech Connector
 

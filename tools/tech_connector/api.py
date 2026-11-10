@@ -2519,6 +2519,10 @@ class DccHostAPINamespace:
         manifest = self.capabilities()
         return list((manifest.get("hosts", {}).get(self._host, {}) or {}).get("workflows") or [])
 
+    def offline_qualification(self) -> dict[str, Any]:
+        """Qualify this host against official API and workflow contracts without launching it."""
+        return self._api.dcc.offline_qualification(self._host)
+
     def native_catalog(self, namespace: str = "", *, limit: int = 0) -> APIResult:
         """List callable official Python members in an already connected host.
 
@@ -2678,6 +2682,29 @@ class DccAPINamespace:
             for row in manifest.get("hosts", {}).values()
             for workflow in row.get("workflows") or []
         ]
+
+    def offline_qualification(self, host: str = "") -> dict[str, Any]:
+        """Run host-free official API, schema, safety, and workflow-contract checks."""
+        from tech_connector.game_engine.integration.dcc_offline_api_qualification_service import (
+            qualify_offline_dcc_api_contracts,
+        )
+
+        report = qualify_offline_dcc_api_contracts()
+        if not str(host or "").strip():
+            return report
+        key = _normalize_host(host)
+        selected = [row for row in report.get("hosts") or [] if row.get("host") == key]
+        if not selected:
+            raise ValueError(f"Unsupported DCC capability host: {host}")
+        return {**report, "hosts": selected, "summary": {
+            **dict(report.get("summary") or {}),
+            "host_count": 1,
+            "offline_api_qualified": sum(row.get("status") == "offline_api_qualified" for row in selected),
+            "failed": sum(row.get("status") == "failed" for row in selected),
+            "official_reference_count": sum(int(row.get("official_references", {}).get("count") or 0) for row in selected),
+            "typed_operation_count": sum(int(row.get("typed_operation_count") or 0) for row in selected),
+            "workflow_count": sum(len(row.get("workflows") or []) for row in selected),
+        }}
 
     def native_catalog(self, host: str, namespace: str = "", *, limit: int = 0) -> APIResult:
         """Discover official Python callables from a connected DCC host."""

@@ -1,4 +1,4 @@
-"""Evidence-backed release gates for the ten external DCC production journeys."""
+"""Evidence-backed release gates for the eleven external DCC production journeys."""
 
 from __future__ import annotations
 

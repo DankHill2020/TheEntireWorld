@@ -142,6 +142,23 @@ class HostMcpFacade:
             "workflows": list(row.get("workflows") or []),
         }
 
+    def offline_api_qualification(self) -> dict[str, Any]:
+        """Run official API and workflow-contract checks without a live host."""
+        from tech_connector.game_engine.integration.dcc_offline_api_qualification_service import (
+            qualify_offline_dcc_api_contracts,
+        )
+
+        report = qualify_offline_dcc_api_contracts()
+        row = next(item for item in report["hosts"] if item["host"] == self.host)
+        return {
+            "schema": report["schema"],
+            "checked_at": report["checked_at"],
+            "evidence_class": report["evidence_class"],
+            "live_host_claim": False,
+            "host": row,
+            "limitations": list(report["limitations"]),
+        }
+
     def validate_operation(self, operation_key: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         operation = dcc_operation_registry(self.host).get(str(operation_key or "").strip())
         values = dict(params or {})
@@ -361,7 +378,7 @@ def facade_contract(host: str) -> dict[str, Any]:
         "operation_count": len(operations),
         "read_tools": (
             "status", "sessions", "operation_catalog", "capability_manifest",
-            "workflow_catalog", "validate_operation",
+            "workflow_catalog", "offline_api_qualification", "validate_operation",
         ),
         "controlled_tools": ("select_session", "run_operation", "execute_python"),
         "mutation_policy_environment": MUTATION_ENV,

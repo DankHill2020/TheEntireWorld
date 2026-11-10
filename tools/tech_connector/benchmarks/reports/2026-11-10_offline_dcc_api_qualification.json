@@ -1,0 +1,1340 @@
+{
+  "checked_at": "2026-11-10T18:57:12+00:00",
+  "evidence_class": "offline_official_api_contract",
+  "hosts": [
+    {
+      "access": {
+        "access_class": "broad_native_api",
+        "complete_host_script": true,
+        "generic_native_call": true,
+        "live_native_catalog": true,
+        "official_reference_search": true,
+        "ordinary_build_enabled": true,
+        "typed_operations": true
+      },
+      "delegated_operations": [],
+      "gates": [],
+      "host": "3dsmax",
+      "live_host_verified": false,
+      "missing_callable_operations": [],
+      "official_references": {
+        "count": 1,
+        "detailed_count": 0,
+        "entry_point_count": 1,
+        "families": [
+          "official API entry point"
+        ],
+        "versions": [
+          "see vendor page"
+        ]
+      },
+      "reference_samples": [
+        {
+          "execution": {
+            "call": "api.dcc.host(\"3dsmax\").call(\"pymxs\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.host(\"3dsmax\").execute_python(source)"
+          },
+          "family": "official API entry point",
+          "host": "3dsmax",
+          "kind": "vendor_documentation",
+          "name": "pymxs",
+          "url": "https://help.autodesk.com/cloudhelp/2026/ENU/MAXDEV-Python/files/MAXDEV_Python_about_the_3ds_max_python_api_html.html",
+          "version": "see vendor page"
+        }
+      ],
+      "role": "Modifier-based modeling, materials, animation, and interchange",
+      "status": "offline_api_qualified",
+      "structurally_executable_operation_count": 52,
+      "typed_operation_count": 14,
+      "warnings": [],
+      "workflows": [
+        {
+          "explicit_confirmation_required": true,
+          "invalid_operation_schemas": [],
+          "missing_operations": [],
+          "mutating": true,
+          "parity_checks": [
+            "editable topology and modifier stack",
+            "modifier parameters",
+            "material assignment",
+            "animation keys"
+          ],
+          "portable_outputs": [
+            "fbx",
+            "usd",
+            "materials",
+            "source_link_manifest"
+          ],
+          "readback_operations": [
+            "workflow.inspect_modifier_asset"
+          ],
+          "restoration_requirements": [
+            "max path and fingerprint",
+            "selected Max session",
+            "modifier stack summary",
+            "cached scene snapshot"
+          ],
+          "step_count": 7,
+          "version": "1.0.0",
+          "workflow": "3dsmax.modifier_asset"
+        }
+      ]
+    },
+    {
+      "access": {
+        "access_class": "broad_native_api",
+        "complete_host_script": true,
+        "generic_native_call": true,
+        "live_native_catalog": true,
+        "official_reference_search": true,
+        "ordinary_build_enabled": true,
+        "typed_operations": true
+      },
+      "delegated_operations": [],
+      "gates": [],
+      "host": "blender",
+      "live_host_verified": false,
+      "missing_callable_operations": [],
+      "official_references": {
+        "count": 3977,
+        "detailed_count": 3976,
+        "entry_point_count": 1,
+        "families": [
+          "bpy classes",
+          "bpy operators",
+          "official API entry point"
+        ],
+        "versions": [
+          "4.5",
+          "see vendor page"
+        ]
+      },
+      "reference_samples": [
+        {
+          "execution": {
+            "call": "api.dcc.blender.call(\"bpy.types.AOV\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.blender.execute_python(source)"
+          },
+          "family": "bpy classes",
+          "host": "blender",
+          "kind": "vendor_documentation",
+          "name": "bpy.types.AOV",
+          "url": "https://docs.blender.org/api/4.5/bpy.types.AOV.html",
+          "version": "4.5"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.blender.call(\"bpy.types.AOVs\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.blender.execute_python(source)"
+          },
+          "family": "bpy classes",
+          "host": "blender",
+          "kind": "vendor_documentation",
+          "name": "bpy.types.AOVs",
+          "url": "https://docs.blender.org/api/4.5/bpy.types.AOVs.html",
+          "version": "4.5"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.blender.call(\"bpy.types.ASSETBROWSER_UL_metadata_tags\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.blender.execute_python(source)"
+          },
+          "family": "bpy classes",
+          "host": "blender",
+          "kind": "vendor_documentation",
+          "name": "bpy.types.ASSETBROWSER_UL_metadata_tags",
+          "url": "https://docs.blender.org/api/4.5/bpy.types.ASSETBROWSER_UL_metadata_tags.html",
+          "version": "4.5"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.blender.call(\"bpy.types.Action\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.blender.execute_python(source)"
+          },
+          "family": "bpy classes",
+          "host": "blender",
+          "kind": "vendor_documentation",
+          "name": "bpy.types.Action",
+          "url": "https://docs.blender.org/api/4.5/bpy.types.Action.html",
+          "version": "4.5"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.blender.call(\"bpy.types.ActionChannelbag\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.blender.execute_python(source)"
+          },
+          "family": "bpy classes",
+          "host": "blender",
+          "kind": "vendor_documentation",
+          "name": "bpy.types.ActionChannelbag",
+          "url": "https://docs.blender.org/api/4.5/bpy.types.ActionChannelbag.html",
+          "version": "4.5"
+        }
+      ],
+      "role": "Generalist modeling, look development, animation, rendering, and interchange",
+      "status": "offline_api_qualified",
+      "structurally_executable_operation_count": 58,
+      "typed_operation_count": 21,
+      "warnings": [],
+      "workflows": [
+        {
+          "explicit_confirmation_required": true,
+          "invalid_operation_schemas": [],
+          "missing_operations": [],
+          "mutating": true,
+          "parity_checks": [
+            "topology",
+            "UV and materials",
+            "animation range",
+            "coordinate conversion"
+          ],
+          "portable_outputs": [
+            "fbx",
+            "gltf",
+            "usd",
+            "textures",
+            "source_link_manifest"
+          ],
+          "readback_operations": [
+            "io.export_fbx",
+            "workflow.inspect_generalist_asset"
+          ],
+          "restoration_requirements": [
+            "blend path and fingerprint",
+            "selected Blender session",
+            "object and material IDs",
+            "cached scene snapshot"
+          ],
+          "step_count": 8,
+          "version": "1.0.0",
+          "workflow": "blender.generalist_asset"
+        }
+      ]
+    },
+    {
+      "access": {
+        "access_class": "script",
+        "complete_host_script": true,
+        "generic_native_call": false,
+        "live_native_catalog": false,
+        "official_reference_search": true,
+        "ordinary_build_enabled": true,
+        "typed_operations": true
+      },
+      "delegated_operations": [],
+      "gates": [],
+      "host": "gimp",
+      "live_host_verified": false,
+      "missing_callable_operations": [],
+      "official_references": {
+        "count": 819,
+        "detailed_count": 818,
+        "entry_point_count": 1,
+        "families": [
+          "Gimp classes and functions",
+          "GimpUi classes and functions",
+          "official API entry point"
+        ],
+        "versions": [
+          "3.0",
+          "see vendor page"
+        ]
+      },
+      "reference_samples": [
+        {
+          "execution": {
+            "call": "",
+            "kind": "python_script_bridge_route",
+            "note": "GIMP Python-Fu scripts require a live bridge; this index does not establish callability of individual GI members.",
+            "script": "api.dcc.host(\"gimp\").execute_python(source)"
+          },
+          "family": "Gimp classes and functions",
+          "host": "gimp",
+          "kind": "vendor_documentation",
+          "name": "Gimp.BatchProcedure",
+          "url": "https://developer.gimp.org/api/3.0/libgimp/class.BatchProcedure.html",
+          "version": "3.0"
+        },
+        {
+          "execution": {
+            "call": "",
+            "kind": "python_script_bridge_route",
+            "note": "GIMP Python-Fu scripts require a live bridge; this index does not establish callability of individual GI members.",
+            "script": "api.dcc.host(\"gimp\").execute_python(source)"
+          },
+          "family": "Gimp classes and functions",
+          "host": "gimp",
+          "kind": "vendor_documentation",
+          "name": "Gimp.Brush",
+          "url": "https://developer.gimp.org/api/3.0/libgimp/class.Brush.html",
+          "version": "3.0"
+        },
+        {
+          "execution": {
+            "call": "",
+            "kind": "python_script_bridge_route",
+            "note": "GIMP Python-Fu scripts require a live bridge; this index does not establish callability of individual GI members.",
+            "script": "api.dcc.host(\"gimp\").execute_python(source)"
+          },
+          "family": "Gimp classes and functions",
+          "host": "gimp",
+          "kind": "vendor_documentation",
+          "name": "Gimp.Channel",
+          "url": "https://developer.gimp.org/api/3.0/libgimp/class.Channel.html",
+          "version": "3.0"
+        },
+        {
+          "execution": {
+            "call": "",
+            "kind": "python_script_bridge_route",
+            "note": "GIMP Python-Fu scripts require a live bridge; this index does not establish callability of individual GI members.",
+            "script": "api.dcc.host(\"gimp\").execute_python(source)"
+          },
+          "family": "Gimp classes and functions",
+          "host": "gimp",
+          "kind": "vendor_documentation",
+          "name": "Gimp.Choice",
+          "url": "https://developer.gimp.org/api/3.0/libgimp/class.Choice.html",
+          "version": "3.0"
+        },
+        {
+          "execution": {
+            "call": "",
+            "kind": "python_script_bridge_route",
+            "note": "GIMP Python-Fu scripts require a live bridge; this index does not establish callability of individual GI members.",
+            "script": "api.dcc.host(\"gimp\").execute_python(source)"
+          },
+          "family": "Gimp classes and functions",
+          "host": "gimp",
+          "kind": "vendor_documentation",
+          "name": "Gimp.ColorConfig",
+          "url": "https://developer.gimp.org/api/3.0/libgimp/class.ColorConfig.html",
+          "version": "3.0"
+        }
+      ],
+      "role": "Scripted image conversion and PBR texture channel assembly",
+      "status": "offline_api_qualified",
+      "structurally_executable_operation_count": 3,
+      "typed_operation_count": 3,
+      "warnings": [],
+      "workflows": [
+        {
+          "explicit_confirmation_required": true,
+          "invalid_operation_schemas": [],
+          "missing_operations": [],
+          "mutating": true,
+          "parity_checks": [
+            "dimensions",
+            "channel packing",
+            "color space",
+            "output pixel checksum"
+          ],
+          "portable_outputs": [
+            "png",
+            "tiff",
+            "orm_texture",
+            "source_link_manifest"
+          ],
+          "readback_operations": [
+            "texture.pack_pbr",
+            "script.run"
+          ],
+          "restoration_requirements": [
+            "image paths and fingerprints",
+            "selected GIMP session",
+            "layer and image IDs",
+            "color profile"
+          ],
+          "step_count": 3,
+          "version": "1.0.0",
+          "workflow": "gimp.pbr_texture_pack"
+        }
+      ]
+    },
+    {
+      "access": {
+        "access_class": "typed",
+        "complete_host_script": false,
+        "generic_native_call": false,
+        "live_native_catalog": false,
+        "official_reference_search": true,
+        "ordinary_build_enabled": true,
+        "typed_operations": true
+      },
+      "delegated_operations": [],
+      "gates": [],
+      "host": "godot",
+      "live_host_verified": false,
+      "missing_callable_operations": [],
+      "official_references": {
+        "count": 1,
+        "detailed_count": 0,
+        "entry_point_count": 1,
+        "families": [
+          "official API entry point"
+        ],
+        "versions": [
+          "stable"
+        ]
+      },
+      "reference_samples": [
+        {
+          "execution": {
+            "call": "",
+            "kind": "documentation_only",
+            "note": "This reference has no general Python bridge call path in this build; use supported typed operations if available.",
+            "script": ""
+          },
+          "family": "official API entry point",
+          "host": "godot",
+          "kind": "vendor_documentation",
+          "name": "Godot",
+          "url": "https://docs.godotengine.org/en/stable/classes/",
+          "version": "stable"
+        }
+      ],
+      "role": "Scene assembly, node editing, and runtime project integration",
+      "status": "offline_api_qualified",
+      "structurally_executable_operation_count": 6,
+      "typed_operation_count": 6,
+      "warnings": [],
+      "workflows": [
+        {
+          "explicit_confirmation_required": true,
+          "invalid_operation_schemas": [],
+          "missing_operations": [],
+          "mutating": true,
+          "parity_checks": [
+            "scene tree",
+            "node type",
+            "node transform",
+            "saved scene state"
+          ],
+          "portable_outputs": [
+            "tscn",
+            "tres",
+            "source_link_manifest"
+          ],
+          "readback_operations": [
+            "scene.snapshot",
+            "scene.snapshot"
+          ],
+          "restoration_requirements": [
+            "project path and fingerprint",
+            "selected Godot session",
+            "scene path",
+            "stable node paths"
+          ],
+          "step_count": 5,
+          "version": "1.0.0",
+          "workflow": "godot.scene_assembly"
+        }
+      ]
+    },
+    {
+      "access": {
+        "access_class": "broad_native_api",
+        "complete_host_script": true,
+        "generic_native_call": true,
+        "live_native_catalog": true,
+        "official_reference_search": true,
+        "ordinary_build_enabled": true,
+        "typed_operations": true
+      },
+      "delegated_operations": [],
+      "gates": [],
+      "host": "houdini",
+      "live_host_verified": false,
+      "missing_callable_operations": [],
+      "official_references": {
+        "count": 697,
+        "detailed_count": 697,
+        "entry_point_count": 0,
+        "families": [
+          "HOM symbols"
+        ],
+        "versions": [
+          "current"
+        ]
+      },
+      "reference_samples": [
+        {
+          "execution": {
+            "call": "api.dcc.houdini.call(\"hou.AnimBar\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.houdini.execute_python(source)"
+          },
+          "family": "HOM symbols",
+          "host": "houdini",
+          "kind": "vendor_documentation",
+          "name": "hou.AnimBar",
+          "url": "https://www.sidefx.com/docs/houdini/hom/hou/AnimBar.html",
+          "version": "current"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.houdini.call(\"hou.BaseKeyframe\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.houdini.execute_python(source)"
+          },
+          "family": "HOM symbols",
+          "host": "houdini",
+          "kind": "vendor_documentation",
+          "name": "hou.BaseKeyframe",
+          "url": "https://www.sidefx.com/docs/houdini/hom/hou/BaseKeyframe.html",
+          "version": "current"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.houdini.call(\"hou.Bookmark\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.houdini.execute_python(source)"
+          },
+          "family": "HOM symbols",
+          "host": "houdini",
+          "kind": "vendor_documentation",
+          "name": "hou.Bookmark",
+          "url": "https://www.sidefx.com/docs/houdini/hom/hou/Bookmark.html",
+          "version": "current"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.houdini.call(\"hou.Keyframe\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.houdini.execute_python(source)"
+          },
+          "family": "HOM symbols",
+          "host": "houdini",
+          "kind": "vendor_documentation",
+          "name": "hou.Keyframe",
+          "url": "https://www.sidefx.com/docs/houdini/hom/hou/Keyframe.html",
+          "version": "current"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.houdini.call(\"hou.StringKeyframe\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.houdini.execute_python(source)"
+          },
+          "family": "HOM symbols",
+          "host": "houdini",
+          "kind": "vendor_documentation",
+          "name": "hou.StringKeyframe",
+          "url": "https://www.sidefx.com/docs/houdini/hom/hou/StringKeyframe.html",
+          "version": "current"
+        }
+      ],
+      "role": "Procedural geometry, effects, simulation, rendering, and USD interchange",
+      "status": "offline_api_qualified",
+      "structurally_executable_operation_count": 53,
+      "typed_operation_count": 15,
+      "warnings": [],
+      "workflows": [
+        {
+          "explicit_confirmation_required": true,
+          "invalid_operation_schemas": [],
+          "missing_operations": [],
+          "mutating": true,
+          "parity_checks": [
+            "node topology",
+            "simulation frame range",
+            "geometry bounds",
+            "USD composition"
+          ],
+          "portable_outputs": [
+            "usd",
+            "bgeo_cache",
+            "vdb",
+            "source_link_manifest"
+          ],
+          "readback_operations": [
+            "workflow.inspect_procedural_fx"
+          ],
+          "restoration_requirements": [
+            "hip path and fingerprint",
+            "selected Houdini session",
+            "node paths and parameter values",
+            "cached scene snapshot"
+          ],
+          "step_count": 8,
+          "version": "1.0.0",
+          "workflow": "houdini.procedural_fx"
+        }
+      ]
+    },
+    {
+      "access": {
+        "access_class": "broad_native_api",
+        "complete_host_script": true,
+        "generic_native_call": true,
+        "live_native_catalog": true,
+        "official_reference_search": true,
+        "ordinary_build_enabled": true,
+        "typed_operations": true
+      },
+      "delegated_operations": [],
+      "gates": [],
+      "host": "maya",
+      "live_host_verified": false,
+      "missing_callable_operations": [],
+      "official_references": {
+        "count": 2559,
+        "detailed_count": 2559,
+        "entry_point_count": 0,
+        "families": [
+          "OpenMaya classes",
+          "commands"
+        ],
+        "versions": [
+          "2022",
+          "2026"
+        ]
+      },
+      "reference_samples": [
+        {
+          "execution": {
+            "call": "api.dcc.maya.call(\"maya.cmds.aaf2fcp\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.maya.execute_python(source)"
+          },
+          "family": "commands",
+          "host": "maya",
+          "kind": "vendor_documentation",
+          "name": "maya.cmds.aaf2fcp",
+          "url": "https://help.autodesk.com/cloudhelp/2026/ENU/Maya-Tech-Docs/CommandsPython/aaf2fcp.html",
+          "version": "2026"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.maya.call(\"maya.cmds.about\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.maya.execute_python(source)"
+          },
+          "family": "commands",
+          "host": "maya",
+          "kind": "vendor_documentation",
+          "name": "maya.cmds.about",
+          "url": "https://help.autodesk.com/cloudhelp/2026/ENU/Maya-Tech-Docs/CommandsPython/about.html",
+          "version": "2026"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.maya.call(\"maya.cmds.addAttr\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.maya.execute_python(source)"
+          },
+          "family": "commands",
+          "host": "maya",
+          "kind": "vendor_documentation",
+          "name": "maya.cmds.addAttr",
+          "url": "https://help.autodesk.com/cloudhelp/2026/ENU/Maya-Tech-Docs/CommandsPython/addAttr.html",
+          "version": "2026"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.maya.call(\"maya.cmds.addDynamic\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.maya.execute_python(source)"
+          },
+          "family": "commands",
+          "host": "maya",
+          "kind": "vendor_documentation",
+          "name": "maya.cmds.addDynamic",
+          "url": "https://help.autodesk.com/cloudhelp/2026/ENU/Maya-Tech-Docs/CommandsPython/addDynamic.html",
+          "version": "2026"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.maya.call(\"maya.cmds.addExtension\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.maya.execute_python(source)"
+          },
+          "family": "commands",
+          "host": "maya",
+          "kind": "vendor_documentation",
+          "name": "maya.cmds.addExtension",
+          "url": "https://help.autodesk.com/cloudhelp/2026/ENU/Maya-Tech-Docs/CommandsPython/addExtension.html",
+          "version": "2026"
+        }
+      ],
+      "role": "Character rigging, modeling, skinning, and animation authoring",
+      "status": "offline_api_qualified",
+      "structurally_executable_operation_count": 68,
+      "typed_operation_count": 38,
+      "warnings": [],
+      "workflows": [
+        {
+          "explicit_confirmation_required": true,
+          "invalid_operation_schemas": [],
+          "missing_operations": [],
+          "mutating": true,
+          "parity_checks": [
+            "joint hierarchy",
+            "skin influence count and normalization",
+            "animation frame range",
+            "material assignments"
+          ],
+          "portable_outputs": [
+            "fbx",
+            "tcskin",
+            "tcscene",
+            "source_link_manifest"
+          ],
+          "readback_operations": [
+            "pipeline.inspect_rigged_proxy"
+          ],
+          "restoration_requirements": [
+            "source path and fingerprint",
+            "selected Maya session",
+            "stable node IDs",
+            "cached scene snapshot"
+          ],
+          "step_count": 3,
+          "version": "1.0.0",
+          "workflow": "maya.character_asset"
+        }
+      ]
+    },
+    {
+      "access": {
+        "access_class": "broad_native_api",
+        "complete_host_script": true,
+        "generic_native_call": true,
+        "live_native_catalog": true,
+        "official_reference_search": true,
+        "ordinary_build_enabled": true,
+        "typed_operations": true
+      },
+      "delegated_operations": [],
+      "gates": [],
+      "host": "motionbuilder",
+      "live_host_verified": false,
+      "missing_callable_operations": [],
+      "official_references": {
+        "count": 595,
+        "detailed_count": 595,
+        "entry_point_count": 0,
+        "families": [
+          "Python classes"
+        ],
+        "versions": [
+          "2026"
+        ]
+      },
+      "reference_samples": [
+        {
+          "execution": {
+            "call": "api.dcc.motionbuilder.call(\"pyfbsdk.FBAccessMode\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.motionbuilder.execute_python(source)"
+          },
+          "family": "Python classes",
+          "host": "motionbuilder",
+          "kind": "vendor_documentation",
+          "name": "pyfbsdk.FBAccessMode",
+          "url": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/classpyfbsdk_1_1_f_b_access_mode.html",
+          "version": "2026"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.motionbuilder.call(\"pyfbsdk.FBActionManager\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.motionbuilder.execute_python(source)"
+          },
+          "family": "Python classes",
+          "host": "motionbuilder",
+          "kind": "vendor_documentation",
+          "name": "pyfbsdk.FBActionManager",
+          "url": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/classpyfbsdk_1_1_f_b_action_manager.html",
+          "version": "2026"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.motionbuilder.call(\"pyfbsdk.FBActor\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.motionbuilder.execute_python(source)"
+          },
+          "family": "Python classes",
+          "host": "motionbuilder",
+          "kind": "vendor_documentation",
+          "name": "pyfbsdk.FBActor",
+          "url": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/classpyfbsdk_1_1_f_b_actor.html",
+          "version": "2026"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.motionbuilder.call(\"pyfbsdk.FBActorFace\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.motionbuilder.execute_python(source)"
+          },
+          "family": "Python classes",
+          "host": "motionbuilder",
+          "kind": "vendor_documentation",
+          "name": "pyfbsdk.FBActorFace",
+          "url": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/classpyfbsdk_1_1_f_b_actor_face.html",
+          "version": "2026"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.motionbuilder.call(\"pyfbsdk.FBAddRegionParam\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.motionbuilder.execute_python(source)"
+          },
+          "family": "Python classes",
+          "host": "motionbuilder",
+          "kind": "vendor_documentation",
+          "name": "pyfbsdk.FBAddRegionParam",
+          "url": "https://help.autodesk.com/cloudhelp/2026/ENU/MOBU-PYTHON-API-REF/classpyfbsdk_1_1_f_b_add_region_param.html",
+          "version": "2026"
+        }
+      ],
+      "role": "Characterization, retargeting, take cleanup, plotting, native constraints/control rigs, and FBX interchange",
+      "status": "offline_api_qualified",
+      "structurally_executable_operation_count": 27,
+      "typed_operation_count": 5,
+      "warnings": [],
+      "workflows": [
+        {
+          "explicit_confirmation_required": true,
+          "invalid_operation_schemas": [],
+          "missing_operations": [],
+          "mutating": true,
+          "parity_checks": [
+            "character mapping",
+            "root motion",
+            "take range and frame rate",
+            "plotted transform curves"
+          ],
+          "portable_outputs": [
+            "fbx",
+            "animation_take",
+            "character_definition",
+            "source_link_manifest"
+          ],
+          "readback_operations": [
+            "character.inspect"
+          ],
+          "restoration_requirements": [
+            "fbx path and fingerprint",
+            "selected MotionBuilder session",
+            "take and character identity",
+            "cached scene snapshot"
+          ],
+          "step_count": 5,
+          "version": "1.0.0",
+          "workflow": "motionbuilder.retarget_plot"
+        }
+      ]
+    },
+    {
+      "access": {
+        "access_class": "disabled_prototype",
+        "complete_host_script": false,
+        "generic_native_call": false,
+        "live_native_catalog": false,
+        "official_reference_search": true,
+        "ordinary_build_enabled": false,
+        "typed_operations": true
+      },
+      "delegated_operations": [],
+      "gates": [],
+      "host": "photoshop",
+      "live_host_verified": false,
+      "missing_callable_operations": [],
+      "official_references": {
+        "count": 1,
+        "detailed_count": 0,
+        "entry_point_count": 1,
+        "families": [
+          "official API entry point"
+        ],
+        "versions": [
+          "see vendor page"
+        ]
+      },
+      "reference_samples": [
+        {
+          "execution": {
+            "call": "",
+            "kind": "documentation_only",
+            "note": "This reference has no general Python bridge call path in this build; use supported typed operations if available.",
+            "script": ""
+          },
+          "family": "official API entry point",
+          "host": "photoshop",
+          "kind": "vendor_documentation",
+          "name": "photoshop",
+          "url": "https://developer.adobe.com/photoshop/uxp/2022/ps-reference/",
+          "version": "see vendor page"
+        }
+      ],
+      "role": "Layered texture and image authoring through explicit UXP operations",
+      "status": "offline_api_qualified",
+      "structurally_executable_operation_count": 6,
+      "typed_operation_count": 6,
+      "warnings": [
+        "The bridge is contract-qualified but disabled in ordinary production builds."
+      ],
+      "workflows": [
+        {
+          "explicit_confirmation_required": true,
+          "invalid_operation_schemas": [],
+          "missing_operations": [],
+          "mutating": true,
+          "parity_checks": [
+            "dimensions and bit depth",
+            "layer order",
+            "color profile",
+            "document file checksum"
+          ],
+          "portable_outputs": [
+            "psd",
+            "png",
+            "tiff",
+            "layer_manifest",
+            "source_link_manifest"
+          ],
+          "readback_operations": [
+            "document.info"
+          ],
+          "restoration_requirements": [
+            "document path and fingerprint",
+            "selected Photoshop session",
+            "document and layer IDs",
+            "color profile"
+          ],
+          "step_count": 4,
+          "version": "1.0.0",
+          "workflow": "photoshop.layered_texture"
+        }
+      ]
+    },
+    {
+      "access": {
+        "access_class": "broad_native_api",
+        "complete_host_script": true,
+        "generic_native_call": true,
+        "live_native_catalog": true,
+        "official_reference_search": true,
+        "ordinary_build_enabled": true,
+        "typed_operations": true
+      },
+      "delegated_operations": [
+        "material.apply"
+      ],
+      "gates": [],
+      "host": "substance_painter",
+      "live_host_verified": false,
+      "missing_callable_operations": [],
+      "official_references": {
+        "count": 532,
+        "detailed_count": 531,
+        "entry_point_count": 1,
+        "families": [
+          "Python members",
+          "official API entry point"
+        ],
+        "versions": [
+          "current",
+          "see vendor page"
+        ]
+      },
+      "reference_samples": [
+        {
+          "execution": {
+            "call": "api.dcc.substance_painter.call(\"substance_painter.layerstack.InsertPosition.above_node\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.substance_painter.execute_python(source)"
+          },
+          "family": "Python members",
+          "host": "substance_painter",
+          "kind": "vendor_documentation",
+          "name": "substance_painter.layerstack.InsertPosition.above_node",
+          "url": "https://experienceleague.adobe.com/en/docs/substance-3d-dev/painter-python/api/substancepainter-package/layerstack-module/edition#substance_painter.layerstack.InsertPosition.above_node",
+          "version": "current"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.substance_painter.call(\"substance_painter.layerstack.FillEffectNode.active_channels\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.substance_painter.execute_python(source)"
+          },
+          "family": "Python members",
+          "host": "substance_painter",
+          "kind": "vendor_documentation",
+          "name": "substance_painter.layerstack.FillEffectNode.active_channels",
+          "url": "https://experienceleague.adobe.com/en/docs/substance-3d-dev/painter-python/api/substancepainter-package/layerstack-module/layers-and-effects/fill#substance_painter.layerstack.FillEffectNode.active_channels",
+          "version": "current"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.substance_painter.call(\"substance_painter.layerstack.FilterEffectNode.active_channels\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.substance_painter.execute_python(source)"
+          },
+          "family": "Python members",
+          "host": "substance_painter",
+          "kind": "vendor_documentation",
+          "name": "substance_painter.layerstack.FilterEffectNode.active_channels",
+          "url": "https://experienceleague.adobe.com/en/docs/substance-3d-dev/painter-python/api/substancepainter-package/layerstack-module/layers-and-effects/filter#substance_painter.layerstack.FilterEffectNode.active_channels",
+          "version": "current"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.substance_painter.call(\"substance_painter.layerstack.GeneratorEffectNode.active_channels\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.substance_painter.execute_python(source)"
+          },
+          "family": "Python members",
+          "host": "substance_painter",
+          "kind": "vendor_documentation",
+          "name": "substance_painter.layerstack.GeneratorEffectNode.active_channels",
+          "url": "https://experienceleague.adobe.com/en/docs/substance-3d-dev/painter-python/api/substancepainter-package/layerstack-module/layers-and-effects/generator#substance_painter.layerstack.GeneratorEffectNode.active_channels",
+          "version": "current"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.substance_painter.call(\"substance_painter.source.SourceSubstance.active_output\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.substance_painter.execute_python(source)"
+          },
+          "family": "Python members",
+          "host": "substance_painter",
+          "kind": "vendor_documentation",
+          "name": "substance_painter.source.SourceSubstance.active_output",
+          "url": "https://experienceleague.adobe.com/en/docs/substance-3d-dev/painter-python/api/substancepainter-package/source-module/substance#substance_painter.source.SourceSubstance.active_output",
+          "version": "current"
+        }
+      ],
+      "role": "Texture-set authoring, material application, and texture export",
+      "status": "offline_api_qualified",
+      "structurally_executable_operation_count": 2,
+      "typed_operation_count": 3,
+      "warnings": [
+        "Some operations intentionally require an explicit host-UI handoff."
+      ],
+      "workflows": [
+        {
+          "explicit_confirmation_required": true,
+          "invalid_operation_schemas": [],
+          "missing_operations": [],
+          "mutating": true,
+          "parity_checks": [
+            "texture-set names",
+            "stack and UV-tile coverage",
+            "requested channel resolution",
+            "exported map inventory"
+          ],
+          "portable_outputs": [
+            "spp",
+            "base_color",
+            "normal",
+            "roughness",
+            "metallic",
+            "ao",
+            "source_link_manifest"
+          ],
+          "readback_operations": [
+            "textures.export"
+          ],
+          "restoration_requirements": [
+            "spp path and fingerprint",
+            "selected Painter session",
+            "texture-set identity",
+            "export preset"
+          ],
+          "step_count": 3,
+          "version": "1.0.0",
+          "workflow": "substance_painter.texture_set"
+        }
+      ]
+    },
+    {
+      "access": {
+        "access_class": "typed",
+        "complete_host_script": false,
+        "generic_native_call": false,
+        "live_native_catalog": false,
+        "official_reference_search": true,
+        "ordinary_build_enabled": true,
+        "typed_operations": true
+      },
+      "delegated_operations": [],
+      "gates": [],
+      "host": "unity",
+      "live_host_verified": false,
+      "missing_callable_operations": [],
+      "official_references": {
+        "count": 1,
+        "detailed_count": 0,
+        "entry_point_count": 1,
+        "families": [
+          "official API entry point"
+        ],
+        "versions": [
+          "see vendor page"
+        ]
+      },
+      "reference_samples": [
+        {
+          "execution": {
+            "call": "",
+            "kind": "documentation_only",
+            "note": "This reference has no general Python bridge call path in this build; use supported typed operations if available.",
+            "script": ""
+          },
+          "family": "official API entry point",
+          "host": "unity",
+          "kind": "vendor_documentation",
+          "name": "UnityEngine",
+          "url": "https://docs.unity3d.com/6000.0/Documentation/ScriptReference/index.html",
+          "version": "see vendor page"
+        }
+      ],
+      "role": "Asset import, prefab and material assembly, and scene integration",
+      "status": "offline_api_qualified",
+      "structurally_executable_operation_count": 6,
+      "typed_operation_count": 6,
+      "warnings": [],
+      "workflows": [
+        {
+          "explicit_confirmation_required": true,
+          "invalid_operation_schemas": [],
+          "missing_operations": [],
+          "mutating": true,
+          "parity_checks": [
+            "mesh import settings",
+            "material bindings",
+            "prefab hierarchy",
+            "scene instance transform"
+          ],
+          "portable_outputs": [
+            "prefab",
+            "material",
+            "mesh",
+            "tcpackage",
+            "source_link_manifest"
+          ],
+          "readback_operations": [
+            "workflow.inspect_prefab_asset"
+          ],
+          "restoration_requirements": [
+            "Unity project path and fingerprint",
+            "selected Unity session",
+            "asset GUIDs",
+            "scene path"
+          ],
+          "step_count": 6,
+          "version": "1.0.0",
+          "workflow": "unity.prefab_asset"
+        }
+      ]
+    },
+    {
+      "access": {
+        "access_class": "broad_native_api",
+        "complete_host_script": true,
+        "generic_native_call": true,
+        "live_native_catalog": true,
+        "official_reference_search": true,
+        "ordinary_build_enabled": true,
+        "typed_operations": true
+      },
+      "delegated_operations": [
+        "blueprint.open_function",
+        "blueprint.open_graph",
+        "blueprint.set_breakpoint",
+        "blueprint.set_property"
+      ],
+      "gates": [],
+      "host": "unreal",
+      "live_host_verified": false,
+      "missing_callable_operations": [],
+      "official_references": {
+        "count": 18844,
+        "detailed_count": 18844,
+        "entry_point_count": 0,
+        "families": [
+          "Python types"
+        ],
+        "versions": [
+          "4.27",
+          "5.8"
+        ]
+      },
+      "reference_samples": [
+        {
+          "execution": {
+            "call": "api.dcc.unreal.call(\"unreal._EnumEntry\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.unreal.execute_python(source)"
+          },
+          "family": "Python types",
+          "host": "unreal",
+          "kind": "vendor_documentation",
+          "name": "unreal._EnumEntry",
+          "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/_EnumEntry?application_version=5.8",
+          "version": "5.8"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.unreal.call(\"unreal._Logger\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.unreal.execute_python(source)"
+          },
+          "family": "Python types",
+          "host": "unreal",
+          "kind": "vendor_documentation",
+          "name": "unreal._Logger",
+          "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/_Logger?application_version=5.8",
+          "version": "5.8"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.unreal.call(\"unreal._ObjectBase\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.unreal.execute_python(source)"
+          },
+          "family": "Python types",
+          "host": "unreal",
+          "kind": "vendor_documentation",
+          "name": "unreal._ObjectBase",
+          "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/_ObjectBase?application_version=5.8",
+          "version": "5.8"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.unreal.call(\"unreal._WrapperBase\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.unreal.execute_python(source)"
+          },
+          "family": "Python types",
+          "host": "unreal",
+          "kind": "vendor_documentation",
+          "name": "unreal._WrapperBase",
+          "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/_WrapperBase?application_version=5.8",
+          "version": "5.8"
+        },
+        {
+          "execution": {
+            "call": "api.dcc.unreal.call(\"unreal.ActorIterator\", kwargs={...})",
+            "kind": "python_bridge_route",
+            "note": "Validate the member in the installed host. Keep host objects inside one script and return simple values.",
+            "script": "api.dcc.unreal.execute_python(source)"
+          },
+          "family": "Python types",
+          "host": "unreal",
+          "kind": "vendor_documentation",
+          "name": "unreal.ActorIterator",
+          "url": "https://dev.epicgames.com/documentation/en-us/unreal-engine/python-api/class/ActorIterator?application_version=5.8",
+          "version": "5.8"
+        }
+      ],
+      "role": "Runtime assembly, Blueprint authoring, animation systems, effects, and play validation",
+      "status": "offline_api_qualified",
+      "structurally_executable_operation_count": 157,
+      "typed_operation_count": 161,
+      "warnings": [
+        "Some operations intentionally require an explicit host-UI handoff."
+      ],
+      "workflows": [
+        {
+          "explicit_confirmation_required": true,
+          "invalid_operation_schemas": [],
+          "missing_operations": [],
+          "mutating": true,
+          "parity_checks": [
+            "Blueprint compile",
+            "asset registry readback",
+            "PIE behavior",
+            "references and save state"
+          ],
+          "portable_outputs": [
+            "uasset",
+            "tcpackage",
+            "runtime_observation",
+            "source_link_manifest"
+          ],
+          "readback_operations": [
+            "blueprint.compile_and_save",
+            "runtime.pie_validate",
+            "assets.inspect"
+          ],
+          "restoration_requirements": [
+            "uproject path and fingerprint",
+            "selected Unreal session",
+            "asset paths and package hashes",
+            "loaded level"
+          ],
+          "step_count": 6,
+          "version": "1.0.0",
+          "workflow": "unreal.gameplay_vertical_slice"
+        }
+      ]
+    }
+  ],
+  "limitations": [
+    "No vendor application was launched or imported.",
+    "No scene, project, render, simulation, export, or recovery behavior was observed in a live host.",
+    "This receipt qualifies API and workflow contracts only; live-host receipts remain a separate evidence class."
+  ],
+  "live_host_claim": false,
+  "official_index": {
+    "generated_utc": "2026-11-01T14:13:53+00:00",
+    "path": "C:\\depot\\tools\\tech_connector\\docs\\official_api_name_index.json",
+    "reference_count": 28027,
+    "schema": "tech_connector.official_api_name_index.v1",
+    "sha256": "9fd1d21fc8630f8b8d1060cee1eb7b26be56ba9b872b8361327a340c0b63a752"
+  },
+  "schema": "tech_connector.dcc_offline_api_qualification.v1",
+  "summary": {
+    "failed": 0,
+    "host_count": 11,
+    "live_host_verified": 0,
+    "official_reference_count": 28027,
+    "offline_api_qualified": 11,
+    "typed_operation_count": 278,
+    "workflow_count": 11
+  },
+  "workflow_catalog": {
+    "errors": [],
+    "schema": "tech_connector.dcc_production_workflows.v2",
+    "valid": true
+  }
+}
