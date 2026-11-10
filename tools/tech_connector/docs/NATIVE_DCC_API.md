@@ -6,6 +6,34 @@ this page to find the native API, learn the call form, and open the vendor's
 complete versioned reference. The examples below are starting points, not a
 claim that every native object can cross the Tech Connector bridge.
 
+## Inspect capability and workflow proof together
+
+Use the unified manifest when deciding whether a host feature is merely
+documented, callable, described by a safe workflow, independently verified, or
+fully qualified on the current installation:
+
+```python
+manifest = api.dcc.capabilities()
+maya = manifest["hosts"]["maya"]
+
+print(maya["official_references"])
+print(maya["access"])
+print(maya["typed_operations"])
+print(maya["workflows"])
+print(maya["readiness"])
+
+# The same view is available per host.
+maya_only = api.dcc.maya.capabilities()
+maya_workflows = api.dcc.maya.workflows()
+```
+
+Every supported creative host has a versioned production-workflow contract.
+Mutating workflows require explicit confirmation. A workflow is counted as
+independently verified only when its integrity-bound receipt matches the exact
+workflow version and passes separate operation readback, artifact readback,
+and declared parity checks. Official documentation and API callability never
+become a production-readiness claim on their own.
+
 ## Search the same index in Tech Connector
 
 The desktop guide's search field and the Python API use the bundled, offline

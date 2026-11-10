@@ -109,6 +109,8 @@ for operation in surface["operations"]:
 
 # Dynamic surfaces
 dcc_functions = api.dcc.catalog()
+dcc_capabilities = api.dcc.capabilities()
+dcc_workflows = api.dcc.workflows()
 editor_operations = api.kingdom.editor_capabilities().unwrap()
 engine_coverage = api.kingdom.capability_report().unwrap()["value"]
 runtime_tools = api.reasoning.tools().unwrap()

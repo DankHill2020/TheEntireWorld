@@ -50,6 +50,14 @@ def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
         """List registered typed operations, schemas, descriptions, and mutability."""
         return json.dumps(facade.operation_catalog(), indent=2, default=str)
 
+    def capability_manifest() -> str:
+        """Separate official references, native access, workflows, and retained proof."""
+        return json.dumps(facade.capability_manifest(), indent=2, default=str)
+
+    def workflow_catalog() -> str:
+        """List versioned safe workflows and their independent verification state."""
+        return json.dumps(facade.workflow_catalog(), indent=2, default=str)
+
     def validate_operation(operation_key: str, params: dict | None = None) -> str:
         """Validate a typed operation and its parameters without executing it."""
         return json.dumps(facade.validate_operation(operation_key, params), indent=2, default=str)
@@ -64,7 +72,8 @@ def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
 
     for name, function in (
         ("status", status), ("sessions", sessions), ("select_session", select_session),
-        ("operation_catalog", operation_catalog), ("validate_operation", validate_operation),
+        ("operation_catalog", operation_catalog), ("capability_manifest", capability_manifest),
+        ("workflow_catalog", workflow_catalog), ("validate_operation", validate_operation),
         ("run_operation", run_operation), ("execute_python", execute_python),
     ):
         register(name, function)

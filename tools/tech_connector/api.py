@@ -2506,6 +2506,19 @@ class DccHostAPINamespace:
     def aliases(self) -> dict[str, str]:
         return dict(DCC_API_ALIASES.get(self._host, {}))
 
+    def capabilities(self) -> dict[str, Any]:
+        """Return the evidence-separated capability manifest for this host."""
+        from tech_connector.game_engine.integration.dcc_capability_manifest_service import (
+            build_dcc_capability_manifest,
+        )
+
+        return build_dcc_capability_manifest(host=self._host)
+
+    def workflows(self) -> list[dict[str, Any]]:
+        """Return versioned production workflows and their verification state."""
+        manifest = self.capabilities()
+        return list((manifest.get("hosts", {}).get(self._host, {}) or {}).get("workflows") or [])
+
     def native_catalog(self, namespace: str = "", *, limit: int = 0) -> APIResult:
         """List callable official Python members in an already connected host.
 
@@ -2648,6 +2661,23 @@ class DccAPINamespace:
         from tech_connector.services.api_catalog_service import discover_dcc_api_catalog
 
         return discover_dcc_api_catalog(aliases=DCC_API_ALIASES)
+
+    def capabilities(self, host: str = "") -> dict[str, Any]:
+        """Combine official references, native access, typed operations, workflows, and proof."""
+        from tech_connector.game_engine.integration.dcc_capability_manifest_service import (
+            build_dcc_capability_manifest,
+        )
+
+        return build_dcc_capability_manifest(host=host)
+
+    def workflows(self, host: str = "") -> list[dict[str, Any]]:
+        """List versioned production workflows without contacting a live host."""
+        manifest = self.capabilities(host)
+        return [
+            workflow
+            for row in manifest.get("hosts", {}).values()
+            for workflow in row.get("workflows") or []
+        ]
 
     def native_catalog(self, host: str, namespace: str = "", *, limit: int = 0) -> APIResult:
         """Discover official Python callables from a connected DCC host."""

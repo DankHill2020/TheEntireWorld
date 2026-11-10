@@ -29,8 +29,8 @@ from tech_connector.game_engine.scene.federated_scene_service import (
 from tech_connector.models.constants import APP_DIR
 
 
-WORKFLOW_SCHEMA = "tech_connector.dcc_production_workflows.v1"
-WORKFLOW_RECEIPT_SCHEMA = "tech_connector.dcc_workflow_receipt.v2"
+WORKFLOW_SCHEMA = "tech_connector.dcc_production_workflows.v2"
+WORKFLOW_RECEIPT_SCHEMA = "tech_connector.dcc_workflow_receipt.v3"
 WORKFLOW_LEDGER_SCHEMA = "tech_connector.dcc_workflow_receipt_ledger.v1"
 WORKFLOW_EVENT_SCHEMA = "tech_connector.dcc_workflow_event.v1"
 DEFAULT_WORKFLOW_RECEIPT_MAX_AGE_SECONDS = 24.0 * 60.0 * 60.0
@@ -58,6 +58,7 @@ class DccProductionWorkflow:
     portable_outputs: tuple[str, ...]
     restoration_requirements: tuple[str, ...]
     parity_checks: tuple[str, ...]
+    contract_version: str = "1.0.0"
 
 
 @dataclass(frozen=True)
@@ -81,6 +82,7 @@ class DccWorkflowReceipt:
     bridge_implementation: dict[str, Any] = field(default_factory=dict)
     workflow_contract_digest: str = ""
     integrity: dict[str, Any] = field(default_factory=dict)
+    workflow_version: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -345,6 +347,22 @@ PRODUCTION_WORKFLOWS: dict[str, DccProductionWorkflow] = {
         ("image paths and fingerprints", "selected GIMP session", "layer and image IDs", "color profile"),
         ("dimensions", "channel packing", "color space", "output pixel checksum"),
     ),
+    "godot.scene_assembly": DccProductionWorkflow(
+        "godot.scene_assembly", "godot", "Assemble And Verify Godot Scene", HOST_ROLE_PROFILES["godot"].role,
+        (
+            _step("scene.snapshot", "Capture scene before editing", readback=True),
+            _step("scene.create_node", "Create scene node", {"type": "Node3D", "name": "TC_WorkflowNode", "parent_path": ""}),
+            _step(
+                "scene.set_transform", "Set scene-node transform",
+                {"node_path": "TC_WorkflowNode", "position": [1.0, 2.0, 3.0], "rotation_degrees": [0.0, 15.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+            ),
+            _step("scene.save", "Save active scene"),
+            _step("scene.snapshot", "Verify saved scene tree and transform", readback=True),
+        ),
+        ("tscn", "tres", "source_link_manifest"),
+        ("project path and fingerprint", "selected Godot session", "scene path", "stable node paths"),
+        ("scene tree", "node type", "node transform", "saved scene state"),
+    ),
 }
 
 
@@ -375,6 +393,8 @@ def validate_workflow_catalog() -> dict[str, Any]:
             errors.append(f"{key}: restoration contract is missing")
         if not workflow.parity_checks:
             errors.append(f"{key}: parity contract is missing")
+        if not str(workflow.contract_version or "").strip():
+            errors.append(f"{key}: contract version is missing")
     for host, count in by_host.items():
         if count == 0:
             errors.append(f"{host}: no production workflow")
@@ -426,6 +446,7 @@ def plan_dcc_workflow(
     return {
         "schema": WORKFLOW_SCHEMA,
         "workflow": workflow.key,
+        "workflow_version": workflow.contract_version,
         "host": workflow.host,
         "role": workflow.role,
         "session_port": int(session_port) if session_port is not None else None,
@@ -638,6 +659,7 @@ def execute_dcc_workflow(
         "schema": WORKFLOW_RECEIPT_SCHEMA,
         "checked_at": checked_at,
         "workflow": plan["workflow"],
+        "workflow_version": workflow.contract_version,
         "host": plan["host"],
         "session_port": plan["session_port"],
         "status": status,
@@ -673,6 +695,7 @@ def execute_dcc_workflow(
         bridge_implementation=bridge_implementation,
         workflow_contract_digest=workflow_contract_digest,
         integrity=integrity,
+        workflow_version=workflow.contract_version,
     )
 
 
@@ -699,13 +722,15 @@ def validate_workflow_receipt(
         gates.append("workflow_contract")
     elif str(row.get("workflow") or "") != workflow.key or str(row.get("host") or "") != workflow.host:
         gates.append("workflow_binding")
+    elif str(row.get("workflow_version") or "") != workflow.contract_version:
+        gates.append("workflow_version")
     integrity = dict(row.get("integrity") or {}) if isinstance(row.get("integrity"), dict) else {}
     if not integrity or str(row.get("receipt_id") or "") != stable_receipt_digest(integrity):
         gates.append("receipt_integrity")
     if str(integrity.get("schema") or "") != WORKFLOW_RECEIPT_SCHEMA:
         gates.append("receipt_schema")
     binding_fields = (
-        "checked_at", "workflow", "host", "session_port", "status", "steps", "artifacts",
+        "checked_at", "workflow", "workflow_version", "host", "session_port", "status", "steps", "artifacts",
         "readback_complete", "artifact_readback_complete", "parity_results",
         "parity_readback_complete", "missing_gates", "errors", "environment_fingerprint",
         "bridge_implementation", "workflow_contract_digest",

@@ -123,6 +123,25 @@ class HostMcpFacade:
             "operations": operations,
         }
 
+    def capability_manifest(self) -> dict[str, Any]:
+        """Return official references, native access, workflows, and proof state."""
+        from tech_connector.game_engine.integration.dcc_capability_manifest_service import (
+            build_dcc_capability_manifest,
+        )
+
+        return build_dcc_capability_manifest(host=self.host)
+
+    def workflow_catalog(self) -> dict[str, Any]:
+        """Return versioned, safety-described workflows for this host."""
+        manifest = self.capability_manifest()
+        row = dict((manifest.get("hosts") or {}).get(self.host) or {})
+        return {
+            "schema": "tech_connector.host_mcp_workflow_catalog.v1",
+            "host": self.host,
+            "readiness": str(row.get("readiness") or "access_only"),
+            "workflows": list(row.get("workflows") or []),
+        }
+
     def validate_operation(self, operation_key: str, params: dict[str, Any] | None = None) -> dict[str, Any]:
         operation = dcc_operation_registry(self.host).get(str(operation_key or "").strip())
         values = dict(params or {})
@@ -340,7 +359,10 @@ def facade_contract(host: str) -> dict[str, Any]:
         "host": key,
         "supported": key in MCP_HOSTS,
         "operation_count": len(operations),
-        "read_tools": ("status", "sessions", "operation_catalog", "validate_operation"),
+        "read_tools": (
+            "status", "sessions", "operation_catalog", "capability_manifest",
+            "workflow_catalog", "validate_operation",
+        ),
         "controlled_tools": ("select_session", "run_operation", "execute_python"),
         "mutation_policy_environment": MUTATION_ENV,
         "raw_execution_policy_environment": RAW_EXECUTION_ENV,
