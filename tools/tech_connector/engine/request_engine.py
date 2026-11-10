@@ -160,6 +160,63 @@ class RequestEngine:
         }
         return result
 
+    def _fast_general_chat_passthrough(self, context: RequestContext) -> EngineResult | None:
+        """Pass an obvious context-free question to the selected model once.
+
+        The project-aware semantic lookup intentionally runs a local model for
+        uncertain wording. It should not run for self-contained conversation
+        such as definitions, comparisons, or general explanations that contain
+        no project, file, host, attachment, or prior-turn reference.
+        """
+        if context.attached_images:
+            return None
+        text = str(context.text or "").strip()
+        lower = text.lower()
+        if not text or re.search(
+            r"\b(?:this|that|these|those|previous|above|below|attached|selected|"
+            r"current|existing|our|implementation|workspace|scene|asset|"
+            r"project|codebase|repository|repo|source|file|function|class|method|"
+            r"module|symbol|caller|callee|maya|blender|unreal|houdini|unity|godot|"
+            r"motionbuilder|substance|photoshop|gimp)\b",
+            lower,
+        ):
+            return None
+        try:
+            from tech_connector.services.prompt.prompt_intent_service import (
+                understand_prompt_request_deterministic,
+            )
+            from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
+
+            understanding = understand_prompt_request_deterministic(text)
+            if not (
+                understanding.primary_route == "chat"
+                and understanding.primary_intent == "general_chat"
+                and not understanding.requires_project_search
+                and not understanding.requires_execution
+                and not understanding.mutation_requested
+                and not understanding.live_host_execution_requested
+                and not understanding.workflow_requested
+            ):
+                return None
+            route = classify_prompt_route(
+                text,
+                project_roots=list(context.project_roots or []),
+                active_path=context.current_file_path,
+                request_understanding=understanding,
+            ).to_dict()
+            if route.get("route") != "chat" or route.get("execution_route") != "llm.chat":
+                return None
+            routed_context = replace(
+                context,
+                extras={
+                    **dict(context.extras or {}),
+                    "prompt_route_decision": route,
+                },
+            )
+            return self._dispatch_preclassified(route, routed_context)
+        except Exception:
+            return None
+
     def _clarification_result(
         self,
         context: RequestContext,
@@ -1967,6 +2024,9 @@ class RequestEngine:
         fast_simple_lookup = self._fast_simple_project_index_lookup(context)
         if fast_simple_lookup is not None:
             return fast_simple_lookup
+        fast_general_chat = self._fast_general_chat_passthrough(context)
+        if fast_general_chat is not None:
+            return fast_general_chat
         fast_lookup = self._fast_semantic_project_lookup(context)
         if fast_lookup is not None:
             return fast_lookup

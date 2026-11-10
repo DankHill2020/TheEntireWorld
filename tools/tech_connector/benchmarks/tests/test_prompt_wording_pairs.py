@@ -127,3 +127,21 @@ class PromptWordingPairsTests(unittest.TestCase):
         self.assertEqual("none_deterministic", route.model_tier)
         self.assertEqual("read_only", route.mutation_scope)
         self.assertFalse(route.requires_generation)
+
+    def test_general_explanation_is_not_misread_as_project_search(self):
+        from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
+
+        general = classify_prompt_route(
+            "Explain what a normal map is in two sentences.",
+            project_roots=["C:/depot/tools"],
+            active_path="",
+        )
+        project = classify_prompt_route(
+            "Explain how task.py works; do not edit any files.",
+            project_roots=["C:/depot/tools"],
+            active_path="",
+        )
+
+        self.assertEqual("chat", general.route)
+        self.assertEqual("llm.chat", general.execution_route)
+        self.assertEqual("project_search", project.route)

@@ -2940,7 +2940,19 @@ def classify_prompt_route(
             decision.reasons.append("Prompt requested prototype/planning without changing current code.")
         return _finalize_with_context(decision, lower)
 
-    if re.search(r"\b(explain|summarize|run through|how does|how do|how .+ works|why does|startup order|initialization|execution flow|architecture|what would i|how can|how would|how to|is there a way)\b", lower):
+    explanation_request = re.search(
+        r"\b(explain|summarize|run through|how does|how do|how .+ works|why does|startup order|initialization|execution flow|architecture|what would i|how can|how would|how to|is there a way)\b",
+        lower,
+    )
+    explanation_has_project_subject = bool(
+        file_ref
+        or symbol_ref
+        or re.search(
+            r"\b(?:project|codebase|repository|repo|source|file|files|function|functions|class|classes|method|methods|module|modules|symbol|symbols|callers?|callees?|imports?|dependency graph|startup order|initialization order|execution flow)\b",
+            lower,
+        )
+    )
+    if explanation_request and explanation_has_project_subject:
         return _finalize_with_context(PromptRouteDecision(
             route="project_search",
             provider="project_search",
