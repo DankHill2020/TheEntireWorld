@@ -1808,7 +1808,11 @@ def build_dcc_operation_params(host: str, operation: str, text: str) -> dict[str
             if any(_word_in_text(q, alias) for alias in aliases):
                 params["type"] = maya_type
                 break
-        type_match = re.search(r"\btype\s*=?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", text or "", re.IGNORECASE)
+        type_match = re.search(
+            r"\btype\b\s*(?:(?:=|is|of)\s*)?['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?",
+            text or "",
+            re.IGNORECASE,
+        )
         if type_match:
             params["type"] = type_match.group(1)
         if re.search(r"\b(control|controls|ctrl|ctrls)\b", q):

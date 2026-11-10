@@ -1171,6 +1171,8 @@ class UnrealExecutionAdapter(WindowDccExecutionAdapter):
 
     def query(self, request: DccExecutionRequest, context: RequestContext) -> DccDispatchResult:
         window = _window(context)
+        if request.target_identifier == "editor_state":
+            return self._query_unreal_editor_state_direct(request)
         if request.target_identifier == "project.snapshot":
             return self._execute_unreal_project_snapshot_direct(request)
         preset_result = self._execute_query_preset(request, context)
@@ -1620,6 +1622,61 @@ print(json.dumps(out))
             user_message=message if ok else f"Unreal selection query failed: {data}",
             rendered_output=message if ok else f"Unreal selection query failed: {data}",
             structured_data={"operation": "selection", "selection_query": data if isinstance(data, dict) else {"raw": data}},
+            raw_result=data,
+        )
+
+    def _query_unreal_editor_state_direct(self, request: DccExecutionRequest) -> DccDispatchResult:
+        """Return only the foreground editor state requested by conversational queries.
+
+        Unlike ``project.snapshot``, this deliberately avoids walking the asset
+        registry. A question about the current level and selection should stay a
+        constant-cost operation even in a very large project.
+        """
+        source = """
+import json
+import unreal
+out = {'current_level': '', 'selected_actors': [], 'selected_assets': [], 'errors': []}
+try:
+    world = unreal.EditorLevelLibrary.get_editor_world()
+    out['current_level'] = str(world.get_path_name()) if world else ''
+except Exception as exc:
+    out['errors'].append('current level: ' + str(exc))
+try:
+    actor_subsystem = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    actors = actor_subsystem.get_selected_level_actors() if actor_subsystem else []
+    out['selected_actors'] = [str(actor.get_name()) for actor in actors or []]
+except Exception as exc:
+    out['errors'].append('selected actors: ' + str(exc))
+try:
+    assets = unreal.EditorUtilityLibrary.get_selected_assets()
+    out['selected_assets'] = [str(asset.get_path_name()) for asset in assets or []]
+except Exception as exc:
+    out['errors'].append('selected assets: ' + str(exc))
+print(json.dumps(out))
+"""
+        ok, data = self._run_unreal_python(source, request)
+        state = data if isinstance(data, dict) else {}
+        level = str(state.get("current_level") or "unknown")
+        actors = [str(item) for item in state.get("selected_actors") or []]
+        assets = [str(item) for item in state.get("selected_assets") or []]
+        message = "\n".join(
+            [
+                "Unreal current editor state:",
+                f"- Current level: {level}",
+                f"- Selected actors: {', '.join(actors[:8]) if actors else 'none'}",
+                f"- Selected assets: {', '.join(assets[:8]) if assets else 'none'}",
+            ]
+        )
+        if state.get("errors"):
+            message += "\n- Warnings: " + "; ".join(str(item) for item in state.get("errors") or [])
+        failure = f"Unreal editor-state query failed: {data}"
+        return DccDispatchResult(
+            status="completed" if ok else "failed",
+            execution_environment=self.host,
+            operation_mode="query",
+            user_message=message if ok else failure,
+            rendered_output=message if ok else failure,
+            structured_data={"operation": "editor_state", "editor_state": state},
             raw_result=data,
         )
 

@@ -1976,6 +1976,33 @@ class RequestEngine:
         fast_atl = self._fast_atlassian_url_setup(context)
         if fast_atl is not None:
             return fast_atl
+        # Live host-state questions already have deterministic routing and a
+        # registered bridge query. Do not build the general reasoning-runtime
+        # packet first: that work adds seconds of unrelated project/context
+        # preparation to selection, scene, and connection checks.
+        try:
+            from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
+
+            live_query_route = classify_prompt_route(
+                context.text,
+                project_roots=list(context.project_roots or []),
+                active_path=context.current_file_path,
+            ).to_dict()
+            if (
+                live_query_route.get("model_tier") == "none_deterministic"
+                and live_query_route.get("route") in {"dcc_query", "connection_status"}
+                and not live_query_route.get("capability_gaps")
+            ):
+                routed_context = replace(
+                    context,
+                    extras={
+                        **dict(context.extras or {}),
+                        "prompt_route_decision": live_query_route,
+                    },
+                )
+                return self._dispatch_preclassified(live_query_route, routed_context)
+        except Exception:
+            pass
         context, _runtime_result = self.runtime_preparation.prepare(context)
         fast_conf = self._fast_confluence_doc_sourcing(context)
         if fast_conf is not None:

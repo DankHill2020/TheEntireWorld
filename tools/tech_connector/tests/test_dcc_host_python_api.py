@@ -103,6 +103,23 @@ class DccHostPythonAPITests(unittest.TestCase):
         params = build_dcc_operation_params("maya", "api.call", prompt)
         self.assertEqual(params["function"], "maya.api.OpenMaya.MGlobal.getActiveSelectionList")
 
+    def test_maya_scene_query_does_not_parse_plural_types_as_type_s(self):
+        params = build_dcc_operation_params(
+            "maya",
+            "scene.ls",
+            "List the currently selected objects in Maya and report their exact node types.",
+        )
+        self.assertEqual(params["selection"], True)
+        self.assertNotIn("type", params)
+
+    def test_maya_scene_query_preserves_explicit_type_filter(self):
+        params = build_dcc_operation_params(
+            "maya",
+            "scene.ls",
+            "List the selected Maya nodes with type=joint.",
+        )
+        self.assertEqual(params["type"], "joint")
+
     def test_reference_hints_distinguish_python_and_other_hosts(self):
         maya = reference_execution_hint("maya", "maya.api.OpenMaya.MGlobal")
         self.assertEqual(maya["kind"], "python_bridge_route")

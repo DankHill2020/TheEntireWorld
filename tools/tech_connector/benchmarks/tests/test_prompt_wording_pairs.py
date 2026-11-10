@@ -58,6 +58,16 @@ class PromptWordingPairsTests(unittest.TestCase):
         for prompt in ('Fix game/task.py but do not edit files.', 'Explain game/task.py; dont change it.', 'Fix game/task.py but dont run it.', 'Please do not mutate anything.'):
             self.assertTrue(_has_no_execute_guard(prompt.lower()),prompt)
 
+    def test_do_not_save_is_a_persistence_boundary_not_a_global_execution_block(self):
+        from tech_connector.services.prompt.prompt_route_rules import _has_no_execute_guard
+        from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
+
+        prompt = "In Maya, create a polygon cube named DemoCube and do not save the scene."
+        self.assertFalse(_has_no_execute_guard(prompt.lower()))
+        route = classify_prompt_route(prompt, project_roots=["C:/depot/tools"], active_path="")
+        self.assertNotEqual(route.mutation_scope, "read_only")
+        self.assertNotIn("Prompt explicitly blocked execution or mutation.", route.disqualifiers)
+
     def test_dependency_language_does_not_override_explicit_repair(self):
         from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
         prompts=(
@@ -102,3 +112,18 @@ class PromptWordingPairsTests(unittest.TestCase):
                 self.assertEqual(expected_mode,route.operation_mode)
                 self.assertEqual(expected_scope,route.mutation_scope)
                 self.assertEqual(expected_generation,route.requires_generation)
+
+    def test_unreal_editor_state_query_uses_lightweight_deterministic_route(self):
+        from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
+
+        route = classify_prompt_route(
+            "Report the current Unreal level, selected actors, and selected assets. Do not change anything.",
+            project_roots=["C:/depot/tools"],
+            active_path="",
+        )
+
+        self.assertEqual("dcc_query", route.route)
+        self.assertEqual("editor_state", route.target_identifier)
+        self.assertEqual("none_deterministic", route.model_tier)
+        self.assertEqual("read_only", route.mutation_scope)
+        self.assertFalse(route.requires_generation)

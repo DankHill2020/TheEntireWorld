@@ -1527,21 +1527,21 @@ def classify_prompt_route(
         target = phrase_intent.target or "selection"
         if host == "unreal" and target == "project":
             return _finalize_with_context(PromptRouteDecision(
-                route="unreal_capability",
-                provider="unreal",
-                intent_category="dcc_unreal_capability",
+                route="dcc_query",
+                provider="dcc",
+                intent_category="dcc_query",
                 host="unreal",
-                callable_name="ai_studio.synthetic.project_snapshot",
-                target_identifier="project.snapshot",
+                target_identifier="editor_state",
                 operation_mode="query",
                 mutation_scope="read_only",
                 risk_level="low",
                 confidence=phrase_intent.confidence,
                 requires_confirmation=False,
-                required_context=["unreal_reflection_index", "capability_graph", "argument_validation"],
+                requires_dcc_connection=True,
+                required_context=["dcc_connection"],
                 model_tier="none_deterministic",
-                reasons=list(phrase_intent.reasons or ["Prompt asks for a read-only Unreal project snapshot."]),
-                rejected_routes=["navigation.open_asset", "dcc_execute", "action_graph"],
+                reasons=list(phrase_intent.reasons or ["Prompt asks for lightweight read-only Unreal editor state."]),
+                rejected_routes=["project.snapshot", "navigation.open_asset", "dcc_execute", "action_graph"],
             ))
         keyword_args: dict[str, Any] = {}
         if host == "maya" and target == "scene.list_joints":
@@ -2177,6 +2177,24 @@ def classify_prompt_route(
 
     if host == "unreal" and known_unreal_operation:
         early_unreal_operation_key = str(known_unreal_operation.get("operation_key") or "")
+        if early_unreal_operation_key == "project.snapshot" and phrase_intent and phrase_intent.kind == "host_state_query":
+            return _finalize_with_context(PromptRouteDecision(
+                route="dcc_query",
+                provider="dcc",
+                intent_category="dcc_query",
+                host="unreal",
+                target_identifier="editor_state",
+                operation_mode="query",
+                mutation_scope="read_only",
+                risk_level="low",
+                confidence=max(0.92, phrase_intent.confidence),
+                requires_confirmation=False,
+                requires_dcc_connection=True,
+                required_context=["dcc_connection"],
+                model_tier="none_deterministic",
+                reasons=["Prompt asks only for current Unreal editor state, so skip the full project snapshot."],
+                rejected_routes=["project.snapshot", "unreal_capability", "project_search"],
+            ))
         if early_unreal_operation_key in {"project.snapshot", "blueprint.scan", "assets.inspect"}:
             return _finalize_with_context(PromptRouteDecision(
                 route="unreal_capability",

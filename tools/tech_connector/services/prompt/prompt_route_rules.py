@@ -1672,7 +1672,10 @@ def _has_no_execute_guard(lower: str) -> bool:
     """Distinguish a global no-action instruction from a code input contract."""
     source_edit=bool(_explicit_source_file_references(lower) and re.search(
         r'\b(?:fix|repair|repir|reapir|repiar|patch|implement|refactor|update|edit|modify)\b',lower))
-    pattern=r"\b(?:do not|don't|dont|never)\s+(run|execute|call|launch|apply|change|modify|edit|write|save|mutate)\b"
+    # "Do not save the scene/project" is a persistence boundary, not a global
+    # prohibition on requested in-memory edits. Save remains independently
+    # guarded by the operation and confirmation policy.
+    pattern=r"\b(?:do not|don't|dont|never)\s+(run|execute|call|launch|apply|change|modify|edit|write|mutate)\b"
     for match in re.finditer(pattern,lower):
         verb=match.group(1)
         if not source_edit or verb in {'run','execute','call','launch','apply'}:return True
