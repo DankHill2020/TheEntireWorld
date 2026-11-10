@@ -355,18 +355,28 @@ foreach ($qtModule in @(
 }
 foreach ($relativeData in @(
     "tech_connector\assets",
+    "tech_connector\bridges\godot",
     "tech_connector\config",
     "tech_connector\data",
     "tech_connector\docs",
     "tech_connector\knowledge",
     "tech_connector\mobile_app",
     "tech_connector\mobile_apk",
+    "tech_connector\plugins",
     "workflows"
 )) {
     $sourceData = Join-Path $stageDir $relativeData
     if (Test-Path -LiteralPath $sourceData) {
         $pyiArgs += @("--add-data", "$sourceData;$relativeData")
     }
+}
+
+$godotInstallerBatch = Join-Path $stageDir "tech_connector\installers\Install_Godot_AI_Studio_Bridge.bat"
+if (Test-Path -LiteralPath $godotInstallerBatch) {
+    $pyiArgs += @(
+        "--add-data",
+        "$godotInstallerBatch;tech_connector\installers"
+    )
 }
 
 if ($canonicalTier -eq "combined") {
@@ -409,6 +419,10 @@ foreach ($requiredFile in @(
     "_internal\tech_connector\game_engine\native\bin\tc_graph_runtime.dll",
     "_internal\tech_connector\game_engine\native\bin\tc_player.exe",
     "_internal\tech_connector\mobile_app\index.html"
+    "_internal\tech_connector\bridges\godot\plugin.cfg"
+    "_internal\tech_connector\bridges\godot\tech_connector_bridge.gd"
+    "_internal\tech_connector\installers\Install_Godot_AI_Studio_Bridge.bat"
+    "_internal\tech_connector\plugins\plugin_registry.json"
 )) {
     $requiredPath = Join-Path $frozenAppDir $requiredFile
     if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) {
