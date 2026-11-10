@@ -379,13 +379,27 @@ def connected_application_status(settings: dict[str, Any], command_router: Any =
     def dcc_status(app_id: str, name: str) -> dict[str, Any]:
         bridge = command_router._host_bridge_for_operation(app_id) if command_router else None
         port = bridge.find_port() if bridge and hasattr(bridge, "find_port") else None
+        try:
+            from tech_connector.game_engine.integration.dcc_operation_service import dcc_operation_registry
+
+            operation_count = len(dcc_operation_registry(app_id))
+        except Exception:
+            operation_count = 0
+        supports_raw = bool(getattr(getattr(bridge, "info", None), "supports_direct_execute", False))
+        capabilities = [f"{operation_count} typed operations"] if operation_count else []
+        if port:
+            capabilities.insert(0, "live scene context")
+            if supports_raw:
+                capabilities.append("direct host execution")
+        else:
+            capabilities.append("setup required")
         return {
             "id": app_id,
             "name": name,
             "category": "DCC/Engine",
             "connected": bool(port),
             "mode": f"bridge:{port}" if port else "bridge not detected",
-            "capabilities": ["live selection", "scene context", "execute python"] if port else ["setup required"],
+            "capabilities": capabilities,
         }
 
     rows = [
@@ -396,6 +410,10 @@ def connected_application_status(settings: dict[str, Any], command_router: Any =
         dcc_status("motionbuilder", "MotionBuilder"),
         dcc_status("unity", "Unity"),
         dcc_status("unreal", "Unreal Engine"),
+        dcc_status("3dsmax", "3ds Max"),
+        dcc_status("photoshop", "Adobe Photoshop"),
+        dcc_status("gimp", "GIMP"),
+        dcc_status("godot", "Godot"),
     ]
     try:
         from tech_connector.services.license_entitlement_service import entitlement_status_row

@@ -110,6 +110,17 @@
       "default_port": 7081,
       "supports_direct_execute": true,
       "supports_mcp": true
+    },
+    "godot": {
+      "enabled": true,
+      "display_name": "Godot",
+      "server": "bridges/host_mcp_server.py --host godot",
+      "domain": "godot",
+      "tool_domain": "godot.command",
+      "protocol": "socket-json",
+      "default_port": 7071,
+      "supports_direct_execute": false,
+      "supports_mcp": true
     }
   }
 }

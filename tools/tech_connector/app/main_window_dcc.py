@@ -2283,6 +2283,18 @@ class MainWindowDccMixin:
     def launch_houdini(self):
         self.launch_dcc("houdini")
 
+    def launch_godot(self):
+        self.launch_dcc("godot")
+
+    def launch_3dsmax(self):
+        self.launch_dcc("3dsmax")
+
+    def launch_photoshop(self):
+        self.launch_dcc("photoshop")
+
+    def launch_gimp(self):
+        self.launch_dcc("gimp")
+
     def show_dcc_driver_dialog(self, host: str = ""):
         try:
             from tech_connector.ui.dcc_driver_widget import open_dcc_driver_dialog
@@ -2578,6 +2590,23 @@ def find_dcc_executable(host: str) -> str | None:
         ],
         "unity": [
             r"C:\Program Files\Unity\Hub\Editor\*\Editor\Unity.exe",
+        ],
+        "houdini": [
+            r"C:\Program Files\Side Effects Software\Houdini *\bin\houdinifx.exe",
+            r"C:\Program Files\Side Effects Software\Houdini *\bin\houdini.exe",
+        ],
+        "3dsmax": [
+            r"C:\Program Files\Autodesk\3ds Max *\3dsmax.exe",
+        ],
+        "photoshop": [
+            r"C:\Program Files\Adobe\Adobe Photoshop *\Photoshop.exe",
+        ],
+        "gimp": [
+            r"C:\Program Files\GIMP *\bin\gimp-*.exe",
+        ],
+        "godot": [
+            r"C:\Program Files\Godot\Godot*.exe",
+            r"C:\Program Files\Godot Engine\Godot*.exe",
         ],
     }
 

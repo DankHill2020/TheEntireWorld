@@ -67,6 +67,7 @@ class OfficialAPINameIndexTests(unittest.TestCase):
             "3dsmax": "pymxs",
             "unity": "UnityEngine",
             "photoshop": "photoshop",
+            "godot": "Godot",
         }
         for host, name in samples.items():
             with self.subTest(host=host):

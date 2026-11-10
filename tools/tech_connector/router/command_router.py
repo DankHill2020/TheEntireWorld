@@ -15,6 +15,7 @@ from tech_connector.bridges.blender.blender_bridge import BlenderBridge
 from tech_connector.bridges.houdini.houdini_bridge import HoudiniBridge
 from tech_connector.bridges.photoshop.photoshop_bridge import PhotoshopBridge
 from tech_connector.bridges.gimp.gimp_bridge import GimpBridge
+from tech_connector.bridges.godot.godot_bridge import GodotBridge
 from tech_connector.bridges.maya.maya_bridge import MayaBridge
 from tech_connector.bridges.motionbuilder.motionbuilder_adapter import MotionBuilderAdapter
 from tech_connector.bridges.motionbuilder.motionbuilder_bridge import MotionBuilderBridge
@@ -46,6 +47,7 @@ HOST_ALIASES = {
     "3dsmax": ("3ds max", "3dsmax", "pymxs", "maxscript", ".max file"),
     "photoshop": ("photoshop", "psd", "batchplay", "uxp"),
     "gimp": ("gimp", "python-fu", "script-fu"),
+    "godot": ("godot", "gdscript", "tscn", "godot engine"),
 }
 
 DEFAULT_TOOL_DOMAINS = {
@@ -59,6 +61,7 @@ DEFAULT_TOOL_DOMAINS = {
     "3dsmax": "max_tools",
     "photoshop": "photoshop.command",
     "gimp": "gimp.command",
+    "godot": "godot.command",
 }
 
 TOOL_DOMAIN_ALIASES = {
@@ -143,6 +146,7 @@ class CommandRouter:
         self.max = MaxBridge()
         self.photoshop = PhotoshopBridge()
         self.gimp = GimpBridge()
+        self.godot = GodotBridge()
         self.motionbuilder_adapter = MotionBuilderAdapter()
         self.substance_painter = SubstancePainterBridge()
         self.unity = UnityBridge()
@@ -244,6 +248,10 @@ class CommandRouter:
                 command = function_path.removeprefix("gimp.command.")
                 ok, result = self.gimp.execute_command(command, kwargs)
                 return "GIMP Command", ok, result
+            if host == "godot":
+                command = function_path.removeprefix("godot.command.")
+                ok, result = self.godot.execute_command(command, kwargs)
+                return "Godot Command", ok, result
             if host == "unity":
                 return (
                     "Unity Function",
@@ -261,6 +269,7 @@ class CommandRouter:
     def _host_bridge_for_operation(self, host: str):
         return {
             "maya": self.maya,
+            "unreal": self.unreal,
             "blender": self.blender,
             "substance_painter": self.substance_painter,
             "motionbuilder": self.motionbuilder,
@@ -269,6 +278,7 @@ class CommandRouter:
             "3dsmax": self.max,
             "photoshop": self.photoshop,
             "gimp": self.gimp,
+            "godot": self.godot,
         }.get(host)
 
     def dcc_context_snapshot(self, host: str) -> str:

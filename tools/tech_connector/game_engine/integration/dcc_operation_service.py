@@ -946,6 +946,42 @@ GIMP_OPERATIONS: dict[str, DccOperation] = {
 }
 
 
+GODOT_OPERATIONS: dict[str, DccOperation] = {
+    "scene.snapshot": DccOperation(
+        "scene.snapshot", "Godot Scene Snapshot", "godot.command.scene.snapshot",
+        optional={"selected_only": False, "limit": 500},
+        description="Read the active Godot scene tree and Node3D transforms.",
+    ),
+    "scene.list_nodes": DccOperation(
+        "scene.list_nodes", "Godot List Nodes", "godot.command.scene.list_nodes",
+        optional={"selected_only": False, "limit": 500},
+        description="List nodes in the active Godot scene.",
+    ),
+    "scene.select_node": DccOperation(
+        "scene.select_node", "Godot Select Node", "godot.command.scene.select_node",
+        required=("node_path",), mutates_project=True,
+        description="Select a node in the Godot editor by scene path.",
+    ),
+    "scene.create_node": DccOperation(
+        "scene.create_node", "Godot Create Node", "godot.command.scene.create_node",
+        optional={"type": "Node3D", "name": "TechConnectorNode", "parent_path": ""},
+        mutates_project=True,
+        description="Create an instantiable Godot Node type under the active scene.",
+    ),
+    "scene.set_transform": DccOperation(
+        "scene.set_transform", "Godot Set Node Transform", "godot.command.scene.set_transform",
+        required=("node_path",), optional={"position": None, "rotation_degrees": None, "scale": None},
+        mutates_project=True,
+        description="Set position, rotation, or scale on a Godot Node3D.",
+    ),
+    "scene.save": DccOperation(
+        "scene.save", "Godot Save Scene", "godot.command.scene.save",
+        mutates_project=True,
+        description="Save the active Godot scene through the editor.",
+    ),
+}
+
+
 DESKTOP_OPERATIONS: dict[str, DccOperation] = {
     "window.inspect": DccOperation(
         key="window.inspect",
@@ -989,6 +1025,7 @@ def dcc_operation_registry(host: str) -> dict[str, Any]:
             "max": MAX_OPERATIONS,
             "photoshop": PHOTOSHOP_OPERATIONS,
             "gimp": GIMP_OPERATIONS,
+            "godot": GODOT_OPERATIONS,
             "desktop": DESKTOP_OPERATIONS,
         }.get(normalized, {})
     )
@@ -1132,6 +1169,7 @@ DCC_HOST_ALIASES = {
     "substance_painter": ("substance painter", "substance", "painter"),
     "motionbuilder": ("motionbuilder", "motion builder", "mobu"),
     "unity": ("unity",),
+    "godot": ("godot", "gdscript", "tscn"),
     "houdini": ("houdini", "hou", "hip", "hdri"),
 }
 
@@ -1141,6 +1179,7 @@ DCC_TOOL_DOMAINS = {
     "substance_painter": "substance_painter_tools",
     "motionbuilder": "motionbuilder_tools",
     "unity": "unity_tools",
+    "godot": "godot.command",
     "houdini": "houdini_tools",
 }
 

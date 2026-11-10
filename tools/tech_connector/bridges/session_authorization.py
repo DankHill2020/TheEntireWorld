@@ -31,6 +31,7 @@ SUPPORTED_HOSTS = (
     "unity",
     "3dsmax",
     "gimp",
+    "godot",
     "standalone",
 )
 SESSION_FILENAME = "bridge_session.json"

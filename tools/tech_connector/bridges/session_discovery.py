@@ -27,6 +27,7 @@ PORT_DISCOVERY_SETTINGS: dict[str, tuple[str, str, int]] = {
     "unity": ("UNITY_COMMAND_PORT", "UNITY_COMMAND_PORT_SCAN_COUNT", 10),
     "photoshop": ("PHOTOSHOP_BRIDGE_PORT", "PHOTOSHOP_PORT_SCAN_COUNT", 5),
     "gimp": ("GIMP_COMMAND_PORT", "GIMP_PORT_SCAN_COUNT", 5),
+    "godot": ("GODOT_COMMAND_PORT", "GODOT_COMMAND_PORT_SCAN_COUNT", 20),
 }
 _REGISTRY_LOCK = threading.Lock()
 

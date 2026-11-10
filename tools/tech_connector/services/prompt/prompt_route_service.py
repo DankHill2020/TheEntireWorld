@@ -19,6 +19,7 @@ HOST_ALIASES = {
     "motionbuilder": ("motionbuilder", "motion builder", "mobu"),
     "unity": ("unity",),
     "houdini": ("houdini", "hou", "hip"),
+    "godot": ("godot", "gdscript", "tscn"),
 }
 
 IMPLICIT_HOST_PATTERNS = {

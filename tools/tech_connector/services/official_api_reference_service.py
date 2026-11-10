@@ -14,6 +14,17 @@ from typing import Any
 
 INDEX_PATH = Path(__file__).resolve().parents[1] / "docs" / "official_api_name_index.json"
 
+SUPPLEMENTAL_VENDOR_ENTRY_POINTS = (
+    {
+        "host": "godot",
+        "family": "official API entry point",
+        "version": "stable",
+        "name": "Godot",
+        "label": "Godot Engine class reference",
+        "url": "https://docs.godotengine.org/en/stable/classes/",
+    },
+)
+
 _PYTHON_BRIDGE_HOSTS = frozenset({
     "3dsmax", "maya", "unreal", "blender", "houdini",
     "motionbuilder", "substance_painter",
@@ -27,7 +38,7 @@ def official_api_index_status() -> dict[str, Any]:
     if payload.get("schema") != "tech_connector.official_api_name_index.v1":
         raise ValueError("Unsupported official API reference index")
     hosts: dict[str, dict[str, Any]] = {}
-    for item in payload.get("entries") or []:
+    for item in [*(payload.get("entries") or []), *SUPPLEMENTAL_VENDOR_ENTRY_POINTS]:
         if not isinstance(item, dict):
             continue
         host = str(item.get("host") or "").strip().lower()
@@ -65,7 +76,10 @@ def official_api_index_status() -> dict[str, Any]:
         "index_file": str(INDEX_PATH),
         "reference_count": sum(row["reference_count"] for row in normalized.values()),
         "hosts": normalized,
-        "sources": list(payload.get("sources") or []),
+        "sources": list(dict.fromkeys([
+            *(payload.get("sources") or []),
+            *(item["url"] for item in SUPPLEMENTAL_VENDOR_ENTRY_POINTS),
+        ])),
     }
 
 
@@ -105,7 +119,7 @@ def _entries() -> tuple[dict[str, str], ...]:
     if payload.get("schema") != "tech_connector.official_api_name_index.v1":
         raise ValueError("Unsupported official API reference index")
     result = []
-    for item in payload.get("entries", ()):
+    for item in [*(payload.get("entries") or []), *SUPPLEMENTAL_VENDOR_ENTRY_POINTS]:
         if not isinstance(item, dict):
             continue
         url = str(item.get("url") or "")

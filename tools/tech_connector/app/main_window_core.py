@@ -1294,6 +1294,44 @@ class MainWindowCoreMixin:
             except Exception:
                 statuses["unity"] = ("unknown", "Not running")
 
+            # Remaining registered DCC and engine bridges. These use the same
+            # cheap port probe as the original cards and stay off the UI thread.
+            additional_hosts = (
+                (
+                    "houdini", "tech_connector.bridges.houdini.houdini_bridge", "HoudiniBridge",
+                    ("houdinifx.exe", "houdini.exe"),
+                ),
+                (
+                    "3dsmax", "tech_connector.bridges.max.max_bridge", "MaxBridge",
+                    ("3dsmax.exe",),
+                ),
+                (
+                    "photoshop", "tech_connector.bridges.photoshop.photoshop_bridge", "PhotoshopBridge",
+                    ("Photoshop.exe",),
+                ),
+                (
+                    "gimp", "tech_connector.bridges.gimp.gimp_bridge", "GimpBridge",
+                    ("gimp.exe", "gimp-3.0.exe", "gimp-2.10.exe"),
+                ),
+                (
+                    "godot", "tech_connector.bridges.godot.godot_bridge", "GodotBridge",
+                    ("Godot.exe", "Godot_v4.6-stable_win64.exe", "Godot_v4.5-stable_win64.exe"),
+                ),
+            )
+            for host_key, module_name, class_name, process_names in additional_hosts:
+                try:
+                    module = __import__(module_name, fromlist=[class_name])
+                    bridge_factory = getattr(module, class_name)
+                    port = bridge_port(host_key, bridge_factory)
+                    if port:
+                        statuses[host_key] = ("ok", f"Connected :{port}")
+                    elif any(is_process_running(name) for name in process_names):
+                        statuses[host_key] = ("warn", "Open (Bridge offline)")
+                    else:
+                        statuses[host_key] = ("unknown", "Not running")
+                except Exception:
+                    statuses[host_key] = ("unknown", "Not running")
+
             try:
                 self.dcc_statuses_ready.emit(statuses)
             except Exception:

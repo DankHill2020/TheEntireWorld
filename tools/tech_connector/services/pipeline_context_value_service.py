@@ -25,6 +25,7 @@ HOST_LABELS = {
     "motionbuilder": "MotionBuilder",
     "3dsmax": "3ds Max",
     "substance_painter": "Substance Painter",
+    "godot": "Godot",
 }
 
 _SELECTION_NAMES = {

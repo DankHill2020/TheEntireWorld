@@ -23,7 +23,7 @@ from tech_connector.game_engine.integration.dcc_operation_service import (
 
 MCP_HOSTS = (
     "maya", "unreal", "blender", "houdini", "unity", "motionbuilder",
-    "3dsmax", "substance_painter", "photoshop", "gimp",
+    "3dsmax", "substance_painter", "photoshop", "gimp", "godot",
 )
 MUTATION_ENV = "TECH_CONNECTOR_MCP_ALLOW_MUTATION"
 RAW_EXECUTION_ENV = "TECH_CONNECTOR_MCP_ALLOW_RAW_EXECUTION"
@@ -251,6 +251,11 @@ class HostMcpFacade:
         if self.host == "gimp":
             command = str(operation.function).removeprefix("gimp.command.")
             return self._normalize_response(self.bridge.execute_command(command, params, port=self._target_port()))
+        if self.host == "godot":
+            command = str(operation.function).removeprefix("godot.command.")
+            return self._normalize_response(
+                self.bridge.execute_command(command, params, port=self._target_port(), timeout=timeout)
+            )
         if self.host == "photoshop":
             command = str(operation.function).removeprefix("photoshop.command.")
             if command == "document.batch_play":

@@ -141,7 +141,10 @@ def _host_availability(
     command_router: Any = None,
     include_live_checks: bool = False,
 ) -> dict[str, HostAvailability]:
-    host_ids = ("maya", "unreal", "blender", "substance_painter", "motionbuilder", "unity", "houdini")
+    host_ids = (
+        "maya", "unreal", "blender", "substance_painter", "motionbuilder", "unity",
+        "houdini", "3dsmax", "photoshop", "gimp", "godot",
+    )
     hosts: dict[str, HostAvailability] = {}
     for host in host_ids:
         row = dict(status_cards.get(host) or {})

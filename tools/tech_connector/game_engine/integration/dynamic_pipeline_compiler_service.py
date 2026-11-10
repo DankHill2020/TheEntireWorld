@@ -33,6 +33,7 @@ _HOST_ALIASES = {
     "substance painter": "substance_painter",
     "substance_painter": "substance_painter",
     "unity": "unity",
+    "godot": "godot",
     "tech connector engine": "tech_connector",
     "tech connector": "tech_connector",
     "tc engine": "tech_connector",

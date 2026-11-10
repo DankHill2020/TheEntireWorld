@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import (
     QFrame,
+    QGridLayout,
     QHBoxLayout,
     QLabel,
     QProgressBar,
@@ -38,8 +39,19 @@ STATUS_CARD_KEYS = [
     ("blender", "Blender"),
     ("substance_painter", "Substance"),
     ("motionbuilder", "MotionBuilder"),
+    ("unity", "Unity"),
+    ("houdini", "Houdini"),
+    ("3dsmax", "3ds Max"),
+    ("photoshop", "Photoshop"),
+    ("gimp", "GIMP"),
+    ("godot", "Godot"),
     ("integrations", "Integrations"),
 ]
+
+DCC_STATUS_KEYS = {
+    "maya", "unreal", "blender", "substance_painter", "motionbuilder",
+    "unity", "houdini", "3dsmax", "photoshop", "gimp", "godot",
+}
 
 
 class ClickableStatusCard(QLabel):
@@ -52,11 +64,11 @@ class ClickableStatusCard(QLabel):
         self.setMaximumWidth(118)
         self.setMaximumHeight(24)
         self.setToolTip(label)
-        if key in {"maya", "unreal", "blender", "substance_painter", "motionbuilder", "unity"}:
+        if key in DCC_STATUS_KEYS:
             self.setToolTip(f"Double-click to launch {label}")
 
     def mouseDoubleClickEvent(self, event):
-        if self.key in {"maya", "unreal", "blender", "substance_painter", "motionbuilder", "unity"}:
+        if self.key in DCC_STATUS_KEYS:
             if hasattr(self.window, "launch_dcc"):
                 self.window.launch_dcc(self.key)
         super().mouseDoubleClickEvent(event)
@@ -109,15 +121,16 @@ def build_system_status_panel(window) -> QWidget:
     body_layout.setContentsMargins(6, 5, 6, 5)
     body_layout.setSpacing(4)
 
-    cards_row = QHBoxLayout()
-    cards_row.setSpacing(6)
+    cards_row = QGridLayout()
+    cards_row.setHorizontalSpacing(6)
+    cards_row.setVerticalSpacing(5)
     window.status_cards = {}
-    for key, label in STATUS_CARD_KEYS:
+    for index, (key, label) in enumerate(STATUS_CARD_KEYS):
         card = ClickableStatusCard(key, label, window)
         text, style = format_status_card(key, "unknown", "Not checked")
         card.setText(text)
         card.setStyleSheet(style)
-        cards_row.addWidget(card)
+        cards_row.addWidget(card, index // 8, index % 8)
         window.status_cards[key] = card
     body_layout.addLayout(cards_row)
 

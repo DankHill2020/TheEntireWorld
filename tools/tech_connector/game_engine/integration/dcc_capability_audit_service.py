@@ -24,6 +24,7 @@ DCC_AUDIT_SCHEMA = "tech_connector.dcc_capability_audit.v1"
 AUDITED_HOSTS = (
     "tech_connector", "maya", "blender", "3dsmax", "motionbuilder",
     "houdini", "substance_painter", "unreal", "unity", "photoshop", "gimp",
+    "godot",
 )
 
 
@@ -210,7 +211,7 @@ def _callable_contract_exists(function: str, *, host: str = "") -> bool:
         return False
     if path.startswith("ai_studio."):
         return host in {"maya", "blender"}
-    if path.startswith(("photoshop.command.", "gimp.command.", "unity.command.")):
+    if path.startswith(("photoshop.command.", "gimp.command.", "unity.command.", "godot.command.")):
         return True
     module_name, attribute = path.rsplit(".", 1)
     source_path = _workspace_python_source(module_name)

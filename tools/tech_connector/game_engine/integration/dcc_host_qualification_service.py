@@ -140,6 +140,10 @@ HOST_ROLE_PROFILES: dict[str, DccHostRoleProfile] = {
         "gimp", "Scripted image conversion and PBR texture channel assembly",
         ("image.convert_batch", "texture.pack_pbr", "script.run"),
     ),
+    "godot": DccHostRoleProfile(
+        "godot", "Scene assembly, node editing, and runtime project integration",
+        ("scene.snapshot", "scene.select_node", "scene.create_node", "scene.set_transform", "scene.save"),
+    ),
 }
 
 
@@ -591,6 +595,9 @@ def bridge_for_host(host: str) -> Any:
     if host == "gimp":
         from tech_connector.bridges.gimp.gimp_bridge import GimpBridge
         return GimpBridge()
+    if host == "godot":
+        from tech_connector.bridges.godot.godot_bridge import GodotBridge
+        return GodotBridge()
     raise ValueError(f"Unsupported DCC qualification host: {host}")
 
 
