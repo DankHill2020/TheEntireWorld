@@ -30,9 +30,16 @@ def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
     prefix = facade.host.replace("3dsmax", "max").replace("_", "")
     server = fastmcp_class(f"TechConnector-{facade.host}")
 
-    def register(name: str, function):
+    def register(name: str, function, *, read_only: bool = False):
         function.__name__ = f"{prefix}_{name}"
-        return server.tool()(function)
+        annotations = None
+        if read_only:
+            annotations = {
+                "readOnlyHint": True,
+                "destructiveHint": False,
+                "idempotentHint": True,
+            }
+        return server.tool(annotations=annotations)(function)
 
     def status() -> str:
         """Return bridge reachability, active ports, policy flags, and operation count."""
@@ -74,6 +81,10 @@ def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
         """Run raw host code only when raw execution and mutation policies explicitly allow it."""
         return json.dumps(facade.execute_python(code, approved=approved, timeout=timeout), indent=2, default=str)
 
+    read_only_tools = {
+        "status", "sessions", "operation_catalog", "capability_manifest",
+        "workflow_catalog", "offline_api_qualification", "validate_operation",
+    }
     for name, function in (
         ("status", status), ("sessions", sessions), ("select_session", select_session),
         ("operation_catalog", operation_catalog), ("capability_manifest", capability_manifest),
@@ -81,7 +92,7 @@ def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
         ("validate_operation", validate_operation),
         ("run_operation", run_operation), ("execute_python", execute_python),
     ):
-        register(name, function)
+        register(name, function, read_only=name in read_only_tools)
     return server
 
 

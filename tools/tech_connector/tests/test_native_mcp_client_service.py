@@ -1,0 +1,232 @@
+import json
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+
+from tech_connector.services.action_execution_engine import (
+    ActionExecutionEngine,
+    ExecutionContext,
+    default_action_handler_registry,
+)
+from tech_connector.services.native_mcp_client_service import NativeMcpClientService
+from tech_connector.services.prompt.prompt_execution_context_service import (
+    _action_catalog,
+    _validate_planning_result,
+)
+
+
+class FakeTool:
+    def __init__(self, name, *, read_only=False):
+        self.name = name
+        self.annotations = {"readOnlyHint": read_only}
+
+    def model_dump(self, **_kwargs):
+        return {
+            "name": self.name,
+            "inputSchema": {"type": "object"},
+            "annotations": self.annotations,
+        }
+
+
+class FakeContent:
+    def model_dump(self, **_kwargs):
+        return {"type": "text", "text": "connected"}
+
+
+class FakeSession:
+    def __init__(self):
+        self.tools = [FakeTool("status", read_only=True), FakeTool("modify")]
+        self.calls = []
+
+    async def list_tools(self):
+        return SimpleNamespace(tools=self.tools)
+
+    async def call_tool(self, name, arguments):
+        self.calls.append((name, arguments))
+        return SimpleNamespace(
+            isError=False,
+            content=[FakeContent()],
+            structuredContent={"connected": True},
+        )
+
+
+def _service(tmp_path):
+    config = tmp_path / "mcp.json"
+    config.write_text(json.dumps({"mcpServers": {"demo": {"command": "demo-server"}}}))
+    session = FakeSession()
+
+    @asynccontextmanager
+    async def connector(_spec):
+        yield session
+
+    return NativeMcpClientService(config, connector=connector), session
+
+
+def test_native_client_lists_and_calls_read_only_tool(tmp_path):
+    service, session = _service(tmp_path)
+
+    listing = service.list_tools("demo")
+    receipt = service.call_tool("demo", "status", {}, require_read_only=True)
+
+    assert listing["ok"] is True
+    assert listing["tool_count"] == 2
+    assert receipt["ok"] is True
+    assert receipt["read_only"] is True
+    assert receipt["structured_content"] == {"connected": True}
+    assert session.calls == [("status", {})]
+
+
+def test_native_receipt_redacts_sensitive_arguments_without_changing_call(tmp_path):
+    service, session = _service(tmp_path)
+    arguments = {"name": "demo", "api_key": "secret-value", "nested": {"access_token": "token"}}
+
+    receipt = service.call_tool("demo", "modify", arguments)
+
+    assert session.calls == [("modify", arguments)]
+    assert receipt["arguments"] == {
+        "name": "demo",
+        "api_key": "[REDACTED]",
+        "nested": {"access_token": "[REDACTED]"},
+    }
+
+
+def test_read_only_path_rejects_unannotated_mutating_tool(tmp_path):
+    service, session = _service(tmp_path)
+
+    receipt = service.call_tool("demo", "modify", {"value": 1}, require_read_only=True)
+
+    assert receipt["ok"] is False
+    assert receipt["status"] == "approval_required"
+    assert session.calls == []
+
+
+def test_mcp_mutation_action_requires_action_graph_approval():
+    registry = default_action_handler_registry()
+    engine = ActionExecutionEngine(registry)
+    plan = {
+        "plan_id": "mcp_approval",
+        "actions": [{
+            "id": "external",
+            "type": "mcp_call_tool",
+            "args": {"server": "demo", "tool": "modify", "arguments": {}},
+        }],
+    }
+
+    report = engine.execute_plan(plan, ExecutionContext(approved=False))
+
+    assert registry.require("mcp_list_tools").mutability == "read_only"
+    assert registry.require("mcp_read_tool").mutability == "read_only"
+    assert registry.require("mcp_call_tool").approval_policy == "explicit"
+    assert report["status"] == "approval_required"
+
+
+def test_compact_inventory_discovers_named_server_once_and_uses_cache(tmp_path):
+    service, session = _service(tmp_path)
+    calls = 0
+    original = session.list_tools
+
+    async def counted_list_tools():
+        nonlocal calls
+        calls += 1
+        return await original()
+
+    session.list_tools = counted_list_tools
+
+    unrelated = service.compact_inventory("Explain dependency graphs")
+    first = service.compact_inventory("Check demo through MCP")
+    second = service.compact_inventory("Show demo MCP status")
+
+    assert unrelated["tools"] == []
+    assert first["selected_server"] == "demo"
+    assert [item["name"] for item in first["tools"]] == ["status", "modify"]
+    assert first["tools"][0]["read_only"] is True
+    assert second["discovery_status"] == "cached"
+    assert calls == 1
+
+
+def test_amateur_mcp_prompt_selects_native_read_only_status_tool():
+    result = _validate_planning_result(
+        {"primary_route": "chat", "function_calls": [], "confidence": 0.7},
+        _action_catalog(),
+        {},
+        original_prompt="Can you check Maya through MCP?",
+        mcp_context={
+            "configured": True,
+            "selected_server": "maya",
+            "tools": [{"name": "maya_status", "description": "Check connection status", "read_only": True}],
+        },
+    )
+
+    assert result["primary_route"] == "mcp_native"
+    assert result["function_calls"] == [{
+        "action_type": "mcp_read_tool",
+        "arguments": {"server": "maya", "tool": "maya_status", "arguments": {}},
+        "reason": "Use the configured native MCP capability selected from live tool discovery.",
+    }]
+    assert result["mutation_requested"] is False
+
+
+def test_precise_mutating_mcp_prompt_keeps_arguments_and_approval_path():
+    result = _validate_planning_result(
+        {
+            "primary_route": "chat",
+            "function_calls": [{
+                "action_type": "mcp_call_tool",
+                "arguments": {
+                    "server": "demo",
+                    "tool": "modify",
+                    "arguments": {"value": 3},
+                },
+            }],
+            "confidence": 0.8,
+        },
+        _action_catalog(),
+        {},
+        original_prompt="Use demo MCP modify with value 3",
+        mcp_context={
+            "configured": True,
+            "selected_server": "demo",
+            "tools": [{"name": "modify", "description": "Change a value", "read_only": False}],
+        },
+    )
+
+    call = result["function_calls"][0]
+    assert call["action_type"] == "mcp_call_tool"
+    assert call["arguments"]["arguments"] == {"value": 3}
+    assert result["mutation_requested"] is True
+
+
+def test_native_mcp_plan_survives_route_and_provider_compilation():
+    from reasoning_runtime.engine.request_context import RequestContext
+    from tech_connector.engine.providers import ActionGraphProvider
+    from tech_connector.services.prompt.prompt_intent_service import (
+        understand_prompt_request_deterministic,
+    )
+    from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
+    from tech_connector.services.prompt.prompt_task_splitter_service import build_request_task_graph
+
+    prompt = "Can you check Maya through MCP?"
+    understanding = understand_prompt_request_deterministic(prompt, host="maya")
+    task_graph = build_request_task_graph(prompt, host="maya", understanding=understanding)
+    execution_context = {
+        "request_understanding": understanding.to_dict(),
+        "task_graph": task_graph,
+        "planning_result": {
+            "function_calls": [{
+                "action_type": "mcp_read_tool",
+                "arguments": {"server": "maya", "tool": "maya_status", "arguments": {}},
+                "reason": "Check the configured Maya MCP connection.",
+            }],
+        },
+    }
+
+    decision = classify_prompt_route(prompt, execution_context=execution_context)
+    plan = ActionGraphProvider()._plan_from_route_decision(
+        RequestContext(text=prompt, extras={"prompt_route_decision": decision.to_dict()}),
+        decision.to_dict(),
+    )
+
+    assert decision.route == "action_graph"
+    assert decision.provider == "action_graph"
+    assert decision.requires_confirmation is False
+    assert plan["actions"][0]["type"] == "mcp_read_tool"
+    assert plan["actions"][0]["args"]["tool"] == "maya_status"

@@ -609,8 +609,14 @@ class ActionExecutionEngine:
         ]
         warnings = list(validation.get("warnings") or [])
         for action in graph.get("actions") or []:
-            if not self.registry.get(action["type"]):
+            handler = self.registry.get(action["type"])
+            if not handler:
                 errors.append(f"{action['id']}: unsupported action type {action['type']!r}")
+                continue
+            # The executing registry is authoritative. Planner-provided metadata
+            # must never weaken the permission contract for a registered action.
+            action["mutability"] = handler.mutability
+            action["requires_approval"] = handler.mutability != MUTABILITY_READ_ONLY
         order = self._dependency_order(graph)
         if not order["valid"]:
             errors.extend(order["errors"])
@@ -739,6 +745,7 @@ class ActionExecutionEngine:
             self._emit(context, ActionEvent("execution_completed", execution_id, plan_id, status="rejected", summary="Action plan rejected during validation", diagnostics=validation))
             return report
 
+        graph = validation["graph"]
         self._emit(context, ActionEvent("plan_validated", execution_id, plan_id, status="ok", summary="Action plan validated"))
         approval = self.analyze_approval_requirements(graph)
         structural_preflight = self._pipeline_preflight(
@@ -1697,6 +1704,37 @@ def default_action_handler_registry() -> ActionHandlerRegistry:
     registry.register(ActionHandler("execute_dcc", "tech_connector.game_engine.integration.dcc_execution_service", mutability="dcc_mutation", execute_fn=lambda a, c: _handle_execute_dcc(a, c)))
     registry.register(ActionHandler("execute_dcc_capability", "tech_connector.services.project_intelligence_service/unreal capability services", mutability="dcc_mutation", execute_fn=lambda a, c: _handle_execute_dcc_capability(a, c)))
     registry.register(ActionHandler("execute_unreal_python", "tech_connector.bridges.unreal.unreal_bridge.execute_python", mutability="dcc_mutation", execute_fn=lambda a, c: _handle_execute_unreal_python(a, c)))
+    mcp_schema = {
+        "type": "object",
+        "required": ["server"],
+        "properties": {
+            "server": {"type": "string"},
+            "tool": {"type": "string"},
+            "arguments": {"type": "object"},
+            "timeout": {"type": "number", "minimum": 1, "maximum": 300},
+        },
+        "additionalProperties": False,
+    }
+    registry.register(ActionHandler(
+        "mcp_list_tools",
+        "tech_connector.services.native_mcp_client_service.NativeMcpClientService",
+        input_schema=mcp_schema,
+        execute_fn=lambda a, c: _handle_mcp_list_tools(a, c),
+    ))
+    registry.register(ActionHandler(
+        "mcp_read_tool",
+        "tech_connector.services.native_mcp_client_service.NativeMcpClientService",
+        input_schema={**mcp_schema, "required": ["server", "tool"]},
+        execute_fn=lambda a, c: _handle_mcp_read_tool(a, c),
+    ))
+    registry.register(ActionHandler(
+        "mcp_call_tool",
+        "tech_connector.services.native_mcp_client_service.NativeMcpClientService",
+        mutability="external_mutation",
+        approval_policy="explicit",
+        input_schema={**mcp_schema, "required": ["server", "tool"]},
+        execute_fn=lambda a, c: _handle_mcp_call_tool(a, c),
+    ))
     registry.register(ActionHandler("execute_workflow", "generated workflow callable", mutability="dcc_mutation", execute_fn=lambda a, c: {"ok": False, "error": "execute_workflow requires a registered workflow runner adapter"}))
     registry.register(ActionHandler("asset_source_search", "tech_connector.services.external_asset_acquisition_service", execute_fn=lambda a, c: _handle_asset_source_search(a, c)))
     registry.register(ActionHandler("download_or_ingest_asset", "tech_connector.services.external_asset_acquisition_service", mutability="external_mutation", execute_fn=lambda a, c: _handle_download_or_ingest_asset(a, c)))
@@ -2277,6 +2315,66 @@ def _handle_execute_unreal_python(action: dict[str, Any], context: ExecutionCont
             return {"ok": bool(ok), "output": output}
         return {"ok": bool(response), "output": response}
     return {"ok": False, "error": "No Unreal bridge adapter is available."}
+
+
+def _mcp_config_path(action: dict[str, Any], context: ExecutionContext) -> str:
+    args = _action_args(action)
+    explicit = str(args.get("config") or "").strip()
+    if explicit:
+        return explicit
+    settings = getattr(context.app_service, "settings", {}) if context.app_service is not None else {}
+    return str((settings or {}).get("config") or "").strip()
+
+
+def _handle_mcp_list_tools(action: dict[str, Any], context: ExecutionContext) -> dict[str, Any]:
+    from tech_connector.services.native_mcp_client_service import NativeMcpClientService
+
+    args = _action_args(action)
+    config = _mcp_config_path(action, context)
+    if not config:
+        return {"ok": False, "error": "No MCP configuration is selected."}
+    service = NativeMcpClientService(config)
+    server = str(args.get("server") or "").strip()
+    if not server:
+        return {"ok": True, "servers": service.configured_servers()}
+    return service.list_tools(server, timeout=float(args.get("timeout") or 15.0))
+
+
+def _handle_mcp_read_tool(action: dict[str, Any], context: ExecutionContext) -> dict[str, Any]:
+    from tech_connector.services.native_mcp_client_service import NativeMcpClientService
+
+    args = _action_args(action)
+    config = _mcp_config_path(action, context)
+    if not config:
+        return {"ok": False, "error": "No MCP configuration is selected."}
+    return NativeMcpClientService(config).call_tool(
+        str(args.get("server") or ""),
+        str(args.get("tool") or ""),
+        dict(args.get("arguments") or {}),
+        timeout=float(args.get("timeout") or 30.0),
+        require_read_only=True,
+    )
+
+
+def _handle_mcp_call_tool(action: dict[str, Any], context: ExecutionContext) -> dict[str, Any]:
+    from tech_connector.services.native_mcp_client_service import NativeMcpClientService
+
+    if not context.approved:
+        return {
+            "ok": False,
+            "status": "approval_required",
+            "error": "MCP tool execution requires approval because the external server controls its side effects.",
+        }
+    args = _action_args(action)
+    config = _mcp_config_path(action, context)
+    if not config:
+        return {"ok": False, "error": "No MCP configuration is selected."}
+    return NativeMcpClientService(config).call_tool(
+        str(args.get("server") or ""),
+        str(args.get("tool") or ""),
+        dict(args.get("arguments") or {}),
+        timeout=float(args.get("timeout") or 30.0),
+    )
 
 
 def _handle_asset_source_search(action: dict[str, Any], context: ExecutionContext) -> dict[str, Any]:

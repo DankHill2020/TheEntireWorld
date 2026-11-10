@@ -475,6 +475,39 @@ class ActionGraphProvider:
             return False
 
     def _plan_from_route_decision(self, context: RequestContext, route_decision: dict) -> dict | None:
+        planning_result = dict(
+            dict(route_decision.get("execution_context") or {}).get("planning_result") or {}
+        )
+        mcp_calls = [
+            dict(item)
+            for item in planning_result.get("function_calls") or []
+            if str(dict(item).get("action_type") or "").startswith("mcp_")
+        ]
+        if mcp_calls:
+            actions = []
+            previous_action_id = ""
+            for index, call in enumerate(mcp_calls, start=1):
+                action_type = str(call.get("action_type") or "")
+                action_id = f"mcp_{index}"
+                actions.append({
+                    "id": action_id,
+                    "type": action_type,
+                    "title": str(call.get("reason") or action_type.replace("_", " ").title()),
+                    "description": str(call.get("reason") or ""),
+                    "args": dict(call.get("arguments") or {}),
+                    "depends_on": [previous_action_id] if previous_action_id else [],
+                    "requires_approval": action_type == "mcp_call_tool",
+                    "source": "canonical_mcp_prompt_plan",
+                })
+                previous_action_id = action_id
+            return {
+                "goal": context.text,
+                "intent": "native_mcp_execution",
+                "planner": "canonical_prompt_context",
+                "confidence": float(route_decision.get("confidence") or 0.0),
+                "diagnostics": list(route_decision.get("reasons") or []),
+                "actions": actions,
+            }
         operations = [
             dict(operation)
             for operation in (route_decision.get("operations") or [])

@@ -678,6 +678,32 @@ def classify_prompt_route(
             finalized.reasoning_pipeline = {}
         return finalized
 
+    planner_calls = [
+        dict(item)
+        for item in dict(context_data.get("planning_result") or {}).get("function_calls") or []
+        if str(dict(item).get("action_type") or "").startswith("mcp_")
+    ]
+    if planner_calls:
+        mutating = any(str(item.get("action_type") or "") == "mcp_call_tool" for item in planner_calls)
+        return _finalize_with_context(PromptRouteDecision(
+            route="action_graph",
+            provider="action_graph",
+            intent_category="native_mcp_execution",
+            host=host,
+            confidence=0.97,
+            operation_mode="execute_mcp_tool",
+            mutation_scope="external_mutation" if mutating else "read_only",
+            requires_confirmation=mutating,
+            requires_execution=True,
+            can_execute_directly=not mutating,
+            required_context=["mcp_server", "mcp_tool_schema", "mcp_tool_annotations"],
+            model_tier="none_deterministic",
+            reasons=[
+                "Canonical prompt planning selected a configured native MCP action from discovered server capabilities."
+            ],
+            rejected_routes=["llm", "dcc_execute", "project_search"],
+        ))
+
     if _looks_like_staged_long_contract(text, lower):
         return _finalize_with_context(PromptRouteDecision(
             route="chat",

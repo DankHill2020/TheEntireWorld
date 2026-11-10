@@ -3039,6 +3039,7 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                 "project_roots": list(roots),
                 "active_path": active_path,
                 "code_prompt_profile": profile.to_dict(),
+                "mcp_config": str(self.settings.get("config") or ""),
             },
         )
         execution_context.planning_result["user_prompt_preferences"] = profile.to_dict()

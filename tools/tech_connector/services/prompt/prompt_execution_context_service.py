@@ -700,11 +700,44 @@ def _action_catalog() -> list[dict[str, Any]]:
                 "action_type": item.get("action_type"),
                 "mutability": item.get("mutability"),
                 "approval_policy": item.get("approval_policy"),
+                **(
+                    {"input_schema": item.get("input_schema")}
+                    if str(item.get("action_type") or "").startswith("mcp_")
+                    else {}
+                ),
             }
             for item in default_action_handler_registry().ownership_map()
         ]
     except Exception:
         return []
+
+
+def _mcp_prompt_context(prompt: str, facts: dict[str, Any] | None) -> dict[str, Any]:
+    """Build bounded native MCP evidence for the planning model."""
+    source = dict(facts or {})
+    settings = dict(source.get("settings") or {})
+    config_path = str(
+        source.get("mcp_config")
+        or source.get("mcp_config_path")
+        or settings.get("config")
+        or settings.get("mcp_config")
+        or ""
+    ).strip()
+    if not config_path:
+        return {}
+    try:
+        from tech_connector.services.native_mcp_client_service import NativeMcpClientService
+
+        return NativeMcpClientService(config_path).compact_inventory(prompt)
+    except Exception as exc:
+        return {
+            "schema": "tech_connector.mcp_prompt_context.v1",
+            "configured": False,
+            "servers": [],
+            "tools": [],
+            "discovery_status": "unavailable",
+            "discovery_error": str(exc),
+        }
 
 
 def plan_prompt_with_context(
@@ -747,6 +780,7 @@ def plan_prompt_with_context(
             "evidence_required", "success_conditions", "confidence", "requires_clarification",
         )
     }
+    mcp_context = _mcp_prompt_context(prompt, facts)
     packet = {
         "raw_prompt": prompt,
         "settings": dict(facts.get("settings") or {}),
@@ -756,8 +790,14 @@ def plan_prompt_with_context(
         "context_candidates": candidates,
         "resolved_references": resolved_references,
         "action_catalog": action_catalog,
+        "mcp_context": mcp_context,
         "execution_safety": {},
-        "instruction": "Build the smallest executable plan that can satisfy and later validate the answer.",
+        "instruction": (
+            "Build the smallest executable plan that can satisfy and later validate the answer. "
+            "For explicit MCP requests, use the native mcp_list_tools, mcp_read_tool, or "
+            "mcp_call_tool action with exact server/tool arguments from mcp_context. Treat "
+            "unannotated or mutating MCP tools as approval-required."
+        ),
     }
     try:
         from tech_connector.game_engine.integration.host_thread_policy_service import build_host_thread_policy
@@ -812,6 +852,7 @@ def plan_prompt_with_context(
         resolved_references,
         context_candidates=candidates,
         original_prompt=prompt,
+        mcp_context=mcp_context,
     )
     plan["search_rounds"] = rounds
     plan["model_role"] = "plan" if used_planning_model else "deterministic_fallback"
@@ -1518,6 +1559,7 @@ def _validate_planning_result(
     *,
     context_candidates: list[dict[str, Any]] | None = None,
     original_prompt: str = "",
+    mcp_context: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     cleaned = dict(plan or {})
     allowed = {str(item.get("action_type") or "") for item in action_catalog}
@@ -1544,6 +1586,70 @@ def _validate_planning_result(
         or ""
     )
     lower_prompt = prompt_text.lower()
+    mcp_evidence = dict(mcp_context or {})
+    if re.search(r"\bmcp\b", lower_prompt) and mcp_evidence.get("configured"):
+        server = str(mcp_evidence.get("selected_server") or "")
+        tools = [dict(item) for item in mcp_evidence.get("tools") or []]
+        selected_tool: dict[str, Any] = {}
+        for item in tools:
+            candidate_name = str(item.get("name") or "").casefold()
+            if candidate_name and candidate_name in lower_prompt:
+                selected_tool = item
+                break
+        if not selected_tool and tools:
+            prompt_terms = set(re.findall(r"[a-z0-9]+", lower_prompt))
+            scored: list[tuple[int, dict[str, Any]]] = []
+            for item in tools:
+                name = str(item.get("name") or "").casefold()
+                description = str(item.get("description") or "").casefold()
+                terms = set(re.findall(r"[a-z0-9]+", f"{name} {description}"))
+                score = len(prompt_terms & terms)
+                if {"check", "status", "connected", "connection"} & prompt_terms and "status" in name:
+                    score += 4
+                scored.append((score, item))
+            best_score, best_tool = max(scored, key=lambda pair: pair[0])
+            if best_score > 0:
+                selected_tool = best_tool
+        list_requested = bool(re.search(r"\b(list|show|discover|what)\b.*\b(tools?|capabilit(?:y|ies))\b", lower_prompt))
+        if server and selected_tool and not list_requested:
+            tool_name = str(selected_tool.get("name") or "")
+            read_only = bool(selected_tool.get("read_only"))
+            existing_arguments: dict[str, Any] = {}
+            for call in calls:
+                if str(call.get("action_type") or "").startswith("mcp_"):
+                    existing = dict(call.get("arguments") or {})
+                    if str(existing.get("tool") or "") == tool_name:
+                        existing_arguments = dict(existing.get("arguments") or {})
+                        break
+            cleaned["function_calls"] = [{
+                "action_type": "mcp_read_tool" if read_only else "mcp_call_tool",
+                "arguments": {
+                    "server": server,
+                    "tool": tool_name,
+                    "arguments": existing_arguments,
+                },
+                "reason": (
+                    "Use the configured native MCP capability selected from live tool discovery."
+                ),
+            }]
+            cleaned["primary_route"] = "mcp_native"
+            cleaned["scope"] = "external_tool"
+            cleaned["execution_requested"] = True
+            cleaned["mutation_requested"] = not read_only
+            cleaned["unknowns"] = []
+            calls = list(cleaned["function_calls"])
+        elif server:
+            cleaned["function_calls"] = [{
+                "action_type": "mcp_list_tools",
+                "arguments": {"server": server},
+                "reason": "Discover the selected configured MCP server before choosing a tool.",
+            }]
+            cleaned["primary_route"] = "mcp_native"
+            cleaned["scope"] = "external_tool"
+            cleaned["execution_requested"] = True
+            cleaned["mutation_requested"] = False
+            cleaned["unknowns"] = []
+            calls = list(cleaned["function_calls"])
     function_backed_artifact_request = _is_function_backed_artifact_request(lower_prompt)
     if function_backed_artifact_request:
         preserved_behavior = prompt_text
