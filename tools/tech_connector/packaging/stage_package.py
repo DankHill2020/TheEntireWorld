@@ -314,10 +314,31 @@ def main() -> None:
     parser.add_argument("--no-clean", action="store_true", help="Do not delete an existing staged folder first.")
     parser.add_argument("--desktop-only-beta", action="store_true",
                         help="Explicit desktop evaluation payload without a bundled Android release APK.")
+    parser.add_argument(
+        "--refresh-manifest",
+        action="store_true",
+        help="Rewrite only PACKAGE_MANIFEST.json after a build step adds generated files.",
+    )
     args = parser.parse_args()
 
-    out = stage_package(args.tier, repo_root() / args.out, clean=not args.no_clean,
-                        desktop_only_beta=args.desktop_only_beta)
+    if args.refresh_manifest:
+        out = (repo_root() / args.out / args.tier).resolve()
+        if not out.is_dir():
+            raise SystemExit(f"Staged package does not exist: {out}")
+        manifest_payload = load_manifest()
+        aliases = manifest_payload.get("aliases") or {}
+        canonical_tier = str(aliases.get(args.tier) or args.tier)
+        cfg = (manifest_payload.get("tiers") or {}).get(canonical_tier) or {}
+        write_package_manifest(
+            out,
+            canonical_tier,
+            requested_tier=args.tier,
+            product_id=str(cfg.get("product_id") or ""),
+            required_capability=str(cfg.get("required_capability") or ""),
+        )
+    else:
+        out = stage_package(args.tier, repo_root() / args.out, clean=not args.no_clean,
+                            desktop_only_beta=args.desktop_only_beta)
     print(out)
 
 

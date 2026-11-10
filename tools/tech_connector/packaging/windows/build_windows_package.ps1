@@ -245,6 +245,11 @@ if ($BetaCandidate) {
 $nativeGraphDll = Build-NativeGraphRuntime $repoRoot $buildRoot $stageDir -SkipTests:$BetaCandidate
 $nativePlayerExe = Join-Path (Split-Path -Parent $nativeGraphDll) "tc_player.exe"
 
+# Native runtime outputs are generated after staging. Refresh the inventory so
+# every file shipped from the staged tree remains integrity-bound and the
+# package smoke test can reject later additions or tampering.
+Invoke-Python tech_connector\packaging\stage_package.py $Tier --out $stageRoot --refresh-manifest
+
 $venvDir = if ($BuildVenvPath) { [System.IO.Path]::GetFullPath($BuildVenvPath) } else { Join-Path $distRootAbs ".venv-build" }
 if ($BuildVenvPath -and -not $SkipDependencyInstall) {
     throw "An external build environment requires -SkipDependencyInstall to avoid modifying it."
