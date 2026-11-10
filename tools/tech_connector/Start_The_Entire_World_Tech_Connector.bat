@@ -45,7 +45,7 @@ if not defined PYTHON_EXE (
 if /I not "%PYTHONW_EXE%"=="pyw" if not exist "%PYTHONW_EXE%" set "PYTHONW_EXE=%PYTHON_EXE%"
 echo Using Python: %PYTHON_EXE% %PYTHON_ARGS%
 echo Checking installed runtime dependencies...
-"%PYTHON_EXE%" %PYTHON_ARGS% -c "import cryptography, PySide6, requests, websockets"
+"%PYTHON_EXE%" %PYTHON_ARGS% -c "import cryptography, PySide6, requests, websockets; from fastmcp import FastMCP; FastMCP('TechConnectorRuntimeProbe')"
 if errorlevel 1 (
     echo.
     echo Required dependencies are missing. This launcher will not install or update

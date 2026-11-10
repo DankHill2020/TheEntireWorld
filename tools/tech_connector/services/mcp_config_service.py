@@ -1,0 +1,327 @@
+"""Safe discovery, inspection, and import of existing MCP client configs."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+from copy import deepcopy
+from pathlib import Path
+from typing import Any, Iterable
+
+from tech_connector.models.constants import APP_DIR
+
+try:
+    import tomllib
+except ImportError:  # Python 3.9 packaged runtime
+    import tomli as tomllib
+
+
+class McpConfigError(ValueError):
+    """Raised when an MCP config cannot be read without guessing."""
+
+
+MANAGED_MCP_SERVERS = frozenset({
+    "knowledge", "maya", "blender", "houdini", "unity", "motionbuilder",
+    "3dsmax", "substance_painter", "photoshop", "gimp", "godot", "unreal",
+})
+
+
+def discover_mcp_configs(
+    *,
+    home: str | Path | None = None,
+    appdata: str | Path | None = None,
+    workspace: str | Path | None = None,
+) -> list[dict[str, str]]:
+    """Find common MCP configs without reading or copying their secrets."""
+    home_path = Path(home or Path.home())
+    appdata_path = Path(appdata or os.environ.get("APPDATA") or home_path / "AppData" / "Roaming")
+    workspace_path = Path(workspace).resolve() if workspace else None
+    candidates: list[tuple[str, Path]] = [
+        ("Claude Desktop", appdata_path / "Claude" / "claude_desktop_config.json"),
+        ("Claude", home_path / ".claude.json"),
+        ("Cursor", home_path / ".cursor" / "mcp.json"),
+        ("GitHub Copilot", home_path / ".copilot" / "mcp-config.json"),
+        ("Windsurf", home_path / ".codeium" / "windsurf" / "mcp_config.json"),
+        ("Codex", home_path / ".codex" / "config.toml"),
+    ]
+    if workspace_path is not None:
+        candidates.extend(
+            (
+                ("Cursor workspace", workspace_path / ".cursor" / "mcp.json"),
+                ("VS Code workspace", workspace_path / ".vscode" / "mcp.json"),
+                ("Portable workspace", workspace_path / ".mcp.json"),
+                ("Codex workspace", workspace_path / ".codex" / "config.toml"),
+            )
+        )
+    found: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for client, path in candidates:
+        resolved = str(path.expanduser().resolve())
+        key = os.path.normcase(resolved)
+        if key in seen or not path.is_file():
+            continue
+        seen.add(key)
+        found.append({"client": client, "path": resolved})
+    return found
+
+
+def _read_payload(path: str | Path) -> dict[str, Any]:
+    source = Path(path).expanduser()
+    if not source.is_file():
+        raise McpConfigError(f"MCP config does not exist: {source}")
+    try:
+        if source.suffix.casefold() == ".toml":
+            with source.open("rb") as stream:
+                payload = tomllib.load(stream)
+        else:
+            payload = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError, tomllib.TOMLDecodeError) as exc:
+        raise McpConfigError(f"Could not read MCP config: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise McpConfigError("MCP config root must be an object.")
+    return payload
+
+
+def load_mcp_servers(path: str | Path) -> dict[str, dict[str, Any]]:
+    """Load Claude/Cursor/MCPHost JSON, VS Code JSON, or Codex TOML servers."""
+    payload = _read_payload(path)
+    containers = [payload.get("mcpServers"), payload.get("mcp_servers"), payload.get("servers")]
+    selected = next((value for value in containers if isinstance(value, dict)), None)
+    if selected is None:
+        raise McpConfigError("No MCP server collection was found (mcpServers, mcp_servers, or servers).")
+    servers: dict[str, dict[str, Any]] = {}
+    for raw_name, raw_spec in selected.items():
+        name = str(raw_name or "").strip()
+        if not name:
+            continue
+        if not isinstance(raw_spec, dict):
+            servers[name] = {"_invalid": "Server definition must be an object."}
+            continue
+        servers[name] = deepcopy(raw_spec)
+    return servers
+
+
+def _transport(spec: dict[str, Any]) -> str:
+    declared = str(spec.get("type") or "").strip().casefold()
+    if spec.get("command"):
+        return "stdio"
+    if declared in {"sse", "http", "streamable-http", "streamable_http"}:
+        return "http" if declared.startswith("streamable") else declared
+    if spec.get("url"):
+        return "http"
+    return declared or "unknown"
+
+
+_ENV_REFERENCE = re.compile(r"\$\{env:([A-Za-z_][A-Za-z0-9_]*)\}")
+
+
+def _mcphost_value(value: Any) -> str:
+    return _ENV_REFERENCE.sub(r"${env://\1}", str(value))
+
+
+def to_mcphost_spec(spec: dict[str, Any]) -> dict[str, Any]:
+    """Translate common client fields into MCPHost 0.34's explicit schema."""
+    transport = _transport(spec)
+    if spec.get("cwd"):
+        raise McpConfigError("MCPHost cannot preserve this server's working directory (cwd).")
+    if transport == "stdio":
+        command = spec.get("command")
+        if isinstance(command, list):
+            command_parts = [_mcphost_value(value) for value in command]
+        elif isinstance(command, str) and command.strip():
+            args = spec.get("args") or []
+            if not isinstance(args, list):
+                raise McpConfigError("args must be a list.")
+            command_parts = [_mcphost_value(command), *[_mcphost_value(value) for value in args]]
+        else:
+            raise McpConfigError("stdio server requires a command string or command list.")
+        environment = spec.get("environment", spec.get("env", {})) or {}
+        if not isinstance(environment, dict):
+            raise McpConfigError("env/environment must be an object.")
+        result: dict[str, Any] = {
+            "type": "local",
+            "command": command_parts,
+        }
+        if environment:
+            result["environment"] = {str(key): _mcphost_value(value) for key, value in environment.items()}
+    elif transport in {"http", "sse"}:
+        url = spec.get("url")
+        if not isinstance(url, str) or not url.strip():
+            raise McpConfigError(f"{transport} server requires a URL string.")
+        result = {"type": "remote", "url": _mcphost_value(url)}
+        headers: list[str] = []
+        raw_headers = spec.get("headers", spec.get("http_headers", {})) or {}
+        if isinstance(raw_headers, dict):
+            headers.extend(f"{key}: {_mcphost_value(value)}" for key, value in raw_headers.items())
+        elif isinstance(raw_headers, list):
+            headers.extend(_mcphost_value(value) for value in raw_headers)
+        else:
+            raise McpConfigError("headers/http_headers must be an object or list.")
+        env_headers = spec.get("env_http_headers") or {}
+        if not isinstance(env_headers, dict):
+            raise McpConfigError("env_http_headers must be an object.")
+        headers.extend(f"{key}: ${{env://{value}}}" for key, value in env_headers.items())
+        bearer_env = str(spec.get("bearer_token_env_var") or "").strip()
+        if bearer_env:
+            headers.append(f"Authorization: Bearer ${{env://{bearer_env}}}")
+        if headers:
+            result["headers"] = headers
+    else:
+        raise McpConfigError("Server needs either command/args or a supported URL transport.")
+    for source_key, target_key in (("allowed_tools", "allowedTools"), ("enabled_tools", "allowedTools"), ("disabled_tools", "excludedTools")):
+        values = spec.get(source_key)
+        if values is not None:
+            if not isinstance(values, list):
+                raise McpConfigError(f"{source_key} must be a list.")
+            result[target_key] = [str(value) for value in values]
+    return result
+
+
+def inspect_mcp_config(path: str | Path) -> dict[str, Any]:
+    """Return a display-safe report. Commands are shown, env/header values are not."""
+    source = str(Path(path).expanduser().resolve())
+    try:
+        servers = load_mcp_servers(source)
+    except McpConfigError as exc:
+        return {"ok": False, "path": source, "servers": [], "errors": [str(exc)]}
+    rows = []
+    for name, spec in sorted(servers.items(), key=lambda item: item[0].casefold()):
+        errors: list[str] = []
+        transport = _transport(spec)
+        if "_invalid" in spec:
+            errors.append(str(spec["_invalid"]))
+        elif transport == "stdio":
+            command = spec.get("command")
+            if not (
+                isinstance(command, str) and command.strip()
+                or isinstance(command, list) and command
+            ):
+                errors.append("stdio server requires a command string or command list.")
+            if "args" in spec and not isinstance(spec.get("args"), list):
+                errors.append("args must be a list.")
+        elif transport in {"http", "sse"}:
+            if not isinstance(spec.get("url"), str) or not str(spec.get("url") or "").strip():
+                errors.append(f"{transport} server requires a URL string.")
+        else:
+            errors.append("Server needs either command/args or a supported URL transport.")
+        if "env" in spec and not isinstance(spec.get("env"), dict):
+            errors.append("env must be an object.")
+        if "environment" in spec and not isinstance(spec.get("environment"), dict):
+            errors.append("environment must be an object.")
+        try:
+            to_mcphost_spec(spec)
+        except McpConfigError as exc:
+            errors.append(str(exc))
+        rows.append(
+            {
+                "name": name,
+                "transport": transport,
+                "command": str(spec.get("command") or ""),
+                "has_environment": bool(spec.get("env")),
+                "has_headers": bool(spec.get("headers") or spec.get("http_headers") or spec.get("env_http_headers")),
+                "valid": not errors,
+                "errors": errors,
+            }
+        )
+    return {
+        "ok": all(row["valid"] for row in rows),
+        "path": source,
+        "server_count": len(rows),
+        "servers": rows,
+        "errors": [],
+    }
+
+
+def merge_mcp_configs(
+    target: str | Path,
+    sources: Iterable[str | Path],
+    *,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Import servers into an MCPHost JSON config with a recoverable backup."""
+    target_path = Path(target).expanduser()
+    if target_path.exists():
+        payload = _read_payload(target_path)
+    else:
+        payload = {}
+    target_servers = payload.setdefault("mcpServers", {})
+    if not isinstance(target_servers, dict):
+        raise McpConfigError("Target mcpServers value must be an object.")
+    imported: list[str] = []
+    skipped: list[str] = []
+    invalid: list[str] = []
+    for source in sources:
+        source_servers = load_mcp_servers(source)
+        report = {row["name"]: row for row in inspect_mcp_config(source).get("servers", [])}
+        for name, spec in source_servers.items():
+            if not report.get(name, {}).get("valid", False):
+                invalid.append(name)
+                continue
+            if name in target_servers and not overwrite:
+                skipped.append(name)
+                continue
+            try:
+                target_servers[name] = to_mcphost_spec(spec)
+            except McpConfigError:
+                invalid.append(name)
+                continue
+            imported.append(name)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    backup = ""
+    if target_path.exists():
+        backup_path = target_path.with_suffix(target_path.suffix + ".bak")
+        shutil.copy2(target_path, backup_path)
+        backup = str(backup_path)
+    temporary = target_path.with_suffix(target_path.suffix + ".tmp")
+    temporary.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    temporary.replace(target_path)
+    return {
+        "ok": not invalid,
+        "target": str(target_path.resolve()),
+        "backup": backup,
+        "imported": sorted(set(imported), key=str.casefold),
+        "skipped": sorted(set(skipped), key=str.casefold),
+        "invalid": sorted(set(invalid), key=str.casefold),
+    }
+
+
+def scoped_mcp_config(
+    source: str | Path,
+    role: str,
+    *,
+    output_dir: str | Path | None = None,
+) -> str:
+    """Create a role-sized MCPHost config while retaining user-managed servers."""
+    source_path = Path(source).expanduser()
+    payload = _read_payload(source_path)
+    servers = load_mcp_servers(source_path)
+    role_key = str(role or "general").strip().casefold()
+    if role_key == "max":
+        role_key = "3dsmax"
+    if role_key == "dcc":
+        allowed_managed = set(MANAGED_MCP_SERVERS)
+    elif role_key in MANAGED_MCP_SERVERS - {"knowledge"}:
+        allowed_managed = {"knowledge", role_key}
+    elif role_key == "general":
+        allowed_managed = {"knowledge", "maya", "unreal"}
+    else:
+        allowed_managed = {"knowledge"}
+    selected = {
+        name: spec
+        for name, spec in servers.items()
+        if name not in MANAGED_MCP_SERVERS or name in allowed_managed
+    }
+    scoped_payload = deepcopy(payload)
+    scoped_payload.pop("mcp_servers", None)
+    scoped_payload.pop("servers", None)
+    scoped_payload["mcpServers"] = selected
+    destination_root = Path(output_dir) if output_dir else APP_DIR / "mcp"
+    destination_root.mkdir(parents=True, exist_ok=True)
+    safe_role = re.sub(r"[^a-z0-9_.-]+", "_", role_key) or "general"
+    destination = destination_root / f"runtime_{safe_role}.json"
+    temporary = destination.with_suffix(".json.tmp")
+    temporary.write_text(json.dumps(scoped_payload, indent=2), encoding="utf-8")
+    temporary.replace(destination)
+    return str(destination)

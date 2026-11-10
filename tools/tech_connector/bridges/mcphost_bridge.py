@@ -82,7 +82,10 @@ class TerminalBridge(QObject):
         self.mode = "pipes"
         creationflags = 0
         if os.name == "nt":
-            creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            creationflags = (
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            )
 
         try:
             self.proc = subprocess.Popen(
@@ -289,12 +292,9 @@ class TerminalBridge(QObject):
                     except Exception:
                         pass
                 if os.name == "nt":
-                    # On Windows, generate a CTRL_C_EVENT to the process group.
-                    # Note: this requires generating it to process group or sending SIGINT if supported.
-                    # We can use taskkill or send Ctrl+C event. Let's do GenerateConsoleCtrlEvent:
-                    import ctypes
+                    import signal
 
-                    ctypes.windll.kernel32.GenerateConsoleCtrlEvent(0, self.proc.pid)
+                    self.proc.send_signal(signal.CTRL_BREAK_EVENT)
                 else:
                     import signal
 
@@ -310,29 +310,42 @@ class TerminalBridge(QObject):
         self.running = False
         pty = self.pty
         self.pty = None
+        pty_pid = int(getattr(pty, "pid", 0) or 0) if pty else 0
         try:
             if self.mode == "pty" and pty:
                 pty.close()
         except Exception:
             pass
+        if os.name == "nt" and pty_pid:
+            try:
+                subprocess.run(
+                    ["taskkill", "/F", "/T", "/PID", str(pty_pid)],
+                    capture_output=True,
+                    check=False,
+                )
+            except Exception:
+                pass
 
         proc = self.proc
         self.proc = None
         try:
             if proc and proc.poll() is None:
-                proc.terminate()
+                if os.name == "nt":
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                        capture_output=True,
+                        check=False,
+                    )
+                else:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=1.0)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
                 try:
                     proc.wait(timeout=1.0)
                 except subprocess.TimeoutExpired:
-                    if os.name == "nt":
-                        subprocess.run(
-                            ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
-                            capture_output=True,
-                            check=False,
-                        )
-                    else:
-                        proc.kill()
-                    proc.wait(timeout=1.0)
+                    proc.kill()
         except Exception:
             try:
                 if proc and proc.poll() is None:

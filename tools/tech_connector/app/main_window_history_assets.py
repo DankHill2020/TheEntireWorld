@@ -1686,6 +1686,12 @@ class MainWindowHistoryAssetsMixin:
         browse_config_btn = QPushButton("Browse")
         configure_button(browse_config_btn, "folder", text="Browse", role="secondary")
         config_row.addWidget(browse_config_btn)
+        manage_mcp_btn = QPushButton("MCP Servers")
+        configure_button(manage_mcp_btn, "settings", text="MCP Servers", role="secondary")
+        manage_mcp_btn.setToolTip(
+            "Review configured MCP servers and import existing Claude, Cursor, VS Code, or Codex setups."
+        )
+        config_row.addWidget(manage_mcp_btn)
         layout.addLayout(config_row)
 
         def browse_config_file():
@@ -1702,6 +1708,126 @@ class MainWindowHistoryAssetsMixin:
                 settings_config_box.setEditText(selected)
 
         browse_config_btn.clicked.connect(browse_config_file)
+
+        def show_mcp_server_manager():
+            from tech_connector.services.mcp_config_service import (
+                McpConfigError,
+                discover_mcp_configs,
+                inspect_mcp_config,
+                merge_mcp_configs,
+            )
+
+            manager = QDialog(dialog)
+            manager.setWindowTitle("MCP Servers")
+            manager.resize(820, 560)
+            manager_layout = QVBoxLayout(manager)
+            intro = QLabel(
+                "Tech Connector already uses MCPHost. Review the servers in its active config or import "
+                "servers from another MCP client. Existing names are preserved, and credentials are never shown here."
+            )
+            intro.setWordWrap(True)
+            set_ui_role(intro, "muted")
+            manager_layout.addWidget(intro)
+
+            active_path = QLabel()
+            active_path.setWordWrap(True)
+            manager_layout.addWidget(active_path)
+            server_table = QTableWidget(0, 4, manager)
+            server_table.setHorizontalHeaderLabels(("Server", "Transport", "Launch", "Status"))
+            server_table.setEditTriggers(QTableWidget.NoEditTriggers)
+            server_table.setSelectionBehavior(QTableWidget.SelectRows)
+            server_table.horizontalHeader().setStretchLastSection(True)
+            manager_layout.addWidget(server_table, 1)
+
+            detected_row = QHBoxLayout()
+            detected_row.addWidget(QLabel("Existing setup:"))
+            detected_box = QComboBox()
+            detected_box.addItem("Choose a detected config", "")
+            for found in discover_mcp_configs(workspace=tools_project_edit.text().strip()):
+                detected_box.addItem(f"{found['client']}  |  {found['path']}", found["path"])
+            detected_row.addWidget(detected_box, 1)
+            import_detected_btn = QPushButton("Import")
+            configure_button(import_detected_btn, "download", text="Import", role="secondary")
+            detected_row.addWidget(import_detected_btn)
+            browse_import_btn = QPushButton("Import File")
+            configure_button(browse_import_btn, "folder", text="Import File", role="secondary")
+            detected_row.addWidget(browse_import_btn)
+            manager_layout.addLayout(detected_row)
+
+            result_label = QLabel("")
+            result_label.setWordWrap(True)
+            manager_layout.addWidget(result_label)
+            close_row = QHBoxLayout()
+            close_row.addStretch(1)
+            close_btn = QPushButton("Close")
+            close_row.addWidget(close_btn)
+            manager_layout.addLayout(close_row)
+
+            def target_path() -> str:
+                return settings_config_box.currentText().strip() or best_config()
+
+            def refresh_server_table():
+                report = inspect_mcp_config(target_path())
+                active_path.setText(f"Active MCPHost config: {report['path']}")
+                rows = list(report.get("servers") or [])
+                server_table.setRowCount(len(rows))
+                for row_index, row in enumerate(rows):
+                    launch = row.get("command") or "Remote endpoint"
+                    if row.get("has_environment") or row.get("has_headers"):
+                        launch += "  (protected settings present)"
+                    status = "Ready" if row.get("valid") else "; ".join(row.get("errors") or ["Invalid"])
+                    for column, value in enumerate((row["name"], row["transport"], launch, status)):
+                        server_table.setItem(row_index, column, QTableWidgetItem(str(value)))
+                server_table.resizeColumnsToContents()
+                if report.get("errors"):
+                    result_label.setText(" ".join(report["errors"]))
+
+            def import_source(source: str):
+                if not source:
+                    return
+                choice = QMessageBox.question(
+                    manager,
+                    "Trust MCP Configuration?",
+                    "Imported local MCP servers can start programs with your user permissions. "
+                    "Only continue if you trust this configuration and every server it declares.",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                if choice != QMessageBox.Yes:
+                    return
+                try:
+                    result = merge_mcp_configs(target_path(), [source])
+                except McpConfigError as exc:
+                    QMessageBox.warning(manager, "MCP Import", str(exc))
+                    return
+                imported = ", ".join(result["imported"]) or "none"
+                skipped = ", ".join(result["skipped"]) or "none"
+                invalid = ", ".join(result["invalid"]) or "none"
+                result_label.setText(
+                    f"Imported: {imported}. Preserved existing: {skipped}. Invalid: {invalid}. "
+                    "Restart routed MCPHost sessions to load changes."
+                )
+                refresh_server_table()
+
+            def browse_import_source():
+                selected, _ = QFileDialog.getOpenFileName(
+                    manager,
+                    "Import MCP Configuration",
+                    str(Path.home()),
+                    "MCP Configs (*.json *.toml);;All Files (*)",
+                )
+                if selected:
+                    import_source(selected)
+
+            import_detected_btn.clicked.connect(
+                lambda: import_source(str(detected_box.currentData() or ""))
+            )
+            browse_import_btn.clicked.connect(browse_import_source)
+            close_btn.clicked.connect(manager.accept)
+            refresh_server_table()
+            manager.exec()
+
+        manage_mcp_btn.clicked.connect(show_mcp_server_manager)
 
         source_settings_row = QHBoxLayout()
         live_sources_settings_checkbox = QCheckBox("Allow live Web/GitHub sources")

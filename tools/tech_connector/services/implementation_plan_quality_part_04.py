@@ -948,7 +948,8 @@ def _explicit_boundary_contract_gaps(
                     )
             for call in (
                 node for node in ast.walk(function)
-                if isinstance(node, ast.Call)
+                if not bound
+                and isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Name)
                 and node.func.id == "isinstance"
                 and len(node.args) == 2

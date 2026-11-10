@@ -438,7 +438,7 @@ def resolve_mcp_python_command() -> str:
         seen.add(normalized)
         try:
             probe = subprocess.run(
-                [path, "-c", "import fastmcp"],
+                [path, "-c", "from fastmcp import FastMCP; FastMCP('TechConnectorRuntimeProbe')"],
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
                 timeout=5.0,
@@ -457,7 +457,7 @@ def managed_host_mcp_server_specs() -> dict[str, dict]:
     python_command = resolve_mcp_python_command()
     hosts = (
         "maya", "blender", "houdini", "unity", "motionbuilder",
-        "3dsmax", "substance_painter", "photoshop", "gimp",
+        "3dsmax", "substance_painter", "photoshop", "gimp", "godot",
     )
     return {
         host: {
@@ -492,7 +492,8 @@ def update_mcp_config() -> str:
     python_command = resolve_mcp_python_command()
     for managed_name in (
         "knowledge", "maya", "blender", "houdini", "unity", "motionbuilder",
-        "3dsmax", "substance_painter", "photoshop", "gimp", "unreal", "unrealgenai",
+        "3dsmax", "substance_painter", "photoshop", "gimp", "godot", "unreal", "unrealgenai",
+        "ludus-mcp",
     ):
         servers.pop(managed_name, None)
 
@@ -509,11 +510,12 @@ def update_mcp_config() -> str:
             "command": python_command,
             "args": [str(unreal_server)],
         }
-    servers["ludus-mcp"] = {
-        "type": "stdio",
-        "command": "npx",
-        "args": ["-y", "mcp-remote", "https://mcp.ludusengine.com/mcp"],
-    }
+    if str(os.environ.get("TECH_CONNECTOR_ENABLE_LUDUS_MCP", "")).strip().casefold() in {"1", "true", "yes", "on"}:
+        servers["ludus-mcp"] = {
+            "type": "stdio",
+            "command": "npx",
+            "args": ["-y", "mcp-remote", "https://mcp.ludusengine.com/mcp"],
+        }
 
     cfg.parent.mkdir(parents=True, exist_ok=True)
     if cfg.exists():

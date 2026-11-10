@@ -1,5 +1,6 @@
 PySide6>=6.10.1,<6.12
-fastmcp>=3,<4
+fastmcp==3.4.7
+beartype==0.22.9
 pywinpty>=3,<4; platform_system == "Windows"
 imageio>=2.37,<3
 imageio-ffmpeg>=0.6,<1

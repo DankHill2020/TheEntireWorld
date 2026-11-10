@@ -188,7 +188,8 @@ def start_mcphost(
     model: str,
     config: str,
     use_pty: bool,
-) -> tuple[bool, str, list[str]]:
+    role: str = "general",
+) -> tuple[bool, str, str]:
     """
     Start MCPHost process.
     Returns (success, command_display, error_message).
@@ -198,9 +199,16 @@ def start_mcphost(
 
     install_components_to_tools()
 
+    from tech_connector.services.mcp_config_service import McpConfigError, scoped_mcp_config
+
     mcphost = DEFAULT_MCPHOST
+    selected_config = config
+    try:
+        config = scoped_mcp_config(config, role)
+    except McpConfigError as exc:
+        return False, "", f"Invalid MCP config: {exc}"
     settings["model"] = model
-    settings["config"] = config
+    settings["config"] = selected_config
     save_settings(settings)
 
     if not Path(mcphost).exists():
@@ -320,6 +328,7 @@ class MCPHostManager:
             model=session.model,
             config=config,
             use_pty=use_pty,
+            role=role,
         )
 
         session.running = ok

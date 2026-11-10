@@ -382,9 +382,9 @@ class MainWindowUiMixin:
         controls.addWidget(setup_btn)
 
         self.use_pty_checkbox = QCheckBox("Use PTY")
-        self.use_pty_checkbox.setChecked(False)
+        self.use_pty_checkbox.setChecked(os.name == "nt")
         self.use_pty_checkbox.setToolTip(
-            "Recommended ON for MCPHost. Pipe mode can run but may hide MCPHost's terminal UI output."
+            "Required on Windows for MCPHost 0.34 terminal input and output."
         )
         self.use_pty_checkbox.setVisible(False)
         # Advanced runtime setting. Configure through Tools/Settings.

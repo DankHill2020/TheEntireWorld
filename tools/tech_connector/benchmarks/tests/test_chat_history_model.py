@@ -1,6 +1,6 @@
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -144,8 +144,10 @@ def test_history_list_groups_and_filters_saved_conversations(
 
     app = QApplication.instance() or QApplication([])
     del app
-    first = tmp_path / "chat_20261109_101500_blender.json"
-    second = tmp_path / "chat_20261108_091500_unreal.json"
+    today = datetime.now()
+    yesterday = today - timedelta(days=1)
+    first = tmp_path / f"chat_{today:%Y%m%d}_101500_blender.json"
+    second = tmp_path / f"chat_{yesterday:%Y%m%d}_091500_unreal.json"
     first.write_text(
         json.dumps([{"role": "user", "content": "Improve Blender export"}]),
         encoding="utf-8",

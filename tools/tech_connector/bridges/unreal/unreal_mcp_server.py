@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -26,37 +27,60 @@ from tech_connector.bridges.unreal.unreal_bridge import UnrealBridge
 from tech_connector.bridges.unreal.unreal_scanner import UnrealScanner
 from tech_connector.services.unreal.unreal_operation_service import (
     operation_catalog,
-    unreal_operation_payload,
-    unreal_project_scan_payloads,
 )
 from tech_connector.services.unreal.unreal_cpp_wrapper_service import create_unreal_cpp_wrapper_plan
+from tech_connector.services.host_mcp_facade_service import (
+    HostMcpFacade,
+    MUTATION_ENV,
+    RAW_EXECUTION_ENV,
+)
 
 mcp = FastMCP("UnrealMCP")
 _bridge = UnrealBridge()
+_facade = HostMcpFacade("unreal", bridge=_bridge)
 
 
 def _json(data: Any) -> str:
     return json.dumps(data, indent=2, default=str)
 
 
+def _policy_enabled(name: str) -> bool:
+    return str(os.environ.get(name, "")).strip().casefold() in {"1", "true", "yes", "on"}
+
+
+def _approval_error(*, raw: bool = False) -> str:
+    controls = ["approved=true", f"{MUTATION_ENV}=1"]
+    if raw:
+        controls.append(f"{RAW_EXECUTION_ENV}=1")
+    return _json({
+        "ok": False,
+        "status": "approval_required",
+        "host": "unreal",
+        "required_controls": controls,
+        "error": "This Unreal MCP action is disabled until its per-call approval and installation policy allow it.",
+    })
+
+
 @mcp.tool()
 def unreal_status() -> str:
     """Return Unreal HTTP bridge connection status and detected port."""
-    health = _bridge.health_check()
+    health = _facade.status()
     health["message"] = "Unreal HTTP bridge is reachable." if health.get("connected") else "Unreal HTTP bridge is not reachable."
     return _json(health)
 
 
 @mcp.tool()
-def unreal_call(function: str, args: list | None = None, kwargs: dict | None = None, timeout: float = 30) -> str:
-    """Call a specific Unreal Python bridge function path with JSON arguments."""
+def unreal_call(function: str, args: list | None = None, kwargs: dict | None = None, timeout: float = 30, approved: bool = False) -> str:
+    """Call an arbitrary Unreal function only when raw execution policy allows it."""
+    if not (approved and _policy_enabled(MUTATION_ENV) and _policy_enabled(RAW_EXECUTION_ENV)):
+        return _approval_error(raw=True)
     return _json(_bridge.safe_call(function, args=args or [], kwargs=kwargs or {}, timeout=timeout, label="mcp"))
 
 
 @mcp.tool()
-def unreal_execute_python(code: str, timeout: float = 30) -> str:
-    """Execute Python through the Unreal HTTP bridge when a raw script is explicitly appropriate."""
-    return _json(_bridge.execute_python(code, timeout=timeout))
+def unreal_execute_python(code: str, timeout: float = 30, approved: bool = False) -> str:
+    """Execute Unreal Python only when raw execution and mutation policies allow it."""
+    return _json(_facade.execute_python(code, approved=approved, timeout=timeout))
 
 
 @mcp.tool()
@@ -66,16 +90,9 @@ def unreal_operation_catalog() -> str:
 
 
 @mcp.tool()
-def unreal_run_operation(operation_key: str, params: dict | None = None, timeout: float = 60) -> str:
-    """Run a typed Tech Connector Unreal operation, such as project.snapshot or blueprint.scan."""
-    payload = unreal_operation_payload(operation_key, params or {})
-    ok, result = _bridge.call(
-        payload["function"],
-        args=payload["args"],
-        kwargs=payload["kwargs"],
-        timeout=timeout,
-    )
-    return _json({"ok": ok, "operation": payload, "result": result})
+def unreal_run_operation(operation_key: str, params: dict | None = None, timeout: float = 60, approved: bool = False) -> str:
+    """Run a typed operation; mutations require per-call and installation approval."""
+    return _json(_facade.run_operation(operation_key, params, approved=approved, timeout=timeout))
 
 
 @mcp.tool()
@@ -101,8 +118,10 @@ def unreal_inspect_asset(asset_path: str, include_blueprint_graphs: bool = True)
 
 
 @mcp.tool()
-def unreal_create_cpp_python_wrapper(project_root: str, request_text: str, apply: bool = False) -> str:
+def unreal_create_cpp_python_wrapper(project_root: str, request_text: str, apply: bool = False, approved: bool = False) -> str:
     """Preview or create an AIStudioBridge reflected C++ wrapper callable from Unreal Python."""
+    if apply and not (approved and _policy_enabled(MUTATION_ENV)):
+        return _approval_error()
     plan = create_unreal_cpp_wrapper_plan(project_root, request_text, apply=apply)
     return _json(plan.to_dict())
 

@@ -1,14 +1,5 @@
 {
   "mcpServers": {
-    "ludus-mcp": {
-      "type": "stdio",
-      "command": "npx",
-      "args": [
-        "-y",
-        "mcp-remote",
-        "https://mcp.ludusengine.com/mcp"
-      ]
-    },
     "knowledge": {
       "type": "stdio",
       "command": "C:\\depot\\tools\\.venv\\Scripts\\python.exe",
@@ -95,6 +86,15 @@
         "C:\\depot\\tools\\tech_connector\\bridges\\host_mcp_server.py",
         "--host",
         "gimp"
+      ]
+    },
+    "godot": {
+      "type": "stdio",
+      "command": "C:\\depot\\tools\\.venv\\Scripts\\python.exe",
+      "args": [
+        "C:\\depot\\tools\\tech_connector\\bridges\\host_mcp_server.py",
+        "--host",
+        "godot"
       ]
     },
     "unreal": {
