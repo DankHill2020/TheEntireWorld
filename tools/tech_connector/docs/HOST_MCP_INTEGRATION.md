@@ -11,7 +11,7 @@ MCP is an additional protocol boundary; it does not replace the direct bridge or
 
 ## Managed hosts
 
-The shared sidecar supports Maya, Blender, Houdini, Unity, MotionBuilder, 3ds Max, Substance Painter, Photoshop, GIMP, and Godot. Unreal keeps its specialized typed MCP server. Every host still uses its existing discovered session ports, including multiple simultaneous sessions.
+The shared sidecar supports Maya, Unreal, Blender, Houdini, Unity, MotionBuilder, 3ds Max, Substance Painter, Photoshop, GIMP, and Godot. Every host still uses its existing discovered session ports, including multiple simultaneous sessions.
 
 The generated MCP configuration launches shared sidecars with:
 
@@ -19,7 +19,14 @@ The generated MCP configuration launches shared sidecars with:
 python tech_connector/bridges/host_mcp_server.py --host <host-id>
 ```
 
-Each server exposes namespaced status, session selection, operation catalog, validation, execution, and raw-execution tools. For example, Maya tools are named `maya_status`, `maya_sessions`, and `maya_run_operation`.
+Each server exposes namespaced status, session selection, operation catalog, validation, execution, indexed-project-tool discovery, and native-API discovery tools. It also exposes every registered typed operation as its own MCP tool. For example, Maya tools include `maya_status`, `maya_sessions`, `maya_run_operation`, `maya_indexed_tool_catalog`, and `maya_native_api_catalog`.
+
+The execution surface follows the real host transport instead of pretending every application has the same runtime:
+
+- Maya, Unreal, Blender, Houdini, MotionBuilder, 3ds Max, and Substance Painter support live Python-native namespace discovery and controlled invocation.
+- Indexed Tech Connector project tools are discoverable for every host that has indexed functions and are invokable when that host bridge supports Python execution.
+- Unity, Photoshop, GIMP, and Godot use their registered typed command transports. They do not advertise a Python-native namespace that their bridge cannot execute.
+- Native and indexed callable execution requires the same explicit approval and installation policies as arbitrary host execution. Catalog and schema inspection remain read-only.
 
 ## Safety policy
 

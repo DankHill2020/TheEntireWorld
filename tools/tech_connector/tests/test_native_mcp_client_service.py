@@ -267,6 +267,34 @@ def test_host_mcp_lists_every_registered_operation_as_an_individual_tool():
     assert len(names) == 16 + len(dcc_operation_registry("maya"))
 
 
+def test_every_host_mcp_exposes_shared_discovery_and_control_tools():
+    from tech_connector.bridges.host_mcp_server import create_host_mcp_server
+    from tech_connector.game_engine.integration.dcc_operation_service import dcc_operation_registry
+    from tech_connector.services.host_mcp_facade_service import MCP_HOSTS
+
+    class FakeFastMcp:
+        def __init__(self, _name):
+            self.tools = []
+
+        def tool(self, **options):
+            def decorate(function):
+                self.tools.append((function.__name__, options))
+                return function
+
+            return decorate
+
+    for host in MCP_HOSTS:
+        server = create_host_mcp_server(host, fastmcp_class=FakeFastMcp)
+        prefix = host.replace("3dsmax", "max").replace("_", "")
+        names = {name for name, _options in server.tools}
+        assert f"{prefix}_indexed_tool_catalog" in names
+        assert f"{prefix}_run_indexed_tool" in names
+        assert f"{prefix}_native_api_catalog" in names
+        assert f"{prefix}_run_native_api" in names
+        assert f"{prefix}_operation_catalog" in names
+        assert len(names) == 16 + len(dcc_operation_registry(host))
+
+
 def test_indexed_maya_project_tools_are_searchable_and_controlled(monkeypatch):
     from tech_connector.services.host_mcp_facade_service import HostMcpFacade
 
@@ -305,6 +333,97 @@ def test_indexed_maya_project_tools_are_searchable_and_controlled(monkeypatch):
     assert schema["invocation"]["approval_required"] is True
     assert blocked["status"] == "approval_required"
     assert facade.status()["indexed_tool_count"] == 463
+
+
+def test_python_capable_hosts_can_run_exact_indexed_project_tools(monkeypatch):
+    from tech_connector.services.host_mcp_facade_service import HostMcpFacade
+
+    monkeypatch.setattr(
+        "tech_connector.services.api_catalog_service.discover_dcc_api_catalog",
+        lambda **_kwargs: {
+            "hosts": {
+                "motionbuilder": [{
+                    "host": "motionbuilder",
+                    "name": "build_take",
+                    "entry_point": "motionbuilder_tools.animation.build_take",
+                    "signature": "build_take(name)",
+                    "docstring": "Build a MotionBuilder take.",
+                    "file_path": "motionbuilder_tools/animation.py",
+                    "line": 8,
+                }],
+            },
+        },
+    )
+
+    class PythonBridge:
+        info = SimpleNamespace(supports_direct_execute=True)
+        SYS_PATHS = ("C:/depot/tools",)
+
+        def __init__(self):
+            self.source = ""
+
+        def execute(self, source, timeout=0):
+            self.source = source
+            return True, json.dumps({"take": "Demo"})
+
+        def find_ports(self):
+            return []
+
+    bridge = PythonBridge()
+    facade = HostMcpFacade(
+        "motionbuilder",
+        bridge=bridge,
+        environment={
+            "TECH_CONNECTOR_MCP_ALLOW_MUTATION": "1",
+            "TECH_CONNECTOR_MCP_ALLOW_RAW_EXECUTION": "1",
+        },
+    )
+    result = facade.run_indexed_tool(
+        "motionbuilder_tools.animation.build_take",
+        args=["Demo"],
+        approved=True,
+    )
+
+    assert result["ok"] is True
+    assert result["operation"] == "indexed_tool.call"
+    assert result["result"] == {"take": "Demo"}
+    assert "motionbuilder_tools.animation.build_take" in bridge.source
+    assert "C:/depot/tools" in bridge.source
+
+
+def test_unreal_native_api_uses_controlled_python_execution_without_api_call_operation():
+    from tech_connector.services.host_mcp_facade_service import HostMcpFacade
+
+    class UnrealPythonBridge:
+        def __init__(self):
+            self.source = ""
+
+        def execute_python(self, source, timeout=0):
+            self.source = source
+            return {"ok": True, "result": json.dumps({"asset": "/Game/Demo"})}
+
+        def find_ports(self):
+            return []
+
+    bridge = UnrealPythonBridge()
+    facade = HostMcpFacade(
+        "unreal",
+        bridge=bridge,
+        environment={
+            "TECH_CONNECTOR_MCP_ALLOW_MUTATION": "true",
+            "TECH_CONNECTOR_MCP_ALLOW_RAW_EXECUTION": "true",
+        },
+    )
+    result = facade.run_native_api(
+        "unreal.EditorAssetLibrary.load_asset",
+        args=["/Game/Demo"],
+        approved=True,
+    )
+
+    assert result["ok"] is True
+    assert result["operation"] == "native_api.call"
+    assert result["result"] == {"asset": "/Game/Demo"}
+    assert "unreal.EditorAssetLibrary.load_asset" in bridge.source
 
 
 def test_live_native_maya_api_is_browsable_schema_checked_and_controlled():

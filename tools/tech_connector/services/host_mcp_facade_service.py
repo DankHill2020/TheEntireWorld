@@ -148,8 +148,8 @@ class HostMcpFacade:
             "limit": maximum,
             "members": selected,
             "next_offset": start + len(selected) if start + len(selected) < len(members) else None,
-            "schema_tool": f"{self.host.replace('3dsmax', 'max')}_native_api_schema",
-            "invocation_tool": f"{self.host.replace('3dsmax', 'max')}_run_native_api",
+            "schema_tool": f"{self._tool_prefix()}_native_api_schema",
+            "invocation_tool": f"{self._tool_prefix()}_run_native_api",
         }
 
     def native_api_schema(self, path: str, *, timeout: float = 20.0) -> dict[str, Any]:
@@ -169,7 +169,7 @@ class HostMcpFacade:
                 "host": self.host,
                 "native_api": payload,
                 "invocation": {
-                    "tool": f"{self.host.replace('3dsmax', 'max')}_run_native_api",
+                    "tool": f"{self._tool_prefix()}_run_native_api",
                     "path": target,
                     "approval_required": True,
                 },
@@ -199,19 +199,20 @@ class HostMcpFacade:
         except Exception as exc:
             return {"ok": False, "host": self.host, "path": str(path or ""), "error": str(exc)}
         operation = dcc_operation_registry(self.host).get("api.call")
-        if operation is None:
-            return {
-                "ok": False,
-                "host": self.host,
-                "path": target,
-                "status": "unsupported",
-                "error": "This host does not expose a controlled native api.call operation.",
-            }
-        return self.run_operation(
-            "api.call",
-            {"function": target, "args": list(args or []), "kwargs": dict(kwargs or {})},
+        if operation is not None:
+            return self.run_operation(
+                "api.call",
+                {"function": target, "args": list(args or []), "kwargs": dict(kwargs or {})},
+                approved=approved,
+                timeout=timeout,
+            )
+        return self._run_controlled_python_callable(
+            target,
+            args=args,
+            kwargs=kwargs,
             approved=approved,
             timeout=timeout,
+            operation="native_api.call",
         )
 
     def _execute_native_inspection(self, code: str, timeout: float) -> Any:
@@ -263,7 +264,7 @@ class HostMcpFacade:
             "limit": maximum,
             "tools": [self._compact_indexed_tool(item) for item in selected],
             "next_offset": start + len(selected) if start + len(selected) < len(ranked) else None,
-            "invocation_tool": f"{self.host.replace('3dsmax', 'max')}_run_indexed_tool",
+            "invocation_tool": f"{self._tool_prefix()}_run_indexed_tool",
         }
 
     def indexed_tool_schema(self, entry_point: str) -> dict[str, Any]:
@@ -302,7 +303,7 @@ class HostMcpFacade:
             "host": self.host,
             "tool": dict(item),
             "invocation": {
-                "tool": f"{self.host.replace('3dsmax', 'max')}_run_indexed_tool",
+                "tool": f"{self._tool_prefix()}_run_indexed_tool",
                 "entry_point": item["entry_point"],
                 "approval_required": True,
             },
@@ -322,20 +323,95 @@ class HostMcpFacade:
         if not schema.get("ok"):
             return schema
         resolved = str((schema.get("tool") or {}).get("entry_point") or "")
-        if self.host != "maya":
-            return {
-                "ok": False,
-                "host": self.host,
-                "entry_point": resolved,
-                "status": "unsupported",
-                "error": "Indexed project-tool execution is currently qualified for Maya only.",
-            }
-        return self.run_operation(
-            "tool.call",
-            {"function": resolved, "args": list(args or []), "kwargs": dict(kwargs or {})},
+        operation = dcc_operation_registry(self.host).get("tool.call")
+        if operation is not None:
+            return self.run_operation(
+                "tool.call",
+                {"function": resolved, "args": list(args or []), "kwargs": dict(kwargs or {})},
+                approved=approved,
+                timeout=timeout,
+            )
+        return self._run_controlled_python_callable(
+            resolved,
+            args=args,
+            kwargs=kwargs,
             approved=approved,
             timeout=timeout,
+            operation="indexed_tool.call",
         )
+
+    def _run_controlled_python_callable(
+        self,
+        function_path: str,
+        *,
+        args: list[Any] | None,
+        kwargs: dict[str, Any] | None,
+        approved: bool,
+        timeout: float,
+        operation: str,
+    ) -> dict[str, Any]:
+        """Invoke an already validated callable through a Python-capable host bridge."""
+        required = ["approved=true", f"{MUTATION_ENV}=1", f"{RAW_EXECUTION_ENV}=1"]
+        if not (
+            approved
+            and self._enabled(MUTATION_ENV)
+            and self._enabled(RAW_EXECUTION_ENV)
+        ):
+            return {
+                "ok": False,
+                "status": "approval_required",
+                "host": self.host,
+                "operation": operation,
+                "required_controls": required,
+                "error": "Callable execution is disabled until user approval and both installation policies allow it.",
+            }
+        bridge_info = getattr(self.bridge, "info", None)
+        if bridge_info is not None and not bool(
+            getattr(bridge_info, "supports_direct_execute", False)
+        ):
+            return {
+                "ok": False,
+                "status": "unsupported",
+                "host": self.host,
+                "operation": operation,
+                "error": "This bridge exposes typed commands but does not support Python execution.",
+            }
+        request_id = str(uuid.uuid4())
+        started = time.perf_counter()
+        try:
+            response = call_python_function_via_execute(
+                self._bound_bridge(),
+                function_path,
+                args=list(args or []),
+                kwargs=dict(kwargs or {}),
+                sys_paths=getattr(self.bridge, "SYS_PATHS", ()),
+                timeout=timeout,
+            )
+            ok, payload = self._normalize_response(response)
+            error = "" if ok else str(payload)
+        except Exception as exc:
+            ok, payload, error = False, None, str(exc)
+        status = "completed" if ok else "failed"
+        if not ok and (
+            "does not support Python execution" in error
+            or "does not support explicit endpoint execution" in error
+        ):
+            status = "unsupported"
+        return {
+            "schema": "tech_connector.host_mcp_operation_receipt.v1",
+            "request_id": request_id,
+            "ok": bool(ok),
+            "status": status,
+            "host": self.host,
+            "session_port": self._target_port(),
+            "operation": operation,
+            "function": function_path,
+            "mutates_project": True,
+            "requires_raw_execution": True,
+            "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
+            "result": self._decode(payload) if ok else None,
+            "error": error,
+        }
 
     def _indexed_tool_rows(self) -> list[dict[str, Any]]:
         if self._indexed_tools is None:
@@ -615,7 +691,13 @@ class HostMcpFacade:
         )
 
     def _bound_bridge(self) -> Any:
-        return PortBoundHostBridge(self.bridge, self.selected_port) if self.selected_port is not None else self.bridge
+        if self.selected_port is None:
+            return self.bridge
+        if self.host == "unreal":
+            from tech_connector.bridges.unreal.unreal_bridge import UnrealBridge
+
+            return UnrealBridge(forced_port=self.selected_port)
+        return PortBoundHostBridge(self.bridge, self.selected_port)
 
     def _find_ports(self) -> list[int]:
         finder = getattr(self.bridge, "find_ports", None)
@@ -635,6 +717,9 @@ class HostMcpFacade:
 
     def _enabled(self, name: str) -> bool:
         return str(self.environment.get(name, "")).strip().casefold() in {"1", "true", "yes", "on"}
+
+    def _tool_prefix(self) -> str:
+        return self.host.replace("3dsmax", "max").replace("_", "")
 
     @staticmethod
     def _requires_raw_execution(operation: Any) -> bool:

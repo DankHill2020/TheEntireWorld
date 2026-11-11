@@ -118,7 +118,10 @@ try:
 except Exception:
     traceback.print_exc()
 """
-    return bridge.execute(code, timeout=max(0.1, float(timeout)))
+    execute = getattr(bridge, "execute_python", None) or getattr(bridge, "execute", None)
+    if not callable(execute):
+        raise RuntimeError(f"{type(bridge).__name__} does not support Python execution.")
+    return execute(code, timeout=max(0.1, float(timeout)))
 
 
 # ---------------------------------------------------------------------------
