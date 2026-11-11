@@ -241,7 +241,6 @@ def load_biped_rig_template(
     if not joints:
         joints = cmds.ls(type="joint", long=True) or []
     rfl_joints = [node for node in joints if _is_rfl_joint(node)]
-    child_joints = set(cmds.listRelatives(joints, children=True, type="joint", fullPath=True) or [])
     root_joints = [node for node in joints if node not in child_joints]
 
     report = {
@@ -335,7 +334,23 @@ def load_quadruped_rig_template(
         for role in required_roles
         if not role_rows.get("{0}_{1}".format(side, role))
     ]
-    if not roots or missing:
+    required_rfl_roles = (
+        "heel_RFL", "outerBank_RFL", "innerBank_RFL",
+        "toeTip_RFL", "toe_RFL", "ankle_RFL",
+    )
+    quadruped_limbs = ("front_L", "front_R", "hind_L", "hind_R")
+    missing_rfl = [
+        "{0}_{1}".format(limb, role)
+        for limb in quadruped_limbs
+        for role in required_rfl_roles
+        if not role_rows.get("{0}_{1}".format(limb, role))
+    ]
+    child_joints = set(
+        cmds.listRelatives(joints, children=True, type="joint", fullPath=True) or []
+    )
+    top_level_roots = [node for node in joints if node not in child_joints]
+    has_origin = any(_string_attr(node, "tcQuadrupedRole") == "origin" for node in top_level_roots)
+    if not roots or missing or missing_rfl or not has_origin:
         if reference:
             reference_nodes = set()
             for node in new_nodes:
@@ -352,7 +367,9 @@ def load_quadruped_rig_template(
             cmds.delete(new_nodes)
         raise RuntimeError(
             "Quadruped template validation failed; missing schema root or limb roles: {0}".format(
-                ", ".join(missing) if missing else "quadruped schema root"
+                ", ".join(missing + missing_rfl)
+                if missing or missing_rfl
+                else "quadruped schema root or top-level origin"
             )
         )
 
@@ -369,6 +386,7 @@ def load_quadruped_rig_template(
         "root_joints": root_joints,
         "quadruped_roots": roots,
         "leg_count": 4,
+        "rfl_joint_count": sum(len(nodes) for key, nodes in role_rows.items() if key.endswith("_RFL")),
         "role_counts": {key: len(value) for key, value in role_rows.items()},
         "sample_joints": joints[:40],
     }

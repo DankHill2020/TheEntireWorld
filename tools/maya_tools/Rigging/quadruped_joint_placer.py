@@ -353,7 +353,7 @@ def place_quadruped_joints(
             namespace = parent_name.rsplit(":", 1)[0] + ":" if ":" in parent_name else ""
             node = cmds.createNode(
                 "joint",
-                name="{0}quad_{1}_{2}".format(namespace, joint_role, side),
+                name="{0}{1}_{2}".format(namespace, joint_role, side),
                 parent=parent,
             )
             for attr, value in ((ROLE_ATTR, joint_role), (SIDE_ATTR, side)):
