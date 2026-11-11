@@ -11,7 +11,7 @@ MCP is an additional protocol boundary; it does not replace the direct bridge or
 
 ## Managed hosts
 
-The shared sidecar supports Maya, Unreal, Blender, Houdini, Unity, MotionBuilder, 3ds Max, Substance Painter, Photoshop, GIMP, and Godot. Every host still uses its existing discovered session ports, including multiple simultaneous sessions.
+The common host facade supports Maya, Unreal, Blender, Houdini, Unity, MotionBuilder, 3ds Max, Substance Painter, Photoshop, GIMP, and Godot. The packaged managed configuration launches shared sidecars for every listed host except Unreal, which keeps its specialized server for project scans, snapshots, asset inspection, and wrapper generation. Integrations may launch Unreal through the common facade when they need the shared catalog contract. Every host still uses its existing discovered session ports, including multiple simultaneous sessions.
 
 The generated MCP configuration launches shared sidecars with:
 
@@ -27,6 +27,8 @@ The execution surface follows the real host transport instead of pretending ever
 - Indexed Tech Connector project tools are discoverable for every host that has indexed functions and are invokable when that host bridge supports Python execution.
 - Unity, Photoshop, GIMP, and Godot use their registered typed command transports. They do not advertise a Python-native namespace that their bridge cannot execute.
 - Native and indexed callable execution requires the same explicit approval and installation policies as arbitrary host execution. Catalog and schema inspection remain read-only.
+
+For the artist-facing setup flow, status meanings, example prompts, and troubleshooting, see [MCP and agent tools](MCP_USER_GUIDE.md).
 
 ## Safety policy
 

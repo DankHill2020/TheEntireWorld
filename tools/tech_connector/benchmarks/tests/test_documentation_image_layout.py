@@ -40,6 +40,7 @@ class DocumentationImageLayoutTests(unittest.TestCase):
         try:
             for title,relative in _PAGES:
                 if relative not in {
+                    "MCP_USER_GUIDE.md",
                     "ui/GARDEN.md", "ui/OPHANIM.md",
                     "ui/DCC_WORKFLOWS.md", "ui/ENGINE_EDITORS.md",
                     "ui/ENGINE_ANIMATION.md", "ui/CONVERSION.md",
@@ -49,6 +50,16 @@ class DocumentationImageLayoutTests(unittest.TestCase):
                 self.assertEqual(dialog.docs_root/relative,dialog.current_page)
                 self.assertTrue(dialog.browser.toPlainText().strip())
         finally:dialog.close();dialog.deleteLater();self.app.processEvents()
+
+    def test_mcp_guide_covers_setup_status_safety_and_troubleshooting(self):
+        docs_root=Path(__file__).resolve().parents[2]/"docs"
+        body=(docs_root/"MCP_USER_GUIDE.md").read_text(encoding="utf-8")
+        for phrase in (
+            "Restore built-in MCP tools", "Configured", "Capability Status",
+            "Import selected", "TECH_CONNECTOR_MCP_ALLOW_MUTATION",
+            "TECH_CONNECTOR_MCP_ALLOW_RAW_EXECUTION", "## Troubleshooting",
+        ):
+            self.assertIn(phrase,body)
 
     def test_public_product_index_has_garden_and_ophanim_only(self):
         docs_root=Path(__file__).resolve().parents[2]/"docs"

@@ -27,6 +27,7 @@ _PAGES = (
     ("Garden UI and workflows", "ui/GARDEN.md"),
     ("Ophanim UI and workflows", "ui/OPHANIM.md"),
     ("Desktop guide", "UI_USER_GUIDE.md"),
+    ("MCP and agent tools", "MCP_USER_GUIDE.md"),
     ("Desktop workspaces", "ui/WORKSPACES.md"),
     ("Keyboard shortcuts", "ui/HOTKEYS.md"),
     ("Menus and tooling", "ui/TOOLING_REFERENCE.md"),

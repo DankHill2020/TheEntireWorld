@@ -19,6 +19,8 @@ Open this library inside the app with **Help > UI Guide & Hotkeys...**. The page
   specialist suite does, where to open it, and what to verify.
 - [Keyboard shortcuts](HOTKEYS.md): shortcuts grouped by the part of the app that receives them.
 - [Menus and tooling](TOOLING_REFERENCE.md): where to find the major suites and connected apps.
+- [MCP and agent tools](../MCP_USER_GUIDE.md): restore built-in servers,
+  import an existing setup, confirm live DCC access, and understand approvals.
 - [Assets browser](ASSETS.md): search, preview, import, and validation controls.
 - [Ophanim image editor](OPHANIM_TOOLS.md): image and texture review actions.
 

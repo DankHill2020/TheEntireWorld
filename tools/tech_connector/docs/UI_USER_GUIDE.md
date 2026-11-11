@@ -116,6 +116,12 @@ Open the target application and its Tech Connector bridge before a live run. Dir
 
 When a bridge is unavailable, the run status names the missing host. Open or reconnect it and run again. For technical setup and host specific operations, see [Direct DCC bridge](DIRECT_DCC_BRIDGE.md), [DCC smart operations](DCC_SMART_OPERATIONS.md), [Unreal smart operations](UNREAL_SMART_OPERATIONS.md), and [Model providers](MODEL_PROVIDERS.md).
 
+### Use MCP tools
+
+Open **File > Settings > Source & Runtime > MCP Servers** to review Tech Connector's built-in agent tools or import an existing Claude, Cursor, VS Code, Codex, or compatible MCP setup. The manager distinguishes built-in and imported servers, validates definitions without exposing credentials, and provides a recovery action for the built-in DCC servers.
+
+After changing the configuration, restart the active routed chat. Test with a read-only prompt such as `Check Maya through MCP and report the current scene.` A server marked **Configured** has a valid definition, but the DCC must still be open with a verified bridge session. See the [MCP and agent tools guide](MCP_USER_GUIDE.md) for host coverage, example prompts, safety controls, imports, and troubleshooting.
+
 ### Bring in another DCC or art program
 
 Start by adding the app's script folders to the project index and linking its

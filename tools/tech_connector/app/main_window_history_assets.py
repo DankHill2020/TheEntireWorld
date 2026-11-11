@@ -1711,46 +1711,72 @@ class MainWindowHistoryAssetsMixin:
 
         def show_mcp_server_manager():
             from tech_connector.services.mcp_config_service import (
+                MANAGED_MCP_SERVERS,
                 McpConfigError,
                 discover_mcp_configs,
                 inspect_mcp_config,
                 merge_mcp_configs,
             )
+            from tech_connector.services.settings_service import update_mcp_config
 
             manager = QDialog(dialog)
-            manager.setWindowTitle("MCP Servers")
-            manager.resize(820, 560)
+            manager.setWindowTitle("MCP and Agent Tools")
+            manager.resize(940, 680)
             manager_layout = QVBoxLayout(manager)
+            heading = QLabel("MCP and Agent Tools")
+            set_ui_role(heading, "sectionTitle")
+            manager_layout.addWidget(heading)
             intro = QLabel(
-                "Tech Connector already uses MCPHost. Review the servers in its active config or import "
-                "servers from another MCP client. Existing names are preserved, and credentials are never shown here."
+                "MCP lets Tech Connector and other assistants use approved tools from DCC applications, "
+                "project services, and local or remote servers. Tech Connector includes its own DCC servers, "
+                "and you can safely import servers you already use elsewhere."
             )
             intro.setWordWrap(True)
             set_ui_role(intro, "muted")
             manager_layout.addWidget(intro)
 
+            steps = QLabel(
+                "1. Restore or review the built-in tools.   2. Import any trusted external setup.   "
+                "3. Restart an active routed chat, then ask Chat to check the application through MCP."
+            )
+            steps.setWordWrap(True)
+            steps.setStyleSheet(
+                "background-color: #071421; border: 1px solid #24577a; border-radius: 6px; padding: 9px;"
+            )
+            manager_layout.addWidget(steps)
+
             active_path = QLabel()
             active_path.setWordWrap(True)
             manager_layout.addWidget(active_path)
-            server_table = QTableWidget(0, 4, manager)
-            server_table.setHorizontalHeaderLabels(("Server", "Transport", "Launch", "Status"))
+            summary_label = QLabel()
+            summary_label.setWordWrap(True)
+            manager_layout.addWidget(summary_label)
+            server_table = QTableWidget(0, 5, manager)
+            server_table.setAccessibleName("Configured MCP servers")
+            server_table.setHorizontalHeaderLabels(
+                ("Server", "Provided by", "Connection", "Starts with", "Configuration")
+            )
             server_table.setEditTriggers(QTableWidget.NoEditTriggers)
             server_table.setSelectionBehavior(QTableWidget.SelectRows)
             server_table.horizontalHeader().setStretchLastSection(True)
             manager_layout.addWidget(server_table, 1)
 
+            import_title = QLabel("Import an existing MCP setup")
+            set_ui_role(import_title, "sectionTitle")
+            manager_layout.addWidget(import_title)
             detected_row = QHBoxLayout()
-            detected_row.addWidget(QLabel("Existing setup:"))
             detected_box = QComboBox()
-            detected_box.addItem("Choose a detected config", "")
+            detected_box.setAccessibleName("Detected MCP configuration")
+            detected_box.addItem("Choose Claude, Cursor, VS Code, Codex, or another detected setup", "")
             for found in discover_mcp_configs(workspace=tools_project_edit.text().strip()):
                 detected_box.addItem(f"{found['client']}  |  {found['path']}", found["path"])
             detected_row.addWidget(detected_box, 1)
-            import_detected_btn = QPushButton("Import")
-            configure_button(import_detected_btn, "download", text="Import", role="secondary")
+            import_detected_btn = QPushButton("Import selected")
+            import_detected_btn.setEnabled(False)
+            configure_button(import_detected_btn, "download", text="Import selected", role="secondary")
             detected_row.addWidget(import_detected_btn)
-            browse_import_btn = QPushButton("Import File")
-            configure_button(browse_import_btn, "folder", text="Import File", role="secondary")
+            browse_import_btn = QPushButton("Choose file…")
+            configure_button(browse_import_btn, "folder", text="Choose file…", role="secondary")
             detected_row.addWidget(browse_import_btn)
             manager_layout.addLayout(detected_row)
 
@@ -1758,6 +1784,21 @@ class MainWindowHistoryAssetsMixin:
             result_label.setWordWrap(True)
             manager_layout.addWidget(result_label)
             close_row = QHBoxLayout()
+            restore_btn = QPushButton("Restore built-in MCP tools")
+            restore_btn.setToolTip(
+                "Recreate Tech Connector's managed DCC and knowledge servers while preserving imported servers."
+            )
+            configure_button(restore_btn, "refresh", text="Restore built-in MCP tools", role="secondary")
+            close_row.addWidget(restore_btn)
+            refresh_btn = QPushButton("Refresh")
+            configure_button(refresh_btn, "refresh", text="Refresh", role="secondary")
+            close_row.addWidget(refresh_btn)
+            open_folder_btn = QPushButton("Open config folder")
+            configure_button(open_folder_btn, "folder", text="Open config folder", role="secondary")
+            close_row.addWidget(open_folder_btn)
+            guide_btn = QPushButton("How to use MCP")
+            configure_button(guide_btn, "help", text="How to use MCP", role="secondary")
+            close_row.addWidget(guide_btn)
             close_row.addStretch(1)
             close_btn = QPushButton("Close")
             close_row.addWidget(close_btn)
@@ -1768,19 +1809,40 @@ class MainWindowHistoryAssetsMixin:
 
             def refresh_server_table():
                 report = inspect_mcp_config(target_path())
-                active_path.setText(f"Active MCPHost config: {report['path']}")
+                active_path.setText(f"Configuration file: {report['path']}")
                 rows = list(report.get("servers") or [])
                 server_table.setRowCount(len(rows))
+                built_in_count = 0
+                configured_count = 0
                 for row_index, row in enumerate(rows):
-                    launch = row.get("command") or "Remote endpoint"
+                    built_in = row["name"] in MANAGED_MCP_SERVERS
+                    built_in_count += int(built_in)
+                    configured_count += int(bool(row.get("valid")))
+                    provider = "Tech Connector" if built_in else "Imported"
+                    connection = "Local process" if row.get("transport") == "stdio" else "Remote server"
+                    launch = Path(str(row.get("command") or "")).name or "URL"
                     if row.get("has_environment") or row.get("has_headers"):
-                        launch += "  (protected settings present)"
-                    status = "Ready" if row.get("valid") else "; ".join(row.get("errors") or ["Invalid"])
-                    for column, value in enumerate((row["name"], row["transport"], launch, status)):
-                        server_table.setItem(row_index, column, QTableWidgetItem(str(value)))
+                        launch += " + protected settings"
+                    status = "Configured" if row.get("valid") else "; ".join(row.get("errors") or ["Needs attention"])
+                    values = (row["name"], provider, connection, launch, status)
+                    for column, value in enumerate(values):
+                        item = QTableWidgetItem(str(value))
+                        if column == 3 and row.get("command"):
+                            item.setToolTip(str(row.get("command")))
+                        server_table.setItem(row_index, column, item)
                 server_table.resizeColumnsToContents()
+                imported_count = max(0, len(rows) - built_in_count)
+                summary_label.setText(
+                    f"{configured_count} of {len(rows)} definitions are valid: "
+                    f"{built_in_count} built in and {imported_count} imported. "
+                    "Configured means the definition is valid; use Chat or Connected Applications to confirm a live connection."
+                )
                 if report.get("errors"):
                     result_label.setText(" ".join(report["errors"]))
+                elif not rows:
+                    result_label.setText(
+                        "No MCP tools are configured yet. Choose Restore built-in MCP tools to add Tech Connector's defaults."
+                    )
 
             def import_source(source: str):
                 if not source:
@@ -1805,7 +1867,7 @@ class MainWindowHistoryAssetsMixin:
                 invalid = ", ".join(result["invalid"]) or "none"
                 result_label.setText(
                     f"Imported: {imported}. Preserved existing: {skipped}. Invalid: {invalid}. "
-                    "Restart routed MCPHost sessions to load changes."
+                    "Restart the active routed chat to load the updated tool list."
                 )
                 refresh_server_table()
 
@@ -1822,7 +1884,49 @@ class MainWindowHistoryAssetsMixin:
             import_detected_btn.clicked.connect(
                 lambda: import_source(str(detected_box.currentData() or ""))
             )
+            detected_box.currentIndexChanged.connect(
+                lambda _index: import_detected_btn.setEnabled(bool(detected_box.currentData()))
+            )
             browse_import_btn.clicked.connect(browse_import_source)
+            refresh_btn.clicked.connect(refresh_server_table)
+            open_folder_btn.clicked.connect(
+                lambda: QDesktopServices.openUrl(
+                    QUrl.fromLocalFile(str(Path(target_path()).expanduser().resolve().parent))
+                )
+            )
+
+            def restore_managed_servers():
+                choice = QMessageBox.question(
+                    manager,
+                    "Restore built-in MCP tools?",
+                    "This recreates Tech Connector's managed knowledge and DCC server definitions. "
+                    "Imported servers are preserved, and a backup is kept when possible.",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.Yes,
+                )
+                if choice != QMessageBox.Yes:
+                    return
+                try:
+                    restored = update_mcp_config(target_path())
+                except Exception as exc:
+                    QMessageBox.warning(manager, "MCP Setup", str(exc))
+                    return
+                settings_config_box.setEditText(restored)
+                result_label.setText(
+                    "Built-in MCP tools restored. Restart the active routed chat before testing them."
+                )
+                refresh_server_table()
+
+            def open_mcp_guide():
+                from tech_connector.ui.documentation_browser import show_ui_documentation
+
+                browser = show_ui_documentation(self)
+                guide = Path(__file__).resolve().parents[1] / "docs" / "MCP_USER_GUIDE.md"
+                if browser is not None:
+                    browser.open_page(guide)
+
+            restore_btn.clicked.connect(restore_managed_servers)
+            guide_btn.clicked.connect(open_mcp_guide)
             close_btn.clicked.connect(manager.accept)
             refresh_server_table()
             manager.exec()

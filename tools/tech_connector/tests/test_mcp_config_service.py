@@ -8,7 +8,7 @@ from tech_connector.services.mcp_config_service import (
     merge_mcp_configs,
     scoped_mcp_config,
 )
-from tech_connector.services.settings_service import managed_host_mcp_server_specs
+from tech_connector.services.settings_service import managed_host_mcp_server_specs, update_mcp_config
 from tech_connector.services import mcphost_service
 
 
@@ -94,6 +94,26 @@ def test_merge_translates_remote_headers_and_environment_references(tmp_path):
 
 def test_managed_sidecars_include_godot():
     assert "godot" in managed_host_mcp_server_specs()
+
+
+def test_restoring_managed_servers_updates_selected_config_and_preserves_custom(tmp_path, monkeypatch):
+    target = tmp_path / "selected.json"
+    target.write_text(json.dumps({"mcpServers": {
+        "maya": {"command": "stale"},
+        "studio_custom": {"command": "custom"},
+    }}))
+    monkeypatch.setattr(
+        "tech_connector.services.settings_service.resolve_mcp_python_command",
+        lambda: "packaged-python",
+    )
+
+    restored = Path(update_mcp_config(target))
+    servers = json.loads(restored.read_text())["mcpServers"]
+
+    assert restored == target
+    assert servers["studio_custom"] == {"command": "custom"}
+    assert servers["maya"]["command"] == "packaged-python"
+    assert (tmp_path / "selected.json.bak").is_file()
 
 
 def test_scoped_configs_keep_custom_servers_and_only_relevant_managed_tools(tmp_path):

@@ -470,10 +470,15 @@ def managed_host_mcp_server_specs() -> dict[str, dict]:
     }
 
 
-def update_mcp_config() -> str:
+def update_mcp_config(config_path=None) -> str:
+    """Restore managed MCP definitions in the selected config and preserve custom servers."""
     import stat
 
-    cfg = APP_ROOT / "knowledge" / "mcp_unreal_maya_knowledge_config.json"
+    cfg = (
+        Path(config_path).expanduser()
+        if config_path
+        else APP_ROOT / "knowledge" / "mcp_unreal_maya_knowledge_config.json"
+    )
     if cfg.exists():
         try:
             shutil.copy2(cfg, Path(str(cfg) + ".bak"))
