@@ -436,10 +436,10 @@ foreach ($requiredFile in @(
 }
 
 # Execute the exact frozen binary before signing or publishing. This catches
-# missing/wrong Qt DLLs instead of shipping an installer that only fails on
-# the user's desktop. TECH_CONNECTOR_SMOKE_TEST exits on the first event turn.
+# missing/wrong Qt DLLs and failures while constructing the real main window
+# instead of shipping an installer that only fails on the user's desktop.
 $previousSmoke = $env:TECH_CONNECTOR_SMOKE_TEST
-$env:TECH_CONNECTOR_SMOKE_TEST = "1"
+$env:TECH_CONNECTOR_SMOKE_TEST = "ui"
 try {
     $smokeProcess = Start-Process -FilePath $frozenExe -PassThru -WindowStyle Hidden
     if (-not $smokeProcess.WaitForExit(30000)) {

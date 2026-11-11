@@ -12,7 +12,7 @@ on:
       version:
         description: Beta version without a leading v
         required: true
-        default: 6.7-beta.4
+        default: 6.7-beta.5
         type: string
       publish_prerelease:
         description: Publish or update the public GitHub prerelease
@@ -24,7 +24,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: ${{ github.event.inputs.version || '6.7-beta.4' }}
+  RELEASE_VERSION: ${{ github.event.inputs.version || '6.7-beta.5' }}
 
 jobs:
   build-beta-installer:

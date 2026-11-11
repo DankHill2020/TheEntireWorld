@@ -167,7 +167,22 @@ def realize_main_window_behind_splash(app: QApplication, win, splash) -> None:
 
 def run_application():
     app = QApplication(sys.argv)
-    if os.environ.get("TECH_CONNECTOR_SMOKE_TEST"):
+    smoke_mode = os.environ.get("TECH_CONNECTOR_SMOKE_TEST", "").strip().lower()
+    if smoke_mode:
+        if smoke_mode in {"ui", "full"}:
+            # Exercise the real main-window constructor in packaged builds.
+            # A Qt-only launch cannot detect missing runtime names used while
+            # building widgets (for example, an omitted stdlib import).
+            from tech_connector.app.main_window import MainWindow
+            from tech_connector.services.application_service import ApplicationService
+
+            win = MainWindow(
+                preload_for_splash=True,
+                application_service=ApplicationService(),
+                license_preflight_complete=True,
+            )
+            win.ensurePolished()
+            win.close()
         QTimer.singleShot(0, app.quit)
         sys.exit(app.exec())
 

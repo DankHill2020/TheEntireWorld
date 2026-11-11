@@ -3,6 +3,9 @@
 from pathlib import Path
 
 
+ROOT = Path(__file__).parents[1]
+
+
 def _build_script_source() -> str:
     return (
         Path(__file__).parents[1]
@@ -28,9 +31,24 @@ def test_frozen_build_bundles_and_smoke_tests_matched_qt_runtime():
         assert f'"{module}"' in source
     assert "_internal\\PySide6\\Qt6Core.dll" in source
     assert '$foreignIcu = Join-Path $frozenInternalDir "icuuc.dll"' in source
-    assert source.index('$foreignIcu = Join-Path $frozenInternalDir "icuuc.dll"') < source.index('$env:TECH_CONNECTOR_SMOKE_TEST = "1"')
-    assert '$env:TECH_CONNECTOR_SMOKE_TEST = "1"' in source
-    assert source.index('$env:TECH_CONNECTOR_SMOKE_TEST = "1"') < source.index("Portable zip:")
+    assert source.index('$foreignIcu = Join-Path $frozenInternalDir "icuuc.dll"') < source.index('$env:TECH_CONNECTOR_SMOKE_TEST = "ui"')
+    assert '$env:TECH_CONNECTOR_SMOKE_TEST = "ui"' in source
+    assert source.index('$env:TECH_CONNECTOR_SMOKE_TEST = "ui"') < source.index("Portable zip:")
+
+
+def test_ui_smoke_constructs_the_main_window() -> None:
+    source = (ROOT / "app" / "application.py").read_text(encoding="utf-8")
+
+    assert 'smoke_mode in {"ui", "full"}' in source
+    assert "win = MainWindow(" in source
+    assert "win.ensurePolished()" in source
+
+
+def test_main_window_ui_imports_os_for_windows_defaults() -> None:
+    source = (ROOT / "app" / "main_window_ui.py").read_text(encoding="utf-8")
+
+    assert "import os" in source
+    assert 'self.use_pty_checkbox.setChecked(os.name == "nt")' in source
 
 
 def test_frozen_launcher_prioritizes_its_own_qt_dlls():
