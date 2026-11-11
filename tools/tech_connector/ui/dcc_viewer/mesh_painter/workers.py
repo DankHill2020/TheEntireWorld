@@ -1978,6 +1978,10 @@ class TCSceneConversionWorker(QObject):
                 scope=str(self.payload.get("scope") or "scene"),
                 include_animation=bool(self.payload.get("include_animation", True)),
                 include_materials=bool(self.payload.get("include_materials", True)),
+                embed_original_source=bool(self.payload.get("embed_original_source", False)),
+                max_embedded_source_bytes=int(
+                    self.payload.get("max_embedded_source_bytes", 256 * 1024 * 1024)
+                ),
                 output_path=str(self.payload.get("output_path") or "") or None,
                 progress_callback=conversion_progress,
                 cancel_event=self._cancel_event,
@@ -2021,10 +2025,19 @@ class OfflineSceneConversionWorker(QObject):
     finished = Signal(bool, str, str)
     progress = Signal(int, str)
 
-    def __init__(self, source_path: str, output_path: str):
+    def __init__(
+        self,
+        source_path: str,
+        output_path: str,
+        *,
+        embed_original_source: bool = False,
+        max_embedded_source_bytes: int = 256 * 1024 * 1024,
+    ):
         super().__init__()
         self.source_path = str(source_path)
         self.output_path = str(output_path)
+        self.embed_original_source = bool(embed_original_source)
+        self.max_embedded_source_bytes = max(0, int(max_embedded_source_bytes))
         self._cancel_event = threading.Event()
 
     @Slot()
@@ -2043,6 +2056,8 @@ class OfflineSceneConversionWorker(QObject):
                 self.output_path,
                 progress_callback=self.progress.emit,
                 cancel_event=self._cancel_event,
+                embed_original_source=self.embed_original_source,
+                max_embedded_source_bytes=self.max_embedded_source_bytes,
             )
             self.finished.emit(True, str(output), "Offline scene conversion complete.")
         except Exception as exc:

@@ -13,8 +13,13 @@ from tech_connector.game_engine.scene.federated_scene_service import EditableRig
 from tech_connector.game_engine.scene.tc_native_scene_compiler_service import compile_graph_to_tc_native
 from tech_connector.game_engine.scene.native_fbx_service import NativeFbxAsset
 from tech_connector.game_engine.integration.scene_snapshot_provider import (
+    blender_scene_snapshot_code,
     motionbuilder_scene_snapshot_code,
     unreal_scene_snapshot_code,
+)
+from tech_connector.game_engine.scene.coordinate_space_service import (
+    provider_matrix_to_shared,
+    shared_matrix_to_provider_native,
 )
 from tech_connector.game_engine.authoring.rigging_workspace_service import (
     CharacterDefinition,
@@ -150,6 +155,89 @@ def test_flat_unity_mesh_buffers_are_normalized_for_the_tc_viewport():
     assert len(geometry["normals"]) == 3
     assert geometry["uvs"] == [[0, 0], [1, 0], [0, 1]]
     assert result.report["runtime_guarantee"]["standalone_runtime_ready"] is True
+
+
+def test_blender_affine_matrices_are_axis_converted_and_round_trip_to_native_space():
+    native = [
+        1, 0, 0, 0,
+        0, 0, 1, 0,
+        0, -1, 0, 0,
+        1, 2, 3, 1,
+    ]
+
+    shared = provider_matrix_to_shared("blender", native, "meters", "z")
+    restored = shared_matrix_to_provider_native("blender", shared, "meters", "z")
+
+    assert shared[12:15] == pytest.approx([100.0, 300.0, -200.0])
+    assert restored == pytest.approx(native)
+
+
+def test_blender_snapshot_captures_exact_world_matrix_and_rotation_mode():
+    source = blender_scene_snapshot_code()
+    compile(source, "<blender_scene_snapshot>", "exec")
+    assert '"world_matrix": _row_matrix(obj.matrix_world)' in source
+    assert '"rotation_mode": str(obj.rotation_mode)' in source
+
+
+def test_conversion_embeds_untouched_source_packet_and_reconnectable_source_record():
+    snapshot = _snapshot("blender")
+    snapshot["objects"][0].update({
+        "world_matrix": list(range(16)),
+        "custom_properties": {"asset_guid": "hero-42", "department": "lookdev"},
+        "modifiers": [{"type": "NODES", "node_group": "HeroProcedural"}],
+    })
+
+    result = conversion.convert_scene_packets_to_tc(snapshot, source_provider="blender")
+
+    preserved = json.loads(result.blobs[conversion.EMBEDDED_SOURCE_PACKET_BLOB])
+    assert preserved == snapshot
+    source_record = result.document.sources[1]
+    assert source_record["provider"] == "blender"
+    assert source_record["source_path"] == snapshot["scene"]
+    assert source_record["snapshot_blob"] == conversion.EMBEDDED_SOURCE_PACKET_BLOB
+    assert source_record["non_destructive"] is True
+    fidelity = result.report["fidelity"]
+    assert fidelity["assessment"] == "evidence_based_not_lossless_claim"
+    assert fidelity["dimensions"]["metadata"]["status"] == "preserved_sidecar"
+    assert fidelity["dimensions"]["procedural_features"]["status"] == "reconstructable_source_interchange"
+    assert fidelity["dimensions"]["procedural_features"]["direct_tc_runtime"] is False
+    assert fidelity["limitations"]
+
+
+def test_round_trip_contract_maps_source_ids_without_authorizing_source_mutation():
+    result = conversion.convert_scene_packets_to_tc(_snapshot("maya"), source_provider="maya")
+
+    contract = result.document.rig_graph.metadata["round_trip_contract"]
+    source_id = "root|meshA"
+    assert contract["source_to_tc_object_ids"][source_id] == conversion.stable_tc_id(
+        "node", "maya", source_id
+    )
+    assert contract["write_policy"] == "tc_override_layer"
+    assert contract["source_mutation"] == "never_implicit"
+    assert len(contract["source_packet_sha256"]) == 64
+    assert result.report["validation"]["valid"] is True
+    assert result.report["validation"]["checks"]["object_mappings"] == 2
+
+
+def test_conversion_package_validation_rejects_tampered_source_evidence():
+    result = conversion.convert_scene_packets_to_tc(_snapshot("unity"), source_provider="unity")
+    result.blobs[conversion.EMBEDDED_SOURCE_PACKET_BLOB] += b" "
+
+    validation = conversion._validate_conversion_package(result.document, result.blobs)
+
+    assert validation["valid"] is False
+    assert "hash does not match" in " ".join(validation["errors"])
+
+
+def test_capability_plan_orders_interchange_before_source_reference_for_missing_features():
+    blender = conversion_readiness("blender")["feature_transfer_plan"]
+    maya = conversion_readiness("maya")["feature_transfer_plan"]
+
+    assert blender["rigging"]["direct_tc_runtime"] is False
+    assert blender["rigging"]["fallback_chain"][:2] == ["usd", "gltf"]
+    assert blender["rigging"]["fallback_chain"][-1] == "non_destructive_source_reference"
+    assert maya["rigging"]["direct_tc_runtime"] is True
+    assert maya["procedural"]["direct_tc_runtime"] is False
 
 
 def test_motionbuilder_live_snapshot_requests_polygon_geometry_and_materials():
@@ -333,7 +421,7 @@ def test_native_scene_reconstructs_controls_constraints_and_driver_connections()
         "meshes": [], "actions": [],
     }, array.array("f"), array.array("I"))
 
-    graph, _blobs = asset.to_editable_rig_graph()
+    graph, native_blobs = asset.to_editable_rig_graph()
 
     control_id = "native_fbx::rig::artist_ctrl"
     joint_id = "native_fbx::Rig::custom_joint"
@@ -344,6 +432,41 @@ def test_native_scene_reconstructs_controls_constraints_and_driver_connections()
     assert connection["source_node"] == control_id
     assert connection["target_node"] == joint_id
     assert connection["expression"] == "drive * 2.0"
+    assert json.loads(native_blobs["native_fbx/manifest.json"])["rig_nodes"][0]["native_id"] == "artist_ctrl"
+
+
+def test_native_scene_conversion_preserves_manifest_and_packed_buffers_with_hashes():
+    identity = [
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ]
+    asset = NativeFbxAsset("hero.fbx", {
+        "schema": "tech_connector.native_fbx_asset.v1",
+        "source_format": "fbx",
+        "unit_scale": 0.01,
+        "meshes": [{
+            "native_id": "HeroMesh", "name": "HeroMesh",
+            "vertex_count": 3, "triangle_count": 1,
+            "position_float_offset": 0, "triangle_index_offset": 0,
+            "world_matrix": identity,
+            "materials": [{"name": "HeroMaterial", "source_material_id": "mat-1"}],
+        }],
+        "armatures": [], "rig_nodes": [], "actions": [],
+        "asset_metadata": {"authoring_tool": "Maya"},
+    }, array.array("f", [0, 0, 0, 1, 0, 0, 0, 1, 0]), array.array("I", [0, 1, 2]))
+
+    result = conversion.convert_native_scene_asset_to_tc(asset, source_provider="maya")
+
+    preserved = json.loads(result.blobs[conversion.EMBEDDED_SOURCE_PACKET_BLOB])
+    native_asset = preserved["native_scene_asset"]
+    assert native_asset["source_format"] == "fbx"
+    assert set(native_asset["blobs"]) == {"manifest.json", "buffers.f32", "buffers.u32"}
+    assert json.loads(result.blobs["native_fbx/manifest.json"])["asset_metadata"]["authoring_tool"] == "Maya"
+    assert result.report["fidelity"]["dimensions"]["native_scene_asset"]["status"] == "preserved"
+    assert result.report["validation"]["checks"]["native_scene_blobs"] == 3
+    assert result.report["validation"]["valid"] is True
 
 
 def test_mapping_identity_is_portable_and_detectable_from_dcc_attributes():

@@ -17,6 +17,7 @@ from tech_connector.game_engine.scene.native_fbx_service import (
     NATIVE_SCENE_EXTENSIONS,
     import_native_scene,
 )
+from tech_connector.game_engine.scene.source_embedding_service import DEFAULT_MAX_EMBEDDED_SOURCE_BYTES
 from tech_connector.game_engine.scene.tc_scene_conversion_service import (
     convert_native_scene_asset_to_tc,
 )
@@ -101,6 +102,8 @@ def convert_scene_file_to_tc(
     progress_callback: Any = None,
     cancel_event: threading.Event | None = None,
     timeout: float = 900.0,
+    embed_original_source: bool = False,
+    max_embedded_source_bytes: int = DEFAULT_MAX_EMBEDDED_SOURCE_BYTES,
 ) -> Path:
     source = Path(source_path).expanduser().resolve()
     output = Path(output_path).expanduser().resolve()
@@ -117,6 +120,8 @@ def convert_scene_file_to_tc(
             progress_callback=progress_callback,
             cancel_event=cancel_event,
             timeout=timeout,
+            embed_original_source=embed_original_source,
+            max_embedded_source_bytes=max_embedded_source_bytes,
         )
     if source.suffix.lower() in UNREAL_SCENE_EXTENSIONS:
         return _convert_unreal_scene(
@@ -125,6 +130,8 @@ def convert_scene_file_to_tc(
             progress_callback=progress_callback,
             cancel_event=cancel_event,
             timeout=timeout,
+            embed_original_source=embed_original_source,
+            max_embedded_source_bytes=max_embedded_source_bytes,
         )
 
     _emit(progress_callback, 3, f"Opening {source.name} in an isolated Blender worker")
@@ -135,6 +142,8 @@ def convert_scene_file_to_tc(
         source_provider="blender" if source.suffix.lower() == ".blend" else f"native_{source.suffix.lower().lstrip('.')}",
         include_animation=True,
         include_materials=True,
+        embed_original_source=embed_original_source,
+        max_embedded_source_bytes=max_embedded_source_bytes,
     )
     if cancel_event is not None and cancel_event.is_set():
         raise RuntimeError("Offline scene conversion canceled.")
@@ -151,6 +160,8 @@ def _convert_unreal_scene(
     progress_callback: Any,
     cancel_event: threading.Event | None,
     timeout: float,
+    embed_original_source: bool,
+    max_embedded_source_bytes: int,
 ) -> Path:
     unreal_cmd = find_unreal_command_executable()
     if unreal_cmd is None:
@@ -227,6 +238,8 @@ def _convert_unreal_scene(
         source_provider="unreal",
         include_animation=False,
         include_materials=True,
+        embed_original_source=embed_original_source,
+        max_embedded_source_bytes=max_embedded_source_bytes,
     )
     _emit(progress_callback, 96, "Writing standalone TC scene")
     result.save(output)
@@ -241,6 +254,8 @@ def _convert_maya_scene(
     progress_callback: Any,
     cancel_event: threading.Event | None,
     timeout: float,
+    embed_original_source: bool,
+    max_embedded_source_bytes: int,
 ) -> Path:
     mayapy = find_mayapy_executable()
     if mayapy is None:
@@ -255,7 +270,11 @@ def _convert_maya_scene(
     if startup_info is not None:
         startup_info.dwFlags |= getattr(subprocess, "STARTF_USESHOWWINDOW", 0)
     process = subprocess.Popen(
-        [str(mayapy), str(worker), "--input", str(source), "--output", str(output)],
+        [
+            str(mayapy), str(worker), "--input", str(source), "--output", str(output),
+            "--max-embedded-source-bytes", str(max(0, int(max_embedded_source_bytes))),
+            *(["--embed-original-source"] if embed_original_source else []),
+        ],
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,

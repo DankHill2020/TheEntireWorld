@@ -2,7 +2,10 @@
 
 from types import SimpleNamespace
 
-from tech_connector.game_engine.scene.scene_delta_contract import normalize_frame_delta
+from tech_connector.game_engine.scene.scene_delta_contract import (
+    normalize_frame_delta,
+    remap_frame_delta_to_tc,
+)
 from tech_connector.bridges.blender.blender_bridge import BlenderBridge
 from tech_connector.bridges.houdini.houdini_bridge import HoudiniBridge
 from tech_connector.ui.dcc_viewer.mesh_painter.viewport_mixin_03 import (
@@ -42,6 +45,37 @@ def test_morph_weights_are_semantic_not_geometry():
         "objects": [{"native_id": "face", "morph_weights": {"smile": 0.75}}]
     }, "unreal:17777")
     assert packet["update_kinds"] == ["morph_weights"]
+
+
+def test_source_delta_remaps_stable_ids_and_flags_new_unmapped_objects():
+    packet = normalize_frame_delta({
+        "objects": [
+            {"native_id": "root|mesh", "parent_native_id": "root", "translation": [1, 2, 3]},
+            {"native_id": "root|newMesh", "translation": [4, 5, 6]},
+        ],
+        "topology_changed_native_ids": ["root|mesh"],
+    }, "maya")
+    contract = {
+        "schema": "tech_connector.round_trip_contract.v1",
+        "source_provider": "maya",
+        "source_packet_sha256": "abc",
+        "source_to_tc_object_ids": {
+            "root": "tc.node.root",
+            "root|mesh": "tc.node.mesh",
+        },
+    }
+
+    remapped = remap_frame_delta_to_tc(packet, contract)
+
+    assert remapped["provider_id"] == "tech_connector"
+    assert remapped["source_provider_id"] == "maya"
+    assert remapped["objects"][0]["native_id"] == "tc.node.mesh"
+    assert remapped["objects"][0]["parent_native_id"] == "tc.node.root"
+    assert remapped["objects"][0]["source_native_id"] == "root|mesh"
+    assert remapped["objects"][1]["round_trip_status"] == "unmapped"
+    assert remapped["unmapped_native_ids"] == ["root|newMesh"]
+    assert remapped["requires_structure_refresh"] is True
+    assert remapped["topology_changed_native_ids"] == ["tc.node.mesh"]
 
 
 def test_resident_mesh_accepts_transform_only_delta_with_bounded_gpu_update():

@@ -758,6 +758,10 @@ class ThreeDMeshPainterViewportMixin02:
             scope="selection" if command.endswith("selection_to_tc") else "scene",
             include_animation=bool(payload.get("include_animation", True)),
             include_materials=bool(payload.get("include_materials", True)),
+            embed_original_source=bool(payload.get("embed_original_source", False)),
+            max_embedded_source_bytes=int(
+                payload.get("max_embedded_source_bytes", 256 * 1024 * 1024)
+            ),
         )
         output_path = str(payload.get("output_path") or "")
         if output_path:
@@ -1040,9 +1044,43 @@ class ThreeDMeshPainterViewportMixin02:
             "Tech Connector Scene (*.tcscene)",
         )
         if output_path:
-            self._start_offline_scene_conversion(source_path, output_path)
+            embed_source = QMessageBox.question(
+                self,
+                "Embed Original Source?",
+                "Embed the original source file in the TC scene for stronger recovery?\n\n"
+                "This is optional. You can set a per-conversion size ceiling next.",
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No,
+            ) == QMessageBox.StandardButton.Yes
+            max_embedded_source_bytes = 256 * 1024 * 1024
+            if embed_source:
+                source_mib = max(1, math.ceil(Path(source_path).stat().st_size / (1024 * 1024)))
+                limit_mib, accepted = QInputDialog.getInt(
+                    self,
+                    "Embedded Source Limit",
+                    "Maximum embedded source size (MiB):",
+                    max(256, source_mib),
+                    source_mib,
+                    65536,
+                )
+                if not accepted:
+                    return
+                max_embedded_source_bytes = int(limit_mib) * 1024 * 1024
+            self._start_offline_scene_conversion(
+                source_path,
+                output_path,
+                embed_original_source=embed_source,
+                max_embedded_source_bytes=max_embedded_source_bytes,
+            )
 
-    def _start_offline_scene_conversion(self, source_path: str, output_path: str) -> bool:
+    def _start_offline_scene_conversion(
+        self,
+        source_path: str,
+        output_path: str,
+        *,
+        embed_original_source: bool = False,
+        max_embedded_source_bytes: int = 256 * 1024 * 1024,
+    ) -> bool:
         thread = getattr(self, "_offline_scene_conversion_thread", None)
         if thread is not None and thread.isRunning():
             QMessageBox.information(self, "Scene Conversion", "A saved scene conversion is already running.")
@@ -1050,7 +1088,12 @@ class ThreeDMeshPainterViewportMixin02:
         from tech_connector.ui.dcc_viewer.mesh_painter.workers import OfflineSceneConversionWorker
 
         thread = QThread(self)
-        worker = OfflineSceneConversionWorker(source_path, output_path)
+        worker = OfflineSceneConversionWorker(
+            source_path,
+            output_path,
+            embed_original_source=embed_original_source,
+            max_embedded_source_bytes=max_embedded_source_bytes,
+        )
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
         worker.progress.connect(self._on_offline_scene_conversion_progress)

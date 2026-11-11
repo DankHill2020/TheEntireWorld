@@ -122,6 +122,9 @@ class NativeFbxAsset:
     def to_editable_rig_graph(self) -> tuple[EditableRigGraph, dict[str, bytes]]:
         graph = EditableRigGraph()
         blobs = {
+            "native_fbx/manifest.json": json.dumps(
+                self.manifest, separators=(",", ":"), sort_keys=True
+            ).encode("utf-8"),
             "native_fbx/buffers.f32": self.floats.tobytes(),
             "native_fbx/buffers.u32": self.integers.tobytes(),
         }

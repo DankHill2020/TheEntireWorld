@@ -110,6 +110,7 @@ GRAPH_PATCH_OPS = {
     "set_property",
     "connect_pins",
     "disconnect_pins",
+    "set_pin_default",
 }
 
 
@@ -119,6 +120,9 @@ class GraphPatchOperation:
     graph: str
     node: str = ""
     node_class: str = ""
+    palette_name: str = ""
+    x: float = 0.0
+    y: float = 0.0
     from_node: str = ""
     from_pin: str = ""
     to_node: str = ""
@@ -240,7 +244,7 @@ def build_preview(patch: GraphPatch) -> PatchPreview:
     node_additions = [asdict(op) for op in patch.operations if op.op == "add_node"]
     node_removals = [asdict(op) for op in patch.operations if op.op == "remove_node"]
     property_changes = [
-        asdict(op) for op in patch.operations if op.op == "set_property"
+        asdict(op) for op in patch.operations if op.op in {"set_property", "set_pin_default"}
     ]
     pin_links_to_create = [
         asdict(op) for op in patch.operations if op.op == "connect_pins"
@@ -390,7 +394,7 @@ def preflight_validate(
                 warnings.append(
                     f"add_node node_class may be too ambiguous for live creation: {class_ref}"
                 )
-            if class_ref not in {"Development|PrintString", "Development|Print String"}:
+            if not op.palette_name and class_ref not in {"Development|PrintString", "Development|Print String"}:
                 warnings.append(
                     "add_node live apply remains limited; unsupported node classes are blocked on the Unreal side"
                 )
@@ -419,6 +423,13 @@ def preflight_validate(
                         unknowns.append(
                             f"Property existence could not be verified for {op.node}.{op.property_name}"
                         )
+        elif op.op == "set_pin_default":
+            if not op.node or not op.property_name:
+                errors.append("set_pin_default requires node and property_name")
+            elif node_lookup and op.node in node_lookup and (op.node, op.property_name) not in pin_lookup:
+                errors.append(f"Pin not found: {op.node}.{op.property_name}")
+            elif node_lookup and op.node not in node_lookup:
+                unknowns.append(f"Pin default targets a node created by this patch: {op.node}")
         elif op.op in {"connect_pins", "disconnect_pins"}:
             required = [op.from_node, op.from_pin, op.to_node, op.to_pin]
             if not all(required):
@@ -549,7 +560,16 @@ def execute_patch(
             request=request_meta,
         )
 
-    apply_result = bridge.apply_graph_patch(asdict(patch))
+    graph_spec = (patch.metadata or {}).get("round_trip_graph_spec")
+    typed_apply = getattr(bridge, "apply_blueprint_graph_spec", None)
+    if isinstance(graph_spec, dict) and callable(typed_apply):
+        apply_result = typed_apply(
+            patch.target_asset,
+            patch.target_graph,
+            graph_spec,
+        )
+    else:
+        apply_result = bridge.apply_graph_patch(asdict(patch))
     apply_data = apply_result.get("data") if isinstance(apply_result, dict) else {}
     errors = list(preflight.errors)
     warnings = list(preflight.warnings)

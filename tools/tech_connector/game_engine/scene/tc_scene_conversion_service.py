@@ -5,6 +5,7 @@ from __future__ import annotations
 import array
 import copy
 from dataclasses import dataclass
+import hashlib
 import json
 from pathlib import Path
 import time
@@ -18,15 +19,34 @@ from tech_connector.game_engine.scene.federated_scene_service import (
     FederatedSceneDocument,
     IDENTITY_MATRIX,
     save_federated_scene,
+    source_file_fingerprint,
+    stable_scene_source_id,
 )
 from tech_connector.game_engine.authoring.rig_topology_contract import normalize_rig_topology
 from tech_connector.game_engine.scene.coordinate_space_service import (
     provider_axis_basis,
     provider_bbox_to_shared,
+    provider_matrix_to_shared,
     provider_native_to_shared,
     unit_to_centimeters,
 )
 from tech_connector.game_engine.scene.source_conversion_adapter_service import conversion_readiness
+from tech_connector.game_engine.scene.bake_receipt_service import build_bake_receipt
+from tech_connector.game_engine.scene.procedural_interchange_service import (
+    capture_procedural_interchange,
+    procedural_reconstruction_plan,
+)
+from tech_connector.game_engine.scene.source_embedding_service import (
+    DEFAULT_MAX_EMBEDDED_SOURCE_BYTES,
+    embed_source_file as build_source_embedding,
+)
+from tech_connector.game_engine.scene.solver_result_capsule_service import (
+    build_solver_result_capsule,
+    validate_solver_result_capsule,
+)
+from tech_connector.game_engine.scene.round_trip_writeback_service import (
+    round_trip_writeback_capabilities,
+)
 from tech_connector.game_engine.scene.tc_native_scene_compiler_service import (
     compile_graph_to_tc_native,
     stable_tc_id,
@@ -35,6 +55,8 @@ from tech_connector.game_engine.runtime.tc_runtime_authoring_service import runt
 
 
 EMBEDDED_SCENE_SNAPSHOT_BLOB = "conversion/tc_native_scene_snapshot.json"
+EMBEDDED_SOURCE_PACKET_BLOB = "conversion/source_scene_packet.json"
+EMBEDDED_PROCEDURAL_INTERCHANGE_BLOB = "conversion/procedural_interchange.json"
 CONVERSION_SCHEMA = "tech_connector.scene_conversion_report.v1"
 _MAYA_TOPOLOGY_CACHE: dict[tuple[Any, ...], dict[str, Any]] = {}
 _MAYA_TOPOLOGY_CACHE_LOCK = threading.Lock()
@@ -64,6 +86,8 @@ def convert_to_tc(
     scope: str = "scene",
     include_animation: bool = True,
     include_materials: bool = True,
+    embed_original_source: bool = False,
+    max_embedded_source_bytes: int = DEFAULT_MAX_EMBEDDED_SOURCE_BYTES,
     port: int | None = None,
     output_path: str | Path | None = None,
     progress_callback: Any = None,
@@ -200,6 +224,8 @@ def convert_to_tc(
             source_provider=provider,
             include_animation=include_animation,
             include_materials=include_materials,
+            embed_original_source=embed_original_source,
+            max_embedded_source_bytes=max_embedded_source_bytes,
         )
         scene_snapshot = result.scene_snapshot
     else:
@@ -212,6 +238,8 @@ def convert_to_tc(
             scope=scope,
             include_animation=include_animation,
             include_materials=include_materials,
+            embed_original_source=embed_original_source,
+            max_embedded_source_bytes=max_embedded_source_bytes,
             initial_issues=capture_issues,
         )
     compile_ms = (time.perf_counter() - compile_started) * 1000.0
@@ -775,6 +803,10 @@ def convert_scene_packets_to_tc(
     scope: str = "scene",
     include_animation: bool = True,
     include_materials: bool = True,
+    embed_original_source: bool = False,
+    max_embedded_source_bytes: int = DEFAULT_MAX_EMBEDDED_SOURCE_BYTES,
+    conversion_path: str = "direct_packet",
+    interchange_format: str = "",
     initial_issues: list[dict[str, Any]] | None = None,
     prebuilt_graph: EditableRigGraph | None = None,
     prebuilt_blobs: dict[str, bytes] | None = None,
@@ -799,6 +831,22 @@ def convert_scene_packets_to_tc(
         source_native_id=source_native_id,
         scope=scope,
     )
+    # Keep the captured provider packet byte-for-byte stable after JSON
+    # normalization.  The TC-native snapshot is intentionally canonicalized;
+    # this sidecar is the non-destructive escape hatch for metadata, custom
+    # properties, procedural descriptions, and future converters that know
+    # more than this version does.
+    source_packet = _json_safe(scoped_snapshot)
+    source_packet_bytes = json.dumps(
+        source_packet, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
+    source_packet_sha256 = hashlib.sha256(source_packet_bytes).hexdigest()
+    procedural_interchange = capture_procedural_interchange(
+        source_packet, provider=provider
+    )
+    procedural_bytes = json.dumps(
+        procedural_interchange, separators=(",", ":"), sort_keys=True
+    ).encode("utf-8")
     snapshot_source = _snapshot_with_rig_controls(scoped_snapshot, normalized_topology)
     snapshot = _standalone_snapshot(snapshot_source, provider, include_materials=include_materials)
     phase_timings["snapshot"] = (time.perf_counter() - phase_started) * 1000.0
@@ -809,7 +857,9 @@ def convert_scene_packets_to_tc(
     graph = copy.deepcopy(prebuilt_graph) if prebuilt_graph is not None else EditableRigGraph()
     blobs: dict[str, bytes] = dict(prebuilt_blobs or {})
     blobs.update({
-        EMBEDDED_SCENE_SNAPSHOT_BLOB: json.dumps(snapshot, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        EMBEDDED_SCENE_SNAPSHOT_BLOB: json.dumps(snapshot, separators=(",", ":"), sort_keys=True).encode("utf-8"),
+        EMBEDDED_SOURCE_PACKET_BLOB: source_packet_bytes,
+        EMBEDDED_PROCEDURAL_INTERCHANGE_BLOB: procedural_bytes,
     })
     issues = list(initial_issues or [])
     if normalized_topology:
@@ -892,6 +942,34 @@ def convert_scene_packets_to_tc(
     scene_name = Path(scene_path).stem if scene_path else "Converted TC Scene"
     counts = _conversion_counts(snapshot, graph)
     guarantee = _runtime_conversion_guarantee(snapshot, graph, include_animation=include_animation)
+    fidelity = _conversion_fidelity_report(
+        source_packet,
+        snapshot,
+        graph,
+        provider=provider,
+        source_packet_sha256=source_packet_sha256,
+        include_animation=include_animation,
+        include_materials=include_materials,
+        rig_topology_supplied=bool(rig_topology),
+        deformation_binding_supplied=bool(deformation_binding),
+        procedural_interchange=procedural_interchange,
+    )
+    bake_receipt = build_bake_receipt(
+        provider=provider,
+        source_packet=source_packet,
+        procedural_interchange=procedural_interchange,
+        conversion_path=conversion_path,
+        interchange_format=interchange_format,
+        animation_take_count=len(graph.animation),
+        native_rig_node_count=len(graph.nodes),
+        source_proxy_count=len(guarantee.get("source_proxy_nodes") or []),
+    )
+    solver_capsule, solver_blobs = build_solver_result_capsule(
+        source_packet=source_packet,
+        animation=graph.animation,
+        procedural_interchange=procedural_interchange,
+    )
+    blobs.update(solver_blobs)
     if not guarantee["standalone_runtime_ready"]:
         issues.append(_issue(
             "warning",
@@ -910,6 +988,17 @@ def convert_scene_packets_to_tc(
         "counts": counts,
         "issues": issues,
         "runtime_guarantee": guarantee,
+        "fidelity": fidelity,
+        "procedural_interchange": {
+            "blob": EMBEDDED_PROCEDURAL_INTERCHANGE_BLOB,
+            "entry_count": int(procedural_interchange.get("entry_count") or 0),
+            "registered_hook_count": int(procedural_interchange.get("registered_hook_count") or 0),
+            "source_reconstruction_plan": procedural_reconstruction_plan(
+                procedural_interchange, target_provider=provider
+            ),
+        },
+        "bake_receipt": bake_receipt,
+        "solver_result_capsule": solver_capsule,
         "adapter_readiness": conversion_readiness(provider),
         "native_conversion_receipt": conversion_receipt,
         "character_conversion_strategy": copy.deepcopy(
@@ -932,7 +1021,47 @@ def convert_scene_packets_to_tc(
         "source_provider": provider,
         "source_scene": scene_path,
         "converted_native": True,
+        "source_packet": {
+            "blob": EMBEDDED_SOURCE_PACKET_BLOB,
+            "sha256": source_packet_sha256,
+            "schema": str(source_packet.get("schema") or "provider_scene_packet"),
+        },
+        "round_trip_contract": fidelity["round_trip"],
+        "procedural_interchange_blob": EMBEDDED_PROCEDURAL_INTERCHANGE_BLOB,
+        "bake_receipt": bake_receipt,
+        "solver_result_capsule": solver_capsule,
     })
+    source_id = stable_scene_source_id(
+        provider,
+        scene_path,
+        str(source_native_id or scene_snapshot.get("session_key") or "captured_scene"),
+    )
+    source_fingerprint: dict[str, Any] = {"exists": False}
+    if scene_path:
+        try:
+            source_fingerprint = source_file_fingerprint(scene_path)
+        except OSError:
+            source_fingerprint = {"exists": False, "unreadable": True}
+    source_embedding, embedded_source_blobs = build_source_embedding(
+        scene_path,
+        enabled=embed_original_source,
+        max_bytes=max_embedded_source_bytes,
+    )
+    blobs.update(embedded_source_blobs)
+    report["source_embedding"] = source_embedding
+    source_record = {
+        "source_id": source_id,
+        "provider": provider,
+        "session_key": str(scene_snapshot.get("session_key") or ""),
+        "source_path": scene_path,
+        "source_fingerprint": source_fingerprint,
+        "reload_policy": "reconnect_or_open" if scene_path else "cached_only",
+        "snapshot_blob": EMBEDDED_SOURCE_PACKET_BLOB,
+        "snapshot_sha256": source_packet_sha256,
+        "non_destructive": True,
+        "authority": "source_capture",
+        "source_embedding": source_embedding,
+    }
     document = FederatedSceneDocument(
         name=scene_name,
         sources=[{
@@ -942,7 +1071,7 @@ def convert_scene_packets_to_tc(
             "reload_policy": "embedded",
             "snapshot_blob": EMBEDDED_SCENE_SNAPSHOT_BLOB,
             "origin": {"provider": provider, "source_path": scene_path, "native_id": str(source_native_id or "")},
-        }],
+        }, source_record],
         rig_graph=graph,
         timeline={
             "frame": int(float(scene_snapshot.get("current_time", 1) or 1)),
@@ -952,13 +1081,172 @@ def convert_scene_packets_to_tc(
         },
         metadata={
             "tc_native_scene_snapshot_blob": EMBEDDED_SCENE_SNAPSHOT_BLOB,
+            "source_scene_packet_blob": EMBEDDED_SOURCE_PACKET_BLOB,
+            "source_scene_packet_sha256": source_packet_sha256,
+            "procedural_interchange_blob": EMBEDDED_PROCEDURAL_INTERCHANGE_BLOB,
+            "source_embedding": source_embedding,
+            "solver_result_capsule": solver_capsule,
             "conversion_report": report,
         },
     )
+    validation = _validate_conversion_package(document, blobs)
+    report["validation"] = validation
+    if not validation["valid"]:
+        issues.append(_issue(
+            "error",
+            "package_validation",
+            str(source_native_id or ""),
+            "; ".join(validation["errors"][:4]),
+            "Re-run conversion from the preserved source packet; do not publish this package.",
+        ))
+        report["status"] = "conversion_invalid"
     report["compiler_phases_ms"]["total"] = round(
         (time.perf_counter() - conversion_started) * 1000.0, 3
     )
     return TCSceneConversionResult(document=document, blobs=blobs, report=report, scene_snapshot=snapshot)
+
+
+def _validate_conversion_package(
+    document: FederatedSceneDocument,
+    blobs: dict[str, bytes | bytearray | memoryview],
+) -> dict[str, Any]:
+    """Validate preserved evidence and stable-ID mappings in a converted scene."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    parsed: dict[str, dict[str, Any]] = {}
+    for label, blob_name in (
+        ("TC-native snapshot", EMBEDDED_SCENE_SNAPSHOT_BLOB),
+        ("source packet", EMBEDDED_SOURCE_PACKET_BLOB),
+        ("procedural interchange", EMBEDDED_PROCEDURAL_INTERCHANGE_BLOB),
+    ):
+        payload = blobs.get(blob_name)
+        if payload is None:
+            errors.append(f"Missing {label} blob: {blob_name}")
+            continue
+        try:
+            value = json.loads(bytes(payload).decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError, TypeError, ValueError) as exc:
+            errors.append(f"Unreadable {label} blob: {exc}")
+            continue
+        if not isinstance(value, dict):
+            errors.append(f"{label} must contain a JSON object")
+            continue
+        parsed[blob_name] = value
+
+    expected_hash = str(document.metadata.get("source_scene_packet_sha256") or "")
+    source_payload = blobs.get(EMBEDDED_SOURCE_PACKET_BLOB)
+    if source_payload is not None and expected_hash:
+        actual_hash = hashlib.sha256(bytes(source_payload)).hexdigest()
+        if actual_hash != expected_hash:
+            errors.append("The preserved source packet hash does not match the manifest.")
+    source_packet = parsed.get(EMBEDDED_SOURCE_PACKET_BLOB, {})
+    native_asset = source_packet.get("native_scene_asset")
+    native_blob_checks = 0
+    if isinstance(native_asset, dict):
+        for entry in (native_asset.get("blobs") or {}).values():
+            if not isinstance(entry, dict):
+                errors.append("A native scene blob descriptor is invalid.")
+                continue
+            blob_name = str(entry.get("blob") or "")
+            payload = blobs.get(blob_name)
+            if payload is None:
+                errors.append(f"Preserved native scene blob is missing: {blob_name or '<empty>'}")
+                continue
+            native_blob_checks += 1
+            expected = str(entry.get("sha256") or "")
+            if expected and hashlib.sha256(bytes(payload)).hexdigest() != expected:
+                errors.append(f"Preserved native scene blob hash does not match: {blob_name}")
+
+    source_records = [
+        source for source in document.sources
+        if str(source.get("authority") or "") == "source_capture"
+    ]
+    if not source_records:
+        errors.append("No non-destructive source-capture record is present.")
+    for source in source_records:
+        blob_name = str(source.get("snapshot_blob") or "")
+        if blob_name not in blobs:
+            errors.append(f"Source record references a missing snapshot blob: {blob_name or '<empty>'}")
+        if not bool(source.get("non_destructive")):
+            warnings.append("A source-capture record is not marked non-destructive.")
+    source_embedding = document.metadata.get("source_embedding")
+    embedded_source_checks = 0
+    if isinstance(source_embedding, dict) and source_embedding.get("embedded"):
+        chunks = source_embedding.get("chunks")
+        if not isinstance(chunks, list) or not chunks:
+            chunks = [{"blob": str(source_embedding.get("blob") or ""), "sha256": str(source_embedding.get("sha256") or "")}]
+        digest = hashlib.sha256()
+        complete = True
+        for chunk in sorted(chunks, key=lambda item: int(item.get("index", 0))):
+            blob_name = str(chunk.get("blob") or "")
+            payload = blobs.get(blob_name)
+            if payload is None:
+                errors.append(f"Embedded original source chunk is missing: {blob_name or '<empty>'}")
+                complete = False
+                continue
+            raw = bytes(payload)
+            digest.update(raw)
+            chunk_hash = str(chunk.get("sha256") or "")
+            if chunk_hash and hashlib.sha256(raw).hexdigest() != chunk_hash:
+                errors.append(f"Embedded original source chunk hash does not match: {blob_name}")
+                complete = False
+        if complete:
+            embedded_source_checks = 1
+            expected = str(source_embedding.get("sha256") or "")
+            if expected and digest.hexdigest() != expected:
+                errors.append("The embedded original source file hash does not match the manifest.")
+    solver_capsule = document.metadata.get("solver_result_capsule")
+    solver_capsule_errors: list[str] = []
+    if isinstance(solver_capsule, dict):
+        solver_capsule_errors = validate_solver_result_capsule(solver_capsule, blobs)
+        errors.extend(solver_capsule_errors)
+
+    contract = document.rig_graph.metadata.get("round_trip_contract")
+    if not isinstance(contract, dict):
+        errors.append("The round-trip contract is missing.")
+        contract = {}
+    tc_snapshot = parsed.get(EMBEDDED_SCENE_SNAPSHOT_BLOB, {})
+    tc_object_ids = {
+        str(item.get("id") or item.get("native_id") or "")
+        for item in tc_snapshot.get("objects") or [] if isinstance(item, dict)
+    }
+    object_mapping = contract.get("source_to_tc_object_ids")
+    if not isinstance(object_mapping, dict):
+        errors.append("The source-to-TC object mapping is missing.")
+        object_mapping = {}
+    missing_objects = sorted(
+        {str(value) for value in object_mapping.values() if str(value) not in tc_object_ids}
+    )
+    if missing_objects:
+        errors.append(f"{len(missing_objects)} round-trip object ID(s) do not exist in the TC snapshot.")
+    graph_mapping = contract.get("source_to_tc_graph_ids")
+    if not isinstance(graph_mapping, dict):
+        errors.append("The source-to-TC graph mapping is missing.")
+        graph_mapping = {}
+    missing_nodes = sorted(
+        {str(value) for value in graph_mapping.values() if str(value) not in document.rig_graph.nodes}
+    )
+    if missing_nodes:
+        errors.append(f"{len(missing_nodes)} round-trip graph ID(s) do not exist in the native rig graph.")
+    return {
+        "schema": "tech_connector.conversion_package_validation.v1",
+        "valid": not errors,
+        "errors": errors,
+        "warnings": warnings,
+        "checks": {
+            "source_packet_hash": bool(expected_hash and source_payload is not None),
+            "source_records": len(source_records),
+            "object_mappings": len(object_mapping),
+            "graph_mappings": len(graph_mapping),
+            "native_scene_blobs": native_blob_checks,
+            "procedural_interchange": int(EMBEDDED_PROCEDURAL_INTERCHANGE_BLOB in parsed),
+            "embedded_source_files": embedded_source_checks,
+            "solver_capsule_channels": (
+                int(solver_capsule.get("channel_count") or 0)
+                if isinstance(solver_capsule, dict) else 0
+            ),
+        },
+    }
 
 
 def convert_native_scene_asset_to_tc(
@@ -967,6 +1255,8 @@ def convert_native_scene_asset_to_tc(
     source_provider: str,
     include_animation: bool = True,
     include_materials: bool = True,
+    embed_original_source: bool = False,
+    max_embedded_source_bytes: int = DEFAULT_MAX_EMBEDDED_SOURCE_BYTES,
 ) -> TCSceneConversionResult:
     """Promote a Blender-normalized native scene asset into the same standalone TC contract."""
     graph, blobs = asset.to_editable_rig_graph()
@@ -985,11 +1275,32 @@ def convert_native_scene_asset_to_tc(
     blobs.update(graph.merge_deformation_binding(binding, provider_id="native_fbx"))
     control_issues = _generate_native_character_controls(graph, source_provider=source_provider)
     snapshot = asset.to_scene_snapshot(source_provider=source_provider)
+    native_blob_names = (
+        "native_fbx/manifest.json",
+        "native_fbx/buffers.f32",
+        "native_fbx/buffers.u32",
+    )
+    snapshot["native_scene_asset"] = {
+        "schema": "tech_connector.preserved_native_scene_asset.v1",
+        "source_format": str(getattr(asset, "source_format", "") or ""),
+        "blobs": {
+            name.rsplit("/", 1)[-1]: {
+                "blob": name,
+                "sha256": hashlib.sha256(blobs[name]).hexdigest(),
+                "size": len(blobs[name]),
+            }
+            for name in native_blob_names if name in blobs
+        },
+    }
     return convert_scene_packets_to_tc(
         snapshot,
         source_provider=source_provider,
         include_animation=include_animation,
         include_materials=include_materials,
+        embed_original_source=embed_original_source,
+        max_embedded_source_bytes=max_embedded_source_bytes,
+        conversion_path="native_interchange",
+        interchange_format=str(getattr(asset, "source_format", "") or ""),
         initial_issues=control_issues,
         prebuilt_graph=graph,
         prebuilt_blobs=blobs,
@@ -1507,6 +1818,258 @@ def _runtime_conversion_guarantee(
     }
 
 
+def _conversion_fidelity_report(
+    source_packet: dict[str, Any],
+    snapshot: dict[str, Any],
+    graph: EditableRigGraph,
+    *,
+    provider: str,
+    source_packet_sha256: str,
+    include_animation: bool,
+    include_materials: bool,
+    rig_topology_supplied: bool,
+    deformation_binding_supplied: bool,
+    procedural_interchange: dict[str, Any],
+) -> dict[str, Any]:
+    """Report evidence for each transfer domain without claiming losslessness."""
+    source_objects = [item for item in source_packet.get("objects") or [] if isinstance(item, dict)]
+    converted_objects = [item for item in snapshot.get("objects") or [] if isinstance(item, dict)]
+    converted_by_source = {
+        str((item.get("source_ref") or {}).get("native_id") or ""): str(item.get("id") or item.get("native_id") or "")
+        for item in converted_objects
+        if isinstance(item.get("source_ref"), dict)
+    }
+    source_object_ids = {
+        str(item.get("native_id") or item.get("id") or item.get("name") or "object")
+        for item in source_objects
+    }
+    unmapped_source_objects = sorted(source_object_ids.difference(converted_by_source))
+    graph_by_source = {
+        str((item.get("source_ref") or {}).get("native_id") or ""): str(node_id)
+        for node_id, item in graph.nodes.items()
+        if isinstance(item.get("source_ref"), dict)
+        and str((item.get("source_ref") or {}).get("native_id") or "")
+    }
+    source_meshes = [item for item in source_objects if _is_polygon_mesh_object(item)]
+    converted_meshes = [item for item in converted_objects if _is_polygon_mesh_object(item)]
+    complete_meshes = 0
+    for item in converted_meshes:
+        geometry = item.get("geometry") if isinstance(item.get("geometry"), dict) else {}
+        if geometry.get("vertices") and (geometry.get("faces") or geometry.get("indices")):
+            complete_meshes += 1
+    source_materials = sum(1 for item in source_objects if item.get("material") or item.get("materials"))
+    converted_materials = sum(1 for item in converted_objects if item.get("material") or item.get("materials"))
+    source_transform_count = sum(
+        1 for item in source_objects
+        if any(key in item for key in ("translation", "rotation", "scale", "matrix", "local_matrix", "world_matrix"))
+    )
+    source_matrix_count = sum(
+        1 for item in source_objects
+        if any(isinstance(item.get(key), (list, tuple)) and len(item.get(key)) == 16
+               for key in ("matrix", "local_matrix", "world_matrix", "transform_matrix"))
+    )
+    source_euler_without_matrix = sum(
+        1 for item in source_objects
+        if isinstance(item.get("rotation"), (list, tuple))
+        and not str(item.get("rotation_order") or "")
+        and not any(isinstance(item.get(key), (list, tuple)) and len(item.get(key)) == 16
+                    for key in ("matrix", "local_matrix", "world_matrix", "transform_matrix"))
+    )
+    animation_paths = _feature_paths(
+        source_packet, {"animation", "animations", "actions", "takes", "clips"}
+    )
+    source_animation = bool(animation_paths)
+    native_scene_asset = (
+        source_packet.get("native_scene_asset")
+        if isinstance(source_packet.get("native_scene_asset"), dict)
+        else {}
+    )
+    procedural_paths = _feature_paths(
+        source_packet,
+        {
+            "procedural", "modifier", "modifiers", "construction_history", "history",
+            "node_graph", "node_tree", "blueprint", "niagara", "geometry_nodes",
+            "shader_graph", "houdini_asset", "digital_asset", "generator",
+        },
+    )
+    metadata_paths = _feature_paths(
+        source_packet,
+        {"metadata", "custom_properties", "user_properties", "attributes", "tags", "asset_metadata"},
+    )
+    source_references = [
+        item for item in source_objects if isinstance(item.get("reference"), dict)
+    ]
+    source_proxies = [
+        node_id for node_id, item in graph.nodes.items()
+        if str(item.get("evaluation_mode") or "") == "source_proxy"
+    ]
+    procedural_entries = [
+        item for item in procedural_interchange.get("entries") or [] if isinstance(item, dict)
+    ]
+    portable_procedural_count = sum(
+        1 for item in procedural_entries if isinstance(item.get("portable_graph"), dict)
+    )
+    nonportable_procedural_count = max(0, len(procedural_entries) - portable_procedural_count)
+
+    geometry_status = "not_present"
+    if source_meshes:
+        geometry_status = "tc_native" if complete_meshes == len(source_meshes) else "partial"
+    rig_status = "not_present"
+    if rig_topology_supplied or graph.joints or graph.constraints:
+        rig_status = "source_reference" if source_proxies else ("tc_native" if graph.joints else "partial")
+    skin_status = "not_present"
+    if deformation_binding_supplied or graph.skins:
+        skin_status = "tc_native" if graph.skins else "partial"
+    animation_status = "not_requested" if not include_animation else "not_present"
+    if include_animation and graph.animation:
+        animation_status = "tc_native"
+    elif include_animation and source_animation:
+        animation_status = "source_reference"
+    material_status = "not_requested" if not include_materials else "not_present"
+    if include_materials and source_materials:
+        material_status = "portable_copy" if converted_materials >= source_materials else "partial"
+
+    dimensions = {
+        "native_source_packet": {
+            "status": "preserved",
+            "representation": "embedded_json_sidecar",
+            "sha256": source_packet_sha256,
+        },
+        "native_scene_asset": {
+            "status": "preserved" if native_scene_asset.get("blobs") else "not_present",
+            "source_format": str(native_scene_asset.get("source_format") or ""),
+            "blob_count": len(native_scene_asset.get("blobs") or {}),
+        },
+        "hierarchy": {
+            "status": "tc_native" if not unmapped_source_objects else "partial",
+            "source_objects": len(source_objects),
+            "converted_objects": len(converted_objects),
+            "unmapped_source_objects": unmapped_source_objects[:32],
+        },
+        "geometry": {
+            "status": geometry_status,
+            "source_meshes": len(source_meshes),
+            "complete_tc_meshes": complete_meshes,
+        },
+        "transforms": {
+            "status": (
+                "partial" if source_euler_without_matrix
+                else "canonicalized_with_source_values" if source_transform_count
+                else "not_present"
+            ),
+            "source_transform_objects": source_transform_count,
+            "canonical_matrix_objects": source_matrix_count,
+            "source_euler_without_matrix": source_euler_without_matrix,
+            "source_values_preserved_in_sidecar": True,
+        },
+        "materials": {
+            "status": material_status,
+            "source_assignments": source_materials,
+            "portable_assignments": converted_materials,
+            "source_shader_data_preserved_in_sidecar": True,
+        },
+        "rigging": {
+            "status": rig_status,
+            "joints": len(graph.joints),
+            "constraints": len(graph.constraints),
+            "source_proxy_nodes": len(source_proxies),
+        },
+        "skinning": {"status": skin_status, "bindings": len(graph.skins)},
+        "animation": {
+            "status": animation_status,
+            "takes": len(graph.animation),
+            "source_evidence_paths": animation_paths[:32],
+        },
+        "metadata": {
+            "status": "preserved_sidecar" if metadata_paths else "not_detected",
+            "detected_paths": metadata_paths[:32],
+        },
+        "procedural_features": {
+            "status": (
+                "tc_evaluable_portable_subset"
+                if procedural_entries and not nonportable_procedural_count else
+                "reconstructable_source_interchange"
+                if procedural_interchange.get("registered_hook_count")
+                else "source_reference" if procedural_paths
+                else "not_detected"
+            ),
+            "direct_tc_runtime": bool(procedural_entries) and not nonportable_procedural_count if procedural_paths else None,
+            "detected_paths": procedural_paths[:32],
+            "registered_reconstruction_hooks": int(
+                procedural_interchange.get("registered_hook_count") or 0
+            ),
+            "portable_tc_graphs": portable_procedural_count,
+            "source_native_graphs": nonportable_procedural_count,
+        },
+        "references": {
+            "status": "non_destructive_source_reference",
+            "nested_reference_count": len(source_references),
+        },
+    }
+    limitations: list[str] = []
+    if unmapped_source_objects:
+        limitations.append("Some source hierarchy objects do not have a stable TC object mapping.")
+    if source_euler_without_matrix:
+        limitations.append(
+            "Some source rotations have no affine matrix or rotation-order evidence; their source Euler values are preserved for an application-aware fallback."
+        )
+    if geometry_status == "partial":
+        limitations.append("Some source meshes do not contain complete polygon data in the TC runtime representation.")
+    if source_proxies:
+        limitations.append("Some rig or procedural nodes require the source application or a deliberate bake/replacement.")
+    if nonportable_procedural_count:
+        limitations.append(
+            f"{nonportable_procedural_count} application-specific procedural graph fragment(s) require an approved native reconstruction handler or evaluated replay."
+        )
+    if animation_status == "source_reference":
+        limitations.append("Animation evidence exists in the source packet but no native TC animation take was produced.")
+    if material_status == "partial":
+        limitations.append("Not every source material assignment produced a portable TC material assignment.")
+    return {
+        "schema": "tech_connector.conversion_fidelity.v1",
+        "assessment": "evidence_based_not_lossless_claim",
+        "dimensions": dimensions,
+        "limitations": limitations,
+        "fallback_plan": conversion_readiness(provider).get("feature_transfer_plan", {}),
+        "round_trip": {
+            "schema": "tech_connector.round_trip_contract.v2",
+            "source_provider": provider,
+            "source_packet_blob": EMBEDDED_SOURCE_PACKET_BLOB,
+            "source_packet_sha256": source_packet_sha256,
+            "source_to_tc_object_ids": converted_by_source,
+            "source_to_tc_graph_ids": graph_by_source,
+            "delta_adapter": "tech_connector.game_engine.scene.remap_frame_delta_to_tc",
+            "writeback_capabilities": round_trip_writeback_capabilities(provider),
+            "write_policy": "tc_override_layer",
+            "source_mutation": "never_implicit",
+            "conflict_policy": "compare_source_fingerprint_then_require_explicit_resolution",
+        },
+    }
+
+
+def _feature_paths(value: Any, names: set[str], *, limit: int = 64) -> list[str]:
+    """Find bounded feature evidence without copying large geometry arrays."""
+    matches: list[str] = []
+    pending: list[tuple[str, Any]] = [("", value)]
+    while pending and len(matches) < limit:
+        path, current = pending.pop()
+        if isinstance(current, dict):
+            for key, child in current.items():
+                key_text = str(key)
+                child_path = f"{path}.{key_text}" if path else key_text
+                if key_text.casefold() in names and child not in (None, "", [], {}):
+                    matches.append(child_path)
+                    if len(matches) >= limit:
+                        break
+                # Geometry buffers can dominate a packet and cannot contain
+                # structural feature keys, so do not walk their scalar arrays.
+                if isinstance(child, dict):
+                    pending.append((child_path, child))
+                elif isinstance(child, list) and child and isinstance(child[0], dict):
+                    pending.extend((f"{child_path}[{index}]", item) for index, item in enumerate(child[:256]))
+    return sorted(dict.fromkeys(matches))
+
+
 def _scoped_scene_snapshot(
     snapshot: dict[str, Any],
     *,
@@ -1572,6 +2135,8 @@ def _standalone_snapshot(snapshot: dict[str, Any], provider: str, *, include_mat
         obj["id"] = tc_id
         _canonicalize_point_field(obj, "translation", provider, unit_linear, up_axis)
         _canonicalize_point_field(obj, "position", provider, unit_linear, up_axis)
+        for matrix_key in ("matrix", "local_matrix", "world_matrix", "transform_matrix"):
+            _canonicalize_matrix_field(obj, matrix_key, provider, unit_linear, up_axis)
         if isinstance(obj.get("curve_paths"), list):
             obj["source_curve_paths"] = _json_safe(obj["curve_paths"])
             obj["curve_paths"] = [
@@ -1638,6 +2203,8 @@ def _standalone_snapshot(snapshot: dict[str, Any], provider: str, *, include_mat
         camera["id"] = camera["native_id"]
         for key in ("translation", "position", "eye", "target", "up_target"):
             _canonicalize_point_field(camera, key, provider, unit_linear, up_axis)
+        for matrix_key in ("matrix", "local_matrix", "world_matrix", "transform_matrix"):
+            _canonicalize_matrix_field(camera, matrix_key, provider, unit_linear, up_axis)
     return result
 
 
@@ -1842,6 +2409,16 @@ def _canonicalize_point_field(
         return
     payload[f"source_{key}"] = list(value)
     payload[key] = list(provider_native_to_shared(provider, value, unit_linear, up_axis))
+
+
+def _canonicalize_matrix_field(
+    payload: dict[str, Any], key: str, provider: str, unit_linear: str | None, up_axis: str | None
+) -> None:
+    value = payload.get(key)
+    if not isinstance(value, (list, tuple)) or len(value) != 16:
+        return
+    payload[f"source_{key}"] = list(value)
+    payload[key] = list(provider_matrix_to_shared(provider, value, unit_linear, up_axis))
 
 
 def _promote_graph_to_native(graph: EditableRigGraph, provider: str, issues: list[dict[str, Any]]) -> None:

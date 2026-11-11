@@ -17,7 +17,13 @@ def _progress(percent: int, description: str) -> None:
     )
 
 
-def convert(source: str, output: str) -> None:
+def convert(
+    source: str,
+    output: str,
+    *,
+    embed_original_source: bool = False,
+    max_embedded_source_bytes: int = 256 * 1024 * 1024,
+) -> None:
     import maya.standalone
 
     maya.standalone.initialize(name="python")
@@ -64,6 +70,8 @@ def convert(source: str, output: str) -> None:
             source_provider="maya",
             include_animation=True,
             include_materials=True,
+            embed_original_source=embed_original_source,
+            max_embedded_source_bytes=max_embedded_source_bytes,
             initial_issues=issues,
         )
         output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -77,8 +85,15 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--input", required=True)
     parser.add_argument("--output", required=True)
+    parser.add_argument("--embed-original-source", action="store_true")
+    parser.add_argument("--max-embedded-source-bytes", type=int, default=256 * 1024 * 1024)
     arguments = parser.parse_args()
-    convert(arguments.input, arguments.output)
+    convert(
+        arguments.input,
+        arguments.output,
+        embed_original_source=arguments.embed_original_source,
+        max_embedded_source_bytes=arguments.max_embedded_source_bytes,
+    )
     return 0
 
 

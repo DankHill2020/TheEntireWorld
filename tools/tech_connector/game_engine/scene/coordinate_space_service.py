@@ -228,6 +228,66 @@ def provider_bbox_to_shared(
     return CoordinateSpace(provider_id, unit_linear, up_axis).native_bbox_to_shared(bbox)
 
 
+def provider_matrix_to_shared(
+    provider_id: str,
+    matrix: Sequence[float],
+    unit_linear: str | None = None,
+    up_axis: str | None = None,
+) -> tuple[float, ...]:
+    """Convert a row-major affine matrix into TC shared axes and centimeters."""
+    values = [float(value) for value in matrix]
+    if len(values) != 16 or not all(math.isfinite(value) for value in values):
+        raise ValueError("Transform matrices must contain 16 finite row-major values.")
+    basis = _row_basis_matrix(provider_axis_basis(provider_id, up_axis))
+    inverse = _transpose4(basis)
+    shared = _multiply4(_multiply4(inverse, values), basis)
+    scale = unit_to_centimeters(unit_linear, provider_id)
+    shared[12] *= scale
+    shared[13] *= scale
+    shared[14] *= scale
+    return tuple(shared)
+
+
+def shared_matrix_to_provider_native(
+    provider_id: str,
+    matrix: Sequence[float],
+    unit_linear: str | None = None,
+    up_axis: str | None = None,
+) -> tuple[float, ...]:
+    """Reverse a TC row-major affine matrix for a source application."""
+    shared = [float(value) for value in matrix]
+    if len(shared) != 16 or not all(math.isfinite(value) for value in shared):
+        raise ValueError("Transform matrices must contain 16 finite row-major values.")
+    scale = unit_to_centimeters(unit_linear, provider_id)
+    shared[12] /= scale
+    shared[13] /= scale
+    shared[14] /= scale
+    basis = _row_basis_matrix(provider_axis_basis(provider_id, up_axis))
+    inverse = _transpose4(basis)
+    return tuple(_multiply4(_multiply4(basis, shared), inverse))
+
+
+def _row_basis_matrix(basis: AxisBasis) -> list[float]:
+    rows = [basis.native_to_shared(axis, 1.0) for axis in ((1, 0, 0), (0, 1, 0), (0, 0, 1))]
+    return [
+        rows[0][0], rows[0][1], rows[0][2], 0.0,
+        rows[1][0], rows[1][1], rows[1][2], 0.0,
+        rows[2][0], rows[2][1], rows[2][2], 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    ]
+
+
+def _multiply4(left: Sequence[float], right: Sequence[float]) -> list[float]:
+    return [
+        sum(float(left[row * 4 + inner]) * float(right[inner * 4 + column]) for inner in range(4))
+        for row in range(4) for column in range(4)
+    ]
+
+
+def _transpose4(matrix: Sequence[float]) -> list[float]:
+    return [float(matrix[column * 4 + row]) for row in range(4) for column in range(4)]
+
+
 def provider_scale_diagnostic(
     provider_id: str,
     unit_linear: str | None = None,

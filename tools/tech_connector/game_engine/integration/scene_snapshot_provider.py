@@ -40,6 +40,8 @@ selected_only = {bool(selected_only)!r}
 include_geometry = {bool(include_geometry)!r}
 include_materials = {bool(include_materials)!r}
 limit = int({int(limit)!r})
+_blueprint_cache = {{}}
+_niagara_cache = {{}}
 max_vertices_per_object = int({int(max_vertices_per_object)!r})
 max_faces_per_object = int({int(max_faces_per_object)!r})
 binary_path = {str(binary_path or "")!r}
@@ -53,6 +55,11 @@ def _append_binary_array(values):
 
 def _vec(values):
     return [float(v) for v in values]
+
+def _row_matrix(matrix):
+    # Blender stores column-vector matrices.  TC interchange uses row vectors
+    # with translation in elements 12..14, so transpose at the bridge edge.
+    return [float(matrix[column][row]) for row in range(4) for column in range(4)]
 
 def _bbox_world(obj):
     corners = [obj.matrix_world @ mathutils.Vector(corner) for corner in obj.bound_box]
@@ -163,6 +170,7 @@ def _material_payload(mat):
     clearcoat = 0.0
     emission_color = [0.0, 0.0, 0.0]
     texture_paths = {{}}
+    shader_graph = {{"nodes": [], "links": []}}
 
     def _input(node, names, fallback):
         for name in names:
@@ -184,6 +192,19 @@ def _material_payload(mat):
 
     try:
         if mat.use_nodes and mat.node_tree:
+            shader_graph = {{
+                "nodes": [
+                    {{"name": str(node.name), "type": str(node.bl_idname), "label": str(node.label)}}
+                    for node in mat.node_tree.nodes
+                ],
+                "links": [
+                    {{
+                        "from_node": str(link.from_node.name), "from_socket": str(link.from_socket.name),
+                        "to_node": str(link.to_node.name), "to_socket": str(link.to_socket.name),
+                    }}
+                    for link in mat.node_tree.links
+                ],
+            }}
             for node in mat.node_tree.nodes:
                 if node.type != "BSDF_PRINCIPLED":
                     continue
@@ -225,7 +246,37 @@ def _material_payload(mat):
         "clearcoat": max(0.0, min(1.0, clearcoat)),
         "emission_color": emission_color,
         "texture_paths": texture_paths,
+        "shader_graph": shader_graph,
     }}
+
+def _modifier_payload(obj):
+    result = []
+    for modifier in list(getattr(obj, "modifiers", ()) or ()):
+        row = {{"name": str(modifier.name), "type": str(modifier.type), "enabled": bool(modifier.show_viewport)}}
+        node_group = getattr(modifier, "node_group", None)
+        if node_group is not None:
+            row["geometry_nodes"] = {{
+                "name": str(node_group.name),
+                "nodes": [{{"name": str(node.name), "type": str(node.bl_idname)}} for node in node_group.nodes],
+                "links": [
+                    {{"from_node": str(link.from_node.name), "to_node": str(link.to_node.name)}}
+                    for link in node_group.links
+                ],
+            }}
+        result.append(row)
+    return result
+
+def _custom_properties(value):
+    result = {{}}
+    for key in value.keys():
+        if key == "_RNA_UI":
+            continue
+        try:
+            item = value[key]
+            result[str(key)] = item if isinstance(item, (str, int, float, bool, list, tuple, dict)) else str(item)
+        except Exception:
+            pass
+    return result
 
 def _light_payload(obj):
     data = getattr(obj, "data", None)
@@ -278,7 +329,12 @@ for obj in source[:limit]:
             "bbox": bbox,
             "translation": _vec(obj.matrix_world.translation),
             "rotation": _vec(obj.rotation_euler),
+            "rotation_mode": str(obj.rotation_mode),
+            "rotation_order": str(obj.rotation_mode),
             "scale": _vec(obj.scale),
+            "world_matrix": _row_matrix(obj.matrix_world),
+            "custom_properties": _custom_properties(obj),
+            "modifiers": _modifier_payload(obj),
             "visible": True,
         }}
         geometry = _mesh_geometry(obj)
@@ -334,6 +390,9 @@ for obj in bpy.context.scene.objects:
         "type": "camera",
         "translation": _vec(obj.matrix_world.translation),
         "rotation": _vec(obj.rotation_euler),
+        "rotation_mode": str(obj.rotation_mode),
+        "rotation_order": str(obj.rotation_mode),
+        "world_matrix": _row_matrix(obj.matrix_world),
         "focal_length_mm": float(cam.lens),
         "aspect_ratio": float(camera_aspect_ratio),
         "near_clip": float(cam.clip_start),
@@ -381,7 +440,7 @@ def motionbuilder_scene_snapshot_code(
     return f"""
 import json
 import os
-from pyfbsdk import FBSystem, FBModelList, FBGetSelectedModels, FBCamera
+from pyfbsdk import FBSystem, FBModelList, FBGetSelectedModels, FBCamera, FBMatrix
 
 selected_only = {bool(selected_only)!r}
 include_geometry = {bool(include_geometry)!r}
@@ -390,6 +449,14 @@ limit = int({int(limit)!r})
 
 def _vec(values):
     return [float(values[i]) for i in range(3)]
+
+def _matrix(model):
+    try:
+        value = FBMatrix()
+        model.GetMatrix(value)
+        return [float(value[row * 4 + column]) for row in range(4) for column in range(4)]
+    except Exception:
+        return []
 
 def _scalar(value, fallback):
     try:
@@ -480,7 +547,9 @@ for model in source[:limit]:
             "bbox": _bbox_from_model(model),
             "translation": _vec(model.Translation.Data),
             "rotation": _vec(model.Rotation.Data) if hasattr(model, "Rotation") else [0, 0, 0],
+            "rotation_order": str(getattr(model, "RotationOrder", "")),
             "scale": _vec(model.Scaling.Data) if hasattr(model, "Scaling") else [1, 1, 1],
+            "world_matrix": _matrix(model),
             "visible": bool(model.Show),
         }}
         geometry = _geometry_payload(model)
@@ -507,6 +576,8 @@ for cam in scene.Cameras:
             "type": "camera",
             "translation": _vec(cam.Translation.Data),
             "rotation": _vec(cam.Rotation.Data),
+            "rotation_order": str(getattr(cam, "RotationOrder", "")),
+            "world_matrix": _matrix(cam),
             "focal_length_mm": _scalar(getattr(cam, "FocalLength", 35.0), 35.0),
             "aspect_ratio": _scalar(getattr(cam, "FilmAspectRatio", 16.0 / 9.0), 16.0 / 9.0),
             "near_clip": float(getattr(cam, "NearPlaneDistance", 0.1)),
@@ -562,6 +633,12 @@ max_faces_per_object = int({int(max_faces_per_object)!r})
 
 def _vec3(v):
     return [float(v[0]), float(v[1]), float(v[2])]
+
+def _matrix(node):
+    try:
+        return [float(value) for value in node.worldTransform().asTuple()]
+    except Exception:
+        return []
 
 def _bbox(node):
     try:
@@ -641,6 +718,28 @@ def _first_parm_name(node, names):
         except Exception:
             pass
     return names[0]
+
+def _procedural_payload(node):
+    definition = node.type().definition()
+    parameters = {{}}
+    for parm in list(node.parms())[:128]:
+        try:
+            value = parm.eval()
+            parameters[str(parm.name())] = value if isinstance(value, (str, int, float, bool)) else str(value)
+        except Exception:
+            pass
+    return {{
+        "node_graph": {{
+            "path": node.path(),
+            "type": node.type().nameWithCategory(),
+            "inputs": [item.path() if item is not None else "" for item in node.inputs()],
+            "parameters": parameters,
+        }},
+        "houdini_asset": {{
+            "library_path": str(definition.libraryFilePath()) if definition is not None else "",
+            "node_type": node.type().nameWithCategory(),
+        }} if definition is not None else {{}},
+    }}
 
 def _color(value, fallback):
     try:
@@ -744,7 +843,10 @@ for node in list(source)[:limit]:
             "bbox": bbox,
             "translation": _vec3(node.worldTransform().extractTranslates()) if hasattr(node, "worldTransform") else [0, 0, 0],
             "rotation": [0, 0, 0],
+            "rotation_order": str(_parm_value(node, ("rOrd", "xOrd"), "")),
             "scale": [1, 1, 1],
+            "world_matrix": _matrix(node),
+            "procedural": _procedural_payload(node),
             "visible": not node.isHidden(),
         }}
         geometry = _mesh_geometry(node)
@@ -770,6 +872,8 @@ for node in hou.node("/").allSubChildren():
             "type": "camera",
             "translation": _vec3(node.worldTransform().extractTranslates()),
             "rotation": [0, 0, 0],
+            "rotation_order": str(_parm_value(node, ("rOrd", "xOrd"), "")),
+            "world_matrix": _matrix(node),
             "focal_length_mm": float(node.parm("focal").eval()) if node.parm("focal") else 50.0,
             "aspect_ratio": (
                 float(node.parm("resx").eval()) / max(1.0, float(node.parm("resy").eval()))
@@ -935,6 +1039,205 @@ def _vec(v):
 
 def _rot(r):
     return [float(r.roll), float(r.pitch), float(r.yaw)]
+
+def _quat(q):
+    return [float(q.x), float(q.y), float(q.z), float(q.w)]
+
+def _transform_matrix(transform):
+    q = transform.rotation
+    s = transform.scale3d
+    t = transform.translation
+    x, y, z, w = float(q.x), float(q.y), float(q.z), float(q.w)
+    return [
+        (1.0 - 2.0*y*y - 2.0*z*z) * float(s.x), (2.0*x*y + 2.0*z*w) * float(s.x), (2.0*x*z - 2.0*y*w) * float(s.x), 0.0,
+        (2.0*x*y - 2.0*z*w) * float(s.y), (1.0 - 2.0*x*x - 2.0*z*z) * float(s.y), (2.0*y*z + 2.0*x*w) * float(s.y), 0.0,
+        (2.0*x*z + 2.0*y*w) * float(s.z), (2.0*y*z - 2.0*x*w) * float(s.z), (1.0 - 2.0*x*x - 2.0*y*y) * float(s.z), 0.0,
+        float(t.x), float(t.y), float(t.z), 1.0,
+    ]
+
+def _blueprint_asset_path(class_path):
+    value = str(class_path or "")
+    if value.endswith("_C"):
+        value = value[:-2]
+    if value.startswith("/Game/") and "." in value:
+        return value.split(".", 1)[0]
+    return value if value.startswith("/Game/") else ""
+
+def _blueprint_snapshot(class_path):
+    asset_path = _blueprint_asset_path(class_path)
+    if not asset_path:
+        return {{}}
+    if asset_path in _blueprint_cache:
+        return _blueprint_cache[asset_path]
+    result = {{"asset_path": asset_path, "generated_class_path": str(class_path), "graphs": [], "variables": [], "capture_errors": []}}
+    try:
+        blueprint = unreal.EditorAssetLibrary.load_asset(asset_path)
+        if not blueprint:
+            raise RuntimeError("Blueprint asset could not be loaded")
+        try:
+            editor_subsystem = unreal.get_editor_subsystem(unreal.AssetEditorSubsystem)
+            if editor_subsystem:
+                editor_subsystem.open_editor_for_assets([blueprint])
+        except Exception as open_exc:
+            result["capture_errors"].append("Blueprint editor open failed: " + str(open_exc))
+        try:
+            generated_class = blueprint.generated_class()
+            default_object = unreal.get_default_object(generated_class) if generated_class else None
+        except Exception:
+            default_object = None
+        for variable_name in unreal.BlueprintEditorLibrary.list_member_variable_names(blueprint) or []:
+            variable_row = {{"name": str(variable_name), "type": "", "default_value": None}}
+            try:
+                variable_row["type"] = str(unreal.BlueprintEditorLibrary.get_member_variable_type(blueprint, variable_name))
+            except Exception:
+                pass
+            if default_object is not None:
+                try:
+                    variable_row["default_value"] = default_object.get_editor_property(str(variable_name))
+                except Exception:
+                    pass
+            result["variables"].append(variable_row)
+        for graph in unreal.BlueprintEditorLibrary.list_graphs(blueprint) or []:
+            graph_name = str(graph.get_name())
+            graph_row = {{"name": graph_name, "nodes": [], "connections": []}}
+            editor = unreal.BlueprintGraphEditor.get_graph_editor_by_name(blueprint, graph_name)
+            nodes = unreal.BlueprintGraphEditor.list_all_nodes(editor) if editor else []
+            connection_keys = set()
+            for node in nodes or []:
+                node_name = str(node.get_name())
+                try:
+                    title = str(unreal.BlueprintEditorLibrary.get_node_title(node))
+                except Exception:
+                    title = node_name
+                try:
+                    position = unreal.BlueprintEditorLibrary.get_node_pos(node)
+                    xy = [float(position.x), float(position.y)]
+                except Exception:
+                    xy = [0.0, 0.0]
+                node_row = {{
+                    "name": node_name,
+                    "class": str(node.get_class().get_name()),
+                    "title": title,
+                    "position": xy,
+                    "pins": [],
+                }}
+                try:
+                    pins = unreal.BlueprintEditorLibrary.list_all_pins(node) or []
+                except Exception:
+                    pins = list(getattr(node, "pins", []) or [])
+                for pin in pins:
+                    try:
+                        pin_name = str(unreal.BlueprintGraphPinLibrary.get_pin_name(pin))
+                    except Exception:
+                        pin_name = str(pin.get_name()) if hasattr(pin, "get_name") else ""
+                    try:
+                        direction = str(unreal.BlueprintGraphPinLibrary.get_pin_direction(pin))
+                    except Exception:
+                        direction = str(getattr(pin, "direction", ""))
+                    try:
+                        pin_value = unreal.BlueprintGraphPinLibrary.get_pin_value(pin)
+                    except Exception:
+                        pin_value = ""
+                    node_row["pins"].append({{"name": pin_name, "direction": direction, "default_value": pin_value}})
+                    try:
+                        linked_pins = unreal.BlueprintGraphPinLibrary.list_connected_pins(pin) or []
+                    except Exception:
+                        linked_pins = list(getattr(pin, "linked_to", []) or [])
+                    for linked in linked_pins:
+                        try:
+                            owner = unreal.BlueprintGraphPinLibrary.get_owning_node(linked)
+                            linked_name = str(unreal.BlueprintGraphPinLibrary.get_pin_name(linked))
+                            linked_direction = str(unreal.BlueprintGraphPinLibrary.get_pin_direction(linked))
+                        except Exception:
+                            owner = linked.get_owning_node() if hasattr(linked, "get_owning_node") else None
+                            linked_name = str(linked.get_name()) if hasattr(linked, "get_name") else ""
+                            linked_direction = str(getattr(linked, "direction", ""))
+                        if owner is None:
+                            continue
+                        owner_name = str(owner.get_name())
+                        current_is_output = "output" in direction.lower()
+                        linked_is_output = "output" in linked_direction.lower()
+                        if current_is_output or not linked_is_output:
+                            from_node, from_pin, to_node, to_pin = node_name, pin_name, owner_name, linked_name
+                        else:
+                            from_node, from_pin, to_node, to_pin = owner_name, linked_name, node_name, pin_name
+                        key = (from_node, from_pin, to_node, to_pin)
+                        reverse = (to_node, to_pin, from_node, from_pin)
+                        if reverse in connection_keys:
+                            continue
+                        connection_keys.add(key)
+                        graph_row["connections"].append({{
+                            "from_node": from_node, "from_pin": from_pin,
+                            "to_node": to_node, "to_pin": to_pin,
+                        }})
+                graph_row["nodes"].append(node_row)
+            result["graphs"].append(graph_row)
+    except Exception as exc:
+        result["capture_errors"].append(str(exc))
+    _blueprint_cache[asset_path] = result
+    return result
+
+def _niagara_snapshot(component):
+    try:
+        asset = component.get_editor_property("asset")
+        asset_path = str(asset.get_path_name()) if asset else ""
+    except Exception:
+        asset_path = ""
+    if not asset_path:
+        return {{"component_path": str(component.get_path_name()), "capture_errors": ["Niagara component has no asset"]}}
+    if asset_path in _niagara_cache:
+        return _niagara_cache[asset_path]
+    result = {{"asset_path": asset_path, "component_path": str(component.get_path_name()), "capture_errors": []}}
+    try:
+        import unreal_tools.niagara as tc_niagara
+        inspected = tc_niagara.inspect_system(asset_path)
+        if isinstance(inspected, str):
+            inspected = json.loads(inspected)
+        if isinstance(inspected, dict):
+            result.update(inspected)
+        else:
+            result["capture_errors"].append("Niagara inspector returned a non-object payload")
+        module_inventory = tc_niagara.list_module_inputs(asset_path)
+        if isinstance(module_inventory, str):
+            module_inventory = json.loads(module_inventory)
+        if isinstance(module_inventory, dict):
+            result["emitters"] = module_inventory.get("emitters") or []
+            result["module_inventory"] = module_inventory
+        native_topology = tc_niagara.list_module_inputs(asset_path, include_topology=True)
+        if isinstance(native_topology, str):
+            native_topology = json.loads(native_topology)
+        if isinstance(native_topology, dict):
+            result["native_topology"] = native_topology
+    except Exception as exc:
+        result["capture_errors"].append(str(exc))
+    _niagara_cache[asset_path] = result
+    return result
+
+def _actor_procedural(actor):
+    try:
+        components = list(actor.get_components_by_class(unreal.ActorComponent) or [])
+    except Exception:
+        components = []
+    component_rows = []
+    niagara_rows = []
+    for component in components[:256]:
+        try:
+            row = {{
+                "name": component.get_name(),
+                "class": component.get_class().get_name(),
+                "path": component.get_path_name(),
+            }}
+            component_rows.append(row)
+            if "niagara" in row["class"].lower():
+                niagara_rows.append(_niagara_snapshot(component))
+        except Exception:
+            pass
+    class_path = actor.get_class().get_path_name()
+    return {{
+        "blueprint": _blueprint_snapshot(class_path),
+        "niagara": niagara_rows,
+        "components": component_rows,
+    }}
 
 def _camera_role(actor, actor_class):
     class_name = str(actor_class or "")
@@ -1171,9 +1474,10 @@ for actor in source[:limit]:
             continue
         if "sky" in lowered_name or "skysphere" in lowered_name or "background" in lowered_name:
             continue
-        loc = actor.get_actor_location()
-        rot = actor.get_actor_rotation()
-        scale = actor.get_actor_scale3d()
+        transform = actor.get_actor_transform()
+        loc = transform.translation
+        rot = transform.rotation.rotator()
+        scale = transform.scale3d
         item = {{
             "native_id": actor.get_path_name(),
             "name": actor_name,
@@ -1182,7 +1486,11 @@ for actor in source[:limit]:
             "bbox": _actor_bbox(actor),
             "translation": _vec(loc),
             "rotation": _rot(rot),
+            "rotation_order": "unreal_rotator_yaw_pitch_roll",
+            "rotation_quaternion": _quat(transform.rotation),
             "scale": _vec(scale),
+            "world_matrix": _transform_matrix(transform),
+            "procedural": _actor_procedural(actor),
             "visible": not bool(actor.is_hidden_ed()) if hasattr(actor, "is_hidden_ed") else True,
         }}
         geometry = _actor_static_mesh_geometry(actor)
@@ -1208,8 +1516,9 @@ for actor in source:
         looks_like_camera = isinstance(actor, unreal.CameraActor) or "Camera" in str(actor_class)
         if not looks_like_camera:
             continue
-        loc = actor.get_actor_location()
-        rot = actor.get_actor_rotation()
+        transform = actor.get_actor_transform()
+        loc = transform.translation
+        rot = transform.rotation.rotator()
         cam = None
         for getter in ("get_cine_camera_component", "get_camera_component"):
             if cam is None and hasattr(actor, getter):
@@ -1242,6 +1551,9 @@ for actor in source:
             "camera_role": _camera_role(actor, actor_class),
             "translation": _vec(loc),
             "rotation": _rot(rot),
+            "rotation_order": "unreal_rotator_yaw_pitch_roll",
+            "rotation_quaternion": _quat(transform.rotation),
+            "world_matrix": _transform_matrix(transform),
             "focal_length_mm": float(cam.current_focal_length) if cam is not None and hasattr(cam, "current_focal_length") else 35.0,
             "aspect_ratio": float(cam.aspect_ratio) if cam is not None and hasattr(cam, "aspect_ratio") else 16.0 / 9.0,
             "near_clip": 10.0,
@@ -1275,6 +1587,9 @@ for actor in source:
                     "camera_role": "gameplay",
                     "translation": _vec(loc),
                     "rotation": _rot(rot),
+                "rotation_order": "unreal_rotator_yaw_pitch_roll",
+                "rotation_quaternion": _quat(transform.rotation),
+                "world_matrix": _transform_matrix(transform),
                 "focal_length_mm": float(cam.current_focal_length) if hasattr(cam, "current_focal_length") else 35.0,
                 "aspect_ratio": float(cam.aspect_ratio) if hasattr(cam, "aspect_ratio") else 16.0 / 9.0,
                     "near_clip": 10.0,
@@ -1357,6 +1672,19 @@ def _property(value, names, fallback=None):
         except Exception:
             pass
     return fallback
+
+def _modifier_stack(node):
+    result = []
+    try:
+        for modifier in list(node.modifiers):
+            result.append({{
+                "name": str(getattr(modifier, "name", rt.classOf(modifier))),
+                "type": str(rt.classOf(modifier)),
+                "enabled": bool(getattr(modifier, "enabled", True)),
+            }})
+    except Exception:
+        pass
+    return result
 
 def _unit_color(value, fallback=(0.5, 0.5, 0.5, 1.0)):
     try:
@@ -1474,6 +1802,8 @@ for node in nodes:
             "native_id": str(node.handle),
             "type": class_name,
             "matrix": _matrix(node.transform),
+            "rotation_order": "3dsmax_transform_matrix",
+            "modifiers": _modifier_stack(node),
             "bbox": bounds,
             "selected": bool(node.isSelected),
             "visible": not bool(node.isHidden),

@@ -1065,6 +1065,7 @@ try:
                 target_graph_editor = unreal.BlueprintGraphEditor.get_graph_editor_by_name(bp, target_graph_name)
             except Exception as editor_exc:
                 out['errors'].append('Target graph editor unavailable: ' + str(editor_exc))
+            created_by_request = {{}}
             for op in patch.get('operations') or []:
                 graph_nodes = []
                 if target_graph_editor:
@@ -1074,6 +1075,7 @@ try:
                         out['errors'].append('Node list failed before operation: ' + str(nodes_exc))
                         break
                 nodes_by_name = {{str(node.get_name()): node for node in graph_nodes}}
+                nodes_by_name.update(created_by_request)
                 op_name = op.get('op')
                 if op_name == 'remove_node':
                     node = nodes_by_name.get(op.get('node') or '')
@@ -1093,6 +1095,21 @@ try:
                         out['errors'].append('Property set failed: ' + str(prop_exc))
                         break
                     out['applied_operations'].append(op)
+                elif op_name == 'set_pin_default':
+                    node = nodes_by_name.get(op.get('node') or '')
+                    if not node:
+                        out['errors'].append('Node not found for pin default: ' + str(op.get('node')))
+                        break
+                    pin = _find_pin(node, op.get('property_name'))
+                    if not pin:
+                        out['errors'].append('Pin not found for default value: ' + str(op.get('node')) + '.' + str(op.get('property_name')))
+                        break
+                    try:
+                        unreal.BlueprintGraphPinLibrary.set_pin_value(pin, str(op.get('property_value')))
+                        out['applied_operations'].append(op)
+                    except Exception as pin_default_exc:
+                        out['errors'].append('Pin default write failed: ' + str(pin_default_exc))
+                        break
                 elif op_name in ('connect_pins', 'disconnect_pins'):
                     src = nodes_by_name.get(op.get('from_node') or '')
                     dst = nodes_by_name.get(op.get('to_node') or '')
@@ -1137,9 +1154,9 @@ try:
                                     'Unreal Python does not expose BlueprintEditorLibrary.add_reroute_node in this editor session; '
                                     'reroute creation needs a reflected AIStudioBridge C++ wrapper capability before it can be applied safely.'
                                 )
-                    elif node_class_name in ('Development|PrintString', 'Development|Print String') and target_graph_editor:
+                    elif (op.get('palette_name') or node_class_name in ('Development|PrintString', 'Development|Print String')) and target_graph_editor:
                         try:
-                            location = unreal.Vector2D(300.0, 0.0)
+                            location = unreal.Vector2D(float(op.get('x') or 0.0), float(op.get('y') or 0.0))
                             if source_node:
                                 try:
                                     source_pos = unreal.BlueprintEditorLibrary.get_node_pos(source_node)
@@ -1148,7 +1165,7 @@ try:
                                     pass
                             new_node = unreal.BlueprintGraphEditor.create_node_from_name(
                                 target_graph_editor,
-                                'Development|PrintString',
+                                str(op.get('palette_name') or node_class_name),
                                 location,
                                 [],
                                 None,
@@ -1166,6 +1183,9 @@ try:
                     if new_node:
                         desired_name = str(op.get('node') or '')
                         actual_name = str(new_node.get_name())
+                        if desired_name:
+                            created_by_request[desired_name] = new_node
+                        created_by_request[actual_name] = new_node
                         try:
                             pins = unreal.BlueprintEditorLibrary.list_all_pins(new_node) or []
                         except Exception:
@@ -1225,6 +1245,68 @@ except Exception as exc:
 print(json.dumps(out))
 """
         return self.execute_python(script, timeout=timeout, reset_globals=True)
+
+    def apply_blueprint_graph_spec(
+        self,
+        blueprint_path: str,
+        graph_name: str,
+        graph_spec: dict[str, Any],
+        *,
+        timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        """Apply the first-party typed graph spec and normalize compile/readback evidence."""
+        ok, raw = self.call(
+            "unreal_tools.blueprint.apply_graph_spec",
+            kwargs={
+                "blueprint_path": str(blueprint_path),
+                "graph_name": str(graph_name),
+                "graph_spec": dict(graph_spec),
+                "save": True,
+            },
+            timeout=float(timeout),
+            retry_safe=False,
+            operation="blueprint.apply_graph_spec",
+        )
+        try:
+            decoded = json.loads(raw) if isinstance(raw, str) else raw
+        except (TypeError, ValueError, json.JSONDecodeError):
+            decoded = {"raw": raw}
+        snapshot_response = self.inspect_blueprint_graph(blueprint_path, timeout=min(float(timeout), 30.0)) if ok else {}
+        snapshot = snapshot_response.get("data") if isinstance(snapshot_response, dict) and isinstance(snapshot_response.get("data"), dict) else snapshot_response
+        selected_graph = None
+        if isinstance(snapshot, dict):
+            selected_graph = next(
+                (item for item in snapshot.get("graphs") or [] if isinstance(item, dict) and str(item.get("name") or "") == str(graph_name)),
+                None,
+            )
+        postconditions = decoded.get("postconditions") if isinstance(decoded, dict) else {}
+        data = {
+            "applied": bool(ok),
+            "partial": False,
+            "errors": [] if ok else [str(raw)],
+            "warnings": [],
+            "compile_ok": bool(ok and isinstance(postconditions, dict) and postconditions.get("compiled", True)),
+            "compile_errors": [],
+            "validation_errors": [] if selected_graph is not None else ["Reconstructed graph was unavailable during readback."],
+            "graph_snapshot_after": selected_graph,
+            "typed_graph_spec_result": decoded,
+        }
+        return {"ok": bool(ok), "data": data}
+
+    def reconstruct_procedural_feature(
+        self,
+        operation: dict[str, Any],
+        *,
+        timeout: float = 120.0,
+    ) -> dict[str, Any]:
+        """Rebuild preserved Blueprint or Niagara evidence through typed editor adapters."""
+        from tech_connector.game_engine.scene.unreal_procedural_reconstruction_service import (
+            execute_unreal_procedural_reconstruction,
+        )
+
+        return execute_unreal_procedural_reconstruction(
+            dict(operation), self, timeout=float(timeout)
+        )
 
     def restore_blueprint_backup(
         self,

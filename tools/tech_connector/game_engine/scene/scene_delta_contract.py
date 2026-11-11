@@ -156,3 +156,67 @@ def frame_delta_has_gpu_points(packet: dict[str, Any]) -> bool:
         if isinstance(geometry, dict) and geometry.get("vertices_f32") is not None:
             return True
     return False
+
+
+def remap_frame_delta_to_tc(
+    packet: dict[str, Any],
+    round_trip_contract: dict[str, Any],
+) -> dict[str, Any]:
+    """Retarget a source-native live delta to compiled TC object identities.
+
+    Unmapped entries remain in the packet with explicit status so callers can
+    refresh structure or request a reconversion instead of losing an update.
+    """
+    if not isinstance(packet, dict):
+        raise TypeError("A scene frame delta must be a dictionary.")
+    if not isinstance(round_trip_contract, dict):
+        raise TypeError("A round-trip contract must be a dictionary.")
+    source_provider = str(
+        packet.get("provider_id")
+        or round_trip_contract.get("source_provider")
+        or ""
+    ).strip().lower()
+    mapping = round_trip_contract.get("source_to_tc_object_ids")
+    if not isinstance(mapping, dict):
+        mapping = {}
+    result = dict(packet)
+    result["source_provider_id"] = source_provider
+    result["provider_id"] = "tech_connector"
+    result["round_trip_schema"] = str(round_trip_contract.get("schema") or "")
+    result["source_packet_sha256"] = str(round_trip_contract.get("source_packet_sha256") or "")
+    objects: list[dict[str, Any]] = []
+    unmapped: list[str] = []
+    for source in packet.get("objects") or []:
+        if not isinstance(source, dict):
+            continue
+        item = dict(source)
+        native_id = str(item.get("native_id") or item.get("id") or "")
+        target_id = str(mapping.get(native_id) or "")
+        item["source_native_id"] = native_id
+        if target_id:
+            item["native_id"] = target_id
+            item["id"] = target_id
+            item["round_trip_status"] = "mapped"
+        else:
+            item["round_trip_status"] = "unmapped"
+            if native_id:
+                unmapped.append(native_id)
+        for parent_key in ("parent_native_id", "dag_parent_native_id", "parent_id"):
+            parent = str(item.get(parent_key) or "")
+            if parent and parent in mapping:
+                item[f"source_{parent_key}"] = parent
+                item[parent_key] = str(mapping[parent])
+        objects.append(item)
+    result["objects"] = objects
+    changed = result.get("topology_changed_native_ids")
+    if isinstance(changed, list):
+        result["source_topology_changed_native_ids"] = list(changed)
+        result["topology_changed_native_ids"] = [str(mapping.get(str(value)) or value) for value in changed]
+    result["unmapped_native_ids"] = list(dict.fromkeys(unmapped))
+    result["requires_structure_refresh"] = bool(unmapped)
+    result["contract_errors"] = list(packet.get("contract_errors") or [])
+    if unmapped:
+        result["contract_errors"].append(
+            f"{len(result['unmapped_native_ids'])} source object(s) have no TC round-trip mapping"
+        )
+    return result

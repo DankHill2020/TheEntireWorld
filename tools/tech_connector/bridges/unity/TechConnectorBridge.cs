@@ -6,6 +6,8 @@ using System.IO;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
+using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using UnityEditor;
@@ -20,7 +22,7 @@ namespace TechConnector
     {
         private const int FirstPort = 7041;
         private const int PortCount = 20;
-        private const int MaxRequestCharacters = 1024 * 1024;
+        private const int MaxRequestCharacters = 64 * 1024 * 1024;
         private const int MaxInFlightRequests = 8;
         private static readonly ConcurrentQueue<WorkItem> Pending = new ConcurrentQueue<WorkItem>();
         private static readonly SemaphoreSlim InFlight = new SemaphoreSlim(MaxInFlightRequests, MaxInFlightRequests);
@@ -28,6 +30,15 @@ namespace TechConnector
         private static Thread listenerThread;
         private static int activePort;
         private static string bridgeSessionPath;
+        public delegate bool GraphPatchHandler(GameObject target, string graphJson, out string error);
+        private static readonly Dictionary<string, GraphPatchHandler> GraphPatchHandlers = new Dictionary<string, GraphPatchHandler>(StringComparer.OrdinalIgnoreCase);
+
+        public static void RegisterGraphPatchHandler(string domain, GraphPatchHandler handler)
+        {
+            if (string.IsNullOrWhiteSpace(domain) || handler == null)
+                throw new ArgumentException("A graph patch domain and handler are required.");
+            GraphPatchHandlers[domain] = handler;
+        }
 
         [Serializable]
         private sealed class Request
@@ -51,6 +62,86 @@ namespace TechConnector
             public bool include_geometry = true;
             public bool include_materials = true;
             public int limit = 500;
+            public string source_path;
+            public long expected_source_size;
+            public string transaction_id;
+            public RoundTripOperation[] operations;
+            public string source_native_id;
+            public string feature;
+            public string native_payload_json;
+        }
+
+        [Serializable]
+        private sealed class RoundTripOperation
+        {
+            public string source_native_id;
+            public RoundTripChanges changes;
+        }
+
+        [Serializable]
+        private sealed class RoundTripChanges
+        {
+            public bool has_translation;
+            public float[] translation;
+            public bool has_world_matrix;
+            public float[] world_matrix;
+            public bool has_visible;
+            public bool visible;
+            public bool has_topology_positions;
+            public float[] topology_positions;
+            public RoundTripAnimationCurve[] animation_curves;
+            public RoundTripNamedValue[] material_parameters;
+            public RoundTripNamedValue[] rig_attributes;
+            public string material_graph_json;
+            public string rig_graph_json;
+            public bool has_topology_mesh;
+            public RoundTripTopologyMesh topology_mesh;
+        }
+
+        [Serializable]
+        private sealed class RoundTripAnimationCurve
+        {
+            public string clip_path;
+            public string relative_path;
+            public string component_type;
+            public string attribute;
+            public string layer;
+            public string pre_wrap_mode;
+            public string post_wrap_mode;
+            public RoundTripKeyframe[] keys;
+        }
+
+        [Serializable]
+        private sealed class RoundTripKeyframe
+        {
+            public float frame;
+            public float value;
+            public float in_tangent;
+            public float out_tangent;
+            public float in_weight;
+            public float out_weight;
+        }
+
+        [Serializable]
+        private sealed class RoundTripNamedValue
+        {
+            public string name;
+            public string kind;
+            public float[] numbers;
+            public string text;
+            public bool boolean;
+        }
+
+        [Serializable]
+        private sealed class RoundTripTopologyMesh
+        {
+            public float[] positions;
+            public int[] indices;
+            public int[] face_sizes;
+            public float[] normals;
+            public float[] uvs;
+            public int[] submesh_face_counts;
+            public string expected_topology_sha256;
         }
 
         [Serializable]
@@ -96,7 +187,10 @@ namespace TechConnector
             public float[] position;
             public float[] translation;
             public float[] rotation;
+            public string rotation_order;
+            public float[] rotation_quaternion;
             public float[] scale;
+            public float[] world_matrix;
             public bool active;
             public bool visible;
             public string source_asset_path;
@@ -104,6 +198,14 @@ namespace TechConnector
             public GeometryInfo geometry;
             public List<MaterialInfo> materials = new List<MaterialInfo>();
             public List<MaterialAssignmentInfo> material_assignments = new List<MaterialAssignmentInfo>();
+            public List<ComponentInfo> components = new List<ComponentInfo>();
+        }
+
+        [Serializable]
+        private sealed class ComponentInfo
+        {
+            public string type;
+            public string native_id;
         }
 
         [Serializable]
@@ -447,6 +549,10 @@ namespace TechConnector
                     }));
                 case "scene.snapshot":
                     return Success(BuildSceneSnapshot(request));
+                case "scene.apply_round_trip_patch":
+                    return Success(ApplyRoundTripPatch(request));
+                case "scene.reconstruct_procedural_feature":
+                    return Success(ReconstructProceduralFeature(request));
                 case "assets.import_fbx":
                     return Success(ImportFbx(request));
                 case "material.create":
@@ -675,10 +781,23 @@ namespace TechConnector
                     position = Vector(transform.position),
                     translation = Vector(transform.position),
                     rotation = Vector(transform.eulerAngles),
+                    rotation_order = "unity_quaternion",
+                    rotation_quaternion = QuaternionArray(transform.rotation),
                     scale = Vector(transform.lossyScale),
+                    world_matrix = RowMatrix(transform.localToWorldMatrix),
                     active = value.activeInHierarchy,
                     visible = value.activeInHierarchy && (renderer == null || renderer.enabled),
                 };
+                foreach (Component component in value.GetComponents<Component>())
+                {
+                    if (component == null)
+                        continue;
+                    info.components.Add(new ComponentInfo
+                    {
+                        type = component.GetType().FullName,
+                        native_id = GlobalObjectId.GetGlobalObjectIdSlow(component).ToString(),
+                    });
+                }
                 Mesh mesh = ResolveSceneMesh(value, renderer);
                 if (mesh != null)
                 {
@@ -699,6 +818,306 @@ namespace TechConnector
                 snapshot.objects.Add(info);
             }
             return JsonUtility.ToJson(snapshot);
+        }
+
+        private static string ReconstructProceduralFeature(Request request)
+        {
+            if (!GlobalObjectId.TryParse(request.source_native_id ?? "", out GlobalObjectId globalId))
+                throw new InvalidOperationException("Invalid Unity procedural reconstruction identity.");
+            GameObject target = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(globalId) as GameObject;
+            if (target == null) throw new InvalidOperationException("Unity procedural reconstruction target no longer exists.");
+            string feature = (request.feature ?? "").ToLowerInvariant();
+            string domain = feature.Contains("shader") ? "material" : feature.Contains("visual") || feature.Contains("component") ? "rig" : feature;
+            Undo.IncrementCurrentGroup();
+            int undoGroup = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("Tech Connector Procedural Reconstruction");
+            try
+            {
+                ApplyGraphPatch(target, domain, request.native_payload_json ?? "");
+                EditorUtility.SetDirty(target);
+                EditorSceneManager.MarkSceneDirty(target.scene);
+                Undo.CollapseUndoOperations(undoGroup);
+            }
+            catch
+            {
+                Undo.RevertAllDownToGroup(undoGroup);
+                throw;
+            }
+            return "{\"feature\":\"" + feature.Replace("\"", "") + "\",\"reconstructed\":true}";
+        }
+
+        private static string ApplyRoundTripPatch(Request request)
+        {
+            Scene scene = SceneManager.GetActiveScene();
+            string expectedPath = (request.source_path ?? "").Replace('\\', '/');
+            string activePath = (scene.path ?? "").Replace('\\', '/');
+            if (!string.IsNullOrWhiteSpace(expectedPath) && !string.Equals(expectedPath, activePath, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("The active Unity scene does not match the captured round-trip source.");
+            if (scene.isDirty)
+                throw new InvalidOperationException("The Unity scene has unsaved changes; save or resolve them before write-back.");
+            if (!string.IsNullOrWhiteSpace(activePath) && request.expected_source_size > 0)
+            {
+                string absolute = AbsoluteAssetPath(activePath);
+                if (!File.Exists(absolute) || new FileInfo(absolute).Length != request.expected_source_size)
+                    throw new InvalidOperationException("The Unity source scene changed after conversion.");
+            }
+            RoundTripOperation[] operations = request.operations ?? new RoundTripOperation[0];
+            Undo.IncrementCurrentGroup();
+            int undoGroup = Undo.GetCurrentGroup();
+            Undo.SetCurrentGroupName("Tech Connector Round Trip " + (request.transaction_id ?? ""));
+            int applied = 0;
+            try
+            {
+                foreach (RoundTripOperation operation in operations)
+                {
+                    if (operation == null || string.IsNullOrWhiteSpace(operation.source_native_id))
+                        throw new InvalidOperationException("A round-trip operation has no source identity.");
+                    if (!GlobalObjectId.TryParse(operation.source_native_id, out GlobalObjectId globalId))
+                        throw new InvalidOperationException("Invalid Unity source identity: " + operation.source_native_id);
+                    GameObject value = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(globalId) as GameObject;
+                    if (value == null)
+                        throw new InvalidOperationException("Unity source object no longer exists: " + operation.source_native_id);
+                    RoundTripChanges changes = operation.changes ?? new RoundTripChanges();
+                    Undo.RecordObject(value.transform, "TC transform write-back");
+                    Undo.RecordObject(value, "TC visibility write-back");
+                    if (changes.has_world_matrix)
+                    {
+                        if (changes.world_matrix == null || changes.world_matrix.Length != 16)
+                            throw new InvalidOperationException("Unity world_matrix must contain 16 values.");
+                        Matrix4x4 matrix = ColumnMatrix(changes.world_matrix);
+                        value.transform.position = matrix.GetColumn(3);
+                        value.transform.rotation = matrix.rotation;
+                        value.transform.localScale = matrix.lossyScale;
+                    }
+                    else if (changes.has_translation)
+                    {
+                        if (changes.translation == null || changes.translation.Length < 3)
+                            throw new InvalidOperationException("Unity translation must contain three values.");
+                        value.transform.position = new Vector3(changes.translation[0], changes.translation[1], changes.translation[2]);
+                    }
+                    if (changes.has_visible)
+                        value.SetActive(changes.visible);
+                    if (changes.has_topology_positions)
+                    {
+                        Mesh mesh = ResolveSceneMesh(value, value.GetComponent<Renderer>());
+                        if (mesh == null || changes.topology_positions == null || changes.topology_positions.Length != mesh.vertexCount * 3)
+                            throw new InvalidOperationException("Unity topology patch must preserve the existing vertex count.");
+                        Undo.RecordObject(mesh, "TC topology position write-back");
+                        Vector3[] vertices = new Vector3[mesh.vertexCount];
+                        for (int index = 0; index < vertices.Length; index++)
+                            vertices[index] = new Vector3(
+                                changes.topology_positions[index * 3],
+                                changes.topology_positions[index * 3 + 1],
+                                changes.topology_positions[index * 3 + 2]);
+                        mesh.vertices = vertices;
+                        mesh.RecalculateBounds();
+                    }
+                    if (changes.has_topology_mesh)
+                    {
+                        Mesh mesh = ResolveSceneMesh(value, value.GetComponent<Renderer>());
+                        ApplyTopologyMesh(mesh, changes.topology_mesh);
+                    }
+                    ApplyAnimationCurves(value, changes.animation_curves);
+                    ApplyMaterialParameters(value, changes.material_parameters);
+                    ApplyRigAttributes(value, changes.rig_attributes);
+                    ApplyGraphPatch(value, "material", changes.material_graph_json);
+                    ApplyGraphPatch(value, "rig", changes.rig_graph_json);
+                    EditorUtility.SetDirty(value);
+                    applied++;
+                }
+                EditorSceneManager.MarkSceneDirty(scene);
+                Undo.CollapseUndoOperations(undoGroup);
+            }
+            catch
+            {
+                Undo.RevertAllDownToGroup(undoGroup);
+                throw;
+            }
+            return "{\"transaction_id\":\"" + (request.transaction_id ?? "") + "\",\"applied\":" + applied.ToString(CultureInfo.InvariantCulture) + "}";
+        }
+
+        private static void ApplyAnimationCurves(GameObject value, RoundTripAnimationCurve[] curves)
+        {
+            foreach (RoundTripAnimationCurve row in curves ?? new RoundTripAnimationCurve[0])
+            {
+                AnimationClip clip = AssetDatabase.LoadAssetAtPath<AnimationClip>(row.clip_path ?? "");
+                if (clip == null)
+                    throw new InvalidOperationException("Animation write-back requires a valid clip_path: " + (row.clip_path ?? ""));
+                Type componentType = ResolveUnityType(row.component_type);
+                if (componentType == null || string.IsNullOrWhiteSpace(row.attribute))
+                    throw new InvalidOperationException("Animation binding is incomplete for " + (row.attribute ?? "<empty>"));
+                Undo.RecordObject(clip, "TC animation curve write-back");
+                Keyframe[] keys = Array.ConvertAll(row.keys ?? new RoundTripKeyframe[0], key =>
+                {
+                    Keyframe result = new Keyframe(key.frame / Math.Max(clip.frameRate, 0.0001f), key.value, key.in_tangent, key.out_tangent);
+                    result.inWeight = key.in_weight;
+                    result.outWeight = key.out_weight;
+                    result.weightedMode = WeightedMode.Both;
+                    return result;
+                });
+                AnimationCurve curve = new AnimationCurve(keys);
+                if (Enum.TryParse(row.pre_wrap_mode, true, out WrapMode pre)) curve.preWrapMode = pre;
+                if (Enum.TryParse(row.post_wrap_mode, true, out WrapMode post)) curve.postWrapMode = post;
+                AnimationUtility.SetEditorCurve(clip, EditorCurveBinding.FloatCurve(row.relative_path ?? "", componentType, row.attribute), curve);
+                EditorUtility.SetDirty(clip);
+            }
+        }
+
+        private static void ApplyMaterialParameters(GameObject value, RoundTripNamedValue[] values)
+        {
+            Renderer renderer = value.GetComponent<Renderer>();
+            if ((values == null || values.Length == 0)) return;
+            if (renderer == null) throw new InvalidOperationException("Material parameters require a Renderer.");
+            Material[] materials = renderer.sharedMaterials;
+            foreach (RoundTripNamedValue row in values)
+            {
+                string[] parts = (row.name ?? "").Split(new[] { '/' }, 2);
+                int slot = parts.Length == 2 && int.TryParse(parts[0], out int parsed) ? parsed : 0;
+                string property = parts.Length == 2 ? parts[1] : parts[0];
+                if (slot < 0 || slot >= materials.Length || materials[slot] == null || !materials[slot].HasProperty(property))
+                    throw new InvalidOperationException("Unknown material parameter: " + (row.name ?? ""));
+                Material material = materials[slot];
+                Undo.RecordObject(material, "TC material parameter write-back");
+                float[] numbers = row.numbers ?? new float[0];
+                if (row.kind == "number" && numbers.Length > 0) material.SetFloat(property, numbers[0]);
+                else if (row.kind == "vector" && numbers.Length >= 4) material.SetVector(property, new Vector4(numbers[0], numbers[1], numbers[2], numbers[3]));
+                else if (row.kind == "vector" && numbers.Length >= 3) material.SetVector(property, new Vector4(numbers[0], numbers[1], numbers[2], 0));
+                else if (row.kind == "string")
+                {
+                    Texture texture = AssetDatabase.LoadAssetAtPath<Texture>(row.text ?? "");
+                    if (texture == null) throw new InvalidOperationException("Material texture asset was not found: " + (row.text ?? ""));
+                    material.SetTexture(property, texture);
+                }
+                else throw new InvalidOperationException("Unsupported material value for " + (row.name ?? ""));
+                EditorUtility.SetDirty(material);
+            }
+        }
+
+        private static void ApplyRigAttributes(GameObject value, RoundTripNamedValue[] values)
+        {
+            foreach (RoundTripNamedValue row in values ?? new RoundTripNamedValue[0])
+            {
+                string[] parts = (row.name ?? "").Split(new[] { '/' }, 2);
+                if (parts.Length != 2) throw new InvalidOperationException("Rig attributes use ComponentType/propertyPath names.");
+                Type type = ResolveUnityType(parts[0]);
+                Component component = type == null ? null : value.GetComponent(type);
+                if (component == null) throw new InvalidOperationException("Rig component was not found: " + parts[0]);
+                Undo.RecordObject(component, "TC rig attribute write-back");
+                SerializedObject serialized = new SerializedObject(component);
+                SerializedProperty property = serialized.FindProperty(parts[1]);
+                if (property == null) throw new InvalidOperationException("Rig property was not found: " + row.name);
+                AssignSerializedValue(property, row);
+                serialized.ApplyModifiedProperties();
+            }
+        }
+
+        private static void AssignSerializedValue(SerializedProperty property, RoundTripNamedValue row)
+        {
+            float[] numbers = row.numbers ?? new float[0];
+            if (property.propertyType == SerializedPropertyType.Boolean) property.boolValue = row.boolean;
+            else if (property.propertyType == SerializedPropertyType.Integer && numbers.Length > 0) property.intValue = (int)numbers[0];
+            else if (property.propertyType == SerializedPropertyType.Float && numbers.Length > 0) property.floatValue = numbers[0];
+            else if (property.propertyType == SerializedPropertyType.String) property.stringValue = row.text ?? "";
+            else if (property.propertyType == SerializedPropertyType.Vector2 && numbers.Length >= 2) property.vector2Value = new Vector2(numbers[0], numbers[1]);
+            else if (property.propertyType == SerializedPropertyType.Vector3 && numbers.Length >= 3) property.vector3Value = new Vector3(numbers[0], numbers[1], numbers[2]);
+            else if (property.propertyType == SerializedPropertyType.Vector4 && numbers.Length >= 4) property.vector4Value = new Vector4(numbers[0], numbers[1], numbers[2], numbers[3]);
+            else throw new InvalidOperationException("Unsupported serialized rig property type: " + property.propertyType);
+        }
+
+        private static void ApplyGraphPatch(GameObject value, string domain, string graphJson)
+        {
+            if (string.IsNullOrWhiteSpace(graphJson)) return;
+            if (!GraphPatchHandlers.TryGetValue(domain, out GraphPatchHandler handler))
+                throw new InvalidOperationException("No registered " + domain + " graph reconstruction handler is available.");
+            if (!handler(value, graphJson, out string error))
+                throw new InvalidOperationException(error ?? (domain + " graph reconstruction failed."));
+        }
+
+        private static Type ResolveUnityType(string name)
+        {
+            if (string.IsNullOrWhiteSpace(name)) return null;
+            Type direct = Type.GetType(name, false);
+            if (direct != null) return direct;
+            foreach (Assembly assembly in AppDomain.CurrentDomain.GetAssemblies())
+            {
+                Type found = assembly.GetType(name, false);
+                if (found != null) return found;
+            }
+            return null;
+        }
+
+        private static void ApplyTopologyMesh(Mesh mesh, RoundTripTopologyMesh patch)
+        {
+            if (mesh == null || patch == null) throw new InvalidOperationException("Topology replacement requires an existing Mesh.");
+            if (!string.Equals(TopologySignature(mesh), patch.expected_topology_sha256 ?? "", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Mesh connectivity changed after capture; refusing topology replacement.");
+            if (patch.positions == null || patch.positions.Length == 0 || patch.positions.Length % 3 != 0)
+                throw new InvalidOperationException("Topology positions must contain XYZ triples.");
+            int vertexCount = patch.positions.Length / 3;
+            if (patch.indices == null || patch.face_sizes == null || patch.face_sizes.Length == 0)
+                throw new InvalidOperationException("Topology replacement requires indices and face sizes.");
+            List<int> triangles = new List<int>();
+            int cursor = 0;
+            foreach (int faceSize in patch.face_sizes)
+            {
+                if (faceSize < 3 || cursor + faceSize > patch.indices.Length)
+                    throw new InvalidOperationException("Topology face sizes do not match the index buffer.");
+                int root = patch.indices[cursor];
+                for (int corner = 1; corner + 1 < faceSize; corner++)
+                {
+                    int a = patch.indices[cursor + corner];
+                    int b = patch.indices[cursor + corner + 1];
+                    if (root < 0 || a < 0 || b < 0 || root >= vertexCount || a >= vertexCount || b >= vertexCount)
+                        throw new InvalidOperationException("Topology index is outside the vertex buffer.");
+                    triangles.Add(root); triangles.Add(a); triangles.Add(b);
+                }
+                cursor += faceSize;
+            }
+            if (cursor != patch.indices.Length) throw new InvalidOperationException("Topology index buffer has trailing entries.");
+            Vector3[] vertices = new Vector3[vertexCount];
+            for (int index = 0; index < vertexCount; index++)
+                vertices[index] = new Vector3(patch.positions[index * 3], patch.positions[index * 3 + 1], patch.positions[index * 3 + 2]);
+            Undo.RecordObject(mesh, "TC mesh topology write-back");
+            mesh.Clear();
+            mesh.vertices = vertices;
+            mesh.triangles = triangles.ToArray();
+            if (patch.normals != null && patch.normals.Length == vertexCount * 3)
+            {
+                Vector3[] normals = new Vector3[vertexCount];
+                for (int index = 0; index < vertexCount; index++) normals[index] = new Vector3(patch.normals[index * 3], patch.normals[index * 3 + 1], patch.normals[index * 3 + 2]);
+                mesh.normals = normals;
+            }
+            else mesh.RecalculateNormals();
+            if (patch.uvs != null && patch.uvs.Length == vertexCount * 2)
+            {
+                Vector2[] uvs = new Vector2[vertexCount];
+                for (int index = 0; index < vertexCount; index++) uvs[index] = new Vector2(patch.uvs[index * 2], patch.uvs[index * 2 + 1]);
+                mesh.uv = uvs;
+            }
+            mesh.RecalculateBounds();
+            EditorUtility.SetDirty(mesh);
+        }
+
+        private static string TopologySignature(Mesh mesh)
+        {
+            StringBuilder source = new StringBuilder("{\"faces\":[");
+            bool first = true;
+            for (int submesh = 0; submesh < mesh.subMeshCount; submesh++)
+            {
+                int[] indices = mesh.GetTriangles(submesh, true);
+                for (int index = 0; index + 2 < indices.Length; index += 3)
+                {
+                    if (!first) source.Append(',');
+                    first = false;
+                    source.Append('[').Append(indices[index]).Append(',').Append(indices[index + 1]).Append(',').Append(indices[index + 2]).Append(']');
+                }
+            }
+            source.Append("],\"vertex_count\":").Append(mesh.vertexCount).Append('}');
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(Encoding.UTF8.GetBytes(source.ToString()));
+                return BitConverter.ToString(hash).Replace("-", "").ToLowerInvariant();
+            }
         }
 
         private static Mesh ResolveSceneMesh(GameObject value, Renderer renderer)
@@ -882,6 +1301,31 @@ namespace TechConnector
         private static float[] Vector(Vector3 value)
         {
             return new[] { value.x, value.y, value.z };
+        }
+
+        private static float[] QuaternionArray(Quaternion value)
+        {
+            return new[] { value.x, value.y, value.z, value.w };
+        }
+
+        private static float[] RowMatrix(Matrix4x4 value)
+        {
+            return new[]
+            {
+                value.m00, value.m10, value.m20, value.m30,
+                value.m01, value.m11, value.m21, value.m31,
+                value.m02, value.m12, value.m22, value.m32,
+                value.m03, value.m13, value.m23, value.m33,
+            };
+        }
+
+        private static Matrix4x4 ColumnMatrix(float[] rowMajor)
+        {
+            Matrix4x4 value = new Matrix4x4();
+            for (int row = 0; row < 4; row++)
+                for (int column = 0; column < 4; column++)
+                    value[column, row] = rowMajor[row * 4 + column];
+            return value;
         }
 
         private static string JsonBool(bool value)

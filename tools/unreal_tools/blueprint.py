@@ -798,6 +798,7 @@ def _validate_graph_spec(spec):
         raise ValueError("graph_spec must be an object")
     nodes = list(spec.get("nodes") or [])
     links = list(spec.get("links") or [])
+    variables = list(spec.get("variables") or [])
     if not nodes:
         raise ValueError("graph_spec.nodes must contain at least one node")
     node_ids = []
@@ -824,7 +825,10 @@ def _validate_graph_spec(spec):
             raise ValueError(f"graph_spec.links[{index}] missing: {', '.join(missing)}")
         if link["source_node"] not in known or link["target_node"] not in known:
             raise ValueError(f"graph_spec.links[{index}] references an unknown node id")
-    return nodes, links
+    for index, variable in enumerate(variables):
+        if not isinstance(variable, dict) or not str(variable.get("name") or "").strip() or not str(variable.get("type") or "").strip():
+            raise ValueError(f"graph_spec.variables[{index}] requires name and type")
+    return nodes, links, variables
 
 
 def apply_graph_spec(blueprint_path, graph_name, graph_spec, save=True):
@@ -832,11 +836,28 @@ def apply_graph_spec(blueprint_path, graph_name, graph_spec, save=True):
 
     import unreal
 
-    node_specs, link_specs = _validate_graph_spec(graph_spec)
+    node_specs, link_specs, variable_specs = _validate_graph_spec(graph_spec)
     blueprint = _load_blueprint(unreal, blueprint_path)
     editor = _graph_editor(unreal, blueprint, graph_name)
     created = {}
-    report = {"nodes": [], "pin_values": [], "links": []}
+    report = {"nodes": [], "pin_values": [], "links": [], "variables": [], "created_nodes": [], "reused_nodes": []}
+    existing_variables = {str(value) for value in unreal.BlueprintEditorLibrary.list_member_variable_names(blueprint) or []}
+    for variable in variable_specs:
+        variable_name = str(variable["name"])
+        if variable_name not in existing_variables:
+            pin_type = unreal.BlueprintEditorLibrary.get_basic_type_by_name(str(variable["type"]))
+            if pin_type is None:
+                raise ValueError("Unsupported Blueprint variable type: " + str(variable["type"]))
+            if variable.get("is_array"):
+                container_enum = getattr(getattr(unreal, "PinContainerType", None), "ARRAY", None)
+                if container_enum is None:
+                    raise RuntimeError("Blueprint array pin types are unavailable in this Unreal build")
+                pin_type.set_editor_property("container_type", container_enum)
+            if not editor.add_member_variable(variable_name, pin_type, _member_default_text(variable.get("default_value"))):
+                raise RuntimeError("BlueprintGraphEditor rejected member variable: " + variable_name)
+            existing_variables.add(variable_name)
+        report["variables"].append(variable_name)
+    existing_nodes = {str(node.get_name()): node for node in editor.list_all_nodes() or []}
     for node_spec in node_specs:
         context_pins = []
         for reference in node_spec.get("context_pins") or []:
@@ -844,14 +865,27 @@ def apply_graph_spec(blueprint_path, graph_name, graph_spec, save=True):
             if context_node is None:
                 raise ValueError(f"Context pin references a node that has not been created: {reference}")
             context_pins.append(_pin_by_name(unreal, context_node, reference.get("pin")))
-        node = editor.create_node_from_name(
-            str(node_spec["palette_action"]),
-            unreal.Vector2D(float(node_spec.get("x") or 0.0), float(node_spec.get("y") or 0.0)),
-            context_pins,
-            None,
-        )
+        requested_id = str(node_spec["id"])
+        node = existing_nodes.get(requested_id)
         if node is None:
-            raise RuntimeError(f"Blueprint palette action returned no node: {node_spec['palette_action']}")
+            node = editor.create_node_from_name(
+                str(node_spec["palette_action"]),
+                unreal.Vector2D(float(node_spec.get("x") or 0.0), float(node_spec.get("y") or 0.0)),
+                context_pins,
+                None,
+            )
+            if node is None:
+                raise RuntimeError(f"Blueprint palette action returned no node: {node_spec['palette_action']}")
+            report["created_nodes"].append(str(node.get_name()))
+        else:
+            report["reused_nodes"].append(requested_id)
+        try:
+            unreal.BlueprintEditorLibrary.set_node_pos(
+                node,
+                unreal.IntPoint(int(float(node_spec.get("x") or 0.0)), int(float(node_spec.get("y") or 0.0))),
+            )
+        except Exception:
+            pass
         created[str(node_spec["id"])] = node
         report["nodes"].append({"id": node_spec["id"], "name": str(node.get_name())})
         for pin_name, value in (node_spec.get("pin_values") or {}).items():
@@ -862,7 +896,18 @@ def apply_graph_spec(blueprint_path, graph_name, graph_spec, save=True):
     for link_spec in link_specs:
         source = _pin_by_name(unreal, created[link_spec["source_node"]], link_spec["source_pin"])
         target = _pin_by_name(unreal, created[link_spec["target_node"]], link_spec["target_pin"])
-        if not unreal.BlueprintGraphPinLibrary.try_create_connection(source, target):
+        try:
+            linked = unreal.BlueprintGraphPinLibrary.list_connected_pins(source) or []
+            already_connected = any(
+                pin == target or (
+                    hasattr(pin, "get_path_name") and hasattr(target, "get_path_name")
+                    and str(pin.get_path_name()) == str(target.get_path_name())
+                )
+                for pin in linked
+            )
+        except Exception:
+            already_connected = False
+        if not already_connected and not unreal.BlueprintGraphPinLibrary.try_create_connection(source, target):
             raise RuntimeError(
                 "Unreal rejected graph link "
                 f"{link_spec['source_node']}.{link_spec['source_pin']} -> "

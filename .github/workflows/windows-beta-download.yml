@@ -1,0 +1,74 @@
+name: Windows desktop beta download
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Beta version without a leading v
+        required: true
+        default: 6.7-beta.4
+        type: string
+      publish_prerelease:
+        description: Publish or update the public GitHub prerelease
+        required: true
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  build-beta-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup --no-progress --yes
+      - name: Build desktop beta installer
+        shell: pwsh
+        run: >-
+          tools/tech_connector/packaging/windows/build_windows_package.ps1
+          -Tier core
+          -Mode beta-installer
+          -Version '${{ inputs.version }}'
+          -BetaCandidate
+          -DesktopOnlyBeta
+      - name: Microsoft Defender scan
+        shell: pwsh
+        run: |
+          $scanner = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+          if (-not (Test-Path -LiteralPath $scanner)) { throw 'Microsoft Defender command-line scanner is unavailable.' }
+          & $scanner -Scan -ScanType 3 -File (Resolve-Path 'tools/dist/windows/installer').Path -DisableRemediation
+          if ($LASTEXITCODE -ne 0) { throw "Microsoft Defender scan failed with exit code $LASTEXITCODE." }
+      - name: Upload workflow download
+        uses: actions/upload-artifact@v4
+        with:
+          name: TechConnectorCore-${{ inputs.version }}-windows-beta
+          path: |
+            tools/dist/windows/installer/TechConnectorCore-${{ inputs.version }}-win64-beta-setup.exe
+            tools/dist/windows/installer/TechConnectorCore-${{ inputs.version }}-win64-beta-setup.exe.sha256
+          if-no-files-found: error
+      - name: Publish GitHub prerelease download
+        if: inputs.publish_prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v${{ inputs.version }}"
+          $installer = "tools/dist/windows/installer/TechConnectorCore-${{ inputs.version }}-win64-beta-setup.exe"
+          $checksum = "$installer.sha256"
+          $notes = @"
+          Tech Connector ${{ inputs.version }} Windows desktop beta.
+
+          This is an unsigned, desktop-only evaluation build—not a production-signed release. Verify the accompanying SHA-256 checksum before installation. Licensing and account activation are still required.
+          "@
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $installer $checksum --clobber
+          } else {
+            gh release create $tag $installer $checksum --prerelease --title "Tech Connector ${{ inputs.version }} Windows Beta" --notes $notes --target $env:GITHUB_SHA
+          }

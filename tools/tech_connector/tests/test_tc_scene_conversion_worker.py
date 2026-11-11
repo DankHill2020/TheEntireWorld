@@ -36,7 +36,10 @@ def test_conversion_worker_prepares_expensive_viewport_state_before_finishing(mo
         lambda *args, **kwargs: prepared_binding,
     )
 
-    worker = TCSceneConversionWorker("maya", 7001, {"scope": "scene"})
+    worker = TCSceneConversionWorker(
+        "maya", 7001,
+        {"scope": "scene", "embed_original_source": True, "max_embedded_source_bytes": 4096},
+    )
     progress = []
     finished = []
     worker.progress.connect(lambda value, label: progress.append((value, label)))
@@ -48,6 +51,8 @@ def test_conversion_worker_prepares_expensive_viewport_state_before_finishing(mo
     assert result.prepared_mesh is prepared_mesh
     assert result.prepared_deformation_binding is prepared_binding
     assert convert_progress[0]["cancel_event"] is worker._cancel_event
+    assert convert_progress[0]["embed_original_source"] is True
+    assert convert_progress[0]["max_embedded_source_bytes"] == 4096
     assert any(value == 44 and label == "Capturing source rig" for value, label in progress)
     assert progress[-1] == (100, "Converted scene ready")
 

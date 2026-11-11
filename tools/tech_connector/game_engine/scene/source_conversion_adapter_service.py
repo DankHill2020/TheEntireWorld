@@ -40,7 +40,56 @@ class SourceConversionAdapter:
                 ("character_interchange", data["automatic_character_interchange_ready"]),
             ) if ready
         ]
+        data["feature_transfer_plan"] = self._feature_transfer_plan()
         return data
+
+    def _feature_transfer_plan(self) -> dict[str, dict[str, Any]]:
+        """Describe ordered, non-destructive fallbacks for each scene domain.
+
+        A provider-level boolean is not a fidelity guarantee.  This plan tells
+        callers which representation is preferred and what remains available
+        when the preferred representation cannot express the source feature.
+        """
+        direct = {
+            "hierarchy": self.scene_hierarchy,
+            "geometry": self.geometry,
+            "transforms": self.scene_hierarchy,
+            "materials": self.materials,
+            "cameras_lights": self.cameras_lights,
+            "rigging": self.rig_topology,
+            "skinning": self.skin_weights,
+            "animation": self.animation,
+            "references": self.references,
+            # Procedural graphs are application-specific even when individual
+            # evaluated results can be represented by TC or interchange files.
+            "procedural": False,
+            "metadata": True,
+        }
+        interchange = list(self.interchange_fallbacks)
+        plan: dict[str, dict[str, Any]] = {}
+        for feature, supported in direct.items():
+            fallbacks: list[str] = []
+            if feature == "procedural":
+                fallbacks.append("procedural_interchange_reconstruction_hook")
+            # Interchange remains a validation-triggered fallback even when a
+            # direct adapter normally supports the feature; capability does
+            # not guarantee that every plug-in/custom node is representable.
+            if feature not in {"metadata", "references"}:
+                fallbacks.extend(interchange)
+            # Every conversion retains the captured source packet and an
+            # optional live/file reference.  These are preservation paths, not
+            # claims that TC can evaluate the feature.
+            fallbacks.extend(("embedded_source_packet", "non_destructive_source_reference"))
+            plan[feature] = {
+                "preferred": (
+                    "tc_native" if supported
+                    else "procedural_interchange_reconstruction_hook" if feature == "procedural"
+                    else interchange[0] if interchange else "source_reference"
+                ),
+                "direct_tc_runtime": bool(supported),
+                "fallback_chain": list(dict.fromkeys(fallbacks)),
+            }
+        return plan
 
 
 _ADAPTERS = {
