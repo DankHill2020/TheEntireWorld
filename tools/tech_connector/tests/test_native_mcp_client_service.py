@@ -253,6 +253,9 @@ def test_host_mcp_lists_every_registered_operation_as_an_individual_tool():
     assert "maya_indexed_tool_catalog" in names
     assert "maya_indexed_tool_schema" in names
     assert "maya_run_indexed_tool" in names
+    assert "maya_native_api_catalog" in names
+    assert "maya_native_api_schema" in names
+    assert "maya_run_native_api" in names
     assert "maya_operation_scene_ls" in names
     assert "maya_operation_rigging_create_rig" in names
     operation_tools = {
@@ -261,7 +264,7 @@ def test_host_mcp_lists_every_registered_operation_as_an_individual_tool():
         if name.startswith("maya_operation_") and name != "maya_operation_catalog"
     }
     assert len(operation_tools) == len(dcc_operation_registry("maya"))
-    assert len(names) == 13 + len(dcc_operation_registry("maya"))
+    assert len(names) == 16 + len(dcc_operation_registry("maya"))
 
 
 def test_indexed_maya_project_tools_are_searchable_and_controlled(monkeypatch):
@@ -302,3 +305,73 @@ def test_indexed_maya_project_tools_are_searchable_and_controlled(monkeypatch):
     assert schema["invocation"]["approval_required"] is True
     assert blocked["status"] == "approval_required"
     assert facade.status()["indexed_tool_count"] == 463
+
+
+def test_live_native_maya_api_is_browsable_schema_checked_and_controlled():
+    from tech_connector.services.host_mcp_facade_service import HostMcpFacade
+
+    class NativeBridge:
+        def find_ports(self):
+            return [7001]
+
+        def execute(self, code, timeout=0):
+            if "tech_connector.native_api_schema.v1" in code:
+                return True, json.dumps({
+                    "schema": "tech_connector.native_api_schema.v1",
+                    "path": "maya.cmds.polyCube",
+                    "name": "polyCube",
+                    "kind": "callable",
+                    "callable": True,
+                    "signature": "(*args, **kwargs)",
+                    "documentation": "Create a polygonal cube.",
+                })
+            return True, json.dumps({
+                "schema": "tech_connector.native_api_catalog.v1",
+                "namespace": "maya.cmds",
+                "total": 2,
+                "members": [
+                    {"name": "polyCube", "path": "maya.cmds.polyCube", "kind": "callable"},
+                    {"name": "polySphere", "path": "maya.cmds.polySphere", "kind": "callable"},
+                ],
+            })
+
+    facade = HostMcpFacade("maya", bridge=NativeBridge(), environment={})
+
+    catalog = facade.native_api_catalog("maya.cmds", "cube")
+    schema = facade.native_api_schema("maya.cmds.polyCube")
+    blocked = facade.run_native_api("maya.cmds.polyCube", kwargs={"name": "Demo"}, approved=True)
+    rejected = facade.native_api_schema("os.system")
+
+    assert catalog["ok"] is True
+    assert catalog["total_in_namespace"] == 2
+    assert catalog["members"] == [
+        {"name": "polyCube", "path": "maya.cmds.polyCube", "kind": "callable"}
+    ]
+    assert schema["native_api"]["signature"] == "(*args, **kwargs)"
+    assert schema["invocation"]["approval_required"] is True
+    assert blocked["status"] == "approval_required"
+    assert "outside the supported maya API roots" in rejected["error"]
+
+
+def test_host_mcp_status_distinguishes_open_port_from_authenticated_session():
+    from tech_connector.services.host_mcp_facade_service import HostMcpFacade
+
+    class StaleBridge:
+        def find_ports(self):
+            return [7001]
+
+        def session_info(self, port=None):
+            return {
+                "ok": False,
+                "port": port,
+                "error": "A valid local Tech Connector bridge session is required.",
+            }
+
+    status = HostMcpFacade("maya", bridge=StaleBridge(), environment={}).status()
+
+    assert status["transport_reachable"] is True
+    assert status["connected"] is False
+    assert status["ports"] == [7001]
+    assert status["verified_ports"] == []
+    assert status["selected_port"] is None
+    assert "valid local Tech Connector bridge session" in status["session_errors"]["7001"]

@@ -55,23 +55,175 @@ class HostMcpFacade:
     def status(self) -> dict[str, Any]:
         started = time.perf_counter()
         ports = self._find_ports()
-        selected = self.selected_port if self.selected_port in ports else (ports[0] if ports else None)
+        session_info = getattr(self.bridge, "session_info", None)
+        verified_ports: list[int] = []
+        session_errors: dict[str, str] = {}
+        if callable(session_info):
+            for port in ports:
+                try:
+                    row = dict(session_info(port=port) or {})
+                except Exception as exc:
+                    row = {"ok": False, "error": str(exc)}
+                if row.get("ok"):
+                    verified_ports.append(port)
+                else:
+                    session_errors[str(port)] = str(row.get("error") or "Session verification failed.")
+        else:
+            verified_ports = list(ports)
+        selected = (
+            self.selected_port
+            if self.selected_port in verified_ports
+            else (verified_ports[0] if verified_ports else None)
+        )
         from tech_connector.services.api_catalog_service import count_dcc_api_functions
+        from tech_connector.services.dcc.native_api_catalog_service import NATIVE_API_ROOTS
 
         indexed_tool_count = count_dcc_api_functions(self.host)
         return {
             "schema": "tech_connector.host_mcp_status.v1",
             "host": self.host,
-            "connected": bool(ports),
+            "connected": bool(verified_ports),
+            "transport_reachable": bool(ports),
             "ports": ports,
+            "verified_ports": verified_ports,
             "selected_port": selected,
+            "session_errors": session_errors,
             "operation_count": len(dcc_operation_registry(self.host)),
             "indexed_tool_count": indexed_tool_count,
             "indexed_tool_discovery": "indexed_tool_catalog",
+            "native_api_roots": list(NATIVE_API_ROOTS.get(self.host, ())),
+            "native_api_discovery": "native_api_catalog",
             "mutation_enabled": self._enabled(MUTATION_ENV),
             "raw_execution_enabled": self._enabled(RAW_EXECUTION_ENV),
             "latency_ms": round((time.perf_counter() - started) * 1000.0, 3),
         }
+
+    def native_api_catalog(
+        self,
+        namespace: str = "",
+        query: str = "",
+        *,
+        limit: int = 100,
+        offset: int = 0,
+        timeout: float = 20.0,
+    ) -> dict[str, Any]:
+        """Browse every live callable under an approved native API namespace."""
+        from tech_connector.services.dcc.native_api_catalog_service import (
+            native_catalog_source,
+            parse_native_catalog_output,
+            validate_native_namespace,
+        )
+
+        try:
+            target = validate_native_namespace(self.host, namespace)
+            raw = self._execute_native_inspection(native_catalog_source(target), timeout)
+            payload = parse_native_catalog_output(raw)
+        except Exception as exc:
+            return {
+                "ok": False,
+                "host": self.host,
+                "namespace": str(namespace or ""),
+                "error": str(exc),
+            }
+        needle = str(query or "").strip().casefold()
+        members = [
+            dict(item)
+            for item in payload.get("members") or []
+            if not needle
+            or needle in str(item.get("name") or "").casefold()
+            or needle in str(item.get("path") or "").casefold()
+        ]
+        start = max(0, int(offset))
+        maximum = min(500, max(1, int(limit)))
+        selected = members[start : start + maximum]
+        return {
+            "schema": "tech_connector.host_mcp_native_api_catalog.v1",
+            "ok": True,
+            "host": self.host,
+            "namespace": target,
+            "query": str(query or ""),
+            "total_in_namespace": int(payload.get("total") or len(payload.get("members") or [])),
+            "matched": len(members),
+            "offset": start,
+            "limit": maximum,
+            "members": selected,
+            "next_offset": start + len(selected) if start + len(selected) < len(members) else None,
+            "schema_tool": f"{self.host.replace('3dsmax', 'max')}_native_api_schema",
+            "invocation_tool": f"{self.host.replace('3dsmax', 'max')}_run_native_api",
+        }
+
+    def native_api_schema(self, path: str, *, timeout: float = 20.0) -> dict[str, Any]:
+        """Return a live native callable's exact signature and documentation."""
+        from tech_connector.services.dcc.native_api_catalog_service import (
+            native_api_schema_source,
+            parse_native_api_schema_output,
+            validate_native_namespace,
+        )
+
+        try:
+            target = validate_native_namespace(self.host, path)
+            raw = self._execute_native_inspection(native_api_schema_source(target), timeout)
+            payload = parse_native_api_schema_output(raw)
+            return {
+                "ok": True,
+                "host": self.host,
+                "native_api": payload,
+                "invocation": {
+                    "tool": f"{self.host.replace('3dsmax', 'max')}_run_native_api",
+                    "path": target,
+                    "approval_required": True,
+                },
+            }
+        except Exception as exc:
+            return {
+                "ok": False,
+                "host": self.host,
+                "path": str(path or ""),
+                "error": str(exc),
+            }
+
+    def run_native_api(
+        self,
+        path: str,
+        args: list[Any] | None = None,
+        kwargs: dict[str, Any] | None = None,
+        *,
+        approved: bool = False,
+        timeout: float = 60.0,
+    ) -> dict[str, Any]:
+        """Invoke one validated native API path through the controlled api.call gate."""
+        from tech_connector.services.dcc.native_api_catalog_service import validate_native_namespace
+
+        try:
+            target = validate_native_namespace(self.host, path)
+        except Exception as exc:
+            return {"ok": False, "host": self.host, "path": str(path or ""), "error": str(exc)}
+        operation = dcc_operation_registry(self.host).get("api.call")
+        if operation is None:
+            return {
+                "ok": False,
+                "host": self.host,
+                "path": target,
+                "status": "unsupported",
+                "error": "This host does not expose a controlled native api.call operation.",
+            }
+        return self.run_operation(
+            "api.call",
+            {"function": target, "args": list(args or []), "kwargs": dict(kwargs or {})},
+            approved=approved,
+            timeout=timeout,
+        )
+
+    def _execute_native_inspection(self, code: str, timeout: float) -> Any:
+        bridge = self._bound_bridge()
+        execute = getattr(bridge, "execute_python", None) or getattr(bridge, "execute", None)
+        if not callable(execute):
+            raise RuntimeError("The connected host bridge does not support native API inspection.")
+        response = execute(str(code), timeout=float(timeout))
+        ok, payload = self._normalize_response(response)
+        if not ok:
+            raise RuntimeError(str(payload))
+        return self._decode(payload)
 
     def indexed_tool_catalog(
         self,
@@ -524,6 +676,9 @@ def facade_contract(host: str) -> dict[str, Any]:
         "controlled_tools": ("select_session", "run_operation", "execute_python"),
         "indexed_tool_discovery": (
             "indexed_tool_catalog", "indexed_tool_schema", "run_indexed_tool",
+        ),
+        "native_api_discovery": (
+            "native_api_catalog", "native_api_schema", "run_native_api",
         ),
         "individual_operation_tool_count": len(operations),
         "mutation_policy_environment": MUTATION_ENV,

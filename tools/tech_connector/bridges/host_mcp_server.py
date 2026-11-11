@@ -115,10 +115,55 @@ def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
             default=str,
         )
 
+    def native_api_catalog(
+        namespace: str = "",
+        query: str = "",
+        limit: int = 100,
+        offset: int = 0,
+        timeout: float = 20.0,
+    ) -> str:
+        """Browse all live callables below an approved native Maya/API namespace."""
+        return json.dumps(
+            facade.native_api_catalog(
+                namespace,
+                query,
+                limit=limit,
+                offset=offset,
+                timeout=timeout,
+            ),
+            indent=2,
+            default=str,
+        )
+
+    def native_api_schema(path: str, timeout: float = 20.0) -> str:
+        """Inspect one live native API callable's exact signature and documentation."""
+        return json.dumps(facade.native_api_schema(path, timeout=timeout), indent=2, default=str)
+
+    def run_native_api(
+        path: str,
+        args: list | None = None,
+        kwargs: dict | None = None,
+        approved: bool = False,
+        timeout: float = 60.0,
+    ) -> str:
+        """Invoke a validated native API path through the controlled api.call gate."""
+        return json.dumps(
+            facade.run_native_api(
+                path,
+                args,
+                kwargs,
+                approved=approved,
+                timeout=timeout,
+            ),
+            indent=2,
+            default=str,
+        )
+
     read_only_tools = {
         "status", "sessions", "operation_catalog", "capability_manifest",
         "workflow_catalog", "offline_api_qualification", "validate_operation",
         "indexed_tool_catalog", "indexed_tool_schema",
+        "native_api_catalog", "native_api_schema",
     }
     for name, function in (
         ("status", status), ("sessions", sessions), ("select_session", select_session),
@@ -129,6 +174,9 @@ def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
         ("indexed_tool_catalog", indexed_tool_catalog),
         ("indexed_tool_schema", indexed_tool_schema),
         ("run_indexed_tool", run_indexed_tool),
+        ("native_api_catalog", native_api_catalog),
+        ("native_api_schema", native_api_schema),
+        ("run_native_api", run_native_api),
     ):
         register(name, function, read_only=name in read_only_tools)
 

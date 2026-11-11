@@ -66,6 +66,46 @@ print(json.dumps({{"schema": "tech_connector.native_api_catalog.v1", "namespace"
 '''
 
 
+def native_api_schema_source(path: str) -> str:
+    """Build a host-side exact signature/doc inspection script."""
+    return f'''
+import importlib, inspect, json
+_tc_path = {path!r}
+_tc_parts = _tc_path.split(".")
+_tc_target = None
+for _tc_split in range(len(_tc_parts), 0, -1):
+    _tc_module_name = ".".join(_tc_parts[:_tc_split])
+    try:
+        _tc_target = importlib.import_module(_tc_module_name)
+    except ModuleNotFoundError as _tc_exc:
+        if _tc_exc.name != _tc_module_name and not _tc_module_name.startswith(_tc_exc.name + "."):
+            raise
+        continue
+    for _tc_part in _tc_parts[_tc_split:]:
+        _tc_target = getattr(_tc_target, _tc_part)
+    break
+if _tc_target is None:
+    raise ModuleNotFoundError(_tc_path)
+try:
+    _tc_signature = str(inspect.signature(_tc_target))
+except (TypeError, ValueError):
+    _tc_signature = ""
+try:
+    _tc_doc = inspect.getdoc(_tc_target) or ""
+except Exception:
+    _tc_doc = ""
+print(json.dumps({{
+    "schema": "tech_connector.native_api_schema.v1",
+    "path": _tc_path,
+    "name": _tc_parts[-1],
+    "kind": "class" if isinstance(_tc_target, type) else "callable" if callable(_tc_target) else "value",
+    "callable": callable(_tc_target),
+    "signature": _tc_signature,
+    "documentation": _tc_doc[:12000],
+}}))
+'''
+
+
 def parse_native_catalog_output(output: Any) -> dict[str, Any]:
     if isinstance(output, dict):
         if output.get("schema") == "tech_connector.native_api_catalog.v1":
@@ -84,3 +124,23 @@ def parse_native_catalog_output(output: Any) -> dict[str, Any]:
         if isinstance(payload, dict) and payload.get("schema") == "tech_connector.native_api_catalog.v1":
             return payload
     raise ValueError("The host did not return a native API catalog.")
+
+
+def parse_native_api_schema_output(output: Any) -> dict[str, Any]:
+    if isinstance(output, dict):
+        if output.get("schema") == "tech_connector.native_api_schema.v1":
+            return output
+        for key in ("data", "result", "python_stdout", "stdout"):
+            if key in output:
+                try:
+                    return parse_native_api_schema_output(output[key])
+                except ValueError:
+                    pass
+    for line in reversed(str(output or "").splitlines()):
+        try:
+            payload = json.loads(line.strip())
+        except json.JSONDecodeError:
+            continue
+        if isinstance(payload, dict) and payload.get("schema") == "tech_connector.native_api_schema.v1":
+            return payload
+    raise ValueError("The host did not return a native API schema.")
