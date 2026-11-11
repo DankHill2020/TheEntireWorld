@@ -1,6 +1,12 @@
 name: Windows desktop beta download
 
 on:
+  push:
+    branches: [codex/release-prep-core-tools]
+    paths:
+      - '.github/workflows/windows-beta-download.yml'
+      - 'tools/tech_connector/**'
+      - 'tools/unreal_tools/**'
   workflow_dispatch:
     inputs:
       version:
@@ -17,8 +23,12 @@ on:
 permissions:
   contents: write
 
+env:
+  RELEASE_VERSION: ${{ github.event.inputs.version || '6.7-beta.4' }}
+
 jobs:
   build-beta-installer:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[windows-beta]')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v6
@@ -34,7 +44,7 @@ jobs:
           tools/tech_connector/packaging/windows/build_windows_package.ps1
           -Tier core
           -Mode beta-installer
-          -Version '${{ inputs.version }}'
+          -Version '${{ env.RELEASE_VERSION }}'
           -BetaCandidate
           -DesktopOnlyBeta
       - name: Microsoft Defender scan
@@ -47,22 +57,22 @@ jobs:
       - name: Upload workflow download
         uses: actions/upload-artifact@v4
         with:
-          name: TechConnectorCore-${{ inputs.version }}-windows-beta
+          name: TechConnectorCore-${{ env.RELEASE_VERSION }}-windows-beta
           path: |
-            tools/dist/windows/installer/TechConnectorCore-${{ inputs.version }}-win64-beta-setup.exe
-            tools/dist/windows/installer/TechConnectorCore-${{ inputs.version }}-win64-beta-setup.exe.sha256
+            tools/dist/windows/installer/TechConnectorCore-${{ env.RELEASE_VERSION }}-win64-beta-setup.exe
+            tools/dist/windows/installer/TechConnectorCore-${{ env.RELEASE_VERSION }}-win64-beta-setup.exe.sha256
           if-no-files-found: error
       - name: Publish GitHub prerelease download
-        if: inputs.publish_prerelease
+        if: github.event_name == 'push' || inputs.publish_prerelease
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $tag = "v${{ inputs.version }}"
-          $installer = "tools/dist/windows/installer/TechConnectorCore-${{ inputs.version }}-win64-beta-setup.exe"
+          $tag = "v${{ env.RELEASE_VERSION }}"
+          $installer = "tools/dist/windows/installer/TechConnectorCore-${{ env.RELEASE_VERSION }}-win64-beta-setup.exe"
           $checksum = "$installer.sha256"
           $notes = @"
-          Tech Connector ${{ inputs.version }} Windows desktop beta.
+          Tech Connector ${{ env.RELEASE_VERSION }} Windows desktop beta.
 
           This is an unsigned, desktop-only evaluation build—not a production-signed release. Verify the accompanying SHA-256 checksum before installation. Licensing and account activation are still required.
           "@
@@ -70,5 +80,5 @@ jobs:
           if ($LASTEXITCODE -eq 0) {
             gh release upload $tag $installer $checksum --clobber
           } else {
-            gh release create $tag $installer $checksum --prerelease --title "Tech Connector ${{ inputs.version }} Windows Beta" --notes $notes --target $env:GITHUB_SHA
+            gh release create $tag $installer $checksum --prerelease --title "Tech Connector ${{ env.RELEASE_VERSION }} Windows Beta" --notes $notes --target $env:GITHUB_SHA
           }
