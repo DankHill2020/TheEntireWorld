@@ -3714,6 +3714,11 @@ class MainWindowEditorMixin:
 
             added = [item.name for item in result.added if not item.updated_existing]
             repaired = [item.name for item in result.added if item.updated_existing]
+            documented_params = [
+                f"{item.name}({', '.join(item.params)})"
+                for item in result.added
+                if item.params
+            ]
             summary_bits = []
             if added:
                 summary_bits.append(f"added docstrings to {len(added)} function(s)")
@@ -3738,6 +3743,8 @@ class MainWindowEditorMixin:
                 validation=[
                     f"Added new docstrings: {', '.join(added) or 'none'}",
                     f"Repaired existing docstrings: {', '.join(repaired) or 'none'}",
+                    "Documented argument contracts: " + (", ".join(documented_params) or "no arguments"),
+                    "Each generated docstring includes a behavioral summary and an explicit return contract.",
                     "Existing docstrings were preserved unless params/return entries were missing.",
                 ],
             )

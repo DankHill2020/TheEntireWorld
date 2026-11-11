@@ -563,13 +563,14 @@ def _build_code_intelligence_packet_impl(
             scope=scope,
         )
     )
+    is_project_edit = mode in {"target_edit", "function_consolidation"}
     sufficiency = evaluate_project_rag_sufficiency(
         text,
         project_context,
-        intent="project_edit" if mode == "target_edit" else "project_search",
+        intent="project_edit" if is_project_edit else "project_search",
     )
     deterministic_answer = ""
-    if sufficiency.answerable:
+    if sufficiency.answerable and not is_project_edit:
         deterministic_answer = build_deterministic_project_search_answer(text, active_path, project_context)
     project_roots = (
         [str(Path(project_root).expanduser().resolve())]
@@ -699,7 +700,12 @@ def _render_code_intelligence_packet_impl(packet: dict[str, Any] | None, *, max_
             lines.append(f"- {item.get('command')}: {item.get('reason')}")
     context = str(packet.get("project_context") or "").strip()
     if context:
-        lines.extend(["", "Indexed project evidence excerpt:", context[:max_context_chars]])
+        context_limit = (
+            max(max_context_chars, 16000)
+            if packet.get("mode") == "function_consolidation"
+            else max_context_chars
+        )
+        lines.extend(["", "Indexed project evidence excerpt:", context[:context_limit]])
     return "\n".join(lines)
 
 

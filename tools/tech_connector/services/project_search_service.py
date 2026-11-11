@@ -3352,6 +3352,13 @@ def detect_project_search_mode(question: str) -> str:
     """Classify a project-wide request into a retrieval mode."""
     lower = (question or "").lower()
 
+    from tech_connector.services.function_consolidation_service import (
+        looks_like_function_consolidation_request,
+    )
+
+    if looks_like_function_consolidation_request(question):
+        return "function_consolidation"
+
     if _parse_scoped_member_request(question) is not None:
         return ProjectSearchMode.RESEARCH
     if is_project_research_request(question):
@@ -3447,6 +3454,12 @@ def gather_project_search_context(
     ]
 
     try:
+        if mode == "function_consolidation":
+            from tech_connector.services.function_consolidation_service import (
+                build_function_consolidation_context,
+            )
+
+            return "\n".join(header) + build_function_consolidation_context(project_roots)
         if mode == "source_review":
             return "\n".join(header) + _gather_source_review_candidates(
                 question, project_roots
