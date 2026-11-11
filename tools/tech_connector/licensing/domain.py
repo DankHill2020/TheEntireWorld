@@ -13,6 +13,7 @@ class LicenseType(str, Enum):
     ANNUAL = "annual"
     PERPETUAL = "perpetual"
     CUSTOM = "custom"
+    TESTING = "testing"
 
 
 class LicenseMarketSegment(str, Enum):
