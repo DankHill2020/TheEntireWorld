@@ -29,7 +29,9 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional shortcuts:"; Flags: unchecked
-Name: "connectproject"; Description: "Connect an existing project after installation"; GroupDescription: "Project setup:"; Flags: unchecked
+#if PackageTier == "combined"
+Name: "mergeproject"; Description: "Merge Tech Connector and Official Tools into an existing project/tools folder"; GroupDescription: "Project setup:"; Flags: unchecked
+#endif
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -45,6 +47,7 @@ Filename: "{app}\{#ExeName}"; Description: "Launch {#AppName}"; Flags: nowait po
 Type: filesandordirs; Name: "{localappdata}\TheEntireWorld\TechConnector\Temp"
 
 [Code]
+#if PackageTier == "combined"
 var
   ProjectPage: TInputDirWizardPage;
 
@@ -52,9 +55,9 @@ procedure InitializeWizard;
 begin
   ProjectPage := CreateInputDirPage(
     wpSelectTasks,
-    'Connect an existing project',
-    'Choose a project Tech Connector should open first.',
-    'This records the folder in your local Tech Connector settings. The installer will not copy files into or modify the project.',
+    'Merge into an existing project/tools folder',
+    'Choose where the curated Tech Connector product folders should be copied.',
+    'The installer copies only packaged product files and refuses to overwrite different existing files. Development caches, tests, build output, and private files are not included.',
     False,
     ''
   );
@@ -64,7 +67,7 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (PageID = ProjectPage.ID) and (not WizardIsTaskSelected('connectproject'));
+  Result := (PageID = ProjectPage.ID) and (not WizardIsTaskSelected('mergeproject'));
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -77,23 +80,37 @@ begin
     Result := False;
   end;
 end;
+#endif
 
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   ResultCode: Integer;
   Parameters: String;
 begin
-  if (CurStep = ssPostInstall) and WizardIsTaskSelected('connectproject') then
+  if (CurStep = ssPostInstall) then
   begin
-    Parameters := '--register-project "' + ProjectPage.Values[0] + '"';
+    Parameters := '--register-bundled-tools "' + ExpandConstant('{app}\tools') + '"';
     if (not Exec(ExpandConstant('{app}\{#ExeName}'), Parameters, '', SW_HIDE,
       ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
     begin
       MsgBox(
-        'Tech Connector was installed, but the selected project could not be connected. You can select it from inside the application.',
+        'Tech Connector was installed, but its bundled tools could not be registered. You can add the installation tools folder from inside the application.',
         mbError,
         MB_OK
       );
+    end;
+    if WizardIsTaskSelected('mergeproject') then
+    begin
+      Parameters := '--merge-project-tools "' + ProjectPage.Values[0] + '" "' + ExpandConstant('{app}\tools') + '"';
+      if (not Exec(ExpandConstant('{app}\{#ExeName}'), Parameters, '', SW_HIDE,
+        ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+      begin
+        MsgBox(
+          'Tech Connector was installed, but the curated product folders could not be merged. No different existing files were overwritten. Choose another folder or merge from inside Tech Connector.',
+          mbError,
+          MB_OK
+        );
+      end;
     end;
   end;
 end;

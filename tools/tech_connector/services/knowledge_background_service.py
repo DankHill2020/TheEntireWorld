@@ -16,6 +16,8 @@ from pathlib import Path
 
 from PySide6.QtCore import QThread, Signal
 
+from tech_connector.services.frozen_worker_service import module_worker_command
+
 
 UPDATED_RE = re.compile(r"Indexed/updated\s+(\d+)\s+files", re.IGNORECASE)
 SUMMARY_RE = re.compile(
@@ -112,12 +114,16 @@ class KnowledgeBuildWorker(QThread):
         return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
 
     def _base_cmd(self) -> list[str]:
-        cmd = [self.python_exe, "-X", "faulthandler", "-u", "-m", "tech_connector.knowledge.build_knowledge_index_v2"]
+        arguments: list[str] = []
         for root in self.project_roots:
-            cmd.extend(["--root", root])
+            arguments.extend(["--root", root])
         if self.project_roots:
-            cmd.append("--prune-detached-roots")
-        return cmd
+            arguments.append("--prune-detached-roots")
+        return module_worker_command(
+            "tech_connector.knowledge.build_knowledge_index_v2",
+            arguments,
+            executable=self.python_exe,
+        )
 
     def _subprocess_context(self) -> tuple[Path, dict[str, str]]:
         """Return an import-safe cwd and environment for module workers."""

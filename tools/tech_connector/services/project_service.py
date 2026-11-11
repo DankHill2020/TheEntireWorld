@@ -256,34 +256,42 @@ def _exact_index_path_batches(paths: list[str]) -> list[list[str]]:
 
 
 def _exact_index_command(script: Path, paths: list[str]) -> list[str]:
-    command = [
-        sys.executable,
-        str(script),
+    from tech_connector.services.frozen_worker_service import module_worker_command
+
+    arguments = [
         "--no-graph",
         "--no-fts",
         "--no-symbol-lookup",
     ]
     roots: list[str] = []
     for path in paths:
-        command.extend(["--file", path])
+        arguments.extend(["--file", path])
         for root in _project_roots(path):
             if root not in roots:
                 roots.append(root)
     for root in roots:
-        command.extend(["--root", root])
-    return command
+        arguments.extend(["--root", root])
+    return module_worker_command(
+        "tech_connector.knowledge.build_knowledge_index_v2",
+        arguments,
+    )
 
 
 def _exact_index_finalize_command(script: Path, paths: list[str]) -> list[str]:
-    command = [sys.executable, str(script), "--graph-only"]
+    from tech_connector.services.frozen_worker_service import module_worker_command
+
+    arguments = ["--graph-only"]
     roots: list[str] = []
     for path in paths:
         for root in _project_roots(path):
             if root not in roots:
                 roots.append(root)
     for root in roots:
-        command.extend(["--root", root])
-    return command
+        arguments.extend(["--root", root])
+    return module_worker_command(
+        "tech_connector.knowledge.build_knowledge_index_v2",
+        arguments,
+    )
 
 
 def _index_process_output_tail(value: str, limit: int = 600) -> str:
@@ -301,7 +309,7 @@ def _run_exact_index_command(
         try:
             completed = subprocess.run(
                 command,
-                cwd=str(Path(command[1]).parent.parent),
+                cwd=str(Path(__file__).resolve().parent.parent),
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 stdin=subprocess.DEVNULL,

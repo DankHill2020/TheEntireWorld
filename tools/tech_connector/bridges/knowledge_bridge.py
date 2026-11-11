@@ -9,6 +9,7 @@ from PySide6.QtCore import QThread, Signal
 
 from tech_connector.models.constants import APP_ROOT, project_index_db_path
 from tech_connector.services.settings_service import install_components_to_tools
+from tech_connector.services.frozen_worker_service import module_worker_command
 
 
 class KnowledgeBridge:
@@ -44,7 +45,9 @@ class IndexWorker(QThread):
             env = os.environ.copy()
             env["AI_KNOWLEDGE_ROOTS"] = ";".join(self.roots)
 
-            cmd = [sys.executable, str(indexer)]
+            cmd = module_worker_command(
+                "tech_connector.knowledge.build_knowledge_index_v2",
+            )
             self.output.emit("Starting AST index build...\n")
             self.output.emit("Roots:\n" + "\n".join(f"  - {r}" for r in self.roots) + "\n\n")
 

@@ -81,12 +81,19 @@
         "**/.pytest_cache",
         "**/pytest_*",
         "**/.agents",
+        "**/.android-sdk-local",
         "**/.continue",
+        "**/.gradle*",
         "**/.idea",
         "**/.ai_studio",
         "**/.build",
         "**/.project_ai",
+        "**/.release-signing",
         "**/.tech_connector",
+        "**/.venv",
+        "**/build",
+        "**/dist",
+        "**/node_modules",
         "**/*.bak",
         "**/*~",
         "**/*.db",
@@ -217,7 +224,9 @@
         "unreal_tools",
         "utilities",
         "plugins",
-        "custom_qt"
+        "custom_qt",
+        "external_tools",
+        "workflows"
       ],
       "repository_files": [
         {
@@ -239,12 +248,19 @@
         "**/.pytest_cache",
         "**/pytest_*",
         "**/.agents",
+        "**/.android-sdk-local",
         "**/.continue",
+        "**/.gradle*",
         "**/.idea",
         "**/.ai_studio",
         "**/.build",
         "**/.project_ai",
+        "**/.release-signing",
         "**/.tech_connector",
+        "**/.venv",
+        "**/build",
+        "**/dist",
+        "**/node_modules",
         "**/*.bak",
         "**/*~",
         "**/*.db",
@@ -268,8 +284,11 @@
         "tech_connector/data/capability_registry",
         "tech_connector/project_analysis/*.db",
         "blender_tools/blender_port.txt",
+        "**/*_port.txt",
         "external_tools/downloaded_code",
-        "external_tools/downloaded_assets"
+        "external_tools/downloaded_assets",
+        "external_tools/MetaHumanDNA/data",
+        "external_tools/MetaHumanDNA/UnrealFest.zip"
       ]
     }
   }

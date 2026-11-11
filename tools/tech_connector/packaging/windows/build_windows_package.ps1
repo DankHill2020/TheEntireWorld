@@ -304,6 +304,12 @@ for candidate in (root, root / "PySide6", root / "shiboken6"):
             _tc_dll_directories.append(os.add_dll_directory(str(candidate)))
 
 if __name__ == "__main__":
+    from tech_connector.services.frozen_worker_service import run_requested_frozen_worker
+
+    worker_exit_code = run_requested_frozen_worker()
+    if worker_exit_code is not None:
+        raise SystemExit(worker_exit_code)
+
     from tech_connector.installers.project_registration import handle_installer_command
 
     result = handle_installer_command(sys.argv)
@@ -385,14 +391,28 @@ if (Test-Path -LiteralPath $godotInstallerBatch) {
 }
 
 if ($canonicalTier -eq "combined") {
-    if (Test-Path -LiteralPath "$stageDir\maya_tools") {
-        $pyiArgs += @("--add-data", "$stageDir\maya_tools;maya_tools")
+    foreach ($toolDirectory in @(
+        "blender_tools",
+        "houdini_tools",
+        "max_tools",
+        "maya_tools",
+        "motionbuilder_tools",
+        "substance_painter_tools",
+        "unreal_tools",
+        "utilities",
+        "plugins",
+        "custom_qt"
+    )) {
+        $toolSource = Join-Path $stageDir $toolDirectory
+        if (Test-Path -LiteralPath $toolSource -PathType Container) {
+            $pyiArgs += @("--add-data", "$toolSource;$toolDirectory")
+        }
     }
-    if (Test-Path -LiteralPath "$stageDir\motionbuilder_tools") {
-        $pyiArgs += @("--add-data", "$stageDir\motionbuilder_tools;motionbuilder_tools")
-    }
-    if (Test-Path -LiteralPath "$stageDir\plugins") {
-        $pyiArgs += @("--add-data", "$stageDir\plugins;plugins")
+    foreach ($toolManifest in @("official_tools_bundle.json", "OFFICIAL_TOOLS_README.md")) {
+        $manifestSource = Join-Path $stageDir $toolManifest
+        if (Test-Path -LiteralPath $manifestSource -PathType Leaf) {
+            $pyiArgs += @("--add-data", "$manifestSource;.")
+        }
     }
 }
 
@@ -402,6 +422,17 @@ $frozenAppDir = Join-Path $freezeRoot $exeName
 $frozenExe = Join-Path $frozenAppDir "$exeName.exe"
 if (-not (Test-Path -LiteralPath $frozenExe)) {
     throw "Frozen executable was not created: $frozenExe"
+}
+if ($canonicalTier -eq "combined") {
+    # Keep one clean, user-visible mirror of the curated staged product beside
+    # the executable. This is the source used when the installer merges Tech
+    # Connector and Official Tools into a selected project/tools directory.
+    $installedToolsRoot = Join-Path $frozenAppDir "tools"
+    Remove-Item -LiteralPath $installedToolsRoot -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $installedToolsRoot | Out-Null
+    Get-ChildItem -LiteralPath $stageDir -Force | ForEach-Object {
+        Copy-Item -LiteralPath $_.FullName -Destination $installedToolsRoot -Recurse -Force
+    }
 }
 # PyInstaller can resolve Qt6Core's unversioned Windows ICU dependency to an
 # unrelated third-party ICU runtime found elsewhere on the build machine.
@@ -433,6 +464,65 @@ foreach ($requiredFile in @(
     if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) {
         throw "Frozen app is missing required runtime file: $requiredFile"
     }
+}
+if ($canonicalTier -eq "combined") {
+    foreach ($requiredToolPath in @(
+        "_internal\official_tools_bundle.json",
+        "_internal\blender_tools",
+        "_internal\houdini_tools",
+        "_internal\max_tools",
+        "_internal\maya_tools",
+        "_internal\motionbuilder_tools",
+        "_internal\substance_painter_tools",
+        "_internal\unreal_tools",
+        "_internal\utilities",
+        "_internal\plugins",
+        "_internal\custom_qt"
+    )) {
+        $requiredTool = Join-Path $frozenAppDir $requiredToolPath
+        if (-not (Test-Path -LiteralPath $requiredTool)) {
+            throw "Combined frozen app is missing Official Tools content: $requiredToolPath"
+        }
+    }
+    foreach ($requiredInstalledToolPath in @(
+        "tools\PACKAGE_MANIFEST.json",
+        "tools\official_tools_bundle.json",
+        "tools\tech_connector",
+        "tools\blender_tools",
+        "tools\houdini_tools",
+        "tools\max_tools",
+        "tools\maya_tools",
+        "tools\motionbuilder_tools",
+        "tools\substance_painter_tools",
+        "tools\unreal_tools",
+        "tools\utilities",
+        "tools\plugins",
+        "tools\custom_qt",
+        "tools\external_tools",
+        "tools\workflows"
+    )) {
+        $requiredInstalledTool = Join-Path $frozenAppDir $requiredInstalledToolPath
+        if (-not (Test-Path -LiteralPath $requiredInstalledTool)) {
+            throw "Combined install is missing curated tools content: $requiredInstalledToolPath"
+        }
+    }
+}
+
+# Verify that the frozen executable dispatches the background indexer without
+# opening a second desktop window. The help request must exit on its own; the
+# old behavior launched the full UI here and timed out.
+$workerSmoke = Start-Process -FilePath $frozenExe -ArgumentList @(
+    "--tech-connector-worker",
+    "tech_connector.knowledge.build_knowledge_index_v2",
+    "--",
+    "--help"
+) -PassThru -WindowStyle Hidden
+if (-not $workerSmoke.WaitForExit(30000)) {
+    Stop-Process -Id $workerSmoke.Id -Force -ErrorAction SilentlyContinue
+    throw "Frozen background-worker smoke test opened the UI or timed out."
+}
+if ($workerSmoke.ExitCode -ne 0) {
+    throw "Frozen background-worker smoke test failed with exit code $($workerSmoke.ExitCode)."
 }
 
 # Execute the exact frozen binary before signing or publishing. This catches
@@ -511,6 +601,7 @@ $installerInfoName = if ($isBetaInstaller) { "installer_info_beta.txt" } else { 
     "/DOutputDir=$installerRoot" `
     "/DOutputBaseFilename=$appName-$Version-$installerSuffix" `
     "/DExeName=$exeName.exe" `
+    "/DPackageTier=$canonicalTier" `
     "/DLicenseFile=$(Join-Path $repoRoot 'tech_connector\LICENSE.md')" `
     "/DInfoBeforeFile=$(Join-Path $repoRoot "tech_connector\packaging\windows\$installerInfoName")" `
     $iss

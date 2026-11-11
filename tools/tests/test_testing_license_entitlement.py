@@ -6,6 +6,10 @@ from tech_connector.licensing.domain import (
     PolicyContext,
 )
 from tech_connector.licensing.policy import evaluate_entitlement
+from tech_connector.licensing.products import (
+    OFFICIAL_TOOLS_PRODUCT_ID,
+    evaluate_product_access,
+)
 
 
 DEVICE_ID = "sha256:" + ("a" * 64)
@@ -65,7 +69,7 @@ def _testing_entitlement_payload():
             "refresh_after": "2026-12-11T20:00:00+00:00",
             "expires_at": "2027-01-10T20:00:00+00:00",
         },
-        "capabilities": ["beta_testing"],
+        "capabilities": ["beta_testing", "official_tools_bundle"],
     }
 
 
@@ -88,6 +92,15 @@ def test_testing_grant_authorizes_the_activated_desktop():
             device_id_hash=DEVICE_ID,
         ),
     )
+
+    assert decision.allowed is True
+    assert decision.code == "allowed"
+
+
+def test_testing_grant_authorizes_the_bundled_official_tools():
+    claims = EntitlementClaims.from_payload(_testing_entitlement_payload())
+
+    decision = evaluate_product_access(claims, OFFICIAL_TOOLS_PRODUCT_ID)
 
     assert decision.allowed is True
     assert decision.code == "allowed"

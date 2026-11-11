@@ -6,13 +6,22 @@ on:
     paths:
       - '.github/workflows/windows-beta-download.yml'
       - 'tools/tech_connector/**'
+      - 'tools/blender_tools/**'
+      - 'tools/houdini_tools/**'
+      - 'tools/max_tools/**'
+      - 'tools/maya_tools/**'
+      - 'tools/motionbuilder_tools/**'
+      - 'tools/substance_painter_tools/**'
       - 'tools/unreal_tools/**'
+      - 'tools/utilities/**'
+      - 'tools/plugins/**'
+      - 'tools/custom_qt/**'
   workflow_dispatch:
     inputs:
       version:
         description: Beta version without a leading v
         required: true
-        default: 6.7-beta.6
+        default: 6.7-beta.7
         type: string
       publish_prerelease:
         description: Publish or update the public GitHub prerelease
@@ -24,7 +33,7 @@ permissions:
   contents: write
 
 env:
-  RELEASE_VERSION: ${{ github.event.inputs.version || '6.7-beta.6' }}
+  RELEASE_VERSION: ${{ github.event.inputs.version || '6.7-beta.7' }}
 
 jobs:
   build-beta-installer:
@@ -42,7 +51,7 @@ jobs:
         shell: pwsh
         run: >-
           tools/tech_connector/packaging/windows/build_windows_package.ps1
-          -Tier core
+          -Tier combined
           -Mode beta-installer
           -Version '${{ env.RELEASE_VERSION }}'
           -BetaCandidate
@@ -57,10 +66,10 @@ jobs:
       - name: Upload workflow download
         uses: actions/upload-artifact@v4
         with:
-          name: TechConnectorCore-${{ env.RELEASE_VERSION }}-windows-beta
+          name: TechConnectorCombined-${{ env.RELEASE_VERSION }}-windows-beta
           path: |
-            tools/dist/windows/installer/TechConnectorCore-${{ env.RELEASE_VERSION }}-win64-beta-setup.exe
-            tools/dist/windows/installer/TechConnectorCore-${{ env.RELEASE_VERSION }}-win64-beta-setup.exe.sha256
+            tools/dist/windows/installer/TechConnectorCombined-${{ env.RELEASE_VERSION }}-win64-beta-setup.exe
+            tools/dist/windows/installer/TechConnectorCombined-${{ env.RELEASE_VERSION }}-win64-beta-setup.exe.sha256
           if-no-files-found: error
       - name: Publish GitHub prerelease download
         if: github.event_name == 'push' || inputs.publish_prerelease
@@ -69,7 +78,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "v${{ env.RELEASE_VERSION }}"
-          $installer = "tools/dist/windows/installer/TechConnectorCore-${{ env.RELEASE_VERSION }}-win64-beta-setup.exe"
+          $installer = "tools/dist/windows/installer/TechConnectorCombined-${{ env.RELEASE_VERSION }}-win64-beta-setup.exe"
           $checksum = "$installer.sha256"
           $notes = @"
           Tech Connector ${{ env.RELEASE_VERSION }} Windows desktop beta.

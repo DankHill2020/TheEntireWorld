@@ -59,6 +59,12 @@ def _relaunch_windowed_if_needed() -> bool:
     return True
 
 if __name__ == "__main__":
+    from tech_connector.services.frozen_worker_service import run_requested_frozen_worker
+
+    worker_exit_code = run_requested_frozen_worker()
+    if worker_exit_code is not None:
+        raise SystemExit(worker_exit_code)
+
     if _relaunch_windowed_if_needed():
         raise SystemExit(0)
 
