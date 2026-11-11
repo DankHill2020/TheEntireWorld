@@ -49,6 +49,8 @@ def use_both(value):
     assert "`normalize_name`" in context
     assert "`clean_label`" in context
     assert "consumer.py" in context
+    assert "import:" in context
+    assert "unambiguous calls/imports/references:" in context
     assert "Replace imports, direct calls, qualified calls, tests, registrations" in context
     assert "Do not delete when dynamic or external references remain unverified" in context
 

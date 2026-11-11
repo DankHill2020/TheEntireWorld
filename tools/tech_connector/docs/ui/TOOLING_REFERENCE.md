@@ -37,6 +37,10 @@ Use the top menu for entry points and the workspace tabs for ongoing work. Some 
 - **Trunk (Reasoning Engine)**: local and cloud model setup, activity details, MCPHost controls, and model or safety settings.
 - **Roots**: scan or rebuild the indexed knowledge roots, view a summary, and seal a root record.
 - **Branches**: open Pipelines, start a new branch, refresh saved branches, and open branch settings.
+- **Studio**: run project health and code-quality tools. **Add Missing Docstrings**
+  documents the current Python file or selection with a behavioral summary,
+  clear argument descriptions, signature types/defaults, and an explicit return
+  contract. See the [code intelligence guide](../CODE_INTELLIGENCE_GUIDE.md).
 - **Community**: browse or import shared tools and configure integrations.
 - **Window**: show or hide workspace tabs and System Status, anchor or detach tabs, and toggle full screen.
 - **Help**: open the UI Guide and Hotkeys library, run a health check, open model provider setup, and view application information.

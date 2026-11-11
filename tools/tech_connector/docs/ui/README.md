@@ -15,6 +15,9 @@ Open this library inside the app with **Help > UI Guide & Hotkeys...**. The page
 
 - [Desktop guide](../UI_USER_GUIDE.md): a worked route through project setup,
   prompting, search, editing, and a pipeline.
+- [Function consolidation and descriptive docstrings](../CODE_INTELLIGENCE_GUIDE.md):
+  find exact normalized implementations, keep similar functions advisory, replace
+  verified usages safely, and generate clear argument and return documentation.
 - [Desktop windows and workspaces](WORKSPACES.md): what each main tab and
   specialist suite does, where to open it, and what to verify.
 - [Keyboard shortcuts](HOTKEYS.md): shortcuts grouped by the part of the app that receives them.

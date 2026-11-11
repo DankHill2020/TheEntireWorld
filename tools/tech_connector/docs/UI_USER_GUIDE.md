@@ -108,6 +108,19 @@ In this capture, **Find project** found the `export_fbx` definition and an impor
 
 In **Editor**, open a file from the Project tree or a node's **Open File** button. **Find** and **Go** navigate the file. **Analyze**, **Ask About File**, and the edit actions help inspect and revise code. Review the proposed change and its file path before applying it; **Save File** writes the editor buffer. If the result seems unrelated, check the open file and **Prioritize open files** setting before asking again.
 
+For project cleanup, ask Chat to find identical or similar functions and replace
+verified usages with a canonical owner. Exact normalized implementations are
+reported separately from near matches: argument and local-variable renames do
+not hide an otherwise identical implementation, while similar functions remain
+advisory until their validation, side effects, exceptions, and return contracts
+are proven equivalent. See [function consolidation and descriptive docstrings](CODE_INTELLIGENCE_GUIDE.md).
+
+Use **Studio > Add Missing Docstrings** to document the current Python file or
+the selected functions. Generated documentation includes a behavioral summary,
+a clear entry for every argument, signature types and defaults when available,
+and an explicit return contract. Specific existing prose is preserved; vague
+placeholders such as `:param path: path` and `:return: result` are improved.
+
 ![Tech Connector Editor tab with the actual Maya bridge_export.py source open, showing the file tabs, structure panel, code editor, and analysis controls](assets/ui/03-editor-source.png)
 
 ## Connect DCC applications

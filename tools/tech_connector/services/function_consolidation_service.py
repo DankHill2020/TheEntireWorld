@@ -77,7 +77,7 @@ def build_function_consolidation_context(
         if len(records) >= max_callables:
             break
 
-    callers = _call_sites(trees, {record.name for record in records})
+    symbol_sites = _symbol_sites(trees, {record.name for record in records})
     name_counts: dict[str, int] = {}
     for record in records:
         name_counts[record.name] = name_counts.get(record.name, 0) + 1
@@ -101,19 +101,27 @@ def build_function_consolidation_context(
     if exact_groups:
         lines.extend(["", "Structurally identical callable groups:"])
         for group in exact_groups[:16]:
-            ranked = sorted(group, key=lambda item: _canonical_rank(item, callers, name_counts))
+            ranked = sorted(group, key=lambda item: _canonical_rank(item, symbol_sites, name_counts))
             canonical = ranked[0]
             lines.append(f"- Suggested canonical owner: `{canonical.qualname}` at `{canonical.path}:{canonical.line}`")
             for record in ranked:
-                sites = callers.get(record.name, ())
-                observed_count = len(sites) if name_counts.get(record.name) == 1 else 0
+                sites = symbol_sites.get(record.name, {})
+                unambiguous = name_counts.get(record.name) == 1
+                call_sites = list(sites.get("calls") or ()) if unambiguous else []
+                import_sites = list(sites.get("imports") or ()) if unambiguous else []
+                reference_sites = list(sites.get("references") or ()) if unambiguous else []
                 lines.append(
                     f"  - `{record.qualname}` at `{record.path}:{record.line}`; "
-                    f"unambiguous call sites: {observed_count}; documented: {record.has_docstring}; "
+                    f"unambiguous calls/imports/references: {len(call_sites)}/{len(import_sites)}/{len(reference_sites)}; "
+                    f"documented: {record.has_docstring}; "
                     f"annotations: {record.annotation_count}"
                 )
-                for site in (sites[:3] if observed_count else ()):
+                for site in call_sites[:2]:
                     lines.append(f"    caller: `{site}`")
+                for site in import_sites[:2]:
+                    lines.append(f"    import: `{site}`")
+                for site in reference_sites[:2]:
+                    lines.append(f"    reference: `{site}`")
     else:
         lines.extend(["", "Structurally identical callable groups: none found in the bounded scan."])
 
@@ -308,16 +316,27 @@ def _similar_pairs(
     return pairs
 
 
-def _call_sites(trees: dict[Path, ast.Module], names: set[str]) -> dict[str, list[str]]:
-    callers: dict[str, list[str]] = {name: [] for name in names}
+def _symbol_sites(trees: dict[Path, ast.Module], names: set[str]) -> dict[str, dict[str, list[str]]]:
+    sites = {
+        name: {"calls": [], "imports": [], "references": []}
+        for name in names
+    }
     for path, tree in trees.items():
         for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            name = _call_name(node.func).rsplit(".", 1)[-1]
-            if name in callers:
-                callers[name].append(f"{path}:{getattr(node, 'lineno', 0)}")
-    return callers
+            if isinstance(node, ast.Call):
+                name = _call_name(node.func).rsplit(".", 1)[-1]
+                if name in sites:
+                    sites[name]["calls"].append(f"{path}:{getattr(node, 'lineno', 0)}")
+            elif isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    if alias.name in sites:
+                        sites[alias.name]["imports"].append(f"{path}:{getattr(node, 'lineno', 0)}")
+            elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load) and node.id in sites:
+                sites[node.id]["references"].append(f"{path}:{getattr(node, 'lineno', 0)}")
+    for record in sites.values():
+        for kind, values in record.items():
+            record[kind] = sorted(set(values))
+    return sites
 
 
 def _call_name(node: ast.AST) -> str:
@@ -331,12 +350,13 @@ def _call_name(node: ast.AST) -> str:
 
 def _canonical_rank(
     record: CallableRecord,
-    callers: dict[str, list[str]],
+    symbol_sites: dict[str, dict[str, list[str]]],
     name_counts: dict[str, int],
 ) -> tuple[int, int, int, int, str, int]:
-    unambiguous_calls = len(callers.get(record.name, ())) if name_counts.get(record.name) == 1 else 0
+    sites = symbol_sites.get(record.name, {}) if name_counts.get(record.name) == 1 else {}
+    unambiguous_uses = sum(len(sites.get(kind) or ()) for kind in ("calls", "imports", "references"))
     return (
-        -unambiguous_calls,
+        -unambiguous_uses,
         -int(not record.name.startswith("_")),
         -int(record.has_docstring),
         -record.annotation_count,
