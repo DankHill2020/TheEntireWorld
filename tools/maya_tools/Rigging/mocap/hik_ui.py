@@ -35,6 +35,7 @@ if MAYA_HOST:
     from maya_tools.Rigging import create_rig
     from maya_tools.Rigging import joint_placer
     from maya_tools.Rigging import joint_placement_regression
+    from maya_tools.Rigging import quadruped_joint_placer
     from maya_tools.Rigging import rig_template
     from maya_tools.Rigging import vehicle_rig
     from maya_tools.Rigging import skinning_utils
@@ -46,6 +47,7 @@ else:
     )
     joint_placer = None
     joint_placement_regression = None
+    quadruped_joint_placer = None
     vehicle_rig = None
     unreal_skeletal_export = None
 from unreal_tools import unreal_subprocess as usp
@@ -76,6 +78,7 @@ def _rig_stack_source_signature():
             vehicle_rig,
             joint_placer,
             joint_placement_regression,
+            quadruped_joint_placer,
             setup_hik,
             create_rig_core,
             create_rig_modules,
@@ -1238,6 +1241,20 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         template_path_row.addWidget(template_path_btn)
         template_form.addRow("Biped Template:", template_path_row)
 
+        self.quadruped_template_path_field = QtWidgets.QLineEdit(
+            rig_template.DEFAULT_QUADRUPED_RIG_TEMPLATE
+        )
+        self.quadruped_template_path_field.setToolTip(
+            "Path to a four-legged Maya skeleton template with quadruped role metadata."
+        )
+        quadruped_template_path_btn = QtWidgets.QPushButton("Select")
+        quadruped_template_path_btn.setToolTip("Choose a quadruped Maya .ma/.mb template.")
+        quadruped_template_path_btn.clicked.connect(self.pick_quadruped_rig_template_path)
+        quadruped_template_path_row = QtWidgets.QHBoxLayout()
+        quadruped_template_path_row.addWidget(self.quadruped_template_path_field)
+        quadruped_template_path_row.addWidget(quadruped_template_path_btn)
+        template_form.addRow("Quadruped Template:", quadruped_template_path_row)
+
         self.rig_template_namespace_field = QtWidgets.QLineEdit("")
         self.rig_template_namespace_field.setToolTip("Optional namespace for referencing or importing the template.")
         template_form.addRow("Namespace:", self.rig_template_namespace_field)
@@ -1253,6 +1270,36 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         template_btn_row.addWidget(import_template_btn)
         template_btn_row.addWidget(reference_template_btn)
         actions_layout.addLayout(template_btn_row)
+
+        quadruped_template_btn_row = QtWidgets.QHBoxLayout()
+        import_quadruped_template_btn = QtWidgets.QPushButton("Import Quadruped Template")
+        import_quadruped_template_btn.setToolTip(
+            "Import a validated four-legged skeleton template into the current Maya scene."
+        )
+        import_quadruped_template_btn.clicked.connect(
+            lambda: self.load_quadruped_rig_template(reference=False)
+        )
+        reference_quadruped_template_btn = QtWidgets.QPushButton("Reference Quadruped Template")
+        reference_quadruped_template_btn.setToolTip(
+            "Reference a validated four-legged skeleton template into the current Maya scene."
+        )
+        reference_quadruped_template_btn.clicked.connect(
+            lambda: self.load_quadruped_rig_template(reference=True)
+        )
+        quadruped_template_btn_row.addWidget(import_quadruped_template_btn)
+        quadruped_template_btn_row.addWidget(reference_quadruped_template_btn)
+        actions_layout.addLayout(quadruped_template_btn_row)
+
+        quadruped_placement_row = QtWidgets.QHBoxLayout()
+        fit_quadruped_btn = QtWidgets.QPushButton("Fit Quadruped Joints to Selected Mesh")
+        fit_quadruped_btn.setToolTip(
+            "Place the imported quadruped skeleton, including eyes and ears, from the "
+            "selected body mesh. This uses the separate quadruped placer; inspect the "
+            "result before rigging."
+        )
+        fit_quadruped_btn.clicked.connect(self.fit_quadruped_joints_to_selected_mesh)
+        quadruped_placement_row.addWidget(fit_quadruped_btn)
+        actions_layout.addLayout(quadruped_placement_row)
 
         placement_btn_row = QtWidgets.QHBoxLayout()
         preview_placement_btn = QtWidgets.QPushButton("Preview Joint Placement")
@@ -1293,6 +1340,10 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             import_template_btn.setText("Load TC Biped Template")
             import_template_btn.setToolTip("Instantiate the selected TC-native skeleton template in this scene.")
             reference_template_btn.hide()
+            self.quadruped_template_path_field.setEnabled(False)
+            quadruped_template_path_btn.setEnabled(False)
+            import_quadruped_template_btn.hide()
+            reference_quadruped_template_btn.hide()
             template_path_btn.setToolTip("Choose a TC .tcrig.json skeleton template file.")
             self.rig_template_path_field.setToolTip("Versioned TC-native skeleton template asset.")
             self.rig_template_namespace_field.setToolTip("Optional namespace for loading another template instance.")
@@ -2415,6 +2466,17 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         if path:
             self.rig_template_path_field.setText(path.replace("\\", "/"))
 
+    def pick_quadruped_rig_template_path(self):
+        path, _filter = QtWidgets.QFileDialog.getOpenFileName(
+            self,
+            "Select Quadruped Rig Template",
+            self.quadruped_template_path_field.text().strip()
+            or rig_template.DEFAULT_QUADRUPED_RIG_TEMPLATE,
+            "Maya Files (*.ma *.mb);;All Files (*.*)",
+        )
+        if path:
+            self.quadruped_template_path_field.setText(path.replace("\\", "/"))
+
     def load_biped_rig_template(self, reference=False):
         template_path = self.rig_template_path_field.text().strip() or rig_template.DEFAULT_BIPED_RIG_TEMPLATE
         namespace = self.rig_template_namespace_field.text().strip()
@@ -2461,6 +2523,63 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 cmds.undoInfo(closeChunk=True)
             except Exception:
                 pass
+
+    def load_quadruped_rig_template(self, reference=False):
+        template_path = (
+            self.quadruped_template_path_field.text().strip()
+            or rig_template.DEFAULT_QUADRUPED_RIG_TEMPLATE
+        )
+        namespace = self.rig_template_namespace_field.text().strip()
+        try:
+            cmds.undoInfo(openChunk=True, chunkName="Load Quadruped Rig Template")
+            result = rig_template.load_quadruped_rig_template(
+                template_path=template_path,
+                namespace=namespace,
+                reference=reference,
+            )
+            self._notify_operation(
+                "Quadruped Template Loaded",
+                "Loaded a validated four-legged skeleton template.\r\n\r\n"
+                f"Legs: {result.get('leg_count', 4)}\r\n"
+                f"Joints: {result.get('joint_count', 0)}\r\n"
+                f"New nodes: {result.get('new_node_count', 0)}",
+                "success",
+            )
+            return result
+        except Exception as e:
+            traceback.print_exc()
+            self._notify_operation("Quadruped Template Load Failed", str(e), "error")
+            raise
+        finally:
+            try:
+                cmds.undoInfo(closeChunk=True)
+            except Exception:
+                pass
+
+    def fit_quadruped_joints_to_selected_mesh(self):
+        """Run the isolated quadruped placer on the selected body mesh."""
+        if not MAYA_HOST or quadruped_joint_placer is None:
+            raise RuntimeError("Quadruped joint placement is available only in Maya.")
+        try:
+            importlib.reload(quadruped_joint_placer)
+            result = quadruped_joint_placer.place_quadruped_joints_on_selected_mesh()
+            message = (
+                "Placed {0} quadruped joints on {1}.\r\n\r\n{2}"
+            ).format(
+                result.get("joint_count", 0),
+                result.get("mesh", "selected mesh"),
+                result.get("message", "Review placement before rigging."),
+            )
+            self._notify_operation(
+                "Quadruped Joint Placement",
+                message,
+                "warning" if result.get("requires_review") else "success",
+            )
+            return result
+        except Exception as exc:
+            traceback.print_exc()
+            self._notify_operation("Quadruped Joint Placement Failed", str(exc), "error")
+            raise
 
     def preview_selected_joint_placement(self):
         """Create confidence-colored guides without modifying the skeleton."""

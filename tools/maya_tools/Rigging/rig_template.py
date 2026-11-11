@@ -10,6 +10,9 @@ import maya.cmds as cmds
 
 
 DEFAULT_BIPED_RIG_TEMPLATE = "C:/depot/ArtSource/Rigs/rig_template.ma"
+DEFAULT_QUADRUPED_RIG_TEMPLATE = str(
+    Path(__file__).resolve().parent / "templates" / "quadruped_rig_template.ma"
+).replace("\\", "/")
 DEFAULT_VEHICLE_RIG_TEMPLATE = str(
     Path(__file__).resolve().parent / "templates" / "vehicle_rig_template.ma"
 ).replace("\\", "/")
@@ -267,6 +270,110 @@ def load_default_biped_rig_template(reference: bool = False, namespace: str = ""
         namespace=namespace,
         reference=reference,
     )
+
+
+def load_quadruped_rig_template(
+    template_path: str = DEFAULT_QUADRUPED_RIG_TEMPLATE,
+    namespace: str = "",
+    reference: bool = False,
+    merge_namespaces_on_clash: bool = False,
+) -> dict:
+    """Import or reference a schema-validated four-legged skeleton template."""
+    path = Path(template_path).expanduser()
+    if not path.exists():
+        raise RuntimeError("Quadruped rig template does not exist: {0}".format(path))
+
+    before = set(cmds.ls(long=True) or [])
+    kwargs = {
+        "ignoreVersion": True,
+        "returnNewNodes": True,
+        "preserveReferences": True,
+    }
+    if namespace:
+        kwargs["namespace"] = namespace
+    if reference:
+        new_nodes = cmds.file(str(path), reference=True, **kwargs) or []
+    else:
+        kwargs["mergeNamespacesOnClash"] = bool(merge_namespaces_on_clash)
+        new_nodes = cmds.file(str(path), i=True, **kwargs) or []
+    if not new_nodes:
+        new_nodes = sorted(set(cmds.ls(long=True) or []) - before)
+    new_nodes = [node for node in new_nodes if cmds.objExists(node)]
+    joints = [node for node in new_nodes if cmds.nodeType(node) == "joint"]
+    if not joints:
+        joints = [
+            node for node in (cmds.ls(type="joint", long=True) or [])
+            if node not in before
+        ]
+
+    def _string_attr(node: str, attr: str) -> str:
+        plug = "{0}.{1}".format(node, attr)
+        if not cmds.objExists(plug):
+            return ""
+        try:
+            return str(cmds.getAttr(plug) or "")
+        except (RuntimeError, TypeError, ValueError):
+            return ""
+
+    roots = [
+        node for node in joints
+        if _string_attr(node, "tcRigTemplateSchema") == "tech_connector.quadruped_rig.v1"
+    ]
+    role_rows = {}
+    for node in joints:
+        role = _string_attr(node, "tcQuadrupedRole")
+        side = _string_attr(node, "tcQuadrupedSide")
+        if role:
+            role_rows.setdefault("{0}_{1}".format(side, role) if side else role, []).append(node)
+    required_roles = (
+        "front_shoulder", "front_elbow", "front_carpus", "front_paw",
+        "hind_hip", "hind_stifle", "hind_hock", "hind_paw", "eye", "ear",
+    )
+    missing = [
+        "{0}_{1}".format(side, role)
+        for side in ("L", "R")
+        for role in required_roles
+        if not role_rows.get("{0}_{1}".format(side, role))
+    ]
+    if not roots or missing:
+        if reference:
+            reference_nodes = set()
+            for node in new_nodes:
+                try:
+                    reference_nodes.add(cmds.referenceQuery(node, referenceNode=True))
+                except (RuntimeError, TypeError):
+                    continue
+            for reference_node in reference_nodes:
+                try:
+                    cmds.file(removeReference=True, referenceNode=reference_node)
+                except RuntimeError:
+                    pass
+        elif new_nodes:
+            cmds.delete(new_nodes)
+        raise RuntimeError(
+            "Quadruped template validation failed; missing schema root or limb roles: {0}".format(
+                ", ".join(missing) if missing else "quadruped schema root"
+            )
+        )
+
+    child_joints = set(cmds.listRelatives(joints, children=True, type="joint", fullPath=True) or [])
+    root_joints = [node for node in joints if node not in child_joints]
+    report = {
+        "ok": True,
+        "schema": "tech_connector.quadruped_rig.v1",
+        "template_path": str(path).replace("\\", "/"),
+        "reference": bool(reference),
+        "namespace": namespace,
+        "new_node_count": len(new_nodes),
+        "joint_count": len(joints),
+        "root_joints": root_joints,
+        "quadruped_roots": roots,
+        "leg_count": 4,
+        "role_counts": {key: len(value) for key, value in role_rows.items()},
+        "sample_joints": joints[:40],
+    }
+    print(json.dumps(report, indent=2))
+    return report
 
 
 def _vehicle_role(node: str) -> str:

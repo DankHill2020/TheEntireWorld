@@ -1,0 +1,376 @@
+"""Quadruped-only joint placement for Maya.
+
+This module intentionally has no dependency on :mod:`joint_placer`: quadruped
+roles and fitting rules stay isolated from the studio biped placer.
+
+The default fit maps an imported, role-tagged quadruped template into the
+selected body mesh bounds. Artists can supply world-space semantic landmarks
+to replace individual role positions. The proportional fit is a starting point
+and its report requests review when no landmarks were supplied.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from typing import Dict, Optional, Sequence, Tuple
+
+import maya.cmds as cmds
+
+
+SCHEMA_ATTR = "tcRigTemplateSchema"
+ROLE_ATTR = "tcQuadrupedRole"
+SIDE_ATTR = "tcQuadrupedSide"
+SCHEMA_VALUE = "tech_connector.quadruped_rig.v1"
+Vector3 = Tuple[float, float, float]
+
+
+def _long_name(node: str) -> str:
+    matches = cmds.ls(node, long=True) or []
+    return matches[0] if matches else node
+
+
+def _attr(node: str, name: str) -> str:
+    plug = "{0}.{1}".format(node, name)
+    if not cmds.objExists(plug):
+        return ""
+    try:
+        return str(cmds.getAttr(plug) or "")
+    except (RuntimeError, TypeError, ValueError):
+        return ""
+
+
+def _resolve_mesh(mesh: Optional[str] = None) -> str:
+    candidate = mesh
+    if not candidate:
+        selected = cmds.ls(selection=True, long=True) or []
+        if not selected:
+            raise RuntimeError("Select the quadruped body mesh first.")
+        candidate = selected[0]
+    candidate = _long_name(candidate)
+    if cmds.nodeType(candidate) == "mesh":
+        parents = cmds.listRelatives(candidate, parent=True, fullPath=True) or []
+        candidate = parents[0] if parents else candidate
+    shapes = cmds.listRelatives(candidate, shapes=True, noIntermediate=True, fullPath=True) or []
+    if not any(cmds.nodeType(shape) == "mesh" for shape in shapes):
+        raise RuntimeError("Selected object is not a polygon mesh: {0}".format(candidate))
+    return candidate
+
+
+def _template_joints(root: Optional[str] = None) -> Tuple[str, Dict[str, Optional[str]]]:
+    if root:
+        roots = [_long_name(root)]
+    else:
+        roots = []
+        for joint in cmds.ls(type="joint", long=True) or []:
+            if _attr(joint, SCHEMA_ATTR) == SCHEMA_VALUE:
+                roots.append(joint)
+    if len(roots) != 1:
+        raise RuntimeError(
+            "Expected one quadruped template root; found {0}. Import or select the "
+            "quadruped template before fitting.".format(len(roots))
+        )
+    root_name = roots[0]
+    joints = [root_name] + (cmds.listRelatives(
+        root_name, allDescendents=True, type="joint", fullPath=True
+    ) or [])
+    by_role: Dict[str, Optional[str]] = {}
+    duplicates = defaultdict(list)
+    for joint in joints:
+        role = _attr(joint, ROLE_ATTR)
+        if not role:
+            continue
+        side = _attr(joint, SIDE_ATTR)
+        key = "{0}_{1}".format(side, role) if side else role
+        duplicates[key].append(joint)
+    for key, nodes in duplicates.items():
+        if len(nodes) == 1:
+            by_role[key] = nodes[0]
+        else:
+            for index, node in enumerate(sorted(nodes), 1):
+                by_role["{0}_{1:02d}".format(key, index)] = node
+    required = [
+        "L_front_shoulder", "L_front_elbow", "L_front_carpus", "L_front_paw",
+        "R_front_shoulder", "R_front_elbow", "R_front_carpus", "R_front_paw",
+        "L_hind_hip", "L_hind_stifle", "L_hind_hock", "L_hind_paw",
+        "R_hind_hip", "R_hind_stifle", "R_hind_hock", "R_hind_paw",
+    ]
+    missing = [role for role in required if role not in by_role]
+    if missing:
+        raise RuntimeError("Quadruped hierarchy is missing roles: {0}".format(", ".join(missing)))
+    # Older quadruped templates have no face joints. Keep these roles optional
+    # during discovery so the placer can create them on demand.
+    for side in ("L", "R"):
+        for role in ("eye", "ear"):
+            by_role.setdefault("{0}_{1}".format(side, role), None)
+    return root_name, by_role
+
+
+def _world_position(node: str) -> Vector3:
+    return tuple(float(v) for v in cmds.xform(node, query=True, worldSpace=True, translation=True))
+
+
+def _mesh_bounds(mesh: str) -> Tuple[Vector3, Vector3]:
+    bounds = cmds.exactWorldBoundingBox(mesh)
+    lo = tuple(float(bounds[i]) for i in (0, 1, 2))
+    hi = tuple(float(bounds[i]) for i in (3, 4, 5))
+    if any(hi[i] - lo[i] <= 1e-6 for i in range(3)):
+        raise RuntimeError("Body mesh has degenerate world-space bounds.")
+    return lo, hi
+
+
+def _normalize(vector: Sequence[float]) -> Vector3:
+    length = sum(float(value) * float(value) for value in vector) ** 0.5
+    if length <= 1e-8:
+        return (0.0, 0.0, 0.0)
+    return tuple(float(value) / length for value in vector)
+
+
+def _face_axes(role_joints: Dict[str, Optional[str]], points: Dict[str, Vector3]):
+    left_shoulder = role_joints.get("L_front_shoulder")
+    right_shoulder = role_joints.get("R_front_shoulder")
+    if left_shoulder and right_shoulder:
+        lateral = _normalize(tuple(
+            points["L_front_shoulder"][i] - points["R_front_shoulder"][i]
+            for i in range(3)
+        ))
+    else:
+        lateral = (1.0, 0.0, 0.0)
+    first_spine = points.get("spine_01")
+    last_spine = points.get("spine_03")
+    if first_spine and last_spine:
+        forward_raw = tuple(last_spine[i] - first_spine[i] for i in range(3))
+    else:
+        forward_raw = (0.0, 0.0, 1.0)
+    lateral_component = sum(forward_raw[i] * lateral[i] for i in range(3))
+    forward = _normalize(tuple(
+        forward_raw[i] - lateral_component * lateral[i] for i in range(3)
+    ))
+    if sum(forward[i] * forward[i] for i in range(3)) <= 1e-8:
+        forward = (0.0, 0.0, 1.0)
+    return lateral, forward, (0.0, 1.0, 0.0)
+
+
+def _separate_face_centers(
+    token: str,
+    lateral: Vector3,
+    origin: Vector3,
+) -> Dict[str, Vector3]:
+    """Use separately modeled eye/ear geometry when it is present in the scene."""
+    candidates = []
+    for transform in cmds.ls(type="transform", long=True) or []:
+        leaf = transform.rsplit("|", 1)[-1].lower()
+        if token not in leaf:
+            continue
+        shapes = cmds.listRelatives(
+            transform, allDescendents=True, type="mesh", fullPath=True
+        ) or cmds.listRelatives(transform, shapes=True, noIntermediate=True, fullPath=True) or []
+        if not any(cmds.nodeType(shape) == "mesh" for shape in shapes):
+            continue
+        try:
+            bounds = cmds.exactWorldBoundingBox(transform)
+        except RuntimeError:
+            continue
+        center = tuple((float(bounds[i]) + float(bounds[i + 3])) * 0.5 for i in range(3))
+        side_value = sum((center[i] - origin[i]) * lateral[i] for i in range(3))
+        # Ignore the shared eyes/ears group: its bounds straddle both sides and
+        # its center would otherwise be misclassified as a left or right joint.
+        if abs(side_value) < 1.0:
+            continue
+        side = "L" if side_value >= 0.0 else "R"
+        candidates.append((transform.count("|"), side, center))
+    result = {}
+    for side in ("L", "R"):
+        side_candidates = sorted(row for row in candidates if row[1] == side)
+        if side_candidates:
+            # Prefer the outer group bound over a nested pupil or membrane.
+            result["{0}_{1}".format(side, token)] = side_candidates[0][2]
+    return result
+
+
+def _face_targets(
+    role_joints: Dict[str, Optional[str]],
+    points: Dict[str, Vector3],
+    mesh_span: Vector3,
+) -> Tuple[Dict[str, Vector3], Dict[str, str]]:
+    head = points.get("head")
+    if not head:
+        return {}, {}
+    lateral, forward, up = _face_axes(role_joints, points)
+    eye_centers = _separate_face_centers("eye", lateral, head)
+    ear_centers = _separate_face_centers("ear", lateral, head)
+    targets: Dict[str, Vector3] = {}
+    methods: Dict[str, str] = {}
+    for side in ("L", "R"):
+        sign = 1.0 if side == "L" else -1.0
+        eye_role = "{0}_eye".format(side)
+        ear_role = "{0}_ear".format(side)
+        if eye_role in eye_centers:
+            targets[eye_role] = eye_centers[eye_role]
+            methods[eye_role] = "separate_eye_mesh_center"
+        else:
+            targets[eye_role] = tuple(
+                head[i]
+                + forward[i] * mesh_span[2] * 0.112
+                + up[i] * mesh_span[1] * 0.040
+                + lateral[i] * sign * mesh_span[0] * 0.135
+                for i in range(3)
+            )
+            methods[eye_role] = "head_relative_estimate"
+        if ear_role in ear_centers:
+            targets[ear_role] = ear_centers[ear_role]
+            methods[ear_role] = "separate_ear_mesh_center"
+        else:
+            eye_anchor = points.get(eye_role) or targets[eye_role]
+            targets[ear_role] = tuple(
+                eye_anchor[i]
+                - forward[i] * mesh_span[2] * 0.105
+                + up[i] * mesh_span[1] * 0.055
+                + lateral[i] * sign * mesh_span[0] * 0.075
+                for i in range(3)
+            )
+            methods[ear_role] = "eye_relative_estimate"
+    return targets, methods
+
+
+def preview_quadruped_joint_placement(
+    mesh: Optional[str] = None,
+    root: Optional[str] = None,
+    landmarks: Optional[Dict[str, Sequence[float]]] = None,
+) -> dict:
+    """Return proposed world positions without changing the Maya scene.
+
+    ``landmarks`` uses quadruped metadata keys such as ``L_hind_stifle`` or
+    ``neck`` and world-space XYZ values. Unspecified roles use the independent
+    quadruped template-to-bounds fit.
+    """
+    mesh_name = _resolve_mesh(mesh)
+    root_name, role_joints = _template_joints(root)
+    mesh_min, mesh_max = _mesh_bounds(mesh_name)
+    template_points = {
+        key: _world_position(node)
+        for key, node in role_joints.items()
+        if node is not None
+    }
+    template_min = tuple(min(point[axis] for point in template_points.values()) for axis in range(3))
+    template_max = tuple(max(point[axis] for point in template_points.values()) for axis in range(3))
+    template_span = tuple(template_max[i] - template_min[i] for i in range(3))
+    mesh_span = tuple(mesh_max[i] - mesh_min[i] for i in range(3))
+    if any(value <= 1e-6 for value in template_span):
+        raise RuntimeError("Quadruped template has degenerate joint bounds.")
+
+    supplied = landmarks or {}
+    proposed: Dict[str, Vector3] = {}
+    invalid = []
+    for role, point in supplied.items():
+        if role not in role_joints:
+            invalid.append(role)
+            continue
+        if len(point) != 3:
+            raise ValueError("Landmark {0} must contain world XYZ.".format(role))
+        proposed[role] = tuple(float(value) for value in point)
+    if invalid:
+        raise ValueError("Unknown quadruped landmark role(s): {0}".format(", ".join(invalid)))
+
+    for role, point in template_points.items():
+        if role in proposed:
+            continue
+        normalized = tuple((point[i] - template_min[i]) / template_span[i] for i in range(3))
+        proposed[role] = tuple(mesh_min[i] + normalized[i] * mesh_span[i] for i in range(3))
+
+    face_targets, face_methods = _face_targets(
+        role_joints,
+        proposed,
+        mesh_span,
+    )
+    for role, point in face_targets.items():
+        if role not in supplied:
+            proposed[role] = point
+
+    role_to_joint = {role: node for role, node in role_joints.items()}
+    required_landmarks = (
+        "L_front_shoulder", "L_front_elbow", "L_front_carpus", "L_front_paw",
+        "R_front_shoulder", "R_front_elbow", "R_front_carpus", "R_front_paw",
+        "L_hind_hip", "L_hind_stifle", "L_hind_hock", "L_hind_paw",
+        "R_hind_hip", "R_hind_stifle", "R_hind_hock", "R_hind_paw",
+    )
+    required_landmarks = required_landmarks + (
+        "L_eye", "R_eye", "L_ear", "R_ear",
+    )
+    requires_review = not all(role in supplied for role in required_landmarks)
+    return {
+        "ok": True,
+        "schema": SCHEMA_VALUE,
+        "mesh": mesh_name,
+        "root": root_name,
+        "landmark_count": len(supplied),
+        "joint_count": len(role_to_joint),
+        "requires_review": requires_review,
+        "method": "quadruped_landmarks_plus_template_bounds" if supplied else "quadruped_template_bounds",
+        "face_placement_methods": face_methods,
+        "message": (
+            "Landmark fit prepared; inspect the result before rigging."
+            if not requires_review else
+            "Proportional quadruped fit prepared; review all four limbs before rigging."
+        ),
+        "mesh_bounds": {"min": mesh_min, "max": mesh_max},
+        "template_bounds": {"min": template_min, "max": template_max},
+        "joints": {
+            role: {"node": role_to_joint[role], "position": proposed[role]}
+            for role in sorted(role_to_joint)
+        },
+    }
+
+
+def place_quadruped_joints(
+    mesh: Optional[str] = None,
+    root: Optional[str] = None,
+    landmarks: Optional[Dict[str, Sequence[float]]] = None,
+    preview: bool = False,
+) -> dict:
+    """Fit the role-tagged quadruped template to a body mesh in an undo chunk."""
+    report = preview_quadruped_joint_placement(mesh=mesh, root=root, landmarks=landmarks)
+    if preview:
+        return report
+    joints = report["joints"]
+    # Transform ancestors first, then descendants, so every desired world point
+    # remains exact after parent joints move. Rotation values stay untouched.
+    nodes = [row["node"] for row in joints.values()]
+    nodes = [node for node in nodes if node]
+    nodes.sort(key=lambda node: len(node.split("|")))
+    cmds.undoInfo(openChunk=True, chunkName="Place Quadruped Joints")
+    try:
+        by_node = {row["node"]: row["position"] for row in joints.values()}
+        for node in nodes:
+            cmds.xform(node, worldSpace=True, translation=by_node[node])
+        for role, row in joints.items():
+            if row["node"]:
+                continue
+            side, joint_role = role.split("_", 1)
+            parent = joints.get("head", {}).get("node")
+            if not parent:
+                raise RuntimeError("Cannot create quadruped face joint without a head joint.")
+            parent_name = parent.rsplit("|", 1)[-1]
+            namespace = parent_name.rsplit(":", 1)[0] + ":" if ":" in parent_name else ""
+            node = cmds.createNode(
+                "joint",
+                name="{0}quad_{1}_{2}".format(namespace, joint_role, side),
+                parent=parent,
+            )
+            for attr, value in ((ROLE_ATTR, joint_role), (SIDE_ATTR, side)):
+                if not cmds.attributeQuery(attr, node=node, exists=True):
+                    cmds.addAttr(node, longName=attr, dataType="string")
+                cmds.setAttr("{0}.{1}".format(node, attr), value, type="string")
+            cmds.xform(node, worldSpace=True, translation=row["position"])
+            row["node"] = node
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    report["applied"] = True
+    return report
+
+
+def place_quadruped_joints_on_selected_mesh(
+    landmarks: Optional[Dict[str, Sequence[float]]] = None,
+    preview: bool = False,
+) -> dict:
+    """Selected-mesh convenience entry point for the quadruped UI action."""
+    return place_quadruped_joints(landmarks=landmarks, preview=preview)
