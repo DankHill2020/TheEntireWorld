@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 import uuid
 from typing import Any, Callable
@@ -49,11 +50,15 @@ class HostMcpFacade:
         self.bridge = bridge if bridge is not None else bridge_factory(key)
         self.environment = environment if environment is not None else os.environ
         self.selected_port: int | None = None
+        self._indexed_tools: list[dict[str, Any]] | None = None
 
     def status(self) -> dict[str, Any]:
         started = time.perf_counter()
         ports = self._find_ports()
         selected = self.selected_port if self.selected_port in ports else (ports[0] if ports else None)
+        from tech_connector.services.api_catalog_service import count_dcc_api_functions
+
+        indexed_tool_count = count_dcc_api_functions(self.host)
         return {
             "schema": "tech_connector.host_mcp_status.v1",
             "host": self.host,
@@ -61,9 +66,145 @@ class HostMcpFacade:
             "ports": ports,
             "selected_port": selected,
             "operation_count": len(dcc_operation_registry(self.host)),
+            "indexed_tool_count": indexed_tool_count,
+            "indexed_tool_discovery": "indexed_tool_catalog",
             "mutation_enabled": self._enabled(MUTATION_ENV),
             "raw_execution_enabled": self._enabled(RAW_EXECUTION_ENV),
             "latency_ms": round((time.perf_counter() - started) * 1000.0, 3),
+        }
+
+    def indexed_tool_catalog(
+        self,
+        query: str = "",
+        *,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        """Search every public project-indexed function for this host."""
+        tools = self._indexed_tool_rows()
+        terms = {
+            token
+            for token in re.findall(r"[a-z0-9_]+", str(query or "").casefold())
+            if len(token) > 1
+        }
+        ranked: list[tuple[int, dict[str, Any]]] = []
+        for item in tools:
+            haystack = " ".join(
+                str(item.get(key) or "")
+                for key in ("name", "entry_point", "signature", "docstring")
+            ).casefold()
+            score = sum(4 if term in str(item.get("name") or "").casefold() else 1 for term in terms if term in haystack)
+            if terms and score <= 0:
+                continue
+            ranked.append((score, item))
+        ranked.sort(key=lambda pair: (-pair[0], str(pair[1].get("entry_point") or "").casefold()))
+        start = max(0, int(offset))
+        maximum = min(200, max(1, int(limit)))
+        selected = [item for _score, item in ranked[start : start + maximum]]
+        return {
+            "schema": "tech_connector.host_mcp_indexed_tools.v1",
+            "host": self.host,
+            "query": str(query or ""),
+            "total_indexed": len(tools),
+            "matched": len(ranked),
+            "offset": start,
+            "limit": maximum,
+            "tools": [self._compact_indexed_tool(item) for item in selected],
+            "next_offset": start + len(selected) if start + len(selected) < len(ranked) else None,
+            "invocation_tool": f"{self.host.replace('3dsmax', 'max')}_run_indexed_tool",
+        }
+
+    def indexed_tool_schema(self, entry_point: str) -> dict[str, Any]:
+        """Return the complete indexed signature and source evidence for one tool."""
+        requested = str(entry_point or "").strip()
+        exact = [
+            row
+            for row in self._indexed_tool_rows()
+            if requested == str(row.get("entry_point") or "")
+        ]
+        matches = exact or [
+            row
+            for row in self._indexed_tool_rows()
+            if requested == str(row.get("name") or "")
+            or requested in {str(value) for value in row.get("api_names") or []}
+        ]
+        if not matches:
+            return {
+                "ok": False,
+                "host": self.host,
+                "entry_point": requested,
+                "error": "The requested function is not present in the project DCC index.",
+            }
+        if len(matches) > 1:
+            return {
+                "ok": False,
+                "host": self.host,
+                "entry_point": requested,
+                "status": "ambiguous",
+                "matches": [str(row.get("entry_point") or "") for row in matches[:20]],
+                "error": "The indexed function name is ambiguous; use one complete entry point.",
+            }
+        item = matches[0]
+        return {
+            "ok": True,
+            "host": self.host,
+            "tool": dict(item),
+            "invocation": {
+                "tool": f"{self.host.replace('3dsmax', 'max')}_run_indexed_tool",
+                "entry_point": item["entry_point"],
+                "approval_required": True,
+            },
+        }
+
+    def run_indexed_tool(
+        self,
+        entry_point: str,
+        args: list[Any] | None = None,
+        kwargs: dict[str, Any] | None = None,
+        *,
+        approved: bool = False,
+        timeout: float = 60.0,
+    ) -> dict[str, Any]:
+        """Execute one source-indexed host function through the typed tool.call gate."""
+        schema = self.indexed_tool_schema(entry_point)
+        if not schema.get("ok"):
+            return schema
+        resolved = str((schema.get("tool") or {}).get("entry_point") or "")
+        if self.host != "maya":
+            return {
+                "ok": False,
+                "host": self.host,
+                "entry_point": resolved,
+                "status": "unsupported",
+                "error": "Indexed project-tool execution is currently qualified for Maya only.",
+            }
+        return self.run_operation(
+            "tool.call",
+            {"function": resolved, "args": list(args or []), "kwargs": dict(kwargs or {})},
+            approved=approved,
+            timeout=timeout,
+        )
+
+    def _indexed_tool_rows(self) -> list[dict[str, Any]]:
+        if self._indexed_tools is None:
+            from tech_connector.services.api_catalog_service import discover_dcc_api_catalog
+
+            catalog = discover_dcc_api_catalog(hosts=(self.host,))
+            self._indexed_tools = [
+                dict(item) for item in (catalog.get("hosts") or {}).get(self.host, [])
+            ]
+        return self._indexed_tools
+
+    @staticmethod
+    def _compact_indexed_tool(item: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "name": str(item.get("name") or ""),
+            "entry_point": str(item.get("entry_point") or ""),
+            "signature": str(item.get("signature") or ""),
+            "description": " ".join(str(item.get("docstring") or "").split())[:320],
+            "api_names": list(item.get("api_names") or []),
+            "source": f"{item.get('file_path', '')}:{item.get('line', 0)}",
+            "approval_required": True,
         }
 
     def sessions(self) -> dict[str, Any]:
@@ -381,6 +522,10 @@ def facade_contract(host: str) -> dict[str, Any]:
             "workflow_catalog", "offline_api_qualification", "validate_operation",
         ),
         "controlled_tools": ("select_session", "run_operation", "execute_python"),
+        "indexed_tool_discovery": (
+            "indexed_tool_catalog", "indexed_tool_schema", "run_indexed_tool",
+        ),
+        "individual_operation_tool_count": len(operations),
         "mutation_policy_environment": MUTATION_ENV,
         "raw_execution_policy_environment": RAW_EXECUTION_ENV,
     }

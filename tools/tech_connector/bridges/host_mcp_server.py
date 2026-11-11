@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from tech_connector.services.host_mcp_facade_service import HostMcpFacade, MCP_HOSTS
+from tech_connector.game_engine.integration.dcc_operation_service import dcc_operation_registry
 
 
 def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
@@ -81,9 +83,42 @@ def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
         """Run raw host code only when raw execution and mutation policies explicitly allow it."""
         return json.dumps(facade.execute_python(code, approved=approved, timeout=timeout), indent=2, default=str)
 
+    def indexed_tool_catalog(query: str = "", limit: int = 50, offset: int = 0) -> str:
+        """Search every public project-indexed host function without loading all schemas into context."""
+        return json.dumps(
+            facade.indexed_tool_catalog(query, limit=limit, offset=offset),
+            indent=2,
+            default=str,
+        )
+
+    def indexed_tool_schema(entry_point: str) -> str:
+        """Return the exact signature, documentation, source, and invocation contract for one indexed tool."""
+        return json.dumps(facade.indexed_tool_schema(entry_point), indent=2, default=str)
+
+    def run_indexed_tool(
+        entry_point: str,
+        args: list | None = None,
+        kwargs: dict | None = None,
+        approved: bool = False,
+        timeout: float = 60.0,
+    ) -> str:
+        """Run a verified project-indexed host function through the controlled invocation gate."""
+        return json.dumps(
+            facade.run_indexed_tool(
+                entry_point,
+                args,
+                kwargs,
+                approved=approved,
+                timeout=timeout,
+            ),
+            indent=2,
+            default=str,
+        )
+
     read_only_tools = {
         "status", "sessions", "operation_catalog", "capability_manifest",
         "workflow_catalog", "offline_api_qualification", "validate_operation",
+        "indexed_tool_catalog", "indexed_tool_schema",
     }
     for name, function in (
         ("status", status), ("sessions", sessions), ("select_session", select_session),
@@ -91,8 +126,35 @@ def create_host_mcp_server(host: str, *, fastmcp_class: Any | None = None):
         ("workflow_catalog", workflow_catalog), ("offline_api_qualification", offline_api_qualification),
         ("validate_operation", validate_operation),
         ("run_operation", run_operation), ("execute_python", execute_python),
+        ("indexed_tool_catalog", indexed_tool_catalog),
+        ("indexed_tool_schema", indexed_tool_schema),
+        ("run_indexed_tool", run_indexed_tool),
     ):
         register(name, function, read_only=name in read_only_tools)
+
+    def operation_wrapper(operation_key: str, description: str):
+        def invoke(params: dict | None = None, approved: bool = False, timeout: float = 60.0) -> str:
+            return json.dumps(
+                facade.run_operation(
+                    operation_key,
+                    params,
+                    approved=approved,
+                    timeout=timeout,
+                ),
+                indent=2,
+                default=str,
+            )
+
+        invoke.__doc__ = description or f"Run the registered {operation_key} operation."
+        return invoke
+
+    for operation_key, operation in sorted(dcc_operation_registry(facade.host).items()):
+        safe_name = re.sub(r"[^A-Za-z0-9_]+", "_", operation_key).strip("_")
+        register(
+            f"operation_{safe_name}",
+            operation_wrapper(operation_key, str(getattr(operation, "description", ""))),
+            read_only=not bool(getattr(operation, "mutates_project", False)),
+        )
     return server
 
 

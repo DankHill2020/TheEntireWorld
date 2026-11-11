@@ -230,3 +230,75 @@ def test_native_mcp_plan_survives_route_and_provider_compilation():
     assert decision.requires_confirmation is False
     assert plan["actions"][0]["type"] == "mcp_read_tool"
     assert plan["actions"][0]["args"]["tool"] == "maya_status"
+
+
+def test_host_mcp_lists_every_registered_operation_as_an_individual_tool():
+    from tech_connector.bridges.host_mcp_server import create_host_mcp_server
+    from tech_connector.game_engine.integration.dcc_operation_service import dcc_operation_registry
+
+    class FakeFastMcp:
+        def __init__(self, _name):
+            self.tools = []
+
+        def tool(self, **options):
+            def decorate(function):
+                self.tools.append((function.__name__, options))
+                return function
+
+            return decorate
+
+    server = create_host_mcp_server("maya", fastmcp_class=FakeFastMcp)
+    names = {name for name, _options in server.tools}
+
+    assert "maya_indexed_tool_catalog" in names
+    assert "maya_indexed_tool_schema" in names
+    assert "maya_run_indexed_tool" in names
+    assert "maya_operation_scene_ls" in names
+    assert "maya_operation_rigging_create_rig" in names
+    operation_tools = {
+        name
+        for name in names
+        if name.startswith("maya_operation_") and name != "maya_operation_catalog"
+    }
+    assert len(operation_tools) == len(dcc_operation_registry("maya"))
+    assert len(names) == 13 + len(dcc_operation_registry("maya"))
+
+
+def test_indexed_maya_project_tools_are_searchable_and_controlled(monkeypatch):
+    from tech_connector.services.host_mcp_facade_service import HostMcpFacade
+
+    monkeypatch.setattr(
+        "tech_connector.services.api_catalog_service.discover_dcc_api_catalog",
+        lambda **_kwargs: {
+            "hosts": {
+                "maya": [{
+                    "host": "maya",
+                    "name": "build_character_rig",
+                    "entry_point": "maya_tools.rigging.build_character_rig",
+                    "signature": "build_character_rig(character_name, scale=1.0)",
+                    "params": [],
+                    "outputs": [],
+                    "docstring": "Build a production character rig.",
+                    "file_path": "maya_tools/rigging.py",
+                    "line": 42,
+                    "api_names": ["build_character_rig"],
+                }],
+            },
+        },
+    )
+    facade = HostMcpFacade("maya", bridge=object(), environment={})
+
+    catalog = facade.indexed_tool_catalog("character rig")
+    schema = facade.indexed_tool_schema("build_character_rig")
+    blocked = facade.run_indexed_tool(
+        "maya_tools.rigging.build_character_rig",
+        kwargs={"character_name": "Hero"},
+        approved=True,
+    )
+
+    assert catalog["total_indexed"] == 1
+    assert catalog["tools"][0]["entry_point"] == "maya_tools.rigging.build_character_rig"
+    assert schema["ok"] is True
+    assert schema["invocation"]["approval_required"] is True
+    assert blocked["status"] == "approval_required"
+    assert facade.status()["indexed_tool_count"] == 463

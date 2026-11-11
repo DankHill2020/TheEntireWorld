@@ -152,7 +152,7 @@ class NativeMcpClientService:
         *,
         timeout: float = 4.0,
         cache_ttl: float = 300.0,
-        max_tools: int = 40,
+        max_tools: int = 128,
     ) -> dict[str, Any]:
         """Return a credential-free capability packet for prompt planning.
 

@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from collections import Counter
+from functools import lru_cache
 from pathlib import Path
 import re
-from typing import Any
+from typing import Any, Iterable
 
 from tech_connector.models.constants import TOOLS_ROOT
 from tech_connector.services.tool_discovery_service import extract_symbols_from_file
@@ -36,6 +37,34 @@ KNOWN_DCC_API_DEPENDENCIES = {
         }
     ],
 }
+
+
+@lru_cache(maxsize=32)
+def count_dcc_api_functions(host: str, tools_root: str = "") -> int:
+    """Count public module-level project functions without building full schemas."""
+    normalized = str(host or "").strip().casefold()
+    if normalized == "max":
+        normalized = "3dsmax"
+    root = Path(tools_root or TOOLS_ROOT)
+    count = 0
+    declaration = re.compile(r"^(?:async\s+def|def)\s+([A-Za-z_]\w*)\s*\(", re.MULTILINE)
+    for package in DCC_HOST_PACKAGES.get(normalized, ()):
+        package_dir = root / package
+        if not package_dir.exists():
+            continue
+        for path in package_dir.rglob("*.py"):
+            if "__pycache__" in path.parts or path.name == "__init__.py":
+                continue
+            try:
+                source = path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            count += sum(
+                1
+                for match in declaration.finditer(source)
+                if not match.group(1).startswith("_")
+            )
+    return count
 
 
 def _module_from_path(path: Path, package: str) -> str:
@@ -127,13 +156,20 @@ def discover_dcc_api_catalog(
     *,
     tools_root: str | Path | None = None,
     aliases: dict[str, dict[str, str]] | None = None,
+    hosts: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     """Discover public DCC functions and their official API call forms."""
     root = Path(tools_root or TOOLS_ROOT)
     aliases = aliases or {}
-    hosts: dict[str, list[dict[str, Any]]] = {}
+    selected_hosts = set()
+    for selected in hosts or DCC_HOST_PACKAGES:
+        normalized = str(selected or "").strip().casefold()
+        selected_hosts.add("3dsmax" if normalized == "max" else normalized)
+    host_catalogs: dict[str, list[dict[str, Any]]] = {}
 
     for host, packages in DCC_HOST_PACKAGES.items():
+        if host not in selected_hosts:
+            continue
         symbols: list[dict[str, Any]] = []
         for package in packages:
             package_dir = root / package
@@ -188,12 +224,12 @@ def discover_dcc_api_catalog(
                 by_module=by_module,
                 alias_by_target=alias_by_target,
             )
-        hosts[host] = sorted(symbols, key=lambda item: (not bool(item["api_names"]), item["name"].lower(), item["entry_point"]))
+        host_catalogs[host] = sorted(symbols, key=lambda item: (not bool(item["api_names"]), item["name"].lower(), item["entry_point"]))
 
     return {
         "schema": "tech_connector.api_catalog.v1",
         "tools_root": str(root),
-        "hosts": hosts,
+        "hosts": host_catalogs,
     }
 
 
