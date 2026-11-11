@@ -29,6 +29,7 @@ PAGES = (
     ("ui/GARDEN.md", "garden.html", "Garden UI and workflows"),
     ("ui/OPHANIM.md", "ophanim.html", "Ophanim UI and workflows"),
     ("UI_USER_GUIDE.md", "desktop.html", "Desktop guide"),
+    ("MCP_USER_GUIDE.md", "mcp.html", "MCP and agent tools"),
     ("ui/WORKSPACES.md", "workspaces.html", "Desktop workspaces"),
     ("ui/HOTKEYS.md", "hotkeys.html", "Keyboard shortcuts"),
     ("ui/TOOLING_REFERENCE.md", "tooling.html", "Menus and tooling"),
@@ -57,6 +58,7 @@ PAGES = (
     ("../examples/api/README.md", "api-examples.html", "API examples"),
     ("DIRECT_DCC_BRIDGE.md", "dcc-bridge.html", "DCC bridge"),
     ("BRIDGE_ARCHITECTURE.md", "bridge-architecture.html", "Bridge architecture"),
+    ("HOST_MCP_INTEGRATION.md", "mcp-architecture.html", "MCP architecture"),
     ("PLUGIN_ARCHITECTURE.md", "plugin-architecture.html", "Plugin architecture"),
     ("MOBILE_REMOTE_RELAY.md", "mobile-relay.html", "Mobile second screen"),
     ("FEDERATED_DCC_VIEWPORT.md", "federated-viewport.html", "Federated viewport"),
@@ -66,11 +68,11 @@ PAGES = (
 )
 
 NAV_GROUPS = (
-    ("Start here", ("index.html", "garden.html", "ophanim.html", "desktop.html", "workspaces.html", "hotkeys.html", "tooling.html", "assets.html", "ophanim-tools.html")),
+    ("Start here", ("index.html", "garden.html", "ophanim.html", "desktop.html", "mcp.html", "workspaces.html", "hotkeys.html", "tooling.html", "assets.html", "ophanim-tools.html")),
     ("Configure and extend", ("modules-and-languages.html", "add-a-host.html", "customization.html", "project-edit-convergence.html")),
     ("API and catalogs", ("api.html", "native-dcc-api.html", "integrations.html", "headless-api.html", "reasoning-api.html", "dcc-function-catalog.html", "llm-queue.html", "licensing-api.html", "licensing-architecture.html", "source-access.html", "api-examples.html")),
     ("Engine", ("engine-editors.html", "engine-animation.html", "conversion.html", "engine-parity.html", "engine-assets.html")),
-    ("Technical setup", ("dcc-bridge.html", "bridge-architecture.html", "plugin-architecture.html", "mobile-relay.html", "federated-viewport.html", "dcc-operations.html", "unreal-operations.html", "models.html")),
+    ("Technical setup", ("dcc-bridge.html", "bridge-architecture.html", "mcp-architecture.html", "plugin-architecture.html", "mobile-relay.html", "federated-viewport.html", "dcc-operations.html", "unreal-operations.html", "models.html")),
 )
 
 SOURCE_INVENTORIES = (
