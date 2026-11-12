@@ -31,6 +31,7 @@ PAGES = (
     ("UI_USER_GUIDE.md", "desktop.html", "Desktop guide"),
     ("CODE_INTELLIGENCE_GUIDE.md", "code-intelligence.html", "Function consolidation and docstrings"),
     ("MCP_USER_GUIDE.md", "mcp.html", "MCP and agent tools"),
+    ("UNREAL_MCP_AUTODETECTION_WALKTHROUGH.md", "unreal-mcp-autodetection.html", "Unreal MCP auto-detection"),
     ("ui/WORKSPACES.md", "workspaces.html", "Desktop workspaces"),
     ("ui/HOTKEYS.md", "hotkeys.html", "Keyboard shortcuts"),
     ("ui/TOOLING_REFERENCE.md", "tooling.html", "Menus and tooling"),
@@ -69,7 +70,7 @@ PAGES = (
 )
 
 NAV_GROUPS = (
-    ("Start here", ("index.html", "garden.html", "ophanim.html", "desktop.html", "code-intelligence.html", "mcp.html", "workspaces.html", "hotkeys.html", "tooling.html", "assets.html", "ophanim-tools.html")),
+    ("Start here", ("index.html", "garden.html", "ophanim.html", "desktop.html", "code-intelligence.html", "mcp.html", "unreal-mcp-autodetection.html", "workspaces.html", "hotkeys.html", "tooling.html", "assets.html", "ophanim-tools.html")),
     ("Configure and extend", ("modules-and-languages.html", "add-a-host.html", "customization.html", "project-edit-convergence.html")),
     ("API and catalogs", ("api.html", "native-dcc-api.html", "integrations.html", "headless-api.html", "reasoning-api.html", "dcc-function-catalog.html", "llm-queue.html", "licensing-api.html", "licensing-architecture.html", "source-access.html", "api-examples.html")),
     ("Engine", ("engine-editors.html", "engine-animation.html", "conversion.html", "engine-parity.html", "engine-assets.html")),

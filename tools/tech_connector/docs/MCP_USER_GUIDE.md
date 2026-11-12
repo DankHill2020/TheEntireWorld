@@ -1,6 +1,6 @@
 # MCP and agent tools
 
-[UI library](ui/README.md) · [Desktop guide](UI_USER_GUIDE.md) · [Connected applications](ui/DCC_WORKFLOWS.md) · [Technical architecture](HOST_MCP_INTEGRATION.md)
+[UI library](ui/README.md) · [Desktop guide](UI_USER_GUIDE.md) · [Connected applications](ui/DCC_WORKFLOWS.md) · [Unreal auto-detection walkthrough](UNREAL_MCP_AUTODETECTION_WALKTHROUGH.md) · [Technical architecture](HOST_MCP_INTEGRATION.md)
 
 MCP lets an assistant discover and use tools exposed by Tech Connector, a DCC application, or another trusted service. It is optional. Direct application controls, Pipelines, and manual workflows continue to work without importing any external MCP server.
 
@@ -79,6 +79,12 @@ Before import, Tech Connector asks you to trust the configuration because a loca
 - Imported servers remain available when built-in definitions are restored.
 
 Restart an active routed chat after import so it receives the updated tool list.
+
+## Unreal repository auto-detection example
+
+For a complete first-time example with a repository-root `.mcp.json`, an Unreal project selected one folder below it, Epic's session-based HTTP endpoint, a Monolith stdio proxy, report-only Yarin discovery, and `ue_python.py` fallback behavior, follow the [Unreal MCP auto-detection walkthrough](UNREAL_MCP_AUTODETECTION_WALKTHROUGH.md).
+
+The walkthrough also explains the important live-demo boundary: open Unreal before the routed chat when possible, and restart the chat if Epic MCP was unavailable when its session started.
 
 ## Safety and approval
 

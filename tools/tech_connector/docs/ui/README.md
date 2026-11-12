@@ -24,6 +24,9 @@ Open this library inside the app with **Help > UI Guide & Hotkeys...**. The page
 - [Menus and tooling](TOOLING_REFERENCE.md): where to find the major suites and connected apps.
 - [MCP and agent tools](../MCP_USER_GUIDE.md): restore built-in servers,
   import an existing setup, confirm live DCC access, and understand approvals.
+- [Unreal MCP auto-detection walkthrough](../UNREAL_MCP_AUTODETECTION_WALKTHROUGH.md):
+  test a repository-root configuration, Epic MCP, a proxy server, Unreal settings,
+  fallbacks, and first-session recovery.
 - [Assets browser](ASSETS.md): search, preview, import, and validation controls.
 - [Ophanim image editor](OPHANIM_TOOLS.md): image and texture review actions.
 

@@ -41,6 +41,7 @@ class DocumentationImageLayoutTests(unittest.TestCase):
             for title,relative in _PAGES:
                 if relative not in {
                     "MCP_USER_GUIDE.md",
+                    "UNREAL_MCP_AUTODETECTION_WALKTHROUGH.md",
                     "ui/GARDEN.md", "ui/OPHANIM.md",
                     "ui/DCC_WORKFLOWS.md", "ui/ENGINE_EDITORS.md",
                     "ui/ENGINE_ANIMATION.md", "ui/CONVERSION.md",
@@ -58,6 +59,16 @@ class DocumentationImageLayoutTests(unittest.TestCase):
             "Restore built-in MCP tools", "Configured", "Capability Status",
             "Import selected", "TECH_CONNECTOR_MCP_ALLOW_MUTATION",
             "TECH_CONNECTOR_MCP_ALLOW_RAW_EXECUTION", "## Troubleshooting",
+        ):
+            self.assertIn(phrase,body)
+
+    def test_unreal_mcp_walkthrough_covers_detection_and_recovery(self):
+        docs_root=Path(__file__).resolve().parents[2]/"docs"
+        body=(docs_root/"UNREAL_MCP_AUTODETECTION_WALKTHROUGH.md").read_text(encoding="utf-8")
+        for phrase in (
+            "nearest repository root", "Automatically use detected MCP servers",
+            "Mcp-Session-Id", "monolith_proxy.exe", "busy or slow",
+            "ue_python.py", "Yarin", "What automatic detection does not do",
         ):
             self.assertIn(phrase,body)
 

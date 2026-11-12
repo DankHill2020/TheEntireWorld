@@ -28,6 +28,7 @@ _PAGES = (
     ("Ophanim UI and workflows", "ui/OPHANIM.md"),
     ("Desktop guide", "UI_USER_GUIDE.md"),
     ("MCP and agent tools", "MCP_USER_GUIDE.md"),
+    ("Unreal MCP auto-detection", "UNREAL_MCP_AUTODETECTION_WALKTHROUGH.md"),
     ("Desktop workspaces", "ui/WORKSPACES.md"),
     ("Keyboard shortcuts", "ui/HOTKEYS.md"),
     ("Menus and tooling", "ui/TOOLING_REFERENCE.md"),
