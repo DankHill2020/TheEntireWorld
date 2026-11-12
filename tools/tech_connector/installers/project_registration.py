@@ -128,8 +128,14 @@ def merge_packaged_tools_into_project(
         settings["tools_project_dir"] = str(project)
         configured = [str(value) for value in settings.get("tool_bundle_dirs") or [] if value]
         project_value = str(project)
+        # The optional copy is the user's active project, not a separately
+        # mounted bundle. Registering it as both caused the licensed-bundle
+        # composer to remove the project from the UI tree before access was
+        # evaluated. Keep the installed app's bundled tools registrations, but
+        # remove this project path if an earlier installer added it.
         settings["tool_bundle_dirs"] = [
-            project_value, *(item for item in configured if item != project_value)
+            item for item in configured
+            if Path(item).expanduser().resolve() != project
         ]
         save_settings_fn(settings)
         return {

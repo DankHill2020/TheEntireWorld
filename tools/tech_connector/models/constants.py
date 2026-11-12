@@ -13,21 +13,25 @@ APP_ROOT = Path(__file__).resolve().parent.parent
 APP_PACKAGE = "tech_connector"
 APP_DISPLAY_NAME = "The Entire World Tech Connector"
 APP_SHORT_NAME = "Tech Connector"
-APP_VERSION = "v6.7-beta.8"
+APP_VERSION = "v6.7-beta.9"
 LOGO_PATH = APP_ROOT / "assets" / "tech_connector_logo.png"
 FALLBACK_LOGO_PATH = APP_ROOT / "assets" / "the_entire_world_logo.png"
 
 def _detect_tools_root() -> Path:
+    # A frozen install owns one canonical, visible tools tree beside the
+    # executable. Prefer it over inherited development-machine environment
+    # variables so a packaged UI can never fall back to its private ``bin``
+    # runtime when the installer has supplied the real tools directory.
+    if getattr(sys, "frozen", False):
+        installed_tools = Path(sys.executable).resolve().parent / "tools"
+        if installed_tools.is_dir():
+            return installed_tools
     configured = (
         os.environ.get("TOOLSROOT", "").strip()
         or os.environ.get("AI_STUDIO_TOOLS_ROOT", "").strip()
     )
     if configured:
         return Path(configured).expanduser().resolve()
-    if getattr(sys, "frozen", False):
-        installed_tools = Path(sys.executable).resolve().parent / "tools"
-        if installed_tools.is_dir():
-            return installed_tools
     for candidate in [APP_ROOT] + list(APP_ROOT.parents):
         if candidate.name.lower() == "tools":
             return candidate

@@ -213,13 +213,21 @@ def compose_project_roots_with_bundles(
     """Keep ordinary roots and replace configured bundles with authorized tools."""
     accesses = evaluate_tool_bundles(settings, claims, connector_version)
     bundle_roots = {access.bundle.root for access in accesses}
+    active_text = str((settings or {}).get("active_project") or "").strip()
+    try:
+        active_root = Path(active_text).expanduser().resolve() if active_text else None
+    except (OSError, RuntimeError):
+        active_root = Path(active_text).expanduser() if active_text else None
     output: list[str] = []
     for raw in project_roots:
         try:
             path = Path(raw).expanduser().resolve()
         except (OSError, RuntimeError):
             path = Path(raw).expanduser()
-        if path in bundle_roots:
+        # An active project remains visible even if an older installer also
+        # recorded that same path as a bundle. Bundle capability checks govern
+        # the added tool roots; they must not erase the user's project tree.
+        if path in bundle_roots and path != active_root:
             continue
         value = str(path)
         if value not in output:

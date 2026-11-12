@@ -71,6 +71,22 @@ def _relocate_saved_settings(data: dict) -> dict:
             relocated[list_key] = [
                 _relocate_legacy_app_path(value) for value in values
             ]
+    active_text = str(relocated.get("active_project") or "").strip()
+    bundle_dirs = relocated.get("tool_bundle_dirs")
+    if active_text and isinstance(bundle_dirs, list):
+        try:
+            active = Path(active_text).expanduser().resolve()
+        except (OSError, RuntimeError):
+            active = Path(active_text).expanduser()
+        cleaned = []
+        for value in bundle_dirs:
+            try:
+                candidate = Path(str(value)).expanduser().resolve()
+            except (OSError, RuntimeError):
+                candidate = Path(str(value)).expanduser()
+            if candidate != active:
+                cleaned.append(value)
+        relocated["tool_bundle_dirs"] = cleaned
     return relocated
 
 
@@ -340,11 +356,10 @@ def load_settings(*, credential_store=None) -> dict:
     }
     if SETTINGS_PATH.exists():
         try:
-            data = _relocate_saved_settings(
-                json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-            )
+            saved_payload = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
+            data = _relocate_saved_settings(saved_payload)
             store = _credential_store(credential_store)
-            migrated = False
+            migrated = data != saved_payload
             for key in _SECRET_SETTING_KEYS:
                 plaintext_value = str(data.pop(key, "") or "")
                 if plaintext_value:

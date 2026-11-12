@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 
 from tech_connector.models import project
 from tech_connector.services.tool_bundle_service import compose_project_roots_with_bundles
+from tech_connector.services import tool_bundle_service
 
 
 class ProjectRootOverlapTests(unittest.TestCase):
@@ -33,6 +34,27 @@ class ProjectRootOverlapTests(unittest.TestCase):
                 {}, [str(parent), str(child)], None
             )
             self.assertEqual(roots, (str(parent),))
+
+    def test_active_project_is_not_removed_when_legacy_settings_also_register_it_as_bundle(self):
+        with TemporaryDirectory() as temporary:
+            project_root = Path(temporary) / "project"
+            project_root.mkdir()
+            bundle = object()
+            access = type("Access", (), {
+                "bundle": type("Bundle", (), {"root": project_root})(),
+                "decision": type("Decision", (), {"allowed": False})(),
+            })()
+            original = tool_bundle_service.evaluate_tool_bundles
+            tool_bundle_service.evaluate_tool_bundles = lambda *_args, **_kwargs: (access,)
+            try:
+                roots = compose_project_roots_with_bundles(
+                    {"active_project": str(project_root)},
+                    [str(project_root)],
+                    None,
+                )
+            finally:
+                tool_bundle_service.evaluate_tool_bundles = original
+            self.assertEqual(roots, (str(project_root),))
 
 
 if __name__ == "__main__":

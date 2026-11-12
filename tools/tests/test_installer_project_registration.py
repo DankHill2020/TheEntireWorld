@@ -84,7 +84,7 @@ def test_register_bundled_tools_keeps_the_bundle_separate_from_projects(tmp_path
     assert saved == [{"tool_bundle_dirs": [str(bundle.resolve()), "C:/older"]}]
 
 
-def test_merge_packaged_tools_copies_curated_files_and_registers_project(tmp_path):
+def test_merge_packaged_tools_copies_curated_files_and_keeps_project_separate_from_bundles(tmp_path):
     source = tmp_path / "installed" / "tools"
     source.mkdir(parents=True)
     _write_combined_package(source, {
@@ -100,7 +100,10 @@ def test_merge_packaged_tools_copies_curated_files_and_registers_project(tmp_pat
     result = merge_packaged_tools_into_project(
         str(project),
         str(source),
-        load_settings_fn=lambda: {"theme": "dark"},
+        load_settings_fn=lambda: {
+            "theme": "dark",
+            "tool_bundle_dirs": [str(project), str(source)],
+        },
         save_settings_fn=lambda settings: saved.append(dict(settings)),
     )
 
@@ -109,7 +112,7 @@ def test_merge_packaged_tools_copies_curated_files_and_registers_project(tmp_pat
     assert (project / "maya_tools" / "menu.py").read_text(encoding="utf-8") == "MENU = True\n"
     assert marker.read_text(encoding="utf-8") == "keep"
     assert saved[0]["tools_project_dir"] == str(project.resolve())
-    assert saved[0]["tool_bundle_dirs"][0] == str(project.resolve())
+    assert saved[0]["tool_bundle_dirs"] == [str(source)]
     assert (project / ".tech_connector" / "install_receipts" / "combined-package.json").is_file()
 
 
