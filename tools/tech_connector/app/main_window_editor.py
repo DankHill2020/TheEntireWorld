@@ -1205,6 +1205,20 @@ class MainWindowEditorMixin:
         load_lazy_roots(self.project_tree, self.project_roots(), self.style())
         self.status.setText("Project loaded")
         self.update_project_header(check_vcs=False)
+        # Prime only the visible root level after the tree has painted.  The
+        # roots remain collapsed, but their first-level entries are ready when
+        # the user clicks the disclosure arrow.  Deeper folders stay lazy.
+        QTimer.singleShot(40, self._prefetch_project_tree_roots)
+
+    def _prefetch_project_tree_roots(self):
+        tree = getattr(self, "project_tree", None)
+        if tree is None:
+            return
+        for index in range(min(4, tree.topLevelItemCount())):
+            item = tree.topLevelItem(index)
+            if item is None or item.data(0, Qt.UserRole + 1) != "unloaded":
+                continue
+            self.on_project_tree_expanded(item)
 
     def update_project_header(self, *, check_vcs: bool = True):
         active = self.settings.get("active_project", "")
@@ -3190,7 +3204,8 @@ class MainWindowEditorMixin:
                 item.setData(0, Qt.UserRole + 1, "loading")
             finally:
                 tree.setUpdatesEnabled(True)
-                tree.viewport().update()
+                if item.isExpanded():
+                    tree.viewport().update()
 
             try:
                 self.status.setText(
@@ -3204,6 +3219,8 @@ class MainWindowEditorMixin:
                 if not first_batch["received"]:
                     item.takeChildren()
                 item.setData(0, Qt.UserRole + 1, "loaded")
+                if item.isExpanded():
+                    item.treeWidget().viewport().update()
                 try:
                     self.status.setText(
                         f"Loaded {Path(loaded_path).name}: {int(total)} items"
