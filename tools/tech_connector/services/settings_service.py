@@ -44,12 +44,20 @@ def _relocate_legacy_app_path(value: object) -> object:
     if not isinstance(value, str) or not value.strip():
         return value
     normalized = value.replace("\\", "/")
-    marker = "/the_entire_world_ai_studio"
-    if marker not in normalized.lower():
-        return value
-    marker_index = normalized.lower().index(marker)
-    suffix = normalized[marker_index + len(marker) :].lstrip("/")
-    return str(APP_ROOT / Path(suffix)) if suffix else str(APP_ROOT)
+    lowered = normalized.lower()
+    legacy_markers = (
+        "/the_entire_world_ai_studio",
+        "/tech connector core/_internal/tech_connector",
+        "/tech connector + official tools bundle/_internal/tech_connector",
+        "/tech connector/bin/tech_connector",
+    )
+    for marker in legacy_markers:
+        if marker not in lowered:
+            continue
+        marker_index = lowered.index(marker)
+        suffix = normalized[marker_index + len(marker) :].lstrip("/")
+        return str(APP_ROOT / Path(suffix)) if suffix else str(APP_ROOT)
+    return value
 
 
 def _relocate_saved_settings(data: dict) -> dict:

@@ -29,10 +29,12 @@ def test_frozen_build_bundles_and_smoke_tests_matched_qt_runtime():
         "PySide6.QtQuick3D",
     ):
         assert f'"{module}"' in source
-    assert "_internal\\PySide6\\Qt6Core.dll" in source
-    assert '$foreignIcu = Join-Path $frozenInternalDir "icuuc.dll"' in source
-    assert source.index('$foreignIcu = Join-Path $frozenInternalDir "icuuc.dll"') < source.index('$env:TECH_CONNECTOR_SMOKE_TEST = "ui"')
+    assert '"--contents-directory", "bin"' in source
+    assert "bin\\PySide6\\Qt6Core.dll" in source
+    assert '$foreignIcu = Join-Path $frozenBinDir "icuuc.dll"' in source
+    assert source.index('$foreignIcu = Join-Path $frozenBinDir "icuuc.dll"') < source.index('$env:TECH_CONNECTOR_SMOKE_TEST = "ui"')
     assert '$env:TECH_CONNECTOR_SMOKE_TEST = "ui"' in source
+    assert '$env:AI_STUDIO_APP_DIR = $smokeAppDir' in source
     assert source.index('$env:TECH_CONNECTOR_SMOKE_TEST = "ui"') < source.index("Portable zip:")
 
 

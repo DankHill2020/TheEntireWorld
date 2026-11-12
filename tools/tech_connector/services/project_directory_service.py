@@ -49,10 +49,13 @@ class ProjectDirectories:
 
 def resolve_project_directories(settings: Mapping[str, Any] | None = None) -> ProjectDirectories:
     values = settings or {}
-    tools = _resolved(
-        values.get("tools_project_dir") or values.get("active_project"),
-        TOOLS_ROOT,
-    )
+    configured_tools = values.get("tools_project_dir") or values.get("active_project")
+    tools = _resolved(configured_tools, TOOLS_ROOT)
+    # A removed optional project copy must not prevent the desktop app from
+    # starting. Keep the saved choice untouched so a temporarily disconnected
+    # drive can be used again later, but use the bundled tools for this run.
+    if configured_tools and not tools.is_dir():
+        tools = TOOLS_ROOT.resolve()
     custom_game = bool(values.get("custom_game_project_dir", False))
     custom_art = bool(values.get("custom_art_source_dir", False))
     game_default = tools / "TCGame"

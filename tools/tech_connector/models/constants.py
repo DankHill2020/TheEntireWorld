@@ -13,7 +13,7 @@ APP_ROOT = Path(__file__).resolve().parent.parent
 APP_PACKAGE = "tech_connector"
 APP_DISPLAY_NAME = "The Entire World Tech Connector"
 APP_SHORT_NAME = "Tech Connector"
-APP_VERSION = "v6.7-beta.7"
+APP_VERSION = "v6.7-beta.8"
 LOGO_PATH = APP_ROOT / "assets" / "tech_connector_logo.png"
 FALLBACK_LOGO_PATH = APP_ROOT / "assets" / "the_entire_world_logo.png"
 
@@ -24,6 +24,10 @@ def _detect_tools_root() -> Path:
     )
     if configured:
         return Path(configured).expanduser().resolve()
+    if getattr(sys, "frozen", False):
+        installed_tools = Path(sys.executable).resolve().parent / "tools"
+        if installed_tools.is_dir():
+            return installed_tools
     for candidate in [APP_ROOT] + list(APP_ROOT.parents):
         if candidate.name.lower() == "tools":
             return candidate

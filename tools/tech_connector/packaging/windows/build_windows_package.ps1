@@ -330,6 +330,7 @@ $pyiArgs = @(
     "--noconfirm",
     "--windowed",
     "--onedir",
+    "--contents-directory", "bin",
     "--name", $exeName,
     "--distpath", $freezeRoot,
     "--workpath", (Join-Path $buildRoot "pyinstaller-work"),
@@ -390,32 +391,6 @@ if (Test-Path -LiteralPath $godotInstallerBatch) {
     )
 }
 
-if ($canonicalTier -eq "combined") {
-    foreach ($toolDirectory in @(
-        "blender_tools",
-        "houdini_tools",
-        "max_tools",
-        "maya_tools",
-        "motionbuilder_tools",
-        "substance_painter_tools",
-        "unreal_tools",
-        "utilities",
-        "plugins",
-        "custom_qt"
-    )) {
-        $toolSource = Join-Path $stageDir $toolDirectory
-        if (Test-Path -LiteralPath $toolSource -PathType Container) {
-            $pyiArgs += @("--add-data", "$toolSource;$toolDirectory")
-        }
-    }
-    foreach ($toolManifest in @("official_tools_bundle.json", "OFFICIAL_TOOLS_README.md")) {
-        $manifestSource = Join-Path $stageDir $toolManifest
-        if (Test-Path -LiteralPath $manifestSource -PathType Leaf) {
-            $pyiArgs += @("--add-data", "$manifestSource;.")
-        }
-    }
-}
-
 & $venvPython -m PyInstaller @pyiArgs
 
 $frozenAppDir = Join-Path $freezeRoot $exeName
@@ -439,26 +414,32 @@ if ($canonicalTier -eq "combined") {
 # PySide6 6.11 uses the Windows ICU compatibility DLL on supported Windows
 # releases. Keeping the unrelated DLL ahead of System32 makes QtCore fail with
 # "procedure could not be found" before QApplication exists.
-$frozenInternalDir = Join-Path $frozenAppDir "_internal"
-$foreignIcu = Join-Path $frozenInternalDir "icuuc.dll"
+$frozenBinDir = Join-Path $frozenAppDir "bin"
+if (-not (Test-Path -LiteralPath $frozenBinDir -PathType Container)) {
+    throw "Frozen app is missing its private runtime folder: bin"
+}
+if (Test-Path -LiteralPath (Join-Path $frozenAppDir "_internal")) {
+    throw "Frozen app still contains the obsolete _internal runtime folder."
+}
+$foreignIcu = Join-Path $frozenBinDir "icuuc.dll"
 if (Test-Path -LiteralPath $foreignIcu -PathType Leaf) {
     Remove-Item -LiteralPath $foreignIcu -Force
-    Get-ChildItem -LiteralPath $frozenInternalDir -File -Filter "icudt*.dll" | ForEach-Object {
+    Get-ChildItem -LiteralPath $frozenBinDir -File -Filter "icudt*.dll" | ForEach-Object {
         Remove-Item -LiteralPath $_.FullName -Force
     }
 }
 foreach ($requiredFile in @(
-    "_internal\PySide6\QtCore.pyd",
-    "_internal\PySide6\Qt6Core.dll",
-    "_internal\tech_connector\config\licensing.json",
-    "_internal\tech_connector\docs\ui\README.md",
-    "_internal\tech_connector\game_engine\native\bin\tc_graph_runtime.dll",
-    "_internal\tech_connector\game_engine\native\bin\tc_player.exe",
-    "_internal\tech_connector\mobile_app\index.html"
-    "_internal\tech_connector\bridges\godot\plugin.cfg"
-    "_internal\tech_connector\bridges\godot\tech_connector_bridge.gd"
-    "_internal\tech_connector\installers\Install_Godot_AI_Studio_Bridge.bat"
-    "_internal\tech_connector\plugins\plugin_registry.json"
+    "bin\PySide6\QtCore.pyd",
+    "bin\PySide6\Qt6Core.dll",
+    "bin\tech_connector\config\licensing.json",
+    "bin\tech_connector\docs\ui\README.md",
+    "bin\tech_connector\game_engine\native\bin\tc_graph_runtime.dll",
+    "bin\tech_connector\game_engine\native\bin\tc_player.exe",
+    "bin\tech_connector\mobile_app\index.html"
+    "bin\tech_connector\bridges\godot\plugin.cfg"
+    "bin\tech_connector\bridges\godot\tech_connector_bridge.gd"
+    "bin\tech_connector\installers\Install_Godot_AI_Studio_Bridge.bat"
+    "bin\tech_connector\plugins\plugin_registry.json"
 )) {
     $requiredPath = Join-Path $frozenAppDir $requiredFile
     if (-not (Test-Path -LiteralPath $requiredPath -PathType Leaf)) {
@@ -466,24 +447,6 @@ foreach ($requiredFile in @(
     }
 }
 if ($canonicalTier -eq "combined") {
-    foreach ($requiredToolPath in @(
-        "_internal\official_tools_bundle.json",
-        "_internal\blender_tools",
-        "_internal\houdini_tools",
-        "_internal\max_tools",
-        "_internal\maya_tools",
-        "_internal\motionbuilder_tools",
-        "_internal\substance_painter_tools",
-        "_internal\unreal_tools",
-        "_internal\utilities",
-        "_internal\plugins",
-        "_internal\custom_qt"
-    )) {
-        $requiredTool = Join-Path $frozenAppDir $requiredToolPath
-        if (-not (Test-Path -LiteralPath $requiredTool)) {
-            throw "Combined frozen app is missing Official Tools content: $requiredToolPath"
-        }
-    }
     foreach ($requiredInstalledToolPath in @(
         "tools\PACKAGE_MANIFEST.json",
         "tools\official_tools_bundle.json",
@@ -506,11 +469,44 @@ if ($canonicalTier -eq "combined") {
             throw "Combined install is missing curated tools content: $requiredInstalledToolPath"
         }
     }
+    foreach ($duplicatedToolPath in @(
+        "bin\official_tools_bundle.json",
+        "bin\blender_tools",
+        "bin\houdini_tools",
+        "bin\max_tools",
+        "bin\maya_tools",
+        "bin\motionbuilder_tools",
+        "bin\substance_painter_tools",
+        "bin\unreal_tools",
+        "bin\utilities",
+        "bin\plugins",
+        "bin\custom_qt"
+    )) {
+        if (Test-Path -LiteralPath (Join-Path $frozenAppDir $duplicatedToolPath)) {
+            throw "Curated tools were duplicated into the private runtime: $duplicatedToolPath"
+        }
+    }
+}
+
+# Keep PyInstaller's native runtime private. Product-owned binaries inside the
+# visible tools mirror are intentional tool payloads; generated DLL/PYD files
+# must otherwise remain under bin.
+Get-ChildItem -LiteralPath $frozenAppDir -Recurse -File | Where-Object {
+    $_.Extension -in @(".dll", ".pyd") -and
+    -not $_.FullName.StartsWith($frozenBinDir + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase) -and
+    -not $_.FullName.StartsWith((Join-Path $frozenAppDir "tools") + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)
+} | ForEach-Object {
+    throw "Frozen runtime binary escaped the private bin folder: $($_.FullName)"
 }
 
 # Verify that the frozen executable dispatches the background indexer without
 # opening a second desktop window. The help request must exit on its own; the
 # old behavior launched the full UI here and timed out.
+$previousSmokeAppDir = $env:AI_STUDIO_APP_DIR
+$smokeAppDir = Join-Path $buildRoot "smoke-app-data"
+Remove-Item -LiteralPath $smokeAppDir -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path $smokeAppDir | Out-Null
+$env:AI_STUDIO_APP_DIR = $smokeAppDir
 $workerSmoke = Start-Process -FilePath $frozenExe -ArgumentList @(
     "--tech-connector-worker",
     "tech_connector.knowledge.build_knowledge_index_v2",
@@ -541,9 +537,10 @@ try {
     }
 } finally {
     $env:TECH_CONNECTOR_SMOKE_TEST = $previousSmoke
+    $env:AI_STUDIO_APP_DIR = $previousSmokeAppDir
 }
 
-if (-not $DesktopOnlyBeta -and -not (Test-Path -LiteralPath (Join-Path $frozenAppDir "_internal\tech_connector\mobile_apk\TechConnector-Mobile.apk"))) {
+if (-not $DesktopOnlyBeta -and -not (Test-Path -LiteralPath (Join-Path $frozenAppDir "bin\tech_connector\mobile_apk\TechConnector-Mobile.apk"))) {
     throw "Frozen app is missing the required release-signed mobile APK."
 }
 if ($DesktopOnlyBeta) {
