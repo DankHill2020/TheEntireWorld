@@ -47,14 +47,27 @@ def discover_mcp_configs(
         ("Codex", home_path / ".codex" / "config.toml"),
     ]
     if workspace_path is not None:
-        candidates.extend(
-            (
-                ("Cursor workspace", workspace_path / ".cursor" / "mcp.json"),
-                ("VS Code workspace", workspace_path / ".vscode" / "mcp.json"),
-                ("Portable workspace", workspace_path / ".mcp.json"),
-                ("Codex workspace", workspace_path / ".codex" / "config.toml"),
-            )
+        start = workspace_path.parent if workspace_path.is_file() else workspace_path
+        repository_root = next(
+            (candidate for candidate in (start, *start.parents) if (candidate / ".git").exists()),
+            None,
         )
+        workspace_roots: list[Path] = [start]
+        if repository_root is not None:
+            current = start
+            while current != repository_root:
+                current = current.parent
+                workspace_roots.append(current)
+        for index, root in enumerate(workspace_roots):
+            suffix = "" if index == 0 else " (parent)"
+            candidates.extend(
+                (
+                    (f"Cursor workspace{suffix}", root / ".cursor" / "mcp.json"),
+                    (f"VS Code workspace{suffix}", root / ".vscode" / "mcp.json"),
+                    (f"Portable workspace{suffix}", root / ".mcp.json"),
+                    (f"Codex workspace{suffix}", root / ".codex" / "config.toml"),
+                )
+            )
     found: list[dict[str, str]] = []
     seen: set[str] = set()
     for client, path in candidates:
@@ -214,11 +227,28 @@ def inspect_mcp_config(path: str | Path) -> dict[str, Any]:
             to_mcphost_spec(spec)
         except McpConfigError as exc:
             errors.append(str(exc))
+        command_exists: bool | None = None
+        command_text = ""
+        if transport == "stdio":
+            command = spec.get("command")
+            command_text = str(command[0] if isinstance(command, list) and command else command or "")
+            expanded = Path(os.path.expandvars(os.path.expanduser(command_text))) if command_text else None
+            path_like = bool(
+                expanded
+                and (expanded.is_absolute() or "/" in command_text or "\\" in command_text)
+                and "${" not in command_text
+            )
+            if path_like:
+                command_exists = expanded.is_file()
+                if not command_exists:
+                    errors.append(f"Declared MCP command does not exist: {expanded}")
         rows.append(
             {
                 "name": name,
                 "transport": transport,
                 "command": str(spec.get("command") or ""),
+                "command_exists": command_exists,
+                "url": str(spec.get("url") or ""),
                 "has_environment": bool(spec.get("env")),
                 "has_headers": bool(spec.get("headers") or spec.get("http_headers") or spec.get("env_http_headers")),
                 "valid": not errors,

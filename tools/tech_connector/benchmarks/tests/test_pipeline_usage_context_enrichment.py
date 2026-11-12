@@ -1,6 +1,7 @@
 """Producer/consumer context must remain grounded, selectable, and inspectable."""
 
 from pathlib import Path
+import json
 import sqlite3
 from tempfile import TemporaryDirectory
 import textwrap
@@ -110,6 +111,81 @@ class PipelineUsageContextEnrichmentTest(unittest.TestCase):
             self.assertEqual("ui_workflow_entrypoint", ui_context["kind"])
             self.assertEqual("medium", ui_context["confidence"])
             self.assertTrue(ui_context["signals"][0]["line"] > 0)
+
+    def test_saved_workflow_registers_flat_cross_host_context_without_bridge_nodes(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            workflow_dir = root / "workflows" / "cross_dcc"
+            workflow_dir.mkdir(parents=True)
+            producer = {
+                "name": "export_character",
+                "kind": "function",
+                "provider_id": "maya",
+                "function_path": "maya_tools.export_character",
+                "params": [],
+                "outputs": [{"name": "character_file", "annotation": "str"}],
+            }
+            bridge = {
+                "name": "dispatch_payload",
+                "kind": "function",
+                "provider_id": "core",
+                "function_path": "tech_connector.bridges.dispatch_payload",
+                "context_role": "transport",
+                "params": [{"name": "payload"}],
+                "outputs": [{"name": "payload"}],
+            }
+            consumer = {
+                "name": "import_character",
+                "kind": "function",
+                "provider_id": "blender",
+                "function_path": "blender_tools.import_character",
+                "params": [{"name": "source_file", "annotation": "str"}],
+                "outputs": [{"name": "character"}],
+            }
+            manifest = {
+                "schema": "ai_studio.workflow.v1",
+                "goal": "Character handoff",
+                "steps": [
+                    {"step_index": 1, "symbol": producer, "literal_values": {"preset": "hero"}},
+                    {"step_index": 2, "symbol": bridge},
+                    {"step_index": 3, "symbol": consumer},
+                ],
+                "data_links": [
+                    {
+                        "from_step": 1,
+                        "from_output": "character_file",
+                        "to_step": 2,
+                        "to_input": "payload",
+                    },
+                    {
+                        "from_step": 2,
+                        "from_output": "payload",
+                        "to_step": 3,
+                        "to_input": "source_file",
+                    },
+                ],
+                "flow_links": [
+                    {"from_step": 1, "to_step": 2},
+                    {"from_step": 2, "to_step": 3},
+                ],
+            }
+            manifest_path = workflow_dir / "character_handoff.workflow.json"
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+            enriched = enrich_symbols_with_project_usage(
+                [producer, bridge, consumer],
+                [str(root)],
+            )
+
+            target = next(row for row in enriched if row.get("function_path") == consumer["function_path"])
+            pattern = next(
+                row for row in target.get("usage_patterns") or []
+                if row.get("context_source") == "saved_workflow_recipe"
+            )
+            self.assertEqual([producer["function_path"]], pattern["predecessors"])
+            self.assertEqual(producer["function_path"], pattern["inputs"]["source_file"]["producer"])
+            self.assertEqual("cross_host", pattern["inputs"]["source_file"]["connection_kind"])
+            self.assertNotIn(bridge["function_path"], pattern["predecessors"])
 
     def test_runtime_usage_inference_understands_tuple_unpacking(self):
         with TemporaryDirectory() as folder:

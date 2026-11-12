@@ -75,6 +75,36 @@ def test_discovery_finds_common_client_configs_without_duplicates(tmp_path):
     assert {row["client"] for row in found} == {"Claude Desktop", "Codex", "Cursor workspace"}
 
 
+def test_workspace_discovery_walks_up_to_repository_config(tmp_path):
+    repository = tmp_path / "repo"
+    workspace = repository / "Game Project"
+    (repository / ".git").mkdir(parents=True)
+    workspace.mkdir()
+    config = repository / ".mcp.json"
+    config.write_text('{"mcpServers": {"unreal": {"type": "http", "url": "http://127.0.0.1:8000/mcp"}}}')
+
+    found = discover_mcp_configs(
+        home=tmp_path / "home",
+        appdata=tmp_path / "appdata",
+        workspace=workspace,
+    )
+
+    portable = next(row for row in found if row["path"] == str(config.resolve()))
+    assert portable["client"] == "Portable workspace (parent)"
+
+
+def test_inspection_reports_missing_absolute_stdio_command(tmp_path):
+    missing = tmp_path / "Plugin Folder" / "missing_proxy.exe"
+    config = tmp_path / ".mcp.json"
+    config.write_text(json.dumps({"mcpServers": {"proxy": {"command": str(missing)}}}))
+
+    row = inspect_mcp_config(config)["servers"][0]
+
+    assert row["valid"] is False
+    assert row["command_exists"] is False
+    assert "does not exist" in row["errors"][0]
+
+
 def test_merge_translates_remote_headers_and_environment_references(tmp_path):
     target = tmp_path / "target.json"
     source = tmp_path / "source.json"

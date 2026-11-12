@@ -1879,13 +1879,55 @@ class MainWindowHistoryAssetsMixin:
                         clients.append(f"{found['client']} ({count})")
                 if clients:
                     mode = "will be available alongside Tech Connector tools" if use_detected_checkbox.isChecked() else "are detected but currently disabled"
-                    detected_summary.setText(
+                    summary = (
                         f"Detected {valid_servers} valid external MCP server(s): {', '.join(clients)}. They {mode}."
                     )
                 else:
-                    detected_summary.setText(
-                        "No valid external MCP servers were detected in supported client or workspace locations."
+                    summary = "No valid external MCP servers were detected in supported client or workspace locations."
+                try:
+                    from tech_connector.services.mcp_environment_detection_service import (
+                        detect_mcp_environment,
                     )
+
+                    environment = detect_mcp_environment(
+                        tools_project_edit.text().strip() or Path.cwd(),
+                        probe=False,
+                    )
+                    inferred = [
+                        row for row in environment.get("servers") or []
+                        if not row.get("declared")
+                    ]
+                    missing = [
+                        row for row in environment.get("servers") or []
+                        if row.get("health") == "missing_dependency"
+                    ]
+                    policy = environment.get("claude_policy") or {}
+                    details = []
+                    if inferred:
+                        details.append(
+                            "Host settings also report "
+                            + ", ".join(
+                                f"{row.get('name')} on {row.get('endpoint')} ({row.get('suggested_action', 'report')})"
+                                for row in inferred
+                            )
+                        )
+                    if missing:
+                        details.append(
+                            "Missing declared command: "
+                            + ", ".join(str(row.get("name") or "") for row in missing)
+                        )
+                    if policy.get("files"):
+                        details.append(
+                            "Claude project policy resolves to "
+                            + str(policy.get("resolution") or "client_default").replace("_", " ")
+                        )
+                    if environment.get("fallbacks"):
+                        details.append("An Unreal Python MCP fallback is available")
+                    if details:
+                        summary += " " + ". ".join(details) + "."
+                except Exception as exc:
+                    summary += f" Extended host detection was unavailable: {exc}."
+                detected_summary.setText(summary)
 
             def import_source(source: str):
                 if not source:

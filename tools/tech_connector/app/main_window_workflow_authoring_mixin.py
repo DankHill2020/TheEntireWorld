@@ -439,11 +439,20 @@ class MainWindowWorkflowAuthoringMixin:
             if not source_index or not target_index:
                 continue
             if link.link_type == "data":
+                source_symbol = steps[source_index - 1].get("symbol") or {}
+                target_symbol = steps[target_index - 1].get("symbol") or {}
+                source_provider = str(source_symbol.get("provider_id") or source_symbol.get("host") or "project")
+                target_provider = str(target_symbol.get("provider_id") or target_symbol.get("host") or "project")
                 data_links.append({
                     "from_step": source_index,
                     "from_output": link.from_output,
                     "to_step": target_index,
                     "to_input": link.to_input,
+                    "connection": {
+                        "kind": "cross_host" if source_provider != target_provider else "local",
+                        "transport": "automatic",
+                        "context_edge": True,
+                    },
                 })
             elif link.link_type == "flow":
                 flow_links.append({
@@ -452,6 +461,15 @@ class MainWindowWorkflowAuthoringMixin:
                 })
         data["data_links"] = data_links
         data["flow_links"] = flow_links
+        data["context_recipe"] = {
+            "schema": "tech_connector.pipeline_context.v1",
+            "source": "saved_visible_graph",
+            "node_policy": "functional_steps_only",
+            "infrastructure_policy": "edge_metadata_only",
+            "step_count": len(steps),
+            "data_link_count": len(data_links),
+            "flow_link_count": len(flow_links),
+        }
         try:
             from tech_connector.services.pipeline_graph_intelligence_service import graph_snapshot_from_view
 
@@ -459,6 +477,42 @@ class MainWindowWorkflowAuthoringMixin:
         except Exception:
             pass
         path.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+        self._refresh_saved_pipeline_context_inventory(path)
+
+    def _refresh_saved_pipeline_context_inventory(self, manifest_path):
+        """Make a newly saved recipe available to Add From Context immediately."""
+
+        path = Path(manifest_path)
+        project_root = next(
+            (parent.parent for parent in path.parents if parent.name.casefold() == "workflows"),
+            None,
+        )
+        if project_root is None:
+            return
+        view = getattr(self, "wf_node_view", None)
+        symbols = list(getattr(self, "all_discovered_symbols", []) or [])
+        if not symbols and view is not None:
+            symbols = list(getattr(view, "tool_symbols", []) or [])
+        try:
+            from tech_connector.services.pipeline_usage_context_service import (
+                enrich_symbols_with_saved_workflow_context,
+            )
+
+            enriched = enrich_symbols_with_saved_workflow_context(
+                symbols,
+                [str(project_root)],
+            )
+            self.all_discovered_symbols = enriched
+            self._pipeline_symbol_inventory_cache = None
+            self._pipeline_node_view_symbols = None
+            if view is not None and hasattr(view, "set_tool_symbols"):
+                view.set_tool_symbols(enriched)
+                self._pipeline_node_view_symbols = enriched
+                self._pipeline_node_view_target = view
+        except Exception as exc:
+            self._report_workflow_builder_event(
+                f"Pipeline saved, but its Add From Context recipe could not refresh yet: {exc}"
+            )
 
     def _pipeline_params_for_symbol(self, symbol: dict):
         if (symbol or {}).get("kind") == "class":
@@ -2148,6 +2202,67 @@ class MainWindowWorkflowAuthoringMixin:
         except Exception:
             return ""
 
+    def _pipeline_graph_uses_results(self, query, max_results=100):
+        """Return logical graph uses without treating bridge runners as callers."""
+
+        view = getattr(self, "wf_node_view", None)
+        if view is None:
+            return []
+        query_key = str(query or "").strip().casefold()
+        if not query_key:
+            return []
+        results = []
+        execution_order = list(getattr(view, "execution_order", lambda: [])() or [])
+        for step_id in execution_order:
+            node = getattr(view, "nodes", {}).get(step_id)
+            symbol = (getattr(node, "symbol", None) or {}) if node is not None else {}
+            identities = {
+                str(symbol.get(key) or "").strip().casefold()
+                for key in (
+                    "name", "qualified_name", "function_path", "pipeline_operation", "operation",
+                )
+                if str(symbol.get(key) or "").strip()
+            }
+            short_identities = {value.rsplit(".", 1)[-1] for value in identities}
+            if query_key not in identities and query_key not in short_identities:
+                continue
+            display_name = str(
+                symbol.get("function_path")
+                or symbol.get("pipeline_operation")
+                or symbol.get("operation")
+                or symbol.get("name")
+                or query
+            )
+            results.append({
+                "path": str(symbol.get("file_path") or ""),
+                "line": int(symbol.get("start_line") or symbol.get("line") or symbol.get("lineno") or 1),
+                "text": f"Current pipeline function node: {display_name}",
+                "kind": "pipeline_graph_use",
+                "graph_step_id": str(step_id),
+            })
+            if len(results) >= max_results:
+                break
+        return results
+
+    def _focus_pipeline_graph_use(self, result):
+        view = getattr(self, "wf_node_view", None)
+        step_id = str((result or {}).get("graph_step_id") or "")
+        item = getattr(view, "node_items", {}).get(step_id) if view is not None else None
+        if item is None:
+            return False
+        try:
+            for candidate in view.node_items.values():
+                candidate.setSelected(False)
+            item.setSelected(True)
+            view.centerOn(item)
+            node = view.nodes.get(step_id)
+            if node is not None:
+                view.nodeSelected.emit(node.step_data)
+            view.setFocus(Qt.OtherFocusReason)
+            return True
+        except Exception:
+            return False
+
     def _collect_uses_results(self, query, project_wide=False, max_results=500):
         results = []
         query = (query or "").strip()
@@ -2163,6 +2278,9 @@ class MainWindowWorkflowAuthoringMixin:
                     if len(results) >= max_results:
                         return results
             return results
+        results.extend(self._pipeline_graph_uses_results(query, max_results=max_results))
+        if len(results) >= max_results:
+            return results[:max_results]
         try:
             roots = self.project_roots() if hasattr(self, "project_roots") else []
         except Exception:
@@ -2277,6 +2395,8 @@ class MainWindowWorkflowAuthoringMixin:
         query_definition = re.compile(rf"\b(?:def|class)\s+{re.escape(query)}\b")
 
         def result_priority(result):
+            if result.get("kind") == "pipeline_graph_use":
+                return -1, str(result.get("text") or "").casefold(), 0
             path = Path(str(result.get("path") or ""))
             parts = {part.casefold() for part in path.parts}
             text_value = str(result.get("text") or "")
@@ -2316,7 +2436,11 @@ class MainWindowWorkflowAuthoringMixin:
         list_widget.setSelectionMode(QAbstractItemView.SingleSelection)
         layout.addWidget(list_widget, 1)
         for result in results:
-            prefix = result.get("path") or "current file"
+            prefix = (
+                "Pipeline graph"
+                if result.get("kind") == "pipeline_graph_use"
+                else (result.get("path") or "current file")
+            )
             item = QListWidgetItem(f"{prefix}:{result.get('line')}: {result.get('text', '')[:180]}")
             item.setData(Qt.UserRole, result)
             list_widget.addItem(item)
@@ -2350,7 +2474,10 @@ class MainWindowWorkflowAuthoringMixin:
                 item.setSelected(True)
                 list_widget.scrollToItem(item)
             result = results[index]
-            self._open_or_focus_file_at_line(result.get("path") or "", int(result.get("line") or 1), preview=preview)
+            if result.get("kind") == "pipeline_graph_use":
+                self._focus_pipeline_graph_use(result)
+            else:
+                self._open_or_focus_file_at_line(result.get("path") or "", int(result.get("line") or 1), preview=preview)
             list_widget.setFocus(Qt.OtherFocusReason)
             popup.raise_()
             reset_timer()
@@ -2360,7 +2487,10 @@ class MainWindowWorkflowAuthoringMixin:
             if item is None:
                 return
             result = item.data(Qt.UserRole) or {}
-            self._open_or_focus_file_at_line(result.get("path") or "", int(result.get("line") or 1), preview=False)
+            if result.get("kind") == "pipeline_graph_use":
+                self._focus_pipeline_graph_use(result)
+            else:
+                self._open_or_focus_file_at_line(result.get("path") or "", int(result.get("line") or 1), preview=False)
             popup.accept()
 
         def cleanup_preview():

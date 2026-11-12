@@ -40,3 +40,25 @@ def test_external_mcp_providers_are_filtered_by_host(tmp_path):
     unreal = external_mcp_providers({}, "unreal", workspace=tmp_path)
     assert [item["server"] for item in maya] == ["third_party_maya"]
     assert [item["server"] for item in unreal] == ["unreal_enginewire"]
+
+
+def test_unreal_host_settings_associate_neutrally_named_stdio_proxy(tmp_path):
+    repository = tmp_path / "repo"
+    project = repository / "Game 5.8"
+    proxy = project / "Plugins" / "Monolith" / "Binaries" / "monolith_proxy.exe"
+    proxy.parent.mkdir(parents=True)
+    proxy.write_text("", encoding="utf-8")
+    (repository / ".git").mkdir()
+    (project / "Game.uproject").write_text("{}", encoding="utf-8")
+    (project / "Config").mkdir()
+    (project / "Config" / "DefaultEditorPerProjectUserSettings.ini").write_text(
+        "[MonolithSettings]\nPort=9316\n",
+        encoding="utf-8",
+    )
+    (repository / ".mcp.json").write_text(json.dumps({
+        "mcpServers": {"monolith": {"command": str(proxy), "args": []}},
+    }), encoding="utf-8")
+
+    unreal = external_mcp_providers({}, "unreal", workspace=project)
+
+    assert [item["server"] for item in unreal] == ["monolith"]

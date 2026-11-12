@@ -104,6 +104,70 @@ class PipelineAutoContextTest(unittest.TestCase):
         )
         self.assertFalse(self.view.validate_data_flow())
 
+    def test_saved_cross_host_recipe_recreates_functions_but_not_bridge_helpers(self):
+        producer = _symbol("export_character", output_name="character_file")
+        producer["provider_id"] = "maya"
+        producer["function_path"] = "maya_tools.export_character"
+        producer["common_predecessors"] = ["unrelated_setup"]
+        consumer = _symbol("import_character", input_name="source_file")
+        consumer["provider_id"] = "blender"
+        consumer["function_path"] = "blender_tools.import_character"
+        recipe_id = "C:/project/workflows/character_handoff.workflow.json"
+        consumer["usage_patterns"] = [{
+            "title": "Character handoff saved pipeline",
+            "predecessors": [producer["function_path"]],
+            "inputs": {
+                "source_file": {
+                    "producer": producer["function_path"],
+                    "output": "character_file",
+                    "connection_kind": "cross_host",
+                },
+            },
+            "recipe_id": recipe_id,
+            "context_id": recipe_id + "#step3",
+            "context_source": "saved_workflow_recipe",
+        }]
+        bridge = _symbol("dispatch_payload", input_name="payload", output_name="payload")
+        bridge.update({
+            "provider_id": "core",
+            "function_path": "tech_connector.bridges.dispatch_payload",
+            "context_role": "transport",
+            "public_tool": True,
+        })
+        unrelated = _symbol("unrelated_setup", output_name="setup")
+        self.view.set_tool_symbols([producer, bridge, consumer, unrelated])
+
+        plan = self.view.context_addition_plan(consumer, consumer["usage_patterns"][0])
+        self.assertEqual([producer["function_path"]], [row["function_path"] for row in plan["available"]])
+
+        self.view.add_tool_node_with_context(consumer, plan)
+
+        names = [node.symbol["name"] for node in self.view.nodes.values()]
+        self.assertEqual(["export_character", "import_character"], names)
+        self.assertNotIn("dispatch_payload", names)
+        data_links = [link for link in self.view.links if link.link_type == "data"]
+        self.assertEqual(1, len(data_links))
+        self.assertEqual(("character_file", "source_file"), (data_links[0].from_output, data_links[0].to_input))
+        self.assertEqual(1, len([link for link in self.view.links if link.link_type == "flow"]))
+
+    def test_find_uses_reports_current_logical_pipeline_node(self):
+        symbol = _symbol("stage_02_import_fbx_verified", input_name="source_file")
+        symbol.update({
+            "provider_id": "unreal",
+            "function_path": "unreal_tools.asset_transfer_adapter.import_fbx_verified",
+        })
+        step = {"symbol": symbol}
+        self.view.add_pipeline_step(step, symbol["params"], symbol["outputs"])
+        harness = MainWindowWorkflowAuthoringMixin()
+        harness.wf_node_view = self.view
+
+        results = harness._pipeline_graph_uses_results("import_fbx_verified")
+
+        self.assertEqual(1, len(results))
+        self.assertEqual("pipeline_graph_use", results[0]["kind"])
+        self.assertEqual(step["graph_step_id"], results[0]["graph_step_id"])
+        self.assertIn(symbol["function_path"], results[0]["text"])
+
     def test_add_with_context_reuses_existing_node_and_preserves_its_links(self):
         load_step = {"symbol": dict(self.load)}
         self.view.add_pipeline_step(load_step, self.load["params"], self.load["outputs"])
@@ -461,6 +525,14 @@ class PipelineAutoContextTest(unittest.TestCase):
             harness._persist_pipeline_graph_manifest(saved.manifest_path)
             manifest = json.loads(saved.manifest_path.read_text(encoding="utf-8"))
             self.assertEqual("pelvis", manifest["steps"][0]["literal_values"]["root_joint"])
+            self.assertEqual(
+                "functional_steps_only",
+                manifest["context_recipe"]["node_policy"],
+            )
+            self.assertEqual(
+                "edge_metadata_only",
+                manifest["context_recipe"]["infrastructure_policy"],
+            )
             self.assertEqual({}, manifest["slots"])
             self.assertEqual(
                 "pelvis",

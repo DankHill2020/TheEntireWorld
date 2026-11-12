@@ -228,14 +228,32 @@ def symbol_search_text(symbol: dict[str, Any]) -> str:
     ).lower()
 
 
+def is_context_visible_symbol(symbol: dict[str, Any]) -> bool:
+    if not isinstance(symbol, dict) or symbol.get("context_visible") is False:
+        return False
+    role = _slug(str(symbol.get("context_role") or symbol.get("graph_role") or ""))
+    visibility = _slug(str(symbol.get("visibility") or ""))
+    category = _slug(str(symbol.get("category") or ""))
+    kind = _slug(str(symbol.get("kind") or ""))
+    infrastructure = {"adapter", "bridge", "dispatcher", "infrastructure", "rpc", "transport"}
+    return not (
+        role in infrastructure
+        or visibility in {"hidden", "infrastructure", "internal"}
+        or category == "bridge"
+        or kind == "bridge"
+    )
+
+
 def is_addable_tool_symbol(symbol: dict[str, Any]) -> bool:
     if not isinstance(symbol, dict):
+        return False
+    if not is_context_visible_symbol(symbol):
         return False
     explicit_public = any(bool(symbol.get(key)) for key in (
         "public_tool", "pipeline_tool", "workflow_node", "tool_action", "capability_action", "utility_kind",
     ))
     if symbol.get("kind") not in {None, "", "function", "class"}:
-        return bool(explicit_public and symbol.get("kind") == "utility")
+        return bool(explicit_public and symbol.get("kind") in {"utility", "dcc_operation", "operation", "saved_workflow_step"})
     name = str(symbol.get("name") or "").strip()
     if name == "__init__":
         return False
@@ -1691,6 +1709,8 @@ class PipelineNodeView(QGraphicsView):
                     pattern.get("project_contexts") or symbol.get("project_contexts") or []
                 ),
                 "context_id": str(pattern.get("context_id") or ""),
+                "recipe_id": str(pattern.get("recipe_id") or ""),
+                "context_source": str(pattern.get("context_source") or ""),
             }
             for key in (
                 "literal_values",
@@ -1737,28 +1757,49 @@ class PipelineNodeView(QGraphicsView):
             and provider_metadata(symbol)["id"] == provider_id
         )
 
-    def _find_existing_context_node(self, function_name: str, provider_id: str) -> PipelineGraphNode | None:
+    def _find_existing_context_node(self, function_name: str, provider_id: str = "") -> PipelineGraphNode | None:
+        reference = function_name.casefold()
+        exact: list[PipelineGraphNode] = []
         for step_id in self.execution_order():
             node = self.nodes.get(step_id)
-            if node and self._node_matches_function(node, function_name, provider_id):
-                return node
+            if not node or not is_context_visible_symbol(node.symbol or {}):
+                continue
+            identities = {
+                str((node.symbol or {}).get(key) or "").casefold()
+                for key in ("function_path", "qualified_name", "pipeline_operation", "operation")
+            }
+            if reference and reference in identities:
+                exact.append(node)
+        if len(exact) == 1:
+            return exact[0]
+        if provider_id:
+            for step_id in self.execution_order():
+                node = self.nodes.get(step_id)
+                if node and self._node_matches_function(node, function_name, provider_id):
+                    return node
         return None
 
     def _find_registered_context_symbol(self, function_name: str, provider_id: str) -> dict[str, Any] | None:
         reference = function_name.casefold()
-        candidates = [
+        all_candidates = [
             candidate for candidate in public_tool_symbols(self.tool_symbols)
-            if provider_metadata(candidate)["id"] == provider_id
+            if is_context_visible_symbol(candidate)
         ]
         exact = [
-            candidate for candidate in candidates
+            candidate for candidate in all_candidates
             if reference in {
                 str(candidate.get("function_path") or "").casefold(),
                 str(candidate.get("qualified_name") or "").casefold(),
+                str(candidate.get("pipeline_operation") or "").casefold(),
+                str(candidate.get("operation") or "").casefold(),
             }
         ]
         if len(exact) == 1:
             return exact[0]
+        candidates = [
+            candidate for candidate in all_candidates
+            if provider_metadata(candidate)["id"] == provider_id
+        ]
         short = reference.rsplit(".", 1)[-1]
         named = [
             candidate for candidate in candidates
@@ -1779,7 +1820,9 @@ class PipelineNodeView(QGraphicsView):
             "available": [],
             "missing": [],
             "dependencies": [],
+            "patterns_by_reference": {},
         }
+        recipe_id = str((pattern or {}).get("recipe_id") or "")
         visited: set[str] = set()
         visiting: set[str] = set()
         dependency_keys: set[tuple[str, str]] = set()
@@ -1810,9 +1853,31 @@ class PipelineNodeView(QGraphicsView):
             dependency_symbol = (existing.symbol or {}) if existing is not None else candidate
             if dependency_symbol is not None:
                 dependency_patterns = self.usage_patterns_for_symbol(dependency_symbol)
-                predecessor_names = list(
-                    (dependency_patterns[0] if dependency_patterns else {}).get("predecessors") or []
-                ) or self._context_pattern_predecessor_names(dependency_symbol)
+                dependency_pattern = (
+                    next(
+                        (
+                            item for item in dependency_patterns
+                            if str(item.get("recipe_id") or "") == recipe_id
+                        ),
+                        {},
+                    )
+                    if recipe_id
+                    else (dependency_patterns[0] if dependency_patterns else {})
+                )
+                if dependency_pattern:
+                    for reference in (
+                        name,
+                        dependency_symbol.get("name"),
+                        dependency_symbol.get("qualified_name"),
+                        dependency_symbol.get("function_path"),
+                        dependency_symbol.get("pipeline_operation"),
+                        dependency_symbol.get("operation"),
+                    ):
+                        if reference:
+                            plan["patterns_by_reference"][str(reference).casefold()] = copy.deepcopy(dependency_pattern)
+                predecessor_names = list(dependency_pattern.get("predecessors") or [])
+                if not recipe_id and not predecessor_names:
+                    predecessor_names = self._context_pattern_predecessor_names(dependency_symbol)
                 for predecessor in predecessor_names:
                     visit(predecessor, name)
             if existing is not None:
@@ -2014,7 +2079,11 @@ class PipelineNodeView(QGraphicsView):
             return True
         return bool(input_type and output_type and input_type not in {"any", "unknown"} and input_type == output_type and input_name in output_name)
 
-    def context_connection_suggestions(self, symbol: dict[str, Any]) -> list[dict[str, str]]:
+    def context_connection_suggestions(
+        self,
+        symbol: dict[str, Any],
+        pattern: dict[str, Any] | None = None,
+    ) -> list[dict[str, str]]:
         params = symbol.get("params") or []
         if not params or not self.nodes:
             return []
@@ -2023,10 +2092,13 @@ class PipelineNodeView(QGraphicsView):
         # Registered usage patterns are grounded in known project call sites or
         # authored integration contracts, so they take precedence over generic
         # name/type matching.
-        for pattern in symbol.get("usage_patterns") or symbol.get("context_patterns") or []:
-            if not isinstance(pattern, dict):
+        registered_patterns = [pattern] if isinstance(pattern, dict) else (
+            symbol.get("usage_patterns") or symbol.get("context_patterns") or []
+        )
+        for registered_pattern in registered_patterns:
+            if not isinstance(registered_pattern, dict):
                 continue
-            inputs = pattern.get("inputs") or {}
+            inputs = registered_pattern.get("inputs") or {}
             if not isinstance(inputs, dict):
                 continue
             for input_name, binding in inputs.items():
@@ -2214,7 +2286,22 @@ class PipelineNodeView(QGraphicsView):
     def add_tool_node_with_context(self, symbol: dict[str, Any], plan: dict[str, Any]) -> None:
         added_names = []
         pattern = dict(plan.get("pattern") or {})
+        patterns_by_reference = dict(plan.get("patterns_by_reference") or {})
         step_ids_by_name: dict[str, str] = {}
+
+        def selected_pattern(reference: str, step_symbol: dict[str, Any]) -> dict[str, Any]:
+            for value in (
+                reference,
+                step_symbol.get("name"),
+                step_symbol.get("qualified_name"),
+                step_symbol.get("function_path"),
+                step_symbol.get("pipeline_operation"),
+                step_symbol.get("operation"),
+            ):
+                found = patterns_by_reference.get(str(value or "").casefold())
+                if isinstance(found, dict):
+                    return found
+            return {}
 
         def register_step(reference: str, step_id: str, step_symbol: dict[str, Any]) -> None:
             for value in (
@@ -2246,15 +2333,23 @@ class PipelineNodeView(QGraphicsView):
             # Resolve this producer against context that is already present.
             # Doing this before insertion prevents a same-shaped node from
             # accidentally wiring one of its own outputs back into itself.
-            producer_suggestions = self.context_connection_suggestions(producer)
+            producer_pattern = selected_pattern(producer_ref, producer)
+            producer_suggestions = self.context_connection_suggestions(
+                producer,
+                producer_pattern or None,
+            )
             producer_step = {"symbol": dict(producer)}
             self.add_pipeline_step(producer_step, producer.get("params") or [], producer.get("outputs") or [])
-            self.apply_configured_literals_to_step(producer_step, producer, pattern)
+            self.apply_configured_literals_to_step(
+                producer_step,
+                producer,
+                producer_pattern or pattern,
+            )
             producer_step_id = str(producer_step.get("graph_step_id") or "")
             register_step(producer_ref, producer_step_id, producer)
             self._connect_context_suggestions(producer_step_id, producer_suggestions)
             added_names.append(producer_name or "context")
-        suggestions = self.context_connection_suggestions(symbol)
+        suggestions = self.context_connection_suggestions(symbol, pattern or None)
         target_step = self.add_tool_node_with_existing_context(symbol, suggestions)
         target_step_id = str((target_step or {}).get("graph_step_id") or "")
         register_step(str(symbol.get("name") or ""), target_step_id, symbol)

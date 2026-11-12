@@ -86,17 +86,35 @@ def external_mcp_providers(
     seen: set[str] = set()
     discovered: list[dict[str, str]] = []
     discovered_paths: set[str] = set()
+    host_associated_servers: set[str] = set()
     for root in roots:
         for found in discover_mcp_configs(workspace=root):
             if found["path"] not in discovered_paths:
                 discovered_paths.add(found["path"])
                 discovered.append(found)
+        try:
+            from tech_connector.services.mcp_environment_detection_service import (
+                detect_mcp_environment,
+            )
+
+            environment = detect_mcp_environment(root, probe=False)
+            host_associated_servers.update(
+                str(row.get("name") or "").casefold()
+                for row in environment.get("servers") or []
+                if str(row.get("host") or "").casefold() == host_key
+                and row.get("declared")
+            )
+        except Exception:
+            pass
     for found in discovered:
         report = inspect_mcp_config(found["path"])
         for server in report.get("servers", []):
             name = str(server.get("name") or "").strip()
             normalized_name = _normalized(name)
-            if not server.get("valid") or not any(alias in normalized_name for alias in aliases):
+            if not server.get("valid") or not (
+                any(alias in normalized_name for alias in aliases)
+                or name.casefold() in host_associated_servers
+            ):
                 continue
             key = name.casefold()
             if key in seen:

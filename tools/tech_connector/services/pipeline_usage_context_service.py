@@ -22,6 +22,301 @@ _SKIP_DIRS = {
     "DerivedDataCache", "workflows",
 }
 
+_CONTEXT_INFRASTRUCTURE_ROLES = {
+    "adapter", "bridge", "dispatcher", "infrastructure", "rpc", "transport",
+}
+
+
+def _context_visible_symbol(symbol: dict[str, Any]) -> bool:
+    """Return whether a saved step belongs in an artist-facing context graph."""
+
+    if symbol.get("context_visible") is False:
+        return False
+    role = _normalize(symbol.get("context_role") or symbol.get("graph_role"))
+    visibility = _normalize(symbol.get("visibility"))
+    category = _normalize(symbol.get("category"))
+    kind = _normalize(symbol.get("kind"))
+    return not (
+        role in _CONTEXT_INFRASTRUCTURE_ROLES
+        or visibility in {"hidden", "infrastructure", "internal"}
+        or category == "bridge"
+        or kind == "bridge"
+    )
+
+
+def _context_identity_values(symbol: dict[str, Any]) -> list[str]:
+    values: list[str] = []
+    kind = _normalize(symbol.get("kind") or symbol.get("source_kind"))
+    fields = (
+        ("pipeline_operation", "operation", "function_path", "qualified_name", "module", "name")
+        if kind in {"dcc_operation", "operation", "saved_workflow_step"}
+        else ("function_path", "qualified_name", "pipeline_operation", "operation", "module", "name")
+    )
+    for field in fields:
+        value = str(symbol.get(field) or "").strip()
+        if value and value.casefold() not in {item.casefold() for item in values}:
+            values.append(value)
+    return values
+
+
+def _context_reference(symbol: dict[str, Any]) -> str:
+    identities = _context_identity_values(symbol)
+    return identities[0] if identities else ""
+
+
+def _enrich_symbols_with_saved_workflow_context(
+    rows: list[dict[str, Any]],
+    roots: list[Path],
+) -> list[dict[str, Any]]:
+    """Register flat saved workflow recipes without indexing their bridge runners.
+
+    Workflow manifests already contain the user-visible steps and logical graph
+    edges.  Reading those records directly avoids treating dispatcher, RPC, or
+    bridge implementation calls in generated Python as context nodes.
+    """
+
+    full_lookup: dict[str, list[dict[str, Any]]] = {}
+    short_lookup: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    global_name_lookup: dict[str, list[dict[str, Any]]] = {}
+
+    def register(symbol: dict[str, Any]) -> None:
+        provider = _normalize(symbol.get("provider_id") or symbol.get("host") or "project")
+        for identity in _context_identity_values(symbol):
+            full_lookup.setdefault(identity.casefold(), []).append(symbol)
+        name = str(symbol.get("name") or "").strip().casefold()
+        if name:
+            short_lookup.setdefault((provider, name), []).append(symbol)
+            global_name_lookup.setdefault(name, []).append(symbol)
+
+    for row in rows:
+        register(row)
+
+    def resolve(saved_symbol: dict[str, Any]) -> dict[str, Any] | None:
+        for identity in _context_identity_values(saved_symbol):
+            candidates = full_lookup.get(identity.casefold(), [])
+            if len(candidates) == 1:
+                return candidates[0]
+        provider = _normalize(saved_symbol.get("provider_id") or saved_symbol.get("host") or "project")
+        name = str(saved_symbol.get("name") or "").strip().casefold()
+        candidates = short_lookup.get((provider, name), [])
+        if name and len(candidates) == 1:
+            return candidates[0]
+        candidates = global_name_lookup.get(name, [])
+        return candidates[0] if name and len(candidates) == 1 else None
+
+    manifest_paths: list[Path] = []
+    seen_paths: set[str] = set()
+    for root in roots:
+        workflow_root = root / "workflows"
+        if not workflow_root.is_dir():
+            continue
+        for path in workflow_root.rglob("*.workflow.json"):
+            key = str(path.resolve()).casefold()
+            if key not in seen_paths:
+                seen_paths.add(key)
+                manifest_paths.append(path)
+
+    for manifest_path in sorted(manifest_paths):
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, TypeError):
+            continue
+        saved_steps = [step for step in manifest.get("steps") or [] if isinstance(step, dict)]
+        if not saved_steps:
+            continue
+
+        step_rows: dict[int, dict[str, Any]] = {}
+        visible_indexes: set[int] = set()
+        for fallback_index, saved_step in enumerate(saved_steps, start=1):
+            index = int(saved_step.get("step_index") or fallback_index)
+            saved_symbol = dict(saved_step.get("symbol") or {})
+            if not saved_symbol or not _context_visible_symbol(saved_symbol):
+                continue
+            visible_indexes.add(index)
+            row = resolve(saved_symbol)
+            if row is None:
+                row = saved_symbol
+                row.setdefault("kind", "dcc_operation")
+                row["source_kind"] = "saved_workflow_step"
+                row.setdefault("public_tool", True)
+                row.setdefault("file_path", str(manifest_path))
+                row.setdefault("project_contexts", []).append({
+                    "kind": "saved_workflow_recipe",
+                    "file": str(manifest_path),
+                    "step_index": index,
+                })
+                rows.append(row)
+                register(row)
+            step_rows[index] = row
+
+        if not step_rows:
+            continue
+
+        raw_flow = [link for link in manifest.get("flow_links") or [] if isinstance(link, dict)]
+        raw_data = [link for link in manifest.get("data_links") or [] if isinstance(link, dict)]
+        all_indexes = {
+            int(step.get("step_index") or index)
+            for index, step in enumerate(saved_steps, start=1)
+        }
+        hidden_indexes = all_indexes - visible_indexes
+
+        # Collapse infrastructure-only flow paths so bridge helpers remain
+        # execution details on an edge rather than context nodes.
+        flow_adjacency: dict[int, list[int]] = {}
+        for link in raw_flow:
+            source = int(link.get("from_step") or 0)
+            target = int(link.get("to_step") or 0)
+            if source and target:
+                flow_adjacency.setdefault(source, []).append(target)
+        logical_flow: set[tuple[int, int]] = set()
+        for source in visible_indexes:
+            pending = list(flow_adjacency.get(source, []))
+            visited: set[int] = set()
+            while pending:
+                target = pending.pop()
+                if target in visited:
+                    continue
+                visited.add(target)
+                if target in visible_indexes:
+                    logical_flow.add((source, target))
+                elif target in hidden_indexes:
+                    pending.extend(flow_adjacency.get(target, []))
+
+        data_adjacency: dict[int, list[dict[str, Any]]] = {}
+        data_incoming: dict[int, list[dict[str, Any]]] = {}
+        for link in raw_data:
+            source = int(link.get("from_step") or 0)
+            target = int(link.get("to_step") or 0)
+            if source and target:
+                data_adjacency.setdefault(source, []).append(link)
+                data_incoming.setdefault(target, []).append(link)
+        logical_data: list[dict[str, Any]] = []
+        logical_data_keys: set[tuple[int, str, int, str]] = set()
+        for source in visible_indexes:
+            for first_link in data_adjacency.get(source, []):
+                original_output = str(first_link.get("from_output") or "")
+                pending: list[tuple[dict[str, Any], frozenset[int]]] = [(first_link, frozenset({source}))]
+                while pending:
+                    current, visited = pending.pop()
+                    target = int(current.get("to_step") or 0)
+                    if not target or target in visited:
+                        continue
+                    if target in visible_indexes:
+                        key = (source, original_output, target, str(current.get("to_input") or ""))
+                        if all(key) and key not in logical_data_keys:
+                            logical_data_keys.add(key)
+                            logical_data.append({
+                                "from_step": source,
+                                "from_output": original_output,
+                                "to_step": target,
+                                "to_input": key[3],
+                                "connection": {
+                                    "kind": "logical",
+                                    "transport": "automatic",
+                                    "collapsed_infrastructure": True,
+                                },
+                            })
+                        continue
+                    if target not in hidden_indexes:
+                        continue
+                    outgoing = data_adjacency.get(target, [])
+                    # A transport helper with one inbound value is a transparent
+                    # edge. With multiple inbound values, only follow an
+                    # explicitly same-named port to avoid inventing data flow.
+                    if len(data_incoming.get(target, [])) > 1:
+                        inbound_name = _normalize(current.get("to_input"))
+                        outgoing = [
+                            item for item in outgoing
+                            if _normalize(item.get("from_output")) == inbound_name
+                        ]
+                    pending.extend(
+                        (item, visited | {target}) for item in outgoing
+                    )
+
+        recipe_id = str(manifest_path.resolve())
+        workflow_name = str(manifest.get("goal") or manifest_path.name.removesuffix(".workflow.json"))
+        literal_values = {
+            _context_reference(step_rows[index]): dict(saved_step.get("literal_values") or {})
+            for index, saved_step in (
+                (int(step.get("step_index") or fallback), step)
+                for fallback, step in enumerate(saved_steps, start=1)
+            )
+            if index in step_rows and _context_reference(step_rows[index])
+            and isinstance(saved_step.get("literal_values") or {}, dict)
+        }
+
+        for target_index, consumer in step_rows.items():
+            inputs: dict[str, dict[str, Any]] = {}
+            predecessors: list[str] = []
+            for link in logical_data:
+                if int(link.get("to_step") or 0) != target_index:
+                    continue
+                producer = step_rows.get(int(link.get("from_step") or 0))
+                producer_ref = _context_reference(producer or {})
+                input_name = str(link.get("to_input") or "")
+                output_name = str(link.get("from_output") or "")
+                if not producer_ref or not input_name or not output_name:
+                    continue
+                predecessors.append(producer_ref)
+                inputs[input_name] = {
+                    "producer": producer_ref,
+                    "output": output_name,
+                    "confidence": "high",
+                    "evidence": "Saved logical pipeline connection.",
+                    "connection_kind": "cross_host" if _normalize(producer.get("provider_id")) != _normalize(consumer.get("provider_id")) else "local",
+                }
+            for source_index, flow_target in logical_flow:
+                if flow_target != target_index:
+                    continue
+                producer_ref = _context_reference(step_rows.get(source_index) or {})
+                if producer_ref:
+                    predecessors.append(producer_ref)
+            predecessors = list(dict.fromkeys(predecessors))
+            if not predecessors and not inputs:
+                continue
+            pattern = {
+                "title": f"{workflow_name} saved pipeline",
+                "summary": f"Recreates the visible project steps leading to {consumer.get('name') or _context_reference(consumer)}.",
+                "predecessors": predecessors,
+                "inputs": inputs,
+                "literal_values": literal_values,
+                "evidence": [{
+                    "kind": "saved_workflow_recipe",
+                    "file": str(manifest_path),
+                    "note": "Bridge and transport implementation calls are excluded.",
+                }],
+                "rank": 2,
+                "confidence": "high",
+                "context_id": f"{recipe_id}#step{target_index}",
+                "recipe_id": recipe_id,
+                "context_source": "saved_workflow_recipe",
+            }
+            existing = list(consumer.get("usage_patterns") or [])
+            if not any(
+                isinstance(item, dict)
+                and str(item.get("context_id") or "") == pattern["context_id"]
+                for item in existing
+            ):
+                existing.append(pattern)
+                consumer["usage_patterns"] = existing
+            consumer["common_predecessors"] = list(dict.fromkeys([
+                *list(consumer.get("common_predecessors") or []), *predecessors,
+            ]))
+    return rows
+
+
+def enrich_symbols_with_saved_workflow_context(
+    symbols: list[dict[str, Any]],
+    project_roots: list[str] | tuple[str, ...],
+) -> list[dict[str, Any]]:
+    """Attach saved logical recipes without rescanning project Python files."""
+
+    rows = [dict(symbol) for symbol in symbols if isinstance(symbol, dict)]
+    roots = [Path(root) for root in project_roots if root and Path(root).is_dir()]
+    if not roots:
+        return rows
+    return _enrich_symbols_with_saved_workflow_context(rows, roots)
+
 
 def _normalize(value: Any) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(value or "").lower()).strip("_")
@@ -475,13 +770,18 @@ def enrich_symbols_with_project_usage(
 
     rows = [dict(symbol) for symbol in symbols if isinstance(symbol, dict)]
     roots = [Path(root) for root in project_roots if root and Path(root).is_dir()]
-    if not rows or not roots:
+    if not roots:
+        return rows
+    rows = _enrich_symbols_with_saved_workflow_context(rows, roots)
+    if not rows:
         return rows
 
     by_file: dict[str, list[dict[str, Any]]] = {}
     full_lookup: dict[str, list[dict[str, Any]]] = {}
     short_lookup: dict[str, list[dict[str, Any]]] = {}
     for symbol in rows:
+        if str(symbol.get("source_kind") or "").casefold() == "saved_workflow_step":
+            continue
         path_text = str(symbol.get("file_path") or "")
         name = str(symbol.get("name") or "")
         if not path_text or not name or str(symbol.get("kind") or "").lower() != "function":
