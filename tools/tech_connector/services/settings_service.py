@@ -141,6 +141,7 @@ def load_settings(*, credential_store=None) -> dict:
         "full_automation_mode": False,
         "enable_live_sources": False,
         "dcc_scene_restore_policy": "ask",
+        "dcc_transport_preferences": {},  # Missing host entries default to the Tech Connector bridge.
         "research_project_snapshot": True,
         "research_unreal_capabilities": True,
         "research_official_docs": True,

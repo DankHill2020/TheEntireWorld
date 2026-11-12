@@ -91,6 +91,32 @@ from tech_connector.ui.status_bar import format_status_card
 _PROCESS_SNAPSHOT_CACHE = (0.0, frozenset())
 
 
+class McpConnectionWarmupWorker(QThread):
+    completed = Signal(str, object)
+
+    def __init__(self, host: str, server: str, config: str, parent=None):
+        super().__init__(parent)
+        self.host = host
+        self.server = server
+        self.config = config
+
+    def run(self):
+        try:
+            from tech_connector.services.native_mcp_client_service import NativeMcpClientService
+
+            result = NativeMcpClientService(self.config).list_tools(self.server, timeout=12.0)
+            if result.get("ok"):
+                from tech_connector.services.dcc_mcp_composite_inventory_service import composite_mcp_inventory
+
+                result["composite_inventory"] = composite_mcp_inventory(
+                    self.host,
+                    external_tool_count=int(result.get("tool_count") or 0),
+                )
+        except Exception as exc:
+            result = {"ok": False, "error": str(exc), "tools": [], "tool_count": 0}
+        self.completed.emit(self.host, result)
+
+
 def _windows_process_names() -> frozenset[str]:
     import ctypes
     from ctypes import wintypes
@@ -1341,9 +1367,20 @@ class MainWindowCoreMixin:
         self._dcc_poll_thread.start()
 
     def _apply_dcc_statuses(self, statuses):
+        from tech_connector.services.dcc_transport_service import dcc_transport_preference
+
         previous = dict(getattr(self, "_last_dcc_statuses", {}) or {})
         self._last_dcc_statuses = dict(statuses or {})
         for key, (state, detail) in statuses.items():
+            preference = dcc_transport_preference(self.settings, key)
+            if preference.startswith("mcp:"):
+                token = (key, preference)
+                warmed = getattr(self, "_mcp_warmed_preferences", set())
+                pending = getattr(self, "_mcp_warmup_workers", {})
+                last_attempt = float(getattr(self, "_mcp_warmup_last_attempt", {}).get(key, 0.0))
+                if token not in warmed and key not in pending and time.monotonic() - last_attempt >= 30.0:
+                    self._warm_mcp_transport(key, preference[4:])
+                continue
             if previous.get(key) != (state, detail):
                 self.set_card(key, state, detail)
         self._update_passive_dcc_poll_interval(statuses)
@@ -1908,7 +1945,24 @@ class MainWindowCoreMixin:
             "status": str(state or "unknown"),
             "detail": str(detail or ""),
         }
-        text, stylesheet = format_status_card(key, state, detail)
+        display_detail = detail
+        if key in {
+            "maya", "unreal", "blender", "houdini", "substance_painter",
+            "motionbuilder", "unity", "3dsmax", "photoshop", "gimp", "godot",
+        }:
+            try:
+                from tech_connector.services.dcc_transport_service import (
+                    dcc_transport_label,
+                    dcc_transport_preference,
+                )
+
+                preference = dcc_transport_preference(self.settings, key)
+                route = dcc_transport_label(preference, bridge_connected=state == "ok")
+                if state == "ok" or preference != "auto":
+                    display_detail = f"{route} · {detail}" if detail else route
+            except Exception:
+                display_detail = detail
+        text, stylesheet = format_status_card(key, state, display_detail)
         try:
             card.setTextFormat(Qt.RichText)
         except Exception:
@@ -1927,10 +1981,204 @@ class MainWindowCoreMixin:
             if is_unchecked:
                 card.setToolTip(f"{label}: Not checked")
             else:
-                card.setToolTip(f"{label}: {detail or state.title()}")
+                tooltip = f"{label}: {detail or state.title()}"
+                if display_detail != detail:
+                    tooltip += f"\nActive route: {display_detail.split(' · ', 1)[0]}"
+                if key in {
+                    "maya", "unreal", "blender", "houdini", "substance_painter",
+                    "motionbuilder", "unity", "3dsmax", "photoshop", "gimp", "godot",
+                }:
+                    tooltip += "\nRight-click to connect through Bridge or MCP."
+                card.setToolTip(tooltip)
         except Exception:
             pass
         card.setStyleSheet(stylesheet)
+
+    def show_status_card_context_menu(self, key, global_pos):
+        if key == "mcphost":
+            self._show_mcphost_status_menu(global_pos)
+            return
+        from tech_connector.services.dcc_transport_service import (
+            DCC_TRANSPORT_HOSTS,
+            dcc_transport_preference,
+            external_mcp_providers,
+        )
+
+        if key not in DCC_TRANSPORT_HOSTS:
+            return
+        menu = QMenu(self)
+        current = dcc_transport_preference(self.settings, key)
+        bridge = menu.addAction("Connect to Bridge")
+        bridge.setCheckable(True)
+        bridge.setChecked(not current.startswith("mcp:"))
+        bridge.triggered.connect(
+            lambda _checked=False, host=key: self._set_dcc_transport_preference(host, "bridge")
+        )
+        mcp = menu.addAction("Connect to MCP")
+        mcp.setCheckable(True)
+        mcp.setChecked(current.startswith("mcp:"))
+        mcp.triggered.connect(lambda _checked=False, host=key: self._configure_dcc_mcp(host))
+        if current.startswith("mcp:"):
+            menu.addSeparator()
+            capabilities = menu.addAction("View MCP capabilities…")
+            capabilities.triggered.connect(
+                lambda _checked=False, host=key: self._show_dcc_mcp_capabilities(host)
+            )
+        menu.exec(global_pos)
+
+    def _configure_dcc_mcp(self, host):
+        from tech_connector.ui.dcc_mcp_setup_dialog import DccMcpSetupDialog
+        from tech_connector.services.dcc_transport_service import external_mcp_providers
+
+        providers = external_mcp_providers(self.settings, host)
+        dialog = DccMcpSetupDialog(host, self.settings, self, providers=providers)
+        if dialog.exec() == QDialog.Accepted and dialog.saved_server_name:
+            self._set_dcc_transport_preference(host, f"mcp:{dialog.saved_server_name}")
+
+    def _set_dcc_transport_preference(self, host, preference):
+        from tech_connector.services.dcc_transport_service import set_dcc_transport_preference
+
+        set_dcc_transport_preference(self.settings, host, preference)
+        self.service.save_settings(self.settings)
+        self._last_dcc_statuses = {}
+        getattr(self, "_status_card_states", {}).pop(str(host), None)
+        self._mcp_warmed_preferences = {
+            item for item in getattr(self, "_mcp_warmed_preferences", set()) if item[0] != host
+        }
+        self.update_dcc_statuses()
+        if str(preference).startswith("mcp:"):
+            self._warm_mcp_transport(host, str(preference)[4:])
+
+    def _warm_mcp_transport(self, host, server):
+        from tech_connector.services.dcc_transport_service import external_mcp_providers
+
+        provider = next(
+            (
+                item
+                for item in external_mcp_providers(self.settings, host)
+                if str(item.get("server") or "") == server
+            ),
+            None,
+        )
+        if provider is None:
+            self.set_card(host, "warn", "MCP configuration not found")
+            return
+        workers = getattr(self, "_mcp_warmup_workers", None)
+        if workers is None:
+            workers = {}
+            self._mcp_warmup_workers = workers
+        previous = workers.get(host)
+        if previous is not None and previous.isRunning():
+            return
+        attempts = dict(getattr(self, "_mcp_warmup_last_attempt", {}))
+        attempts[host] = time.monotonic()
+        self._mcp_warmup_last_attempt = attempts
+        self.set_card(host, "busy", "Connecting to MCP")
+        worker = McpConnectionWarmupWorker(host, server, str(provider["config"]), self)
+        worker.completed.connect(self._finish_mcp_transport_warmup)
+        worker.finished.connect(worker.deleteLater)
+        workers[host] = worker
+        worker.start()
+
+    def _finish_mcp_transport_warmup(self, host, result):
+        result = dict(result or {})
+        if result.get("ok"):
+            preference = f"mcp:{result.get('server') or ''}"
+            if preference == "mcp:":
+                from tech_connector.services.dcc_transport_service import dcc_transport_preference
+
+                preference = dcc_transport_preference(self.settings, host)
+            warmed = set(getattr(self, "_mcp_warmed_preferences", set()))
+            warmed.add((host, preference))
+            self._mcp_warmed_preferences = warmed
+            inventory = dict(result.get("composite_inventory") or {})
+            inventories = dict(getattr(self, "_mcp_inventory_by_host", {}))
+            inventories[host] = inventory
+            self._mcp_inventory_by_host = inventories
+            external_count = int(inventory.get("external_tool_count") or result.get("tool_count") or 0)
+            operation_count = int(inventory.get("typed_operation_count") or 0)
+            indexed_count = int(inventory.get("indexed_tool_count") or 0)
+            official_count = int(inventory.get("official_api_reference_count") or 0)
+            native_roots = list(inventory.get("native_api_roots") or [])
+            detail = (
+                f"Ready · {external_count} external + {operation_count} operations + "
+                f"{indexed_count} indexed + {official_count} official API references + "
+                f"{len(native_roots)} live native namespaces"
+            )
+            self.set_card(host, "ok", detail)
+        else:
+            self.set_card(host, "warn", str(result.get("error") or "MCP did not answer"))
+        getattr(self, "_mcp_warmup_workers", {}).pop(host, None)
+
+    def _show_dcc_mcp_capabilities(self, host):
+        from tech_connector.services.dcc_mcp_composite_inventory_service import composite_mcp_inventory
+
+        inventory = dict(getattr(self, "_mcp_inventory_by_host", {}).get(host) or {})
+        if not inventory:
+            inventory = composite_mcp_inventory(host)
+        dialog = QDialog(self)
+        dialog.setWindowTitle(f"{str(host).replace('_', ' ').title()} MCP capabilities")
+        dialog.resize(680, 480)
+        layout = QVBoxLayout(dialog)
+        heading = QLabel("Connected MCP capability inventory")
+        heading.setStyleSheet("font-size: 16px; font-weight: 700;")
+        layout.addWidget(heading)
+        summary = QLabel(
+            "Tech Connector layers the connected server with its typed operations, indexed project "
+            "functions, official API references, and live native API discovery."
+        )
+        summary.setWordWrap(True)
+        layout.addWidget(summary)
+        details = QPlainTextEdit()
+        details.setReadOnly(True)
+        details.setPlainText("\n".join([
+            f"External MCP tools: {int(inventory.get('external_tool_count') or 0):,}",
+            f"Tech Connector operations: {int(inventory.get('typed_operation_count') or 0):,}",
+            f"Indexed project functions: {int(inventory.get('indexed_tool_count') or 0):,}",
+            "Indexed packages: " + (", ".join(inventory.get("indexed_packages") or []) or "None indexed"),
+            f"Official API references: {int(inventory.get('official_api_reference_count') or 0):,}",
+            "Official API families: " + (", ".join(inventory.get("official_api_families") or []) or "Entry point only"),
+            "Live native namespaces: " + (", ".join(inventory.get("native_api_roots") or []) or "No general native-call namespace"),
+            "",
+            "Native members and project functions are searched lazily so large APIs do not slow every prompt.",
+        ]))
+        layout.addWidget(details, 1)
+        close = QPushButton("Close")
+        close.clicked.connect(dialog.accept)
+        layout.addWidget(close)
+        dialog.exec()
+
+    def _show_mcphost_status_menu(self, global_pos):
+        menu = QMenu(self)
+        running = bool(getattr(getattr(self, "bridge", None), "running", False))
+        start = menu.addAction("Start MCPHost")
+        start.setEnabled(not running)
+        start.triggered.connect(self.start_mcphost)
+        restart = menu.addAction("Restart MCPHost")
+        restart.setEnabled(running)
+        restart.triggered.connect(self._restart_mcphost_from_status)
+        stop = menu.addAction("Stop MCPHost")
+        stop.setEnabled(running)
+        stop.triggered.connect(self.stop_mcphost)
+        menu.addSeparator()
+        refresh = menu.addAction("Refresh status")
+        refresh.triggered.connect(self._refresh_mcphost_status_from_card)
+        manage = menu.addAction("Manage MCP servers…")
+        manage.triggered.connect(self.show_settings_dialog)
+        menu.exec(global_pos)
+
+    def _restart_mcphost_from_status(self):
+        self.stop_mcphost()
+        QTimer.singleShot(250, self.start_mcphost)
+
+    def _refresh_mcphost_status_from_card(self):
+        running = bool(getattr(getattr(self, "bridge", None), "running", False))
+        if not running:
+            self.set_card("mcphost", "off", "Stopped")
+        elif bool(getattr(self, "mcphost_ready", False)):
+            self.set_card("mcphost", "ok", "Ready")
+        else:
+            self.check_mcphost_startup_visibility()
 
     def set_ollama_card_for_model(self, state, model, cloud_detail="Cloud selected"):
         if provider_for_model(model) == "ollama":

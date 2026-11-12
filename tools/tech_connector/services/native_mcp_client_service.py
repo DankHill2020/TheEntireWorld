@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import atexit
 import os
 import re
 import threading
@@ -23,6 +24,83 @@ _ENV_PATTERNS = (
 
 _INVENTORY_CACHE: dict[tuple[str, int, str], tuple[float, dict[str, Any]]] = {}
 _INVENTORY_CACHE_LOCK = threading.Lock()
+
+
+class _PersistentMcpSessionPool:
+    """Keep default MCP transports alive on one background event loop."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._ready = threading.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._thread: threading.Thread | None = None
+        self._entries: dict[tuple[str, int, str], tuple[Any, Any]] = {}
+
+    def _ensure_started(self) -> asyncio.AbstractEventLoop:
+        with self._lock:
+            if self._thread is None or not self._thread.is_alive():
+                self._ready.clear()
+                self._thread = threading.Thread(target=self._run_loop, daemon=True, name="MCP-session-pool")
+                self._thread.start()
+        self._ready.wait(timeout=3.0)
+        if self._loop is None:
+            raise RuntimeError("Could not start the MCP session pool.")
+        return self._loop
+
+    def _run_loop(self) -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        self._loop = loop
+        self._ready.set()
+        loop.run_forever()
+        loop.close()
+
+    def run(self, coroutine, *, timeout: float) -> Any:
+        loop = self._ensure_started()
+        future = asyncio.run_coroutine_threadsafe(coroutine, loop)
+        try:
+            return future.result(timeout=max(1.0, float(timeout)) + 2.0)
+        except TimeoutError:
+            future.cancel()
+            raise
+
+    async def session(self, key, spec, connector):
+        entry = self._entries.get(key)
+        if entry is not None:
+            return entry[1]
+        stale = [item for item in self._entries if item[0] == key[0] and item[2] == key[2]]
+        for stale_key in stale:
+            await self.invalidate(stale_key)
+        context = connector(spec)
+        session = await context.__aenter__()
+        self._entries[key] = (context, session)
+        return session
+
+    async def invalidate(self, key) -> None:
+        entry = self._entries.pop(key, None)
+        if entry is not None:
+            try:
+                await entry[0].__aexit__(None, None, None)
+            except BaseException:
+                pass
+
+    async def _close_all(self) -> None:
+        for key in list(self._entries):
+            await self.invalidate(key)
+
+    def close(self) -> None:
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            return
+        try:
+            asyncio.run_coroutine_threadsafe(self._close_all(), loop).result(timeout=2.0)
+        except Exception:
+            pass
+        loop.call_soon_threadsafe(loop.stop)
+
+
+_PERSISTENT_SESSION_POOL = _PersistentMcpSessionPool()
+atexit.register(_PERSISTENT_SESSION_POOL.close)
 
 
 def _expand_environment(value: Any) -> str:
@@ -131,7 +209,45 @@ class NativeMcpClientService:
         connector: Callable[[dict[str, Any]], Any] | None = None,
     ) -> None:
         self.config_path = str(Path(config_path).expanduser())
+        self._persistent = connector is None
         self._connector = connector or self._default_connector
+
+    def _connection_key(self, server: str) -> tuple[str, int, str]:
+        path = Path(self.config_path).resolve()
+        try:
+            modified = path.stat().st_mtime_ns
+        except OSError:
+            modified = 0
+        return str(path), modified, str(server)
+
+    def _cache_inventory(self, server: str, result: dict[str, Any]) -> None:
+        if result.get("ok"):
+            with _INVENTORY_CACHE_LOCK:
+                _INVENTORY_CACHE[self._connection_key(server)] = (time.monotonic(), dict(result))
+
+    def _cached_descriptor(self, server: str, tool: str) -> dict[str, Any] | None:
+        with _INVENTORY_CACHE_LOCK:
+            cached = _INVENTORY_CACHE.get(self._connection_key(server))
+        if not cached or time.monotonic() - cached[0] > 300.0:
+            return None
+        return next(
+            (
+                dict(item)
+                for item in cached[1].get("tools") or []
+                if str(item.get("name") or "") == str(tool or "")
+            ),
+            None,
+        )
+
+    def _cached_inventory(self, server: str) -> dict[str, Any] | None:
+        with _INVENTORY_CACHE_LOCK:
+            cached = _INVENTORY_CACHE.get(self._connection_key(server))
+        if not cached or time.monotonic() - cached[0] > 300.0:
+            return None
+        result = dict(cached[1])
+        result["cache_hit"] = True
+        result["elapsed_ms"] = 0.0
+        return result
 
     def configured_servers(self) -> list[dict[str, Any]]:
         servers = load_mcp_servers(self.config_path)
@@ -144,7 +260,18 @@ class NativeMcpClientService:
         ]
 
     def list_tools(self, server: str, *, timeout: float = 15.0) -> dict[str, Any]:
-        return _run_async(self._list_tools(server, timeout=float(timeout)))
+        if self._persistent:
+            cached = self._cached_inventory(server)
+            if cached is not None:
+                return cached
+            result = _PERSISTENT_SESSION_POOL.run(
+                self._list_tools_persistent(server, timeout=float(timeout)),
+                timeout=float(timeout),
+            )
+        else:
+            result = _run_async(self._list_tools(server, timeout=float(timeout)))
+        self._cache_inventory(server, result)
+        return result
 
     def compact_inventory(
         self,
@@ -237,6 +364,17 @@ class NativeMcpClientService:
         timeout: float = 30.0,
         require_read_only: bool = False,
     ) -> dict[str, Any]:
+        if self._persistent:
+            return _PERSISTENT_SESSION_POOL.run(
+                self._call_tool_persistent(
+                    server,
+                    tool,
+                    dict(arguments or {}),
+                    timeout=float(timeout),
+                    require_read_only=bool(require_read_only),
+                ),
+                timeout=float(timeout),
+            )
         return _run_async(
             self._call_tool(
                 server,
@@ -253,6 +391,97 @@ class NativeMcpClientService:
         if requested not in servers:
             raise McpConfigError(f"Unknown MCP server: {requested}")
         return requested, servers[requested]
+
+    async def _persistent_session(self, server: str, spec: dict[str, Any]):
+        return await _PERSISTENT_SESSION_POOL.session(
+            self._connection_key(server),
+            spec,
+            self._connector,
+        )
+
+    async def _list_tools_persistent(self, server: str, timeout: float) -> dict[str, Any]:
+        name, spec = self._server_spec(server)
+        key = self._connection_key(name)
+        started = time.perf_counter()
+        last_error = ""
+        for attempt in range(2):
+            try:
+                reused = key in _PERSISTENT_SESSION_POOL._entries
+                session = await self._persistent_session(name, spec)
+                response = await asyncio.wait_for(session.list_tools(), timeout=timeout)
+                tools = [_serialize(item) for item in list(response.tools or [])]
+                return {
+                    "schema": "tech_connector.native_mcp_tools.v1",
+                    "ok": True,
+                    "server": name,
+                    "tools": tools,
+                    "tool_count": len(tools),
+                    "attempts": attempt + 1,
+                    "connection_reused": reused,
+                    "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
+                }
+            except Exception as exc:
+                last_error = str(exc)
+                await _PERSISTENT_SESSION_POOL.invalidate(key)
+                if attempt == 0:
+                    await asyncio.sleep(0.05)
+        return {
+            "schema": "tech_connector.native_mcp_tools.v1",
+            "ok": False,
+            "server": name,
+            "tools": [],
+            "tool_count": 0,
+            "attempts": 2,
+            "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
+            "error": last_error or "MCP tool discovery failed.",
+        }
+
+    async def _call_tool_persistent(
+        self,
+        server: str,
+        tool: str,
+        arguments: dict[str, Any],
+        *,
+        timeout: float,
+        require_read_only: bool,
+    ) -> dict[str, Any]:
+        name, spec = self._server_spec(server)
+        key = self._connection_key(name)
+        requested_tool = str(tool or "").strip()
+        request_id = str(uuid.uuid4())
+        started = time.perf_counter()
+        for attempt in range(2):
+            try:
+                reused = key in _PERSISTENT_SESSION_POOL._entries
+                session = await self._persistent_session(name, spec)
+                cached_descriptor = self._cached_descriptor(name, requested_tool)
+                return await self._call_tool_on_session(
+                    session,
+                    name,
+                    requested_tool,
+                    arguments,
+                    timeout=timeout,
+                    require_read_only=require_read_only,
+                    request_id=request_id,
+                    started=started,
+                    connection_reused=reused,
+                    descriptor=cached_descriptor,
+                )
+            except Exception as exc:
+                await _PERSISTENT_SESSION_POOL.invalidate(key)
+                if attempt == 0:
+                    await asyncio.sleep(0.05)
+                    continue
+                return {
+                    "schema": "tech_connector.native_mcp_receipt.v1",
+                    "ok": False,
+                    "status": "failed",
+                    "request_id": request_id,
+                    "server": name,
+                    "tool": requested_tool,
+                    "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
+                    "error": str(exc),
+                }
 
     async def _list_tools(self, server: str, timeout: float) -> dict[str, Any]:
         name, spec = self._server_spec(server)
@@ -302,49 +531,17 @@ class NativeMcpClientService:
         started = time.perf_counter()
         try:
             async with self._connector(spec) as session:
-                listing = await asyncio.wait_for(session.list_tools(), timeout=min(timeout, 15.0))
-                descriptor = next((item for item in listing.tools or [] if item.name == requested_tool), None)
-                if descriptor is None:
-                    return {
-                        "ok": False,
-                        "status": "not_found",
-                        "request_id": request_id,
-                        "server": name,
-                        "tool": requested_tool,
-                        "error": "The requested MCP tool is not exposed by this server.",
-                    }
-                annotations = _serialize(getattr(descriptor, "annotations", None) or {})
-                read_only = bool(annotations.get("readOnlyHint") or annotations.get("read_only_hint"))
-                if require_read_only and not read_only:
-                    return {
-                        "ok": False,
-                        "status": "approval_required",
-                        "request_id": request_id,
-                        "server": name,
-                        "tool": requested_tool,
-                        "error": "The MCP server did not declare this tool read-only. Use the approved MCP call path.",
-                    }
-                response = await asyncio.wait_for(
-                    session.call_tool(requested_tool, arguments),
+                return await self._call_tool_on_session(
+                    session,
+                    name,
+                    requested_tool,
+                    arguments,
                     timeout=timeout,
+                    require_read_only=require_read_only,
+                    request_id=request_id,
+                    started=started,
+                    connection_reused=False,
                 )
-                is_error = bool(getattr(response, "isError", False) or getattr(response, "is_error", False))
-                return {
-                    "schema": "tech_connector.native_mcp_receipt.v1",
-                    "ok": not is_error,
-                    "status": "completed" if not is_error else "failed",
-                    "request_id": request_id,
-                    "server": name,
-                    "tool": requested_tool,
-                    "read_only": read_only,
-                    "arguments": _redact_sensitive(arguments),
-                    "content": _serialize(getattr(response, "content", []) or []),
-                    "structured_content": _serialize(
-                        getattr(response, "structuredContent", None)
-                        or getattr(response, "structured_content", None)
-                    ),
-                    "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
-                }
         except Exception as exc:
             return {
                 "schema": "tech_connector.native_mcp_receipt.v1",
@@ -356,6 +553,70 @@ class NativeMcpClientService:
                 "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
                 "error": str(exc),
             }
+
+    async def _call_tool_on_session(
+        self,
+        session: Any,
+        name: str,
+        requested_tool: str,
+        arguments: dict[str, Any],
+        *,
+        timeout: float,
+        require_read_only: bool,
+        request_id: str,
+        started: float,
+        connection_reused: bool,
+        descriptor: Any | None = None,
+    ) -> dict[str, Any]:
+        if descriptor is None:
+            listing = await asyncio.wait_for(session.list_tools(), timeout=min(timeout, 15.0))
+            descriptor = next((item for item in listing.tools or [] if item.name == requested_tool), None)
+        if descriptor is None:
+            return {
+                "ok": False,
+                "status": "not_found",
+                "request_id": request_id,
+                "server": name,
+                "tool": requested_tool,
+                "error": "The requested MCP tool is not exposed by this server.",
+            }
+        annotations = _serialize(
+            descriptor.get("annotations", {})
+            if isinstance(descriptor, dict)
+            else getattr(descriptor, "annotations", None) or {}
+        )
+        read_only = bool(annotations.get("readOnlyHint") or annotations.get("read_only_hint"))
+        if require_read_only and not read_only:
+            return {
+                "ok": False,
+                "status": "approval_required",
+                "request_id": request_id,
+                "server": name,
+                "tool": requested_tool,
+                "error": "The MCP server did not declare this tool read-only. Use the approved MCP call path.",
+            }
+        response = await asyncio.wait_for(
+            session.call_tool(requested_tool, arguments),
+            timeout=timeout,
+        )
+        is_error = bool(getattr(response, "isError", False) or getattr(response, "is_error", False))
+        return {
+            "schema": "tech_connector.native_mcp_receipt.v1",
+            "ok": not is_error,
+            "status": "completed" if not is_error else "failed",
+            "request_id": request_id,
+            "server": name,
+            "tool": requested_tool,
+            "read_only": read_only,
+            "arguments": _redact_sensitive(arguments),
+            "content": _serialize(getattr(response, "content", []) or []),
+            "structured_content": _serialize(
+                getattr(response, "structuredContent", None)
+                or getattr(response, "structured_content", None)
+            ),
+            "connection_reused": connection_reused,
+            "elapsed_ms": round((time.perf_counter() - started) * 1000.0, 3),
+        }
 
     @staticmethod
     @asynccontextmanager

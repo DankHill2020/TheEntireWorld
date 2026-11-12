@@ -4,6 +4,7 @@ from pathlib import Path
 from tech_connector.services.mcp_config_service import (
     discover_mcp_configs,
     inspect_mcp_config,
+    save_external_mcp_server,
     load_mcp_servers,
     merge_mcp_configs,
     runtime_mcp_config,
@@ -221,3 +222,18 @@ def test_mcphost_runtime_scope_does_not_replace_selected_config(tmp_path, monkey
     assert settings["config"] == str(source)
     assert bridge.command[-1] != str(source)
     assert Path(bridge.command[-1]).name == "runtime_code.json"
+
+
+def test_save_external_mcp_server_preserves_existing_servers_and_backs_up(tmp_path):
+    target = tmp_path / ".mcp.json"
+    target.write_text(json.dumps({"mcpServers": {"existing": {"command": "existing-tool"}}}))
+
+    result = save_external_mcp_server(
+        target,
+        "third_party_maya",
+        {"command": "maya-mcp", "args": [], "env": {"MAYA_MCP_PORT": "7002"}},
+    )
+
+    assert result["ok"] is True
+    assert Path(result["backup"]).is_file()
+    assert set(load_mcp_servers(target)) == {"existing", "third_party_maya"}

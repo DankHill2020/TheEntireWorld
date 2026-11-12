@@ -2144,6 +2144,115 @@ def _handle_execute_dcc(
         operation = "script.run"
     query_only = force_query or str(args.get("operation_mode") or "").lower() == "query"
 
+    settings = getattr(context.app_service, "settings", {}) if context.app_service is not None else {}
+    try:
+        from tech_connector.services.dcc_transport_service import (
+            dcc_transport_preference,
+            external_mcp_providers,
+        )
+
+        transport_preference = dcc_transport_preference(settings, host)
+    except Exception:
+        transport_preference = "auto"
+        external_mcp_providers = None
+
+    if transport_preference.startswith("mcp:"):
+        if not query_only and not context.approved:
+            return {
+                "ok": False,
+                "status": "approval_required",
+                "error": f"Approval is required before external MCP `{transport_preference[4:]}` mutates {host}.",
+            }
+        server_name = transport_preference[4:]
+        providers = external_mcp_providers(settings, host) if callable(external_mcp_providers) else []
+        provider = next((item for item in providers if item.get("server") == server_name), None)
+        if provider is None:
+            return {
+                "ok": False,
+                "status": "provider_unavailable",
+                "error": f"Selected external MCP server `{server_name}` is no longer configured for {host}.",
+            }
+        from tech_connector.services.native_mcp_client_service import NativeMcpClientService
+
+        client = NativeMcpClientService(provider["config"])
+        listing = client.list_tools(server_name, timeout=float(args.get("timeout") or 15.0))
+        if not listing.get("ok"):
+            return {
+                "ok": False,
+                "status": "provider_unavailable",
+                "provider": server_name,
+                "error": listing.get("error") or "The selected external MCP server did not answer.",
+            }
+
+        def normalized_tool_name(value: object) -> str:
+            return re.sub(r"[^a-z0-9]+", "_", str(value or "").casefold()).strip("_")
+
+        candidates = [operation, callable_name, operation.rsplit(".", 1)[-1], callable_name.rsplit(".", 1)[-1]]
+        wanted = {normalized_tool_name(value) for value in candidates if value}
+        external_tools = [dict(tool) for tool in listing.get("tools", [])]
+        from tech_connector.services.dcc_mcp_composite_inventory_service import (
+            composite_mcp_tool_descriptors,
+            execute_composite_mcp_tool,
+        )
+
+        available_tools = external_tools + composite_mcp_tool_descriptors(host)
+        matched_descriptor = next(
+            (
+                tool
+                for tool in available_tools
+                if normalized_tool_name(tool.get("name")) in wanted
+            ),
+            None,
+        )
+        matched = str((matched_descriptor or {}).get("name") or "")
+        if not matched:
+            return {
+                "ok": False,
+                "status": "capability_gap",
+                "provider": server_name,
+                "error": (
+                    f"Selected MCP `{server_name}` does not expose an exact tool for "
+                    f"`{operation or callable_name}`. Switch this host to Auto/Bridge or choose an MCP-native tool."
+                ),
+            }
+        if str((matched_descriptor or {}).get("source") or "") == "tech_connector_overlay":
+            annotations = dict((matched_descriptor or {}).get("annotations") or {})
+            read_only = bool(annotations.get("readOnlyHint") or annotations.get("read_only_hint"))
+            if query_only and not read_only:
+                return {
+                    "ok": False,
+                    "status": "approval_required",
+                    "provider": server_name,
+                    "tool": matched,
+                    "error": "The selected composite MCP tool is not read-only.",
+                }
+            payload = execute_composite_mcp_tool(
+                host,
+                matched,
+                params,
+                approved=bool(context.approved),
+            )
+            result = {
+                "ok": bool(payload.get("ok", True)),
+                "status": "completed" if payload.get("ok", True) else "failed",
+                "tool": matched,
+                "structured_content": payload,
+                "read_only": read_only,
+                "source": "tech_connector_overlay",
+            }
+        else:
+            result = client.call_tool(
+                server_name,
+                matched,
+                params,
+                timeout=float(args.get("timeout") or 30.0),
+                require_read_only=query_only,
+            )
+        result.setdefault("provider", server_name)
+        result.setdefault("transport", "mcp")
+        result.setdefault("host", host)
+        return result
+
     if operation_contract and callable_name and not context.dry_run:
         mutates_project = bool(operation_contract.get("mutates_project", action.get("requires_approval")))
         if mutates_project and not query_only and not context.approved:

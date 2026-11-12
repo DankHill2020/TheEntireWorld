@@ -109,7 +109,58 @@ PROMPT_PROGRESS_CHAT_INTERVAL_SECONDS = 15
 DEFAULT_CHAT_VISIBLE_MAX_CHARS = 120_000
 
 
+class FastMcpDccQueryWorker(QThread):
+    finished_result = Signal(object)
+
+    def __init__(self, query: dict, parent=None):
+        super().__init__(parent)
+        self.query = dict(query)
+
+    def run(self):
+        from tech_connector.services.dcc_mcp_fast_query_service import execute_fast_mcp_dcc_query
+
+        try:
+            result = execute_fast_mcp_dcc_query(self.query)
+        except Exception as exc:
+            result = {
+                "ok": False,
+                "host_label": str(self.query.get("host_label") or "DCC"),
+                "error": str(exc),
+            }
+        self.finished_result.emit(result)
+
+
 class MainWindowChatCapabilityMixin:
+    def _try_fast_mcp_dcc_query(self, text: str) -> bool:
+        """Dispatch unambiguous read-only MCP queries without agent planning."""
+        from tech_connector.services.dcc_mcp_fast_query_service import resolve_fast_mcp_dcc_query
+
+        query = resolve_fast_mcp_dcc_query(text, getattr(self, "settings", {}) or {})
+        if query is None:
+            return False
+        self.input.clear()
+        self.append(f"\nYOU [DCC Query]:\n{self._visible_prompt_text(text)}\n")
+        self.append(f"\nASSISTANT [Working]:\nReading {query['host_label']} through MCP…\n")
+        self.set_live_process(f"Reading {query['host_label']} through MCP")
+        worker = FastMcpDccQueryWorker(query, self)
+        worker.finished_result.connect(self._finish_fast_mcp_dcc_query)
+        worker.finished.connect(worker.deleteLater)
+        self._fast_mcp_dcc_query_worker = worker
+        worker.start()
+        return True
+
+    def _finish_fast_mcp_dcc_query(self, result: dict) -> None:
+        from tech_connector.services.dcc_mcp_fast_query_service import format_fast_mcp_dcc_result
+
+        message = format_fast_mcp_dcc_result(dict(result or {}))
+        if result.get("ok"):
+            self.set_live_process("MCP query complete")
+            self.append(f"\nASSISTANT [DCC Query]:\n{message}\n")
+        else:
+            self.set_live_process("MCP query failed")
+            self.append(f"\nASSISTANT [MCP Error]:\n{message}\n")
+        self._fast_mcp_dcc_query_worker = None
+
     def start_intelligence_engine_request(self, text: str, decision=None) -> None:
         """Run understanding, planning, routing, and retrieval in one worker."""
         try:
@@ -1909,6 +1960,9 @@ class MainWindowChatCapabilityMixin:
         except Exception as exc:
             self.input.clear()
             self.append(f"\n[Docstrings Error] {exc}\n")
+            return
+
+        if not prepared_resume and self._try_fast_mcp_dcc_query(text):
             return
 
         # --- Capability Gap Analysis (pre-dispatch) ---

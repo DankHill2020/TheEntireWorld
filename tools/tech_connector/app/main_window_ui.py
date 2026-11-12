@@ -31,6 +31,7 @@ from tech_connector.ui.pipeline_attribute_editor import PipelineAttributeEditor
 from tech_connector.ui.pipeline_node_view import PipelineNodeView
 from tech_connector.ui.growing_prompt_edit import GrowingPromptEdit
 from tech_connector.ui.status_bar import format_status_card
+from tech_connector.ui.status_panel import ClickableStatusCard
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -454,7 +455,8 @@ class MainWindowUiMixin:
             ("integrations", "Integrations"),
         ]:
             card_text, card_style = format_status_card(key, "unknown", "Not checked")
-            card = QLabel(card_text)
+            card = ClickableStatusCard(key, label, self)
+            card.setText(card_text)
             card.setTextFormat(Qt.RichText)
             card.setMinimumWidth(54)
             card.setMaximumWidth(118)

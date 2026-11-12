@@ -234,6 +234,51 @@ def inspect_mcp_config(path: str | Path) -> dict[str, Any]:
     }
 
 
+def save_external_mcp_server(
+    target: str | Path,
+    name: str,
+    spec: dict[str, Any],
+    *,
+    overwrite: bool = False,
+) -> dict[str, Any]:
+    """Safely add one user-defined server to a portable MCP JSON config."""
+    target_path = Path(target).expanduser()
+    server_name = str(name or "").strip()
+    if not server_name:
+        raise McpConfigError("MCP server name is required.")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}", server_name):
+        raise McpConfigError("Use letters, numbers, dots, dashes, or underscores for the server name.")
+    candidate = deepcopy(dict(spec or {}))
+    validation_payload = {"mcpServers": {server_name: candidate}}
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+    validation_path = target_path.with_name(f".{target_path.name}.validate")
+    try:
+        validation_path.write_text(json.dumps(validation_payload, indent=2) + "\n", encoding="utf-8")
+        report = inspect_mcp_config(validation_path)
+    finally:
+        validation_path.unlink(missing_ok=True)
+    if not report.get("ok"):
+        errors = report.get("servers", [{}])[0].get("errors", [])
+        raise McpConfigError("; ".join(errors) or "Invalid MCP server definition.")
+
+    payload = _read_payload(target_path) if target_path.exists() else {}
+    servers = payload.setdefault("mcpServers", {})
+    if not isinstance(servers, dict):
+        raise McpConfigError("Target mcpServers value must be an object.")
+    if server_name in servers and not overwrite:
+        raise McpConfigError(f"MCP server already exists: {server_name}")
+    backup = ""
+    if target_path.exists():
+        backup_path = target_path.with_suffix(target_path.suffix + ".bak")
+        shutil.copy2(target_path, backup_path)
+        backup = str(backup_path)
+    servers[server_name] = candidate
+    temporary = target_path.with_suffix(target_path.suffix + ".tmp")
+    temporary.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    temporary.replace(target_path)
+    return {"ok": True, "path": str(target_path), "name": server_name, "backup": backup}
+
+
 def merge_mcp_configs(
     target: str | Path,
     sources: Iterable[str | Path],

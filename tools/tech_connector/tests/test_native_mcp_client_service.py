@@ -143,6 +143,36 @@ def test_compact_inventory_discovers_named_server_once_and_uses_cache(tmp_path):
     assert calls == 1
 
 
+def test_default_mcp_transport_reuses_session_and_inventory(tmp_path, monkeypatch):
+    config = tmp_path / "persistent.json"
+    config.write_text(json.dumps({"mcpServers": {"persistent_demo": {"command": "demo-server"}}}))
+    session = FakeSession()
+    opened = 0
+
+    @asynccontextmanager
+    async def connector(_spec):
+        nonlocal opened
+        opened += 1
+        yield session
+
+    monkeypatch.setattr(
+        NativeMcpClientService,
+        "_default_connector",
+        staticmethod(connector),
+    )
+    service = NativeMcpClientService(config)
+
+    first = service.list_tools("persistent_demo")
+    second = service.list_tools("persistent_demo")
+    receipt = service.call_tool("persistent_demo", "status", {}, require_read_only=True)
+
+    assert first["ok"] is True
+    assert second["cache_hit"] is True
+    assert receipt["ok"] is True
+    assert receipt["connection_reused"] is True
+    assert opened == 1
+
+
 def test_amateur_mcp_prompt_selects_native_read_only_status_tool():
     result = _validate_planning_result(
         {"primary_route": "chat", "function_calls": [], "confidence": 0.7},

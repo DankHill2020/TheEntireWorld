@@ -65,7 +65,15 @@ class ClickableStatusCard(QLabel):
         self.setMaximumHeight(24)
         self.setToolTip(label)
         if key in DCC_STATUS_KEYS:
-            self.setToolTip(f"Double-click to launch {label}")
+            self.setToolTip(f"Right-click to connect through Bridge or MCP. Double-click to launch {label}.")
+
+    def contextMenuEvent(self, event):
+        handler = getattr(self.window, "show_status_card_context_menu", None)
+        if callable(handler) and self.key in DCC_STATUS_KEYS | {"mcphost"}:
+            handler(self.key, event.globalPos())
+            event.accept()
+            return
+        super().contextMenuEvent(event)
 
     def mouseDoubleClickEvent(self, event):
         if self.key in DCC_STATUS_KEYS:
