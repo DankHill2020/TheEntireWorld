@@ -19,6 +19,13 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMessageBox,
+    QPushButton,
+    QPlainTextEdit,
+    QStackedWidget,
+    QTableWidget,
+    QTextEdit,
+    QLabel,
+    QWidget,
 )
 
 from tech_connector.app.main_window_workflows import MainWindowWorkflowsMixin
@@ -172,6 +179,58 @@ class PipelineLibraryDiscoveryTests(unittest.TestCase):
         harness.ensure_pipeline_library_loaded()
 
         harness.refresh_workflows_list.assert_called_once_with()
+
+    def test_hidden_legacy_details_are_not_loaded_on_pipeline_selection(self) -> None:
+        harness = _WorkflowListHarness(Path.cwd())
+        manifest = str(Path.cwd() / "workflows" / "example.workflow.json")
+        harness.loaded_workflows = {
+            manifest: {
+                "host": "cross_dcc",
+                "function": "example",
+                "goal": "Should stay lazy",
+                "slots": {"large": "value"},
+            }
+        }
+        item = QListWidgetItem("example")
+        item.setData(Qt.UserRole, manifest)
+        harness.workflows_list.addItem(item)
+        item.setSelected(True)
+        harness.set_pipeline_composer_enabled = Mock()
+        for name in (
+            "wf_save_btn", "wf_run_btn", "wf_test_btn", "wf_test_log_btn",
+            "wf_delete_btn", "wf_edit_btn", "wf_export_btn", "wf_append_btn",
+        ):
+            setattr(harness, name, QPushButton())
+        harness.wf_stack = QStackedWidget()
+        harness.wf_manager_widget = QWidget()
+        harness.wf_builder_widget = QWidget()
+        harness.wf_stack.addWidget(harness.wf_manager_widget)
+        harness.wf_stack.addWidget(harness.wf_builder_widget)
+        harness.wf_stack.setCurrentWidget(harness.wf_builder_widget)
+        harness.wf_header = QLabel("unchanged")
+        harness.wf_path_lbl = QLabel("unchanged")
+        harness.wf_goal_display = QTextEdit("unchanged")
+        harness.wf_slots_table = QTableWidget(0, 2)
+        harness.wf_code_preview = QPlainTextEdit("unchanged")
+        harness.wf_test_status = QLabel("unchanged")
+
+        harness.on_workflow_selection_changed()
+
+        self.assertEqual(harness.wf_header.text(), "unchanged")
+        self.assertEqual(harness.wf_code_preview.toPlainText(), "unchanged")
+        self.assertTrue(harness.wf_edit_btn.isEnabled())
+
+    def test_saved_pipeline_load_suppresses_intermediate_graph_refreshes(self) -> None:
+        harness = _WorkflowListHarness(Path.cwd())
+        timer = Mock()
+        harness._pipeline_graph_refresh_timer = timer
+        harness._load_selected_workflow_to_builder_impl = Mock(return_value="loaded")
+
+        result = harness.load_selected_workflow_to_builder()
+
+        self.assertEqual(result, "loaded")
+        timer.stop.assert_called_once_with()
+        self.assertFalse(harness._pipeline_graph_bulk_loading)
 
 
 if __name__ == "__main__":

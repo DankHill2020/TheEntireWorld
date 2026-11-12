@@ -627,7 +627,10 @@ class MainWindowWorkflowAuthoringMixin:
             editor.setToolTip("")
 
     def _handle_pipeline_graph_changed(self, *args, **kwargs):
-        if getattr(self, "_syncing_workflow_python_to_graph", False):
+        if (
+            getattr(self, "_syncing_workflow_python_to_graph", False)
+            or getattr(self, "_pipeline_graph_bulk_loading", False)
+        ):
             return
         timer = getattr(self, "_pipeline_graph_refresh_timer", None)
         if timer is None:

@@ -321,6 +321,21 @@ class MainWindowWorkflowsMixin(MainWindowWorkflowAuthoringMixin):
         ):
             btn.setEnabled(has_sel)
 
+        # Pipelines now open directly in the graph composer.  The old manager
+        # page remains for compatibility but is normally hidden behind
+        # wf_builder_widget.  Populating its table and loading the companion
+        # Python file on every list click can take seconds on a cold disk while
+        # producing no visible result.  Keep selection/action state instant and
+        # hydrate those legacy details only if that page is actually visible.
+        stack = getattr(self, "wf_stack", None)
+        manager = getattr(self, "wf_manager_widget", None)
+        if stack is not None and manager is not None:
+            try:
+                if stack.currentWidget() is not manager:
+                    return
+            except Exception:
+                pass
+
         if not selected:
             self.wf_header.setText("Select a pipeline to view details.")
             self.wf_path_lbl.setText("")
@@ -1090,6 +1105,17 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
         QMessageBox.information(self, "Pytest Output Log", log)
 
     def load_selected_workflow_to_builder(self):
+        """Load one saved pipeline without reacting to each intermediate node."""
+        self._pipeline_graph_bulk_loading = True
+        timer = getattr(self, "_pipeline_graph_refresh_timer", None)
+        if timer is not None:
+            timer.stop()
+        try:
+            return self._load_selected_workflow_to_builder_impl()
+        finally:
+            self._pipeline_graph_bulk_loading = False
+
+    def _load_selected_workflow_to_builder_impl(self):
         selected = self.workflows_list.selectedItems()
         if not selected:
             return
@@ -1137,7 +1163,10 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
         self.wf_builder_steps = []
         self._rebuild_pipeline_graph_from_steps()
 
-        self._ensure_pipeline_symbols_available_nonblocking()
+        # Loading a saved graph does not require the global Add Node catalog.
+        # On a cold start that catalog may contain tens of thousands of symbols
+        # and merging it here makes the first pipeline activation look frozen.
+        # UI startup/graph interaction prepares it independently.
 
         if saved_steps:
             for saved_step in saved_steps:
