@@ -975,6 +975,21 @@ def _symbol_in_logical_scope(symbol: dict[str, Any], token: str) -> bool:
     parts = _logical_scope_parts(token)
     if not parts:
         return False
+    # A scope reference may identify an exact callable rather than only its
+    # module, for example
+    # @maya_tools/Rigging.mocap.setup_hik.create_rig_mapping.  Preserve that
+    # identity before applying the broader module-scope rules below.
+    requested_identity = ".".join(parts)
+    callable_identities = {
+        str(symbol.get(key) or "").replace("/", ".").replace("\\", ".").casefold()
+        for key in ("function_path", "callable", "qualified_name", "qualname")
+        if symbol.get(key)
+    }
+    if any(
+        identity == requested_identity or identity.endswith("." + requested_identity)
+        for identity in callable_identities
+    ):
+        return True
     module_parts = [part.lower() for part in str(symbol.get("module") or "").split(".") if part]
     if not module_parts:
         try:
@@ -1241,7 +1256,7 @@ def _requested_callable_names(prompt: str) -> list[str]:
             continue
         name = match.group(1)
         if not (
-            "_" in name or re.match(r"\s*\(", prompt[match.end() :])
+            "_" in name or re.match(r"\(", prompt[match.end() :])
         ) or re.match(r"\s*=", prompt[match.end() :]):
             continue
         if name not in names:
@@ -1259,7 +1274,28 @@ def _symbol_matches_request(symbol: dict[str, Any], requested: str) -> bool:
     if symbol.get("file_path"):
         path = Path(str(symbol["file_path"])).with_suffix("")
         identities.add(".".join((*path.parts, str(symbol.get("name") or ""))))
-    return any(identity == requested or identity.endswith("." + requested) for identity in identities)
+    requested_key = requested.replace("/", ".").replace("\\", ".").casefold()
+    return any(
+        (identity_key := identity.replace("/", ".").replace("\\", ".").casefold())
+        == requested_key
+        or identity_key.endswith("." + requested_key)
+        for identity in identities
+    )
+
+
+def _explicit_callable_requests(
+    prompt: str,
+    symbols: list[dict[str, Any]],
+) -> list[str]:
+    """Return @references that resolve to exact indexed callable identities."""
+    requests: list[str] = []
+    for token in _scope_reference_tokens(prompt):
+        requested = ".".join(_logical_scope_parts(token))
+        if not requested:
+            continue
+        if any(_symbol_matches_request(symbol, requested) for symbol in symbols):
+            requests.append(requested)
+    return list(dict.fromkeys(requests))
 
 
 def _explicit_order(prompt: str, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1365,7 +1401,17 @@ def resolve_workflow_intent(prompt: str, project_roots: list[str]) -> dict[str, 
             "Explicit scope narrowed target candidates to "
             + ", ".join(str(path) for path in scope_paths[:3])
         )
-    requested_names = _requested_callable_names(prompt)
+    explicit_requests = _explicit_callable_requests(prompt, target_symbols)
+    explicit_terminals = {request.rsplit(".", 1)[-1].casefold() for request in explicit_requests}
+    requested_names = [
+        *explicit_requests,
+        *[
+            requested
+            for requested in _requested_callable_names(prompt)
+            if requested.casefold() not in explicit_terminals
+        ],
+    ]
+    requested_names = list(dict.fromkeys(requested_names))
     ambiguous_requests = []
     if requested_names:
         candidates = []

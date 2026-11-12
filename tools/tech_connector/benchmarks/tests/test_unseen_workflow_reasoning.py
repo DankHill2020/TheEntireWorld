@@ -64,3 +64,34 @@ class UnseenWorkflowReasoningTests(unittest.TestCase):
    self.assertTrue(plan['success'],plan)
    self.assertEqual(['create_rig_mapping','create_rig_from_mapping'],[s['symbol']['name'] for s in plan['steps']])
    self.assertEqual({'body_joint_map','face_joint_map'},{link['to_input'] for link in plan['data_links']})
+ def test_exact_at_callable_references_override_ambiguous_short_names(self):
+  with tempfile.TemporaryDirectory() as folder:
+   root=Path(folder);rig=root/'maya_tools'/'Rigging';mocap=rig/'mocap';mocap.mkdir(parents=True)
+   for directory in (root/'maya_tools',rig,mocap):(directory/'__init__.py').write_text('',encoding='utf-8')
+   (mocap/'setup_hik.py').write_text(
+    "def create_rig_mapping(root_joint='origin'):\n"
+    "    body_joint_map = {}\n"
+    "    face_joint_map = {}\n"
+    "    return body_joint_map, face_joint_map\n",encoding='utf-8')
+   (mocap/'hik_ui.py').write_text(
+    "class HikUi:\n"
+    "    def create_rig_mapping(self, refresh_details=True):\n"
+    "        return True\n",encoding='utf-8')
+   (rig/'create_rig.py').write_text(
+    "def create_rig_from_mapping(body_joint_map, face_joint_map):\n"
+    "    return True\n",encoding='utf-8')
+   prompt=(
+    '@maya_tools/Rigging.create_rig.create_rig_from_mapping, create the pipeline '
+    'that uses this function and add the context of how it is used (typically using '
+    '@maya_tools/Rigging.mocap.setup_hik.create_rig_mapping create_rig_mapping). '
+    'Name this pipeline "test"'
+   )
+   plan=resolve_workflow_intent(prompt,[str(root)])
+   self.assertTrue(plan['success'],plan)
+   self.assertEqual(
+    [
+     'maya_tools.Rigging.mocap.setup_hik.create_rig_mapping',
+     'maya_tools.Rigging.create_rig.create_rig_from_mapping',
+    ],
+    [step['symbol']['function_path'] for step in plan['steps']],
+   )
