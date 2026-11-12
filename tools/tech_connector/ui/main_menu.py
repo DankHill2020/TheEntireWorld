@@ -754,6 +754,8 @@ def build_main_menu_bar(window) -> QMenuBar:
         "Open UI Guide Online...",
         lambda: _open_online_ui_documentation(window),
     )
+    help_menu.addSeparator()
+    _add_if_present(help_menu, "Check for Updates...", window, "check_for_app_updates")
     _add_if_present(help_menu, "Health Check", window, "health_check")
     _add_if_present(help_menu, "Model Provider Setup", window, "show_model_provider_setup")
     help_menu.addSeparator()

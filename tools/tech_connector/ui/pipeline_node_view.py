@@ -1317,6 +1317,7 @@ class PipelineNodeView(QGraphicsView):
         self._undo_stack: list[dict[str, Any]] = []
         self._undo_limit = 80
         self._restoring_undo = False
+        self._pending_move_undo_positions: dict[str, tuple[float, float]] | None = None
         self._suspend_position_notifications = False
         self._pending_geometry_steps: set[str] = set()
         self._last_emitted_execution_order: tuple[str, ...] = ()
@@ -2657,13 +2658,39 @@ class PipelineNodeView(QGraphicsView):
             return
         try:
             state = self._snapshot_state()
-            if self._undo_stack and self._undo_stack[-1] == state:
-                return
-            self._undo_stack.append(state)
-            if len(self._undo_stack) > self._undo_limit:
-                self._undo_stack.pop(0)
+            self._append_undo_state(state)
         except Exception as exc:
             self.statusMessage.emit(f"Undo snapshot failed: {exc}")
+
+    def _append_undo_state(self, state: dict[str, Any]) -> None:
+        if self._undo_stack and self._undo_stack[-1] == state:
+            return
+        self._undo_stack.append(state)
+        if len(self._undo_stack) > self._undo_limit:
+            self._undo_stack.pop(0)
+
+    def _begin_node_move_undo(self) -> None:
+        """Remember cheap node positions without copying the graph on click."""
+        if self._restoring_undo:
+            self._pending_move_undo_positions = None
+            return
+        self._pending_move_undo_positions = {
+            step_id: (float(node.x), float(node.y))
+            for step_id, node in self.nodes.items()
+        }
+
+    def _commit_node_move_undo(self) -> None:
+        before = self._pending_move_undo_positions
+        self._pending_move_undo_positions = None
+        if not before or self._restoring_undo:
+            return
+        moved = any(
+            step_id in self.nodes
+            and (float(self.nodes[step_id].x), float(self.nodes[step_id].y)) != position
+            for step_id, position in before.items()
+        )
+        if moved:
+            self._append_undo_state({"kind": "node_positions", "positions": before})
 
     def can_undo(self) -> bool:
         return bool(self._undo_stack)
@@ -2677,6 +2704,9 @@ class PipelineNodeView(QGraphicsView):
         self.statusMessage.emit("Undid last node graph change.")
 
     def _restore_state(self, state: dict[str, Any]) -> None:
+        if state.get("kind") == "node_positions":
+            self._restore_node_positions(state.get("positions") or {})
+            return
         self._restoring_undo = True
         try:
             for item in list(self.link_items):
@@ -2735,6 +2765,26 @@ class PipelineNodeView(QGraphicsView):
             self.refresh_links(rebuild=True)
             self.graphChanged.emit()
             self.orderChanged.emit(self.execution_order())
+        finally:
+            self._restoring_undo = False
+
+    def _restore_node_positions(self, positions: dict[str, tuple[float, float]]) -> None:
+        self._restoring_undo = True
+        try:
+            for step_id, position in positions.items():
+                node = self.nodes.get(step_id)
+                item = self.node_items.get(step_id)
+                if node is None or item is None:
+                    continue
+                x, y = float(position[0]), float(position[1])
+                node.x = x
+                node.y = y
+                item.setPos(x, y)
+            self.refresh_links(rebuild=False)
+            order = self.execution_order()
+            self._last_emitted_execution_order = tuple(order)
+            self.orderChanged.emit(order)
+            self.graphChanged.emit()
         finally:
             self._restoring_undo = False
 
@@ -3606,14 +3656,12 @@ class PipelineNodeView(QGraphicsView):
         if isinstance(item, PipelinePortItem) and item.direction in {"input", "flow_in"} and self.pending_port:
             self._finish_link(item)
             return
-        if isinstance(item, PipelineNodeItem):
+        parent = item.parentItem() if item else None
+        node_item = item if isinstance(item, PipelineNodeItem) else parent if isinstance(parent, PipelineNodeItem) else None
+        if node_item is not None:
             if event.button() == Qt.LeftButton:
-                self._push_undo_state("move node")
-            self.nodeSelected.emit(item.graph_node.step_data)
-        else:
-            parent = item.parentItem() if item else None
-            if parent is not None and hasattr(parent, "graph_node"):
-                self.nodeSelected.emit(parent.graph_node.step_data)
+                self._begin_node_move_undo()
+            self.nodeSelected.emit(node_item.graph_node.step_data)
         super().mousePressEvent(event)
 
     def mouseMoveEvent(self, event):
@@ -3636,6 +3684,7 @@ class PipelineNodeView(QGraphicsView):
             event.accept()
             return
         if self.pending_port:
+            self._pending_move_undo_positions = None
             item = self.scene_obj.itemAt(self.mapToScene(event.pos()), self.transform())
             if isinstance(item, PipelinePortItem) and item.direction in {"input", "flow_in"}:
                 self._finish_link(item)
@@ -3643,6 +3692,8 @@ class PipelineNodeView(QGraphicsView):
                 self._clear_temp_link()
             return
         super().mouseReleaseEvent(event)
+        if event.button() == Qt.LeftButton:
+            self._commit_node_move_undo()
 
     def wheelEvent(self, event):
         if event.modifiers() & Qt.ControlModifier:

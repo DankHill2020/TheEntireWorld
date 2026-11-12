@@ -1690,7 +1690,7 @@ class MainWindowCoreMixin:
             QMessageBox.warning(
                 self,
                 "Update Check Unavailable",
-                result.message + "\n\nYou can still check https://theentireworld.net/download/ manually.",
+                result.message + "\n\nYou can still check https://theentireworld.net/tools/#download manually.",
             )
             return
 
