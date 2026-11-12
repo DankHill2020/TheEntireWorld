@@ -771,11 +771,13 @@ class MainWindowUiMixin:
         self.main_fullscreen_btn.clicked.connect(self.toggle_main_window_fullscreen)
         self.workspace_tabs.setCornerWidget(self.project_restore_btn, Qt.TopLeftCorner)
         self.workspace_tabs.setCornerWidget(self.main_fullscreen_btn, Qt.TopRightCorner)
-        self.workspace_tabs.currentChanged.connect(self.on_workspace_tab_changed)
+        # DetachableTabWidget translates currentChanged into tabActivated and
+        # also forwards activations from anchored/detached containers.  Wiring
+        # both signals runs every workspace activation twice, including the
+        # deferred pipeline-library and persistence work.
         self.workspace_tabs.tabActivated.connect(self.on_workspace_tab_activated)
         self.workspace_tabs.tabVisibilityChanged.connect(lambda *_args: self.schedule_unified_prompt_context_label_update())
         self.workspace_tabs.tabDetachedChanged.connect(lambda *_args: self.schedule_unified_prompt_context_label_update())
-        self.workspace_tabs.currentChanged.connect(lambda *_args: self.schedule_window_state_save())
         self.workspace_tabs.tabVisibilityChanged.connect(lambda *_args: self.schedule_window_state_save())
         self.workspace_tabs.tabDetachedChanged.connect(lambda *_args: self.schedule_window_state_save())
         self.workspace_tabs.containerEmptied.connect(lambda _container: self._update_workspace_anchor_visibility())
@@ -1172,7 +1174,9 @@ class MainWindowUiMixin:
         self.editor_tabs.setTabsClosable(True)
         self.editor_tabs.set_detached_panel_factory(self.build_detached_editor_structure_panel)
         self.editor_tabs.set_tab_close_handler(self.close_editor_tab_from_container)
-        self.editor_tabs.currentChanged.connect(self.on_editor_tab_changed)
+        # tabActivated covers both the root editor tabs and detached editor
+        # containers.  Subscribing to currentChanged as well duplicated the
+        # structure parse and settings write on every ordinary tab click.
         self.editor_tabs.tabActivated.connect(self.on_editor_tab_activated_from_container)
         editor_splitter.addWidget(self.editor_tabs)
         editor_splitter.setChildrenCollapsible(False)

@@ -111,7 +111,16 @@ class KnowledgeBuildWorker(QThread):
         self._terminate_process(process)
 
     def _creationflags(self):
-        return getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        if os.name != "nt":
+            return 0
+        # Indexing is intentionally background work.  Running its CPU-heavy
+        # AST/SQLite process at normal priority can still starve Qt paints even
+        # though the work is outside the UI process, which makes tab clicks
+        # appear frozen while a large project is being indexed.
+        return (
+            getattr(subprocess, "CREATE_NO_WINDOW", 0)
+            | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+        )
 
     def _base_cmd(self) -> list[str]:
         arguments: list[str] = []

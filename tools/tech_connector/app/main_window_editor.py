@@ -3832,16 +3832,11 @@ class MainWindowEditorMixin:
             self.open_code_file(str(path))
 
     def on_editor_tab_changed(self, index):
+        """Compatibility entry point for callers that still provide an index."""
         editor = self.editor_tabs.widget(index)
-        if isinstance(editor, CodeEditor):
-            self.current_file_path = getattr(editor, "file_path", "")
-            self.file_path_label.setText(self.current_file_path)
-        else:
-            self.current_file_path = ""
-            self.file_path_label.setText("No file open")
-        self.schedule_editor_syntax_status()
-        self.refresh_editor_structure()
-        self.save_editor_state()
+        self.on_editor_tab_activated_from_container(
+            self.editor_tabs.tabText(index), editor, self.editor_tabs
+        )
 
     def on_editor_tab_activated_from_container(self, title, editor, container):
         if isinstance(editor, CodeEditor):
@@ -3857,15 +3852,44 @@ class MainWindowEditorMixin:
         self.schedule_editor_syntax_status()
         tree = getattr(container, "_detached_structure_tree", None)
         if tree is not None:
-            self.refresh_editor_structure_for_container(container, tree)
+            self.schedule_editor_structure_refresh_for_container(container, tree)
         else:
-            self.refresh_editor_structure()
-        self.save_editor_state()
+            self.schedule_editor_structure_refresh()
+        self.schedule_editor_state_save()
 
     def schedule_editor_structure_refresh(self):
         timer = getattr(self, "editor_structure_timer", None)
         if timer is not None:
-            timer.start(350)
+            timer.start(40)
+
+    def schedule_editor_structure_refresh_for_container(self, container, tree):
+        """Refresh a detached outline after its tab has visibly switched."""
+        timers = getattr(self, "_detached_editor_structure_timers", None)
+        if timers is None:
+            timers = {}
+            self._detached_editor_structure_timers = timers
+        key = id(container)
+        timer = timers.get(key)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(
+                lambda host=container, outline=tree: self.refresh_editor_structure_for_container(
+                    host, outline
+                )
+            )
+            timers[key] = timer
+        timer.start(40)
+
+    def schedule_editor_state_save(self):
+        """Coalesce active-file persistence so it never blocks a tab repaint."""
+        timer = getattr(self, "_editor_state_save_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self.save_editor_state)
+            self._editor_state_save_timer = timer
+        timer.start(500)
 
     def on_editor_structure_order_changed(self, text: str):
         self.settings["editor_structure_sort"] = "natural" if text == "Natural" else "az"
@@ -3948,7 +3972,6 @@ class MainWindowEditorMixin:
         order_box.currentTextChanged.connect(lambda _text: self.refresh_editor_structure_for_container(container, tree))
         tree.itemActivated.connect(lambda item, column=0: self.jump_to_editor_structure_item_for_container(container, item))
         tree.itemClicked.connect(lambda item, column=0: self.jump_to_editor_structure_item_for_container(container, item))
-        container.currentChanged.connect(lambda _idx: self.refresh_editor_structure_for_container(container, tree))
         self.refresh_editor_structure_for_container(container, tree)
         return panel
 
