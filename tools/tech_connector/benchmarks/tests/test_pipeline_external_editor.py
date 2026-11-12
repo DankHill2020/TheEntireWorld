@@ -80,6 +80,26 @@ class PipelineExternalEditorTests(unittest.TestCase):
         )
         self.assertEqual(payloads[-1]["line"], expected)
 
+    def test_callable_definition_overrides_stale_saved_line_metadata(self):
+        source = Path(__file__).resolve().parents[3] / "blender_tools" / "io.py"
+        widget = PipelineAttributeEditor()
+        payloads = []
+        widget.openFileRequested.connect(payloads.append)
+        widget.set_node({"symbol": {
+            "name": "stage_02_blender_io_import_fbx",
+            "function_path": "blender_tools.io.import_fbx",
+            "file_path": str(source),
+            "start_line": 9,
+        }})
+        button = next(button for button in widget.findChildren(QPushButton) if button.text() == "Open File")
+        button.click()
+        expected = next(
+            node.lineno for node in ast.walk(ast.parse(source.read_text(encoding="utf-8")))
+            if isinstance(node, ast.FunctionDef) and node.name == "import_fbx"
+        )
+        self.assertNotEqual(expected, 9)
+        self.assertEqual(payloads[-1]["line"], expected)
+
     def test_stage_identifier_is_rendered_as_compact_callable_name(self):
         self.assertEqual(
             pipeline_node_title({

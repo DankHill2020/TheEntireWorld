@@ -397,6 +397,39 @@ class PipelineAttributeEditor(QWidget):
         return ""
 
     def _symbol_file_line(self, symbol: dict) -> int:
+        path = self._symbol_file_location(symbol)
+        source = (symbol or {}).get("source") or {}
+        containers = [symbol or {}]
+        if isinstance(source, dict):
+            containers.append(source)
+
+        # Callable identity is stronger evidence than a cached line number.
+        # Saved workflow manifests can outlive source edits, and older DCC
+        # operation graphs sometimes copied the first definition line in a
+        # module even though function_path named a later function. Resolve an
+        # explicit callable against the current file before trusting that
+        # stale metadata.
+        explicit_name = ""
+        for container in containers:
+            for key in ("function_path", "qualified_name", "callable"):
+                value = str(container.get(key) or "").strip()
+                if value:
+                    explicit_name = value.rsplit(".", 1)[-1]
+                    break
+            if explicit_name:
+                break
+        if path and explicit_name:
+            try:
+                tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))
+                candidate = next(
+                    node for node in ast.walk(tree)
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+                    and node.name == explicit_name
+                )
+                return int(candidate.lineno)
+            except (OSError, SyntaxError, ValueError, StopIteration):
+                pass
+
         for key in ("start_line", "line", "lineno", "line_number"):
             try:
                 value = int((symbol or {}).get(key) or 0)
@@ -404,7 +437,6 @@ class PipelineAttributeEditor(QWidget):
                 value = 0
             if value > 0:
                 return value
-        source = (symbol or {}).get("source") or {}
         if isinstance(source, dict):
             for key in ("start_line", "line", "lineno", "line_number"):
                 try:
@@ -417,9 +449,7 @@ class PipelineAttributeEditor(QWidget):
         # and frequently lost start_line during Python/graph synchronization.
         # Recover the definition directly from the indexed source file so Open
         # File remains precise for both existing and newly created graphs.
-        path = self._symbol_file_location(symbol)
-        function_path = str((symbol or {}).get("function_path") or (symbol or {}).get("qualified_name") or "")
-        symbol_name = function_path.rsplit(".", 1)[-1] if function_path else str((symbol or {}).get("name") or "")
+        symbol_name = explicit_name or str((symbol or {}).get("name") or "")
         if path and symbol_name:
             try:
                 tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))
