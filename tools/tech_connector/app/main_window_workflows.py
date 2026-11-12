@@ -52,7 +52,7 @@ from PySide6.QtWidgets import (
 )
 
 from tech_connector.ui.chat_worker_dialogs import WorkflowOutputSelectorDialog
-from tech_connector.ui.pipeline_node_view import pipeline_tool_query_rank
+from tech_connector.ui.pipeline_node_view import ContextPatternDialog, pipeline_tool_query_rank
 
 
 
@@ -1770,6 +1770,56 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                 normalized.append(resolved)
         return normalized
 
+    @staticmethod
+    def _prompt_requests_usage_context(prompt: str) -> bool:
+        return bool(re.search(
+            r"\b(?:add|include|use|with|show|choose|select)?\s*"
+            r"(?:the\s+)?(?:usual|normal|typical|project|usage)?\s*"
+            r"(?:context|usage|use\s+case|usecase|setup\s+pattern)\b|"
+            r"\bhow\s+(?:it|this|that)\s+is\s+used\b",
+            str(prompt or ""),
+            re.IGNORECASE,
+        ))
+
+    def _select_prompt_usage_context(self, prompt: str, plan: dict) -> dict:
+        """Reuse Add From Context choices for prompt-built terminal nodes."""
+        result = {"requested": False, "choice_count": 0, "selected": None}
+        if not MainWindowWorkflowsMixin._prompt_requests_usage_context(prompt):
+            return result
+        result["requested"] = True
+        view = getattr(self, "wf_node_view", None)
+        planned_steps = list((plan or {}).get("steps") or [])
+        if view is None or not planned_steps:
+            return result
+        target_symbol = dict(planned_steps[-1].get("symbol") or {})
+        choices = [
+            choice
+            for choice in view.context_addition_plans(
+                target_symbol,
+                include_existing=False,
+            )
+            if choice.get("available") or choice.get("reuse")
+        ]
+        result.update({"choice_count": len(choices), "target_symbol": target_symbol})
+        if len(choices) == 1:
+            result["selected"] = choices[0]
+            return result
+        if len(choices) < 2:
+            return result
+        dialog = ContextPatternDialog(self, target_symbol, choices[:12])
+        try:
+            dialog.sourceRequested.connect(
+                lambda location: self._open_or_focus_file_at_line(
+                    str((location or {}).get("path") or ""),
+                    int((location or {}).get("line") or 1),
+                )
+            )
+        except Exception:
+            pass
+        if dialog.exec() == QDialog.Accepted:
+            result["selected"] = dialog.selected_plan
+        return result
+
     def build_pipeline_graph_from_prompt(self, precomputed_flow=None, prompt_text=None):
         prompt = str(prompt_text or "").strip()
         try:
@@ -1933,6 +1983,19 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             )
             return
 
+        context_selection = MainWindowWorkflowsMixin._select_prompt_usage_context(
+            self,
+            prompt,
+            plan,
+        )
+        if (
+            context_selection.get("requested")
+            and int(context_selection.get("choice_count") or 0) > 1
+            and not context_selection.get("selected")
+        ):
+            self._report_workflow_builder_event("Pipeline context selection was cancelled.")
+            return
+
         try:
             self.start_new_workflow_builder()
             if name and hasattr(self, "wf_build_name"):
@@ -1942,31 +2005,49 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             if hasattr(self, "wf_build_goal"):
                 self.wf_build_goal.setText(prompt)
 
-            added_steps = []
-            for planned_step in plan.get("steps") or []:
-                step_data = _add_builder_step_deferred(
-                    self,
-                    planned_step.get("symbol") or {}
-                )
-                if not step_data:
-                    continue
-                step_data["params"] = planned_step.get("params") or step_data.get("params") or []
-                step_data["outputs"] = planned_step.get("outputs") or step_data.get("outputs") or []
-                step_data["literal_values"] = planned_step.get("literal_values") or {}
-                step_data["literal_value_provenance"] = planned_step.get("literal_value_provenance") or {}
-                step_data["literal_value_details"] = planned_step.get("literal_value_details") or {}
-                step_data["unresolved_inputs"] = planned_step.get("unresolved_inputs") or []
-                step_data["operation_contract"] = planned_step.get("operation_contract") or {}
-                added_steps.append(step_data)
-
-            if len(added_steps) != len(plan.get("steps") or []):
-                raise RuntimeError(
-                    f"Only {len(added_steps)} of {len(plan.get('steps') or [])} planned nodes were added."
-                )
-
-            self._apply_workflow_intent_links(added_steps, plan)
             view = getattr(self, "wf_node_view", None)
-            expected_links = len(plan.get("data_links") or []) + len(plan.get("flow_links") or [])
+            selected_context = context_selection.get("selected")
+            if selected_context and view is not None:
+                self._pipeline_graph_bulk_loading = True
+                try:
+                    view.add_tool_node_with_context(
+                        context_selection.get("target_symbol") or {},
+                        selected_context,
+                    )
+                    added_steps = [
+                        view.nodes[step_id].step_data
+                        for step_id in view.execution_order()
+                        if step_id in view.nodes
+                    ]
+                    self.wf_builder_steps = added_steps
+                finally:
+                    self._pipeline_graph_bulk_loading = False
+                expected_links = len(getattr(view, "links", []) or [])
+            else:
+                added_steps = []
+                for planned_step in plan.get("steps") or []:
+                    step_data = _add_builder_step_deferred(
+                        self,
+                        planned_step.get("symbol") or {}
+                    )
+                    if not step_data:
+                        continue
+                    step_data["params"] = planned_step.get("params") or step_data.get("params") or []
+                    step_data["outputs"] = planned_step.get("outputs") or step_data.get("outputs") or []
+                    step_data["literal_values"] = planned_step.get("literal_values") or {}
+                    step_data["literal_value_provenance"] = planned_step.get("literal_value_provenance") or {}
+                    step_data["literal_value_details"] = planned_step.get("literal_value_details") or {}
+                    step_data["unresolved_inputs"] = planned_step.get("unresolved_inputs") or []
+                    step_data["operation_contract"] = planned_step.get("operation_contract") or {}
+                    added_steps.append(step_data)
+
+                if len(added_steps) != len(plan.get("steps") or []):
+                    raise RuntimeError(
+                        f"Only {len(added_steps)} of {len(plan.get('steps') or [])} planned nodes were added."
+                    )
+                self._apply_workflow_intent_links(added_steps, plan)
+                expected_links = len(plan.get("data_links") or []) + len(plan.get("flow_links") or [])
+
             if view is None or len(getattr(view, "links", [])) < expected_links:
                 raise RuntimeError("The graph did not materialize every planned link.")
             if view and hasattr(view, "focus_all"):

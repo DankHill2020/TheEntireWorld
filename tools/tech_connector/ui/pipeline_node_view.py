@@ -1808,7 +1808,13 @@ class PipelineNodeView(QGraphicsView):
         ]
         return named[0] if len(named) == 1 else None
 
-    def context_addition_plan(self, symbol: dict[str, Any], pattern: dict[str, Any] | None = None) -> dict[str, Any]:
+    def context_addition_plan(
+        self,
+        symbol: dict[str, Any],
+        pattern: dict[str, Any] | None = None,
+        *,
+        include_existing: bool = True,
+    ) -> dict[str, Any]:
         provider_id = provider_metadata(symbol)["id"]
         names = list((pattern or {}).get("predecessors") or []) or self._context_pattern_predecessor_names(symbol)
         plan = {
@@ -1849,7 +1855,7 @@ class PipelineNodeView(QGraphicsView):
                 add_dependency(name, dependent_name)
                 return
             visiting.add(key)
-            existing = self._find_existing_context_node(name, provider_id)
+            existing = self._find_existing_context_node(name, provider_id) if include_existing else None
             candidate = self._find_registered_context_symbol(name, provider_id)
             dependency_symbol = (existing.symbol or {}) if existing is not None else candidate
             if dependency_symbol is not None:
@@ -1896,9 +1902,21 @@ class PipelineNodeView(QGraphicsView):
             visit(name, target_name)
         return plan
 
-    def context_addition_plans(self, symbol: dict[str, Any]) -> list[dict[str, Any]]:
+    def context_addition_plans(
+        self,
+        symbol: dict[str, Any],
+        *,
+        include_existing: bool = True,
+    ) -> list[dict[str, Any]]:
         patterns = self.usage_patterns_for_symbol(symbol)
-        plans = [self.context_addition_plan(symbol, pattern) for pattern in patterns]
+        plans = [
+            self.context_addition_plan(
+                symbol,
+                pattern,
+                include_existing=include_existing,
+            )
+            for pattern in patterns
+        ]
         return [plan for plan in plans if plan.get("available") or plan.get("reuse") or plan.get("missing")]
 
     def choose_context_addition_plan(self, symbol: dict[str, Any], fallback_plan: dict[str, Any] | None = None) -> dict[str, Any] | None:

@@ -1174,16 +1174,50 @@ def _ordered_candidates(prompt: str, symbols: list[dict[str, Any]]) -> list[dict
 def _scoped_terminal_candidate(
     prompt: str,
     symbols: list[dict[str, Any]],
+    *,
+    require_identity: bool = True,
 ) -> dict[str, Any] | None:
     """Choose one outcome callable; prerequisites are added from its contract."""
+    # Context language describes how the requested outcome is normally used;
+    # it must not turn a setup helper into the outcome itself.  Keep this
+    # generic so the same behavior applies to every indexed package.
+    outcome_prompt = (
+        re.sub(
+            r"(?:[;,]\s*|\band\s+)[^.;]*\b"
+            r"(?:context|usage|use\s+case|usecase|setup\s+pattern|used)\b[^.;]*$",
+            "",
+            prompt,
+            flags=re.IGNORECASE,
+        ).strip()
+        if require_identity
+        else prompt
+    ) or prompt
+    def semantic_tokens(value: str) -> set[str]:
+        aliases = {"mapped": "map", "mapping": "map", "maps": "map"}
+        return {aliases.get(token, token) for token in _tokens(value)}
+
+    outcome_tokens = semantic_tokens(outcome_prompt)
+    non_identity_tokens = {
+        "a", "an", "and", "build", "create", "final", "for", "from", "in",
+        "make", "our", "pipeline", "the", "then", "to", "use", "using", "with",
+    }
     ranked: list[tuple[float, dict[str, Any]]] = []
     for original in symbols:
         name = str(original.get("name") or "")
         if not name or name.startswith("_") or str(original.get("kind") or "").lower() != "function":
             continue
-        score = _score_symbol(original, prompt)
+        score = _score_symbol(original, outcome_prompt)
         if score < 4.0:
             continue
+        if require_identity:
+            identity_tokens = semantic_tokens(name) - non_identity_tokens
+            identity_overlap = identity_tokens & outcome_tokens
+            required_overlap = min(2, len(identity_tokens))
+            if required_overlap and len(identity_overlap) < required_overlap:
+                continue
+            score += len(identity_overlap) * 10.0
+            if identity_tokens and identity_tokens <= outcome_tokens:
+                score += 12.0
         symbol = dict(original)
         if str(symbol.get("callable_scope") or "") == "module_function":
             score += 2.0
@@ -1191,7 +1225,7 @@ def _scoped_terminal_candidate(
             str(symbol.get(key) or "")
             for key in ("name", "description", "docstring")
         ).lower()
-        prompt_lower = prompt.lower()
+        prompt_lower = outcome_prompt.lower()
         if any(verb in prompt_lower for verb in ("build", "create", "make", "export", "import", "publish")) and any(
             verb in outcome_text for verb in ("build", "create", "make", "export", "import", "publish")
         ):
@@ -1296,6 +1330,34 @@ def _explicit_callable_requests(
         if any(_symbol_matches_request(symbol, requested) for symbol in symbols):
             requests.append(requested)
     return list(dict.fromkeys(requests))
+
+
+def _request_is_module_hint(
+    requested: str,
+    symbols: list[dict[str, Any]],
+) -> bool:
+    """Recognize rough module references such as `setup_hik context`."""
+    requested_parts = [
+        part.casefold()
+        for part in re.split(r"[./\\:]+", requested or "")
+        if part
+    ]
+    if not requested_parts:
+        return False
+    for symbol in symbols:
+        module_parts = [
+            part.casefold()
+            for part in str(symbol.get("module") or "").split(".")
+            if part
+        ]
+        if len(requested_parts) <= len(module_parts) and module_parts[-len(requested_parts):] == requested_parts:
+            return True
+        try:
+            if len(requested_parts) == 1 and Path(str(symbol.get("file_path") or "")).stem.casefold() == requested_parts[0]:
+                return True
+        except Exception:
+            pass
+    return False
 
 
 def _explicit_order(prompt: str, candidates: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -1412,6 +1474,18 @@ def resolve_workflow_intent(prompt: str, project_roots: list[str]) -> dict[str, 
         ],
     ]
     requested_names = list(dict.fromkeys(requested_names))
+    module_hints = [
+        requested
+        for requested in requested_names
+        if not any(_symbol_matches_request(item, requested) for item in target_symbols)
+        and _request_is_module_hint(requested, target_symbols)
+    ]
+    if module_hints:
+        requested_names = [name for name in requested_names if name not in module_hints]
+        diagnostics.append(
+            "Treated module-like prompt terms as context hints: "
+            + ", ".join(module_hints)
+        )
     ambiguous_requests = []
     if requested_names:
         candidates = []
@@ -1435,8 +1509,12 @@ def resolve_workflow_intent(prompt: str, project_roots: list[str]) -> dict[str, 
                 + ", ".join(ambiguous_requests)
             )
     else:
-        terminal = _scoped_terminal_candidate(prompt, target_symbols) if logical_tokens else None
-        candidates = [terminal] if terminal else _explicit_order(prompt, _ordered_candidates(prompt, target_symbols))
+        terminal = _scoped_terminal_candidate(
+            prompt,
+            target_symbols,
+            require_identity=not logical_tokens or bool(module_hints),
+        )
+        candidates = [terminal] if terminal else []
         missing_names = []
     if not candidates:
         gaps = [
@@ -1478,6 +1556,26 @@ def resolve_workflow_intent(prompt: str, project_roots: list[str]) -> dict[str, 
         fallback_symbol_loader=fallback_dependency_loader,
     )
     diagnostics.extend(dependency_diagnostics)
+    if missing_names and data_links:
+        connected_producer_steps = {
+            int(link.get("from_step") or 0)
+            for link in data_links
+        }
+        evidence_resolved = []
+        for missing in missing_names:
+            matching_steps = [
+                index
+                for index, step in enumerate(steps, start=1)
+                if _symbol_matches_request(step.get("symbol", {}), missing)
+            ]
+            if len(matching_steps) == 1 and matching_steps[0] in connected_producer_steps:
+                evidence_resolved.append(missing)
+        if evidence_resolved:
+            missing_names = [name for name in missing_names if name not in evidence_resolved]
+            diagnostics.append(
+                "Resolved ambiguous short callable name(s) through verified dependency flow: "
+                + ", ".join(evidence_resolved)
+            )
     try:
         from tech_connector.services.pipeline_usage_context_service import (
             infer_project_usage_context,

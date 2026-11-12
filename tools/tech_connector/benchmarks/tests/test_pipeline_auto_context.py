@@ -11,12 +11,13 @@ from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import QApplication, QDialog, QLabel
 
 from tech_connector.ui.pipeline_node_view import ContextPatternDialog, PipelineGraphLink, PipelineNodeView
 from tech_connector.ui.pipeline_attribute_editor import PipelineAttributeEditor
 from tech_connector.ui.pipeline_node_types import display_param_default
 from tech_connector.app.main_window_workflow_authoring_mixin import MainWindowWorkflowAuthoringMixin
+from tech_connector.app.main_window_workflows import MainWindowWorkflowsMixin
 from tech_connector.services.tool_discovery_service import extract_symbols_from_file
 from tech_connector.services.workflow_codegen_service import generate_pipeline_code_from_graph
 from tech_connector.services.workflow_service import parse_slots, save_composed_workflow
@@ -103,6 +104,53 @@ class PipelineAutoContextTest(unittest.TestCase):
             flow_links,
         )
         self.assertFalse(self.view.validate_data_flow())
+
+    def test_prompt_context_request_uses_same_chooser_for_multiple_patterns(self):
+        first = _symbol("prepare_first", output_name="model")
+        first["function_path"] = "maya.first.prepare_first"
+        second = _symbol("prepare_second", output_name="model")
+        second["function_path"] = "maya.second.prepare_second"
+        target = _symbol("consume_model", input_name="model")
+        target["usage_patterns"] = [
+            {
+                "title": "First project workflow",
+                "predecessors": [first["function_path"]],
+                "inputs": {"model": {"producer": first["function_path"], "output": "model"}},
+            },
+            {
+                "title": "Second project workflow",
+                "predecessors": [second["function_path"]],
+                "inputs": {"model": {"producer": second["function_path"], "output": "model"}},
+            },
+        ]
+        self.view.set_tool_symbols([first, second, target])
+        choices = self.view.context_addition_plans(target)
+        selected = choices[1]
+        signal = SimpleNamespace(connect=lambda _callback: None)
+        dialog = SimpleNamespace(
+            sourceRequested=signal,
+            selected_plan=selected,
+            exec=lambda: QDialog.Accepted,
+        )
+        owner = SimpleNamespace(
+            wf_node_view=self.view,
+            _prompt_requests_usage_context=MainWindowWorkflowsMixin._prompt_requests_usage_context,
+            _open_or_focus_file_at_line=lambda *_args: None,
+        )
+
+        with patch(
+            "tech_connector.app.main_window_workflows.ContextPatternDialog",
+            return_value=dialog,
+        ) as chooser:
+            result = MainWindowWorkflowsMixin._select_prompt_usage_context(
+                owner,
+                "Build consume_model and add how it is used in context",
+                {"steps": [{"symbol": target}]},
+            )
+
+        self.assertEqual(2, result["choice_count"])
+        self.assertIs(result["selected"], selected)
+        chooser.assert_called_once()
 
     def test_saved_cross_host_recipe_recreates_functions_but_not_bridge_helpers(self):
         producer = _symbol("export_character", output_name="character_file")

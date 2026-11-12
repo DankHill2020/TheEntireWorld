@@ -95,3 +95,56 @@ class UnseenWorkflowReasoningTests(unittest.TestCase):
     ],
     [step['symbol']['function_path'] for step in plan['steps']],
    )
+ def test_rough_short_names_use_dependency_flow_to_disambiguate_context(self):
+  with tempfile.TemporaryDirectory() as folder:
+   root=Path(folder);pkg=root/'maya_tools';pkg.mkdir();(pkg/'__init__.py').write_text('',encoding='utf-8')
+   (pkg/'setup_hik.py').write_text(
+    "def create_rig_mapping():\n"
+    "    body_joint_map = {}\n"
+    "    face_joint_map = {}\n"
+    "    return body_joint_map, face_joint_map\n",encoding='utf-8')
+   (pkg/'hik_ui.py').write_text(
+    "class Ui:\n"
+    "    def create_rig_mapping(self):\n"
+    "        return True\n",encoding='utf-8')
+   (pkg/'create_rig.py').write_text(
+    "def create_rig_from_mapping(body_joint_map, face_joint_map):\n"
+    "    return True\n",encoding='utf-8')
+   (pkg/'setup_character.py').write_text(
+    "def setup_hik_character(character_name, joint_map):\n"
+    "    return True\n",encoding='utf-8')
+   plan=resolve_workflow_intent(
+    'Build a Maya pipeline using create_rig_mapping then create_rig_from_mapping',
+    [str(root)],
+   )
+   self.assertTrue(plan['success'],plan)
+   self.assertEqual(
+    ['create_rig_mapping','create_rig_from_mapping'],
+    [step['symbol']['name'] for step in plan['steps']],
+   )
+ def test_rough_module_context_hint_selects_one_terminal_then_dependencies(self):
+  with tempfile.TemporaryDirectory() as folder:
+   root=Path(folder);pkg=root/'maya_tools';pkg.mkdir();(pkg/'__init__.py').write_text('',encoding='utf-8')
+   (pkg/'setup_hik.py').write_text(
+    "def create_rig_mapping():\n"
+    "    body_joint_map = {}\n"
+    "    face_joint_map = {}\n"
+    "    return body_joint_map, face_joint_map\n",encoding='utf-8')
+   (pkg/'create_rig.py').write_text(
+    "def create_rig_from_mapping(body_joint_map, face_joint_map):\n"
+    "    return True\n",encoding='utf-8')
+   (pkg/'unrelated.py').write_text(
+    "def preview_joint_mapping():\n"
+    "    return True\n",encoding='utf-8')
+   (pkg/'setup_character.py').write_text(
+    "def setup_hik_character(character_name, joint_map):\n"
+    "    return True\n",encoding='utf-8')
+   plan=resolve_workflow_intent(
+    'Make a rig from the joint mapping; use the normal setup_hik context',
+    [str(root)],
+   )
+   self.assertTrue(plan['success'],plan)
+   self.assertEqual(
+    ['create_rig_mapping','create_rig_from_mapping'],
+    [step['symbol']['name'] for step in plan['steps']],
+   )
