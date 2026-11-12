@@ -152,6 +152,62 @@ class PipelineAutoContextTest(unittest.TestCase):
         self.assertIs(result["selected"], selected)
         chooser.assert_called_once()
 
+    def test_selected_context_can_satisfy_preliminary_required_input_gaps(self):
+        target = _symbol("consume_model", input_name="model")
+        selected = {
+            "pattern": {
+                "inputs": {
+                    "model": {"producer": "maya.prepare_model", "output": "model"},
+                },
+            },
+        }
+        plan = {
+            "success": False,
+            "capability_gaps": [
+                {
+                    "kind": "missing_required_argument",
+                    "callable": "consume_model",
+                    "argument": "model",
+                },
+            ],
+        }
+
+        self.assertTrue(
+            MainWindowWorkflowsMixin._context_selection_satisfies_plan_gaps(
+                plan,
+                {"selected": selected, "target_symbol": target},
+            )
+        )
+
+    def test_context_does_not_hide_unrelated_capability_gap(self):
+        target = _symbol("consume_model", input_name="model")
+        plan = {
+            "success": False,
+            "capability_gaps": [
+                {
+                    "kind": "missing_callable",
+                    "callable": "publish_model",
+                    "argument": "model",
+                },
+            ],
+        }
+        selected = {"pattern": {"inputs": {"model": {"producer": "maya.prepare_model"}}}}
+
+        self.assertFalse(
+            MainWindowWorkflowsMixin._context_selection_satisfies_plan_gaps(
+                plan,
+                {"selected": selected, "target_symbol": target},
+            )
+        )
+
+    def test_pipeline_name_is_read_from_quoted_prompt_name(self):
+        self.assertEqual(
+            "Test Pipeline",
+            MainWindowWorkflowsMixin._pipeline_name_from_prompt(
+                'Create a pipeline named "Test Pipeline" that adds from context.'
+            ),
+        )
+
     def test_saved_cross_host_recipe_recreates_functions_but_not_bridge_helpers(self):
         producer = _symbol("export_character", output_name="character_file")
         producer["provider_id"] = "maya"
@@ -747,3 +803,4 @@ class PipelineAutoContextTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
