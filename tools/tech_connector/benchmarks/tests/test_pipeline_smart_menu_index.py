@@ -1,12 +1,50 @@
 """Headless checks for the pipeline Smart menu's full tool inventory."""
 
+import sqlite3
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
+from tech_connector.game_engine.integration.dcc_smart_search_service import smart_search_suggestions
 from tech_connector.ui.pipeline_node_view import PipelineNodeView
 
 
 class PipelineSmartMenuIndexTest(unittest.TestCase):
+    def test_host_alias_finds_function_indexed_from_nested_root(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            package = root / "maya_tools"
+            package.mkdir()
+            db_path = root / "index.sqlite"
+            connection = sqlite3.connect(str(db_path))
+            connection.executescript(
+                "CREATE TABLE files (id INTEGER PRIMARY KEY, path TEXT, rel_path TEXT, module TEXT);"
+                "CREATE TABLE symbols (file_id INTEGER, name TEXT, qualname TEXT, kind TEXT, signature TEXT, docstring TEXT);"
+            )
+            connection.execute(
+                "INSERT INTO files VALUES (?, ?, ?, ?)",
+                (1, str(package / "Rigging" / "create_rig.py"), "create_rig.py", "create_rig"),
+            )
+            connection.execute(
+                "INSERT INTO symbols VALUES (?, ?, ?, ?, ?, ?)",
+                (1, "create_rig_from_mapping", "create_rig_from_mapping", "function", "(body_joint_map, face_joint_map)", "Build a rig."),
+            )
+            connection.commit()
+            connection.close()
+
+            matches = smart_search_suggestions(
+                "Maya.create_rig_from",
+                package_dirs=[package],
+                db_path=db_path,
+            )
+
+            self.assertEqual(1, len(matches))
+            self.assertEqual(
+                "maya_tools.Rigging.create_rig.create_rig_from_mapping",
+                matches[0].value,
+            )
+
     def test_search_cache_includes_every_addable_package_function(self):
         symbols = [
             {

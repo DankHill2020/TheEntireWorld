@@ -131,11 +131,16 @@ def _query_allows_private_symbols(query: str) -> bool:
 
 def _module_for_file(package: str, rel_path: str, module: str) -> str:
     normalized_module = str(module or "").strip(".")
-    if normalized_module:
+    if normalized_module and (
+        normalized_module.lower() == package.lower()
+        or normalized_module.lower().startswith(f"{package.lower()}.")
+    ):
         return normalized_module
     path = str(rel_path or "").replace("\\", "/")
     marker = f"{package}/"
     index = path.lower().find(marker.lower())
+    if index < 0 and normalized_module:
+        return f"{package}.{normalized_module}"
     relative = path[index:] if index >= 0 else path
     if relative.lower().endswith(".py"):
         relative = relative[:-3]
@@ -243,6 +248,10 @@ def _package_function_candidates(
 
     if not db_path.exists():
         return []
+    leaf_query = next(
+        (part for part in reversed(re.split(r"[./\\]+", str(query or ""))) if part),
+        str(query or ""),
+    )
     rows: list[tuple[Any, ...]] = []
     try:
         connection = sqlite3.connect(str(db_path), timeout=0.08)
@@ -250,16 +259,22 @@ def _package_function_candidates(
             rows = connection.execute(
                 """
                 SELECT s.name, s.qualname, s.kind, s.signature, s.docstring,
-                       f.rel_path, f.module
+                       f.rel_path, f.module, f.path
                 FROM symbols AS s
                 JOIN files AS f ON f.id = s.file_id
                 WHERE lower(replace(f.rel_path, '\\', '/')) LIKE ?
+                   OR lower(replace(f.path, '\\', '/')) LIKE ?
                 ORDER BY CASE WHEN lower(s.name) = ? THEN 0
                               WHEN lower(s.name) LIKE ? THEN 1 ELSE 2 END,
                          s.name
                 LIMIT 400
                 """,
-                (f"%{package.lower()}/%", query.lower(), f"{query.lower()}%"),
+                (
+                    f"%{package.lower()}/%",
+                    f"%/{package.lower()}/%",
+                    leaf_query.lower(),
+                    f"{leaf_query.lower()}%",
+                ),
             ).fetchall()
         finally:
             connection.close()
@@ -268,7 +283,7 @@ def _package_function_candidates(
 
     candidates: dict[str, SmartSearchCandidate] = {}
     include_private = _query_allows_private_symbols(query)
-    for name, qualname, kind, signature, docstring, rel_path, module in rows:
+    for name, qualname, kind, signature, docstring, rel_path, module, file_path in rows:
         if str(kind or "").lower() not in _FUNCTION_KINDS:
             continue
         if str(name or "").startswith("_") and not include_private:
@@ -276,22 +291,10 @@ def _package_function_candidates(
         symbol_name = str(qualname or name or "").strip(".")
         if "." in symbol_name and not include_private:
             continue
-        module_name = _module_for_file(package, str(rel_path or ""), str(module or ""))
-        if not module_name or not symbol_name:
-            continue
-        full_name = symbol_name if symbol_name.startswith(f"{module_name}.") else f"{module_name}.{symbol_name}"
-        if not full_name.lower().startswith(f"{package.lower()}."):
-            full_name = f"{package}.{full_name}"
-        relative_name = full_name[len(package) + 1 :]
-    for name, qualname, kind, signature, docstring, rel_path, module in rows:
-        if str(kind or "").lower() not in _FUNCTION_KINDS:
-            continue
-        if str(name or "").startswith("_") and not include_private:
-            continue
-        symbol_name = str(qualname or name or "").strip(".")
-        if "." in symbol_name and not include_private:
-            continue
-        module_name = _module_for_file(package, str(rel_path or ""), str(module or ""))
+        indexed_path = str(rel_path or "")
+        if f"{package}/" not in indexed_path.replace("\\", "/").lower():
+            indexed_path = str(file_path or indexed_path)
+        module_name = _module_for_file(package, indexed_path, str(module or ""))
         if not module_name or not symbol_name:
             continue
         full_name = symbol_name if symbol_name.startswith(f"{module_name}.") else f"{module_name}.{symbol_name}"
@@ -299,7 +302,7 @@ def _package_function_candidates(
             full_name = f"{package}.{full_name}"
         relative_name = full_name[len(package) + 1 :]
         searchable = " ".join(
-            [str(name or ""), relative_name, str(signature or ""), str(docstring or ""), str(rel_path or "")]
+            [str(name or ""), relative_name, str(signature or ""), str(docstring or ""), str(rel_path or ""), str(file_path or "")]
         )
         if not _tool_path_matches(query, searchable):
             continue

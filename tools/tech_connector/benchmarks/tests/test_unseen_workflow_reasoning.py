@@ -10,6 +10,8 @@ class UnseenWorkflowReasoningTests(unittest.TestCase):
     self.assertFalse(_output_matches_param({'name':'payload','annotation':source},{'name':'payload','annotation':target})[0])
  def test_matching_custom_types_work_without_matching_names(self):
   self.assertTrue(_output_matches_param({'name':'decoded','annotation':'ScanPacket'},{'name':'scan','annotation':'ScanPacket'})[0])
+ def test_collection_name_does_not_bind_to_scalar_fragment(self):
+  self.assertFalse(_output_matches_param({'name':'source_mesh_by_side','annotation':'Any'},{'name':'side','annotation':'Any'})[0])
  def test_qualified_names_do_not_turn_package_into_requested_function(self):
   self.assertEqual(['plugin_tools.reader.load_scan','plugin_tools.writer.save_scan'],_requested_callable_names('Use plugin_tools.reader.load_scan then plugin_tools.writer.save_scan.'))
  def test_no_invented_dict_keys_or_list_zero(self):
@@ -40,3 +42,25 @@ class UnseenWorkflowReasoningTests(unittest.TestCase):
    self.assertTrue(plan['success'],plan);self.assertEqual(1,len(plan['steps']));self.assertEqual('writer.py',Path(plan['steps'][0]['symbol']['file_path']).name)
    ambiguous=resolve_workflow_intent('Build a pipeline using emit_record.',[str(root)])
    self.assertFalse(ambiguous['success']);self.assertTrue(any('Ambiguous' in x for x in ambiguous['diagnostics']))
+ def test_package_scopes_choose_terminal_and_add_verified_prerequisite(self):
+  with tempfile.TemporaryDirectory() as folder:
+   root=Path(folder);rig=root/'maya_tools'/'Rigging';mocap=rig/'mocap';mocap.mkdir(parents=True)
+   for directory in (root/'maya_tools',rig,mocap):(directory/'__init__.py').write_text('',encoding='utf-8')
+   (mocap/'setup_hik.py').write_text(
+    "def create_rig_mapping(root_joint='origin'):\n"
+    "    body_joint_map = {}\n"
+    "    face_joint_map = {}\n"
+    "    return body_joint_map, face_joint_map\n",encoding='utf-8')
+   (rig/'create_rig.py').write_text(
+    "def create_full_rig(body_joint_map=None, face_joint_map=None):\n"
+    "    return True\n\n"
+    "def create_rig_from_mapping(body_joint_map, face_joint_map):\n"
+    "    return create_full_rig(body_joint_map, face_joint_map)\n\n"
+    "def hik_map_to_rig_args(body_joint_map, face_joint_map):\n"
+    "    return {'body': body_joint_map, 'face': face_joint_map}\n",encoding='utf-8')
+   plan=resolve_workflow_intent(
+    'Create a pipeline that builds our rig using @Maya.create_rig functions and @maya_tools/Rigging.mocap.setup_hik functions.',
+    [str(root)])
+   self.assertTrue(plan['success'],plan)
+   self.assertEqual(['create_rig_mapping','create_rig_from_mapping'],[s['symbol']['name'] for s in plan['steps']])
+   self.assertEqual({'body_joint_map','face_joint_map'},{link['to_input'] for link in plan['data_links']})

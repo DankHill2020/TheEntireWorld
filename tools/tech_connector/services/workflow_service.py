@@ -423,11 +423,37 @@ def _output_matches_param(output: dict[str, Any], param: dict[str, Any]) -> tupl
         and _type_family(out_annotation) != _type_family(param_annotation)
     ):
         return False, "producer and consumer declare incompatible types"
-    if output_norm and param_norm and (
-        output_norm == param_norm
-        or f"_{output_norm}_" in f"_{param_norm}_"
-        or f"_{param_norm}_" in f"_{output_norm}_"
-    ):
+    if output_norm and param_norm and output_norm == param_norm:
+        return True, "matched producer output name to required parameter"
+    output_tokens = [token for token in output_norm.split("_") if token]
+    param_tokens = [token for token in param_norm.split("_") if token]
+    weak_singletons = {
+        "side", "name", "path", "file", "item", "value", "data", "source",
+        "target", "input", "output", "result", "object", "node", "nodes",
+    }
+    collection_words = {
+        "list", "lists", "dict", "map", "mapping", "set", "items", "values",
+        "paths", "files", "meshes", "joints", "nodes", "objects", "by",
+    }
+    name_contains = (
+        output_tokens
+        and param_tokens
+        and (
+            all(token in param_tokens for token in output_tokens)
+            or all(token in output_tokens for token in param_tokens)
+        )
+    )
+    weak_subset = (
+        len(param_tokens) == 1
+        and param_tokens[0] in weak_singletons
+        and output_norm != param_norm
+    )
+    collection_to_scalar = (
+        any(token in collection_words for token in output_tokens)
+        and len(param_tokens) == 1
+        and param_tokens[0] not in collection_words
+    )
+    if name_contains and not weak_subset and not collection_to_scalar:
         return True, "matched producer output name to required parameter"
     out_type = str(output.get("annotation") or output.get("type") or "").replace("typing.", "").strip()
     param_type = str(param.get("annotation") or param.get("type") or "").replace("typing.", "").strip()
@@ -936,6 +962,73 @@ def _scope_reference_tokens(prompt: str) -> list[str]:
     return unique
 
 
+def _logical_scope_parts(token: str) -> list[str]:
+    """Normalize mixed path/module @references without assuming they exist on disk."""
+    return [
+        part.lower()
+        for part in re.split(r"[./\\:]+", token.lstrip("@").strip())
+        if part
+    ]
+
+
+def _symbol_in_logical_scope(symbol: dict[str, Any], token: str) -> bool:
+    parts = _logical_scope_parts(token)
+    if not parts:
+        return False
+    module_parts = [part.lower() for part in str(symbol.get("module") or "").split(".") if part]
+    if not module_parts:
+        try:
+            module_parts = [
+                part.lower()
+                for part in Path(str(symbol.get("file_path") or "")).with_suffix("").parts
+            ]
+        except Exception:
+            return False
+    # Exact package/module suffixes work for project-relative references such
+    # as @maya_tools/Rigging.mocap.setup_hik.
+    if len(parts) <= len(module_parts) and module_parts[-len(parts):] == parts:
+        return True
+    if all(part in module_parts for part in parts):
+        positions = [module_parts.index(part) for part in parts]
+        if positions == sorted(positions):
+            return True
+    # Friendly host aliases such as @Maya.create_rig refer to the host plus a
+    # module suffix, not necessarily a literal top-level package directory.
+    host_aliases = {
+        "maya": ("maya", "maya_tools"),
+        "blender": ("blender", "blender_tools"),
+        "unreal": ("unreal", "unreal_tools"),
+        "houdini": ("houdini", "houdini_tools"),
+        "motionbuilder": ("motionbuilder", "motionbuilder_tools"),
+        "3dsmax": ("3dsmax", "max", "max_tools"),
+        "max": ("3dsmax", "max", "max_tools"),
+        "unity": ("unity", "unity_tools"),
+    }
+    aliases = host_aliases.get(parts[0])
+    if aliases and any(alias in module_parts[0] for alias in aliases):
+        suffix = parts[1:]
+        return bool(suffix) and len(suffix) <= len(module_parts) and module_parts[-len(suffix):] == suffix
+    return False
+
+
+def _logical_scope_symbol_pools(
+    prompt: str,
+    symbols: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str]]:
+    tokens = _scope_reference_tokens(prompt)
+    matched_tokens: list[str] = []
+    matched_symbols: list[dict[str, Any]] = []
+    for token in tokens:
+        current = [symbol for symbol in symbols if _symbol_in_logical_scope(symbol, token)]
+        if not current:
+            continue
+        matched_tokens.append(token)
+        for symbol in current:
+            if symbol not in matched_symbols:
+                matched_symbols.append(symbol)
+    return matched_symbols, matched_symbols, matched_tokens
+
+
 def _prompt_without_scope_references(prompt: str) -> str:
     text = re.sub(r"(?<!\w)@[A-Za-z0-9_./\\:-]+", " ", prompt or "")
     text = re.sub(r"(?<![\"'@\w])(?:[A-Za-z]:[\\/]|\.{1,2}[\\/]|[A-Za-z0-9_./\\-]+[\\/])[A-Za-z0-9_./\\:-]+", " ", text)
@@ -1061,6 +1154,71 @@ def _ordered_candidates(prompt: str, symbols: list[dict[str, Any]]) -> list[dict
         if len(selected) >= 8:
             break
     return selected
+
+
+def _scoped_terminal_candidate(
+    prompt: str,
+    symbols: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Choose one outcome callable; prerequisites are added from its contract."""
+    ranked: list[tuple[float, dict[str, Any]]] = []
+    for original in symbols:
+        name = str(original.get("name") or "")
+        if not name or name.startswith("_") or str(original.get("kind") or "").lower() != "function":
+            continue
+        score = _score_symbol(original, prompt)
+        if score < 4.0:
+            continue
+        symbol = dict(original)
+        if str(symbol.get("callable_scope") or "") == "module_function":
+            score += 2.0
+        outcome_text = " ".join(
+            str(symbol.get(key) or "")
+            for key in ("name", "description", "docstring")
+        ).lower()
+        prompt_lower = prompt.lower()
+        if any(verb in prompt_lower for verb in ("build", "create", "make", "export", "import", "publish")) and any(
+            verb in outcome_text for verb in ("build", "create", "make", "export", "import", "publish")
+        ):
+            score += 6.0
+        # A callable whose required inputs are produced within the referenced
+        # packages is a stronger terminal than an unrelated name match.
+        for param in _required_params(symbol):
+            if any(
+                producer is not original
+                and any(_output_matches_param(output, param)[0] for output in _outputs(producer))
+                for producer in symbols
+            ):
+                score += 8.0
+        # Prefer the public wrapper observed calling lower-level helpers. This
+        # is generic project evidence, not a package-specific recipe.
+        owned_calls = sum(
+            1
+            for callee in symbols
+            for site in (callee.get("call_sites") or [])
+            if str(site.get("owner") or "") == name
+        )
+        score += min(30.0, owned_calls * 18.0)
+        # Producers are normally dependencies, not the requested outcome.
+        consumed_outputs = sum(
+            1
+            for output in _outputs(symbol)
+            for consumer in symbols
+            if consumer is not original
+            for param in _required_params(consumer)
+            if _output_matches_param(output, param)[0]
+        )
+        score -= min(12.0, consumed_outputs * 3.0)
+        symbol["_intent_score"] = score
+        ranked.append((score, symbol))
+    ranked.sort(
+        key=lambda item: (
+            -item[0],
+            str(item[1].get("file_path") or ""),
+            int(item[1].get("lineno") or 0),
+        )
+    )
+    return ranked[0][1] if ranked else None
 
 
 def _requested_callable_names(prompt: str) -> list[str]:
@@ -1190,6 +1348,17 @@ def resolve_workflow_intent(prompt: str, project_roots: list[str]) -> dict[str, 
         symbols = _discover_symbols(roots)
         target_symbols, dependency_symbols = symbols, symbols
         fallback_dependency_loader = None
+    logical_targets, logical_dependencies, logical_tokens = _logical_scope_symbol_pools(
+        prompt,
+        symbols,
+    )
+    if logical_tokens:
+        target_symbols = logical_targets
+        dependency_symbols = logical_dependencies
+        diagnostics.append(
+            "Referenced package scope matched indexed modules: "
+            + ", ".join(logical_tokens)
+        )
     diagnostics.append(f"Indexed symbol candidates: {len(symbols)}")
     if scope_paths:
         diagnostics.append(
@@ -1220,7 +1389,8 @@ def resolve_workflow_intent(prompt: str, project_roots: list[str]) -> dict[str, 
                 + ", ".join(ambiguous_requests)
             )
     else:
-        candidates = _explicit_order(prompt, _ordered_candidates(prompt, target_symbols))
+        terminal = _scoped_terminal_candidate(prompt, target_symbols) if logical_tokens else None
+        candidates = [terminal] if terminal else _explicit_order(prompt, _ordered_candidates(prompt, target_symbols))
         missing_names = []
     if not candidates:
         gaps = [
