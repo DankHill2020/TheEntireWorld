@@ -1820,6 +1820,40 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             result["selected"] = dialog.selected_plan
         return result
 
+    @staticmethod
+    def _context_selection_satisfies_plan_gaps(plan: dict, selection: dict) -> bool:
+        """Allow a verified context pattern to satisfy its target's inputs."""
+        selected = dict((selection or {}).get("selected") or {})
+        target = dict((selection or {}).get("target_symbol") or {})
+        gaps = list((plan or {}).get("capability_gaps") or [])
+        if not selected or not target or not gaps:
+            return False
+        target_name = str(target.get("name") or "")
+        inputs = dict((selected.get("pattern") or {}).get("inputs") or {})
+        if not inputs:
+            return False
+        return all(
+            str(gap.get("kind") or "") == "missing_required_argument"
+            and str(gap.get("callable") or "") == target_name
+            and str(gap.get("argument") or "") in inputs
+            for gap in gaps
+        )
+
+    @staticmethod
+    def _pipeline_name_from_prompt(prompt: str) -> str:
+        text = str(prompt or "")
+        patterns = (
+            r"\b(?:name|call)\s+(?:this\s+|the\s+)?pipeline\s+(?:as\s+)?"
+            r"(?P<quote>['\"])(?P<name>.+?)(?P=quote)",
+            r"\bpipeline\s+(?:named|called)\s+"
+            r"(?P<quote>['\"])(?P<name>.+?)(?P=quote)",
+        )
+        for pattern in patterns:
+            match = re.search(pattern, text, re.IGNORECASE)
+            if match:
+                return str(match.group("name") or "").strip()
+        return ""
+
     def build_pipeline_graph_from_prompt(self, precomputed_flow=None, prompt_text=None):
         prompt = str(prompt_text or "").strip()
         try:
@@ -1840,6 +1874,8 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             name = self.wf_build_name.text().strip()
         except Exception:
             pass
+        if not name:
+            name = MainWindowWorkflowsMixin._pipeline_name_from_prompt(prompt)
 
         try:
             from tech_connector.services.prompt.pipeline_prompt_flow_service import (
@@ -1965,7 +2001,23 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             return
 
         diagnostics = plan.get("diagnostics") or []
-        if not plan.get("success"):
+        context_selection = MainWindowWorkflowsMixin._select_prompt_usage_context(
+            self,
+            prompt,
+            plan,
+        )
+        if (
+            context_selection.get("requested")
+            and int(context_selection.get("choice_count") or 0) > 1
+            and not context_selection.get("selected")
+        ):
+            self._report_workflow_builder_event("Pipeline context selection was cancelled.")
+            return
+        context_satisfies_gaps = MainWindowWorkflowsMixin._context_selection_satisfies_plan_gaps(
+            plan,
+            context_selection,
+        )
+        if not plan.get("success") and not context_satisfies_gaps:
             unresolved = list(plan.get("unresolved_inputs") or [])
             questions = [
                 str(item.get("question") or "").strip()
@@ -1981,19 +2033,6 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                     or ["The prompt did not map cleanly to indexed functions."]
                 ),
             )
-            return
-
-        context_selection = MainWindowWorkflowsMixin._select_prompt_usage_context(
-            self,
-            prompt,
-            plan,
-        )
-        if (
-            context_selection.get("requested")
-            and int(context_selection.get("choice_count") or 0) > 1
-            and not context_selection.get("selected")
-        ):
-            self._report_workflow_builder_event("Pipeline context selection was cancelled.")
             return
 
         try:
@@ -3370,3 +3409,4 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
         saved.test_path = root / "tests" / f"test_workflow_{save_host}_{slug}.py"
         saved.function_path = function_name
         return saved
+
