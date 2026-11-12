@@ -299,17 +299,38 @@ def _index_process_output_tail(value: str, limit: int = 600) -> str:
     return " | ".join(lines[-4:])[-max(80, int(limit)):]
 
 
+def _exact_index_subprocess_context() -> tuple[Path, dict[str, str]]:
+    """Return a cwd/environment that can import Tech Connector workers.
+
+    Development launches commonly use a project virtual environment whose
+    current directory is not the package parent.  The full background builder
+    already supplies this import context; incremental exact-index batches must
+    do the same instead of relying on the caller's working directory.
+    """
+
+    package_parent = Path(__file__).resolve().parents[2]
+    env = os.environ.copy()
+    python_paths = [str(package_parent)]
+    existing_pythonpath = env.get("PYTHONPATH", "").strip()
+    if existing_pythonpath:
+        python_paths.append(existing_pythonpath)
+    env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(python_paths))
+    return package_parent, env
+
+
 def _run_exact_index_command(
     command: list[str],
     *,
     startupinfo=None,
     timeout: float = 180,
 ) -> tuple[bool, str]:
+    package_parent, env = _exact_index_subprocess_context()
     for attempt in range(3):
         try:
             completed = subprocess.run(
                 command,
-                cwd=str(Path(__file__).resolve().parent.parent),
+                cwd=str(package_parent),
+                env=env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 stdin=subprocess.DEVNULL,
