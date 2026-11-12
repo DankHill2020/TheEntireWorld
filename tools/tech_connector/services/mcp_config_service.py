@@ -292,8 +292,9 @@ def scoped_mcp_config(
     role: str,
     *,
     output_dir: str | Path | None = None,
+    external_sources: Iterable[dict[str, str]] = (),
 ) -> str:
-    """Create a role-sized MCPHost config while retaining user-managed servers."""
+    """Create a role-sized config with managed and discovered user MCP servers."""
     source_path = Path(source).expanduser()
     payload = _read_payload(source_path)
     servers = load_mcp_servers(source_path)
@@ -313,6 +314,47 @@ def scoped_mcp_config(
         for name, spec in servers.items()
         if name not in MANAGED_MCP_SERVERS or name in allowed_managed
     }
+    fingerprints = {
+        json.dumps(spec, sort_keys=True, separators=(",", ":"), default=str)
+        for spec in selected.values()
+    }
+    for source_info in external_sources:
+        external_path = str(source_info.get("path") or "").strip()
+        client = str(source_info.get("client") or "External").strip()
+        if not external_path:
+            continue
+        try:
+            external_servers = load_mcp_servers(external_path)
+        except McpConfigError:
+            continue
+        client_slug = re.sub(r"[^a-z0-9]+", "_", client.casefold()).strip("_") or "external"
+        for raw_name, raw_spec in external_servers.items():
+            if raw_spec.get("disabled") is True or raw_spec.get("enabled") is False:
+                continue
+            try:
+                translated = to_mcphost_spec(raw_spec)
+            except McpConfigError:
+                continue
+            fingerprint = json.dumps(
+                translated,
+                sort_keys=True,
+                separators=(",", ":"),
+                default=str,
+            )
+            if fingerprint in fingerprints:
+                continue
+            name = str(raw_name or "").strip()
+            if not name:
+                continue
+            if name in selected:
+                name = f"{client_slug}__{name}"
+                suffix = 2
+                base_name = name
+                while name in selected:
+                    name = f"{base_name}_{suffix}"
+                    suffix += 1
+            selected[name] = translated
+            fingerprints.add(fingerprint)
     scoped_payload = deepcopy(payload)
     scoped_payload.pop("mcp_servers", None)
     scoped_payload.pop("servers", None)
@@ -325,3 +367,36 @@ def scoped_mcp_config(
     temporary.write_text(json.dumps(scoped_payload, indent=2), encoding="utf-8")
     temporary.replace(destination)
     return str(destination)
+
+
+def runtime_mcp_config(
+    settings: dict[str, Any],
+    *,
+    role: str = "general",
+    source: str | Path | None = None,
+    output_dir: str | Path | None = None,
+) -> str:
+    """Build the non-destructive runtime overlay used by MCPHost and native MCP calls."""
+    selected_source = str(source or settings.get("config") or "").strip()
+    if not selected_source:
+        raise McpConfigError("No MCP configuration is selected.")
+    include_external = bool(settings.get("include_discovered_mcp_servers", True))
+    discovered = []
+    if include_external and str(role or "general").casefold() in {"general", "dcc"}:
+        workspace = (
+            settings.get("tools_project_dir")
+            or settings.get("active_project")
+            or None
+        )
+        selected_resolved = os.path.normcase(str(Path(selected_source).expanduser().resolve()))
+        discovered = [
+            item
+            for item in discover_mcp_configs(workspace=workspace)
+            if os.path.normcase(str(Path(item["path"]).expanduser().resolve())) != selected_resolved
+        ]
+    return scoped_mcp_config(
+        selected_source,
+        role,
+        output_dir=output_dir,
+        external_sources=discovered,
+    )

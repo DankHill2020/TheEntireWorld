@@ -290,6 +290,7 @@ def load_settings(*, credential_store=None) -> dict:
         "ollama_idle_unload_minutes": 10,
         "ollama_cleanup_model_processes_on_idle": True,
         "autostart_mcphost_on_startup": False,
+        "include_discovered_mcp_servers": True,
         "dcc_active_poll_interval_ms": 10000,
         "dcc_idle_poll_interval_ms": 30000,
         "dcc_setup_cache_seconds": 300,

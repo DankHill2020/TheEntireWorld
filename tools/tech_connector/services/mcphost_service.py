@@ -199,12 +199,12 @@ def start_mcphost(
 
     install_components_to_tools()
 
-    from tech_connector.services.mcp_config_service import McpConfigError, scoped_mcp_config
+    from tech_connector.services.mcp_config_service import McpConfigError, runtime_mcp_config
 
     mcphost = DEFAULT_MCPHOST
     selected_config = config
     try:
-        config = scoped_mcp_config(config, role)
+        config = runtime_mcp_config(settings, role=role, source=config)
     except McpConfigError as exc:
         return False, "", f"Invalid MCP config: {exc}"
     settings["model"] = model

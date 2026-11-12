@@ -726,9 +726,11 @@ def _mcp_prompt_context(prompt: str, facts: dict[str, Any] | None) -> dict[str, 
     if not config_path:
         return {}
     try:
+        from tech_connector.services.mcp_config_service import runtime_mcp_config
         from tech_connector.services.native_mcp_client_service import NativeMcpClientService
 
-        return NativeMcpClientService(config_path).compact_inventory(prompt)
+        runtime_config = runtime_mcp_config(settings, role="general", source=config_path)
+        return NativeMcpClientService(runtime_config).compact_inventory(prompt)
     except Exception as exc:
         return {
             "schema": "tech_connector.mcp_prompt_context.v1",

@@ -7,6 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -71,6 +72,7 @@ class _UnifiedWorkspace:
 
 class _UnifiedOpenHarness(MainWindowUiMixin):
     def __init__(self): self.settings = {}; self.calls = []; self._garden_workspace_tab = None
+    def _find_workspace_tab(self, _title): return None
     def _build_the_garden_workspace_tab(self): return _UnifiedWorkspace()
     def _build_garden_workspace_tab(self): raise AssertionError("The legacy Garden builder was used")
     def _build_the_kingdom_workspace_tab(self): raise AssertionError("A duplicate Kingdom viewport was constructed")
@@ -120,6 +122,20 @@ class KingdomViewportEditingTests(unittest.TestCase):
         self.assertEqual(window.calls, [])
         self.assertTrue(window._prewarm_the_garden_workspace_tab())
         self.assertIs(window._garden_workspace_tab, workspace)
+
+    def test_garden_waits_for_real_mcphost_readiness_before_heavy_construction(self) -> None:
+        window = _UnifiedOpenHarness()
+        window.bridge = SimpleNamespace(running=True)
+        window.mcphost_ready = False
+        callbacks = []
+        with patch("tech_connector.app.main_window_ui.QTimer.singleShot", side_effect=lambda _delay, fn: callbacks.append(fn)):
+            window.open_the_garden_workspace_tab()
+        self.assertEqual(window.calls, [])
+        self.assertEqual(len(callbacks), 1)
+
+        window.mcphost_ready = True
+        callbacks[0]()
+        self.assertEqual(window.calls, [("The Garden", "_garden_workspace_tab")])
 
     def test_selection_and_modes_target_the_shared_garden_viewer(self) -> None:
         self.assertTrue(self.harness._select_kingdom_actor("actor-a", False))

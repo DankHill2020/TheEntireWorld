@@ -6,6 +6,7 @@ from tech_connector.services.mcp_config_service import (
     inspect_mcp_config,
     load_mcp_servers,
     merge_mcp_configs,
+    runtime_mcp_config,
     scoped_mcp_config,
 )
 from tech_connector.services.settings_service import managed_host_mcp_server_specs, update_mcp_config
@@ -133,6 +134,63 @@ def test_scoped_configs_keep_custom_servers_and_only_relevant_managed_tools(tmp_
     assert set(general["mcpServers"]) == {"knowledge", "maya", "unreal", "studio_custom"}
     assert set(maya["mcpServers"]) == {"knowledge", "maya", "studio_custom"}
     assert set(code["mcpServers"]) == {"knowledge", "studio_custom"}
+
+
+def test_runtime_overlay_adds_external_servers_without_rewriting_source(tmp_path, monkeypatch):
+    source = tmp_path / "selected.json"
+    source_payload = {"mcpServers": {
+        "knowledge": {"command": "python", "args": ["knowledge.py"]},
+        "blender": {"command": "managed-blender"},
+    }}
+    source.write_text(json.dumps(source_payload))
+    external = tmp_path / "blender-user.json"
+    external_payload = {"mcpServers": {
+        "blender": {"command": "user-blender"},
+        "studio_tools": {"command": "studio-tools", "args": ["--mcp"]},
+        "disabled_tool": {"command": "do-not-run", "enabled": False},
+    }}
+    external.write_text(json.dumps(external_payload))
+    monkeypatch.setattr(
+        "tech_connector.services.mcp_config_service.discover_mcp_configs",
+        lambda **_kwargs: [{"client": "Blender Add-on", "path": str(external)}],
+    )
+
+    runtime = Path(runtime_mcp_config(
+        {"config": str(source), "include_discovered_mcp_servers": True},
+        role="dcc",
+        output_dir=tmp_path / "runtime",
+    ))
+    servers = json.loads(runtime.read_text())["mcpServers"]
+
+    assert set(servers) == {"knowledge", "blender", "blender_add_on__blender", "studio_tools"}
+    assert servers["blender"]["command"] == "managed-blender"
+    assert servers["blender_add_on__blender"]["command"] == ["user-blender"]
+    assert json.loads(source.read_text()) == source_payload
+    assert json.loads(external.read_text()) == external_payload
+
+
+def test_runtime_overlay_can_be_disabled_and_is_not_duplicated_across_worker_roles(tmp_path, monkeypatch):
+    source = tmp_path / "selected.json"
+    source.write_text(json.dumps({"mcpServers": {"knowledge": {"command": "python"}}}))
+    external = tmp_path / "external.json"
+    external.write_text(json.dumps({"mcpServers": {"user_server": {"command": "external"}}}))
+    monkeypatch.setattr(
+        "tech_connector.services.mcp_config_service.discover_mcp_configs",
+        lambda **_kwargs: [{"client": "Unreal", "path": str(external)}],
+    )
+
+    disabled = Path(runtime_mcp_config(
+        {"config": str(source), "include_discovered_mcp_servers": False},
+        output_dir=tmp_path / "disabled",
+    ))
+    worker = Path(runtime_mcp_config(
+        {"config": str(source), "include_discovered_mcp_servers": True},
+        role="code",
+        output_dir=tmp_path / "worker",
+    ))
+
+    assert set(json.loads(disabled.read_text())["mcpServers"]) == {"knowledge"}
+    assert set(json.loads(worker.read_text())["mcpServers"]) == {"knowledge"}
 
 
 def test_mcphost_runtime_scope_does_not_replace_selected_config(tmp_path, monkeypatch):

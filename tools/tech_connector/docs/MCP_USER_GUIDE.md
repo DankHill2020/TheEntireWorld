@@ -7,12 +7,13 @@ MCP lets an assistant discover and use tools exposed by Tech Connector, a DCC ap
 ## Quick start
 
 1. Open **File > Settings** and find **Source & Runtime**.
-2. Choose **MCP Servers** to open **MCP and Agent Tools**.
-3. Choose **Restore built-in MCP tools** if the Tech Connector servers are missing. Existing imported servers are preserved.
-4. Review the list. **Configured** means the definition is valid. It does not mean the application is currently open or connected.
-5. Open the DCC or engine and its Tech Connector bridge. Use **Apps > Capability Status...** or the application's menu under **Apps > DCC** or **Apps > Engine** to confirm the live bridge.
-6. Restart an active routed chat after changing the MCP configuration.
-7. Ask Chat for a read-only check first. For example: `Check Blender through MCP and tell me which scene is open.`
+2. Leave **Use MCPs from other apps** enabled to automatically detect supported Claude, Codex, Cursor, VS Code, Copilot, Windsurf, and workspace configurations.
+3. Choose **MCP Servers** to open **MCP and Agent Tools**. The detected summary shows which clients and how many valid external servers will be available alongside Tech Connector's tools.
+4. Choose **Restore built-in MCP tools** if the Tech Connector servers are missing. Existing imported servers are preserved.
+5. Review the list. **Configured** means the definition is valid. It does not mean the application is currently open or connected.
+6. Open the DCC or engine and its Tech Connector bridge. Use **Apps > Capability Status...** or the application's menu under **Apps > DCC** or **Apps > Engine** to confirm the live bridge.
+7. Restart an active routed chat after changing MCP settings.
+8. Ask Chat for a read-only check first. For example: `Check Blender through MCP and tell me which scene is open.`
 
 The manager separates **Tech Connector** servers from **Imported** servers, identifies local and remote connections, and hides credential values. Use **Open config folder** when you need to inspect or back up the active file.
 
@@ -59,9 +60,15 @@ For a change, name the host, target, and desired result. Tech Connector should s
 
 Configuration validity is not live readiness. A host can be configured while Maya, Unreal, or another application is closed. A localhost port can also exist without a valid authenticated Tech Connector session. Use a status tool or **Capability Status** to confirm the live connection.
 
-## Import an existing setup
+## Automatic detection and manual fallback
+
+With **Use MCPs from other apps** enabled, Tech Connector builds a temporary runtime overlay containing its role-appropriate managed servers plus valid external servers found in supported client and workspace locations. It does not rewrite the source files. Disabled external definitions are not started. Identical definitions are deduplicated, and a conflicting external name is namespaced by its source client so the Tech Connector-managed definition remains intact.
+
+Automatic external discovery is limited to the general and DCC MCP sessions. Code and planning worker sessions do not start every external server again, which avoids duplicate background processes and unnecessary memory use.
 
 The manager detects common Claude Desktop, Claude, Cursor, GitHub Copilot, Windsurf, VS Code workspace, portable workspace, and Codex configurations. Select a detected setup and choose **Import selected**, or choose **Choose file...** for another JSON or TOML configuration.
+
+Manual import remains available for custom locations, unsupported clients, or configurations automatic discovery does not find. It copies translated definitions into the selected Tech Connector configuration, while automatic detection only combines them at runtime.
 
 Before import, Tech Connector asks you to trust the configuration because a local MCP server can start a program with your user permissions. Import behavior is conservative:
 

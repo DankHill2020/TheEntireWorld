@@ -1692,6 +1692,16 @@ class MainWindowHistoryAssetsMixin:
             "Review configured MCP servers and import existing Claude, Cursor, VS Code, or Codex setups."
         )
         config_row.addWidget(manage_mcp_btn)
+        external_mcp_checkbox = QCheckBox("Use MCPs from other apps")
+        external_mcp_checkbox.setChecked(
+            bool(self.settings.get("include_discovered_mcp_servers", True))
+        )
+        external_mcp_checkbox.setToolTip(
+            "Automatically detect trusted MCP definitions already configured for Claude, Codex, Cursor, "
+            "VS Code, Copilot, Windsurf, or this workspace. Tech Connector builds a temporary combined "
+            "runtime configuration and does not rewrite those applications' files."
+        )
+        config_row.addWidget(external_mcp_checkbox)
         layout.addLayout(config_row)
 
         def browse_config_file():
@@ -1736,14 +1746,27 @@ class MainWindowHistoryAssetsMixin:
             manager_layout.addWidget(intro)
 
             steps = QLabel(
-                "1. Restore or review the built-in tools.   2. Import any trusted external setup.   "
-                "3. Restart an active routed chat, then ask Chat to check the application through MCP."
+                "Keep ‘Use MCPs from other apps’ enabled for the quick path. Tech Connector detects supported "
+                "client and workspace configurations, layers valid servers over its built-in tools at runtime, "
+                "and leaves every source file unchanged. Restart an active routed chat after changing this option."
             )
             steps.setWordWrap(True)
             steps.setStyleSheet(
                 "background-color: #071421; border: 1px solid #24577a; border-radius: 6px; padding: 9px;"
             )
             manager_layout.addWidget(steps)
+
+            use_detected_checkbox = QCheckBox("Automatically use detected MCP servers")
+            use_detected_checkbox.setChecked(external_mcp_checkbox.isChecked())
+            use_detected_checkbox.setToolTip(
+                "External MCP processes start with your user permissions when an MCP-enabled chat needs them."
+            )
+            use_detected_checkbox.toggled.connect(external_mcp_checkbox.setChecked)
+            manager_layout.addWidget(use_detected_checkbox)
+            detected_summary = QLabel()
+            detected_summary.setWordWrap(True)
+            set_ui_role(detected_summary, "muted")
+            manager_layout.addWidget(detected_summary)
 
             active_path = QLabel()
             active_path.setWordWrap(True)
@@ -1844,6 +1867,26 @@ class MainWindowHistoryAssetsMixin:
                         "No MCP tools are configured yet. Choose Restore built-in MCP tools to add Tech Connector's defaults."
                     )
 
+            def refresh_detected_summary():
+                discovered = discover_mcp_configs(workspace=tools_project_edit.text().strip())
+                valid_servers = 0
+                clients = []
+                for found in discovered:
+                    report = inspect_mcp_config(found["path"])
+                    count = sum(1 for row in report.get("servers") or [] if row.get("valid"))
+                    if count:
+                        valid_servers += count
+                        clients.append(f"{found['client']} ({count})")
+                if clients:
+                    mode = "will be available alongside Tech Connector tools" if use_detected_checkbox.isChecked() else "are detected but currently disabled"
+                    detected_summary.setText(
+                        f"Detected {valid_servers} valid external MCP server(s): {', '.join(clients)}. They {mode}."
+                    )
+                else:
+                    detected_summary.setText(
+                        "No valid external MCP servers were detected in supported client or workspace locations."
+                    )
+
             def import_source(source: str):
                 if not source:
                     return
@@ -1889,6 +1932,8 @@ class MainWindowHistoryAssetsMixin:
             )
             browse_import_btn.clicked.connect(browse_import_source)
             refresh_btn.clicked.connect(refresh_server_table)
+            refresh_btn.clicked.connect(refresh_detected_summary)
+            use_detected_checkbox.toggled.connect(lambda _checked: refresh_detected_summary())
             open_folder_btn.clicked.connect(
                 lambda: QDesktopServices.openUrl(
                     QUrl.fromLocalFile(str(Path(target_path()).expanduser().resolve().parent))
@@ -1929,6 +1974,7 @@ class MainWindowHistoryAssetsMixin:
             guide_btn.clicked.connect(open_mcp_guide)
             close_btn.clicked.connect(manager.accept)
             refresh_server_table()
+            refresh_detected_summary()
             manager.exec()
 
         manage_mcp_btn.clicked.connect(show_mcp_server_manager)
@@ -2405,6 +2451,9 @@ class MainWindowHistoryAssetsMixin:
             self.settings["model"] = model
             self.settings["config"] = (
                     settings_config_box.currentText().strip() or best_config()
+            )
+            self.settings["include_discovered_mcp_servers"] = (
+                external_mcp_checkbox.isChecked()
             )
             self.settings["enable_live_sources"] = (
                 live_sources_settings_checkbox.isChecked()

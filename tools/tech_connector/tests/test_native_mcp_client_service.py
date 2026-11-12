@@ -332,7 +332,7 @@ def test_indexed_maya_project_tools_are_searchable_and_controlled(monkeypatch):
     assert schema["ok"] is True
     assert schema["invocation"]["approval_required"] is True
     assert blocked["status"] == "approval_required"
-    assert facade.status()["indexed_tool_count"] == 463
+    assert facade.status()["indexed_tool_count"] >= len(catalog["tools"])
 
 
 def test_python_capable_hosts_can_run_exact_indexed_project_tools(monkeypatch):

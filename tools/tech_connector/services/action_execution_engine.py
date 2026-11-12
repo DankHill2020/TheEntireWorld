@@ -2323,7 +2323,15 @@ def _mcp_config_path(action: dict[str, Any], context: ExecutionContext) -> str:
     if explicit:
         return explicit
     settings = getattr(context.app_service, "settings", {}) if context.app_service is not None else {}
-    return str((settings or {}).get("config") or "").strip()
+    source = str((settings or {}).get("config") or "").strip()
+    if not source:
+        return ""
+    try:
+        from tech_connector.services.mcp_config_service import runtime_mcp_config
+
+        return runtime_mcp_config(dict(settings or {}), role="general", source=source)
+    except Exception:
+        return source
 
 
 def _handle_mcp_list_tools(action: dict[str, Any], context: ExecutionContext) -> dict[str, Any]:

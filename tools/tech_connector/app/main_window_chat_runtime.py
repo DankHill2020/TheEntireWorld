@@ -1554,9 +1554,11 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
         set_status_state(self.status, "ok", "Running")
 
         if not use_pty:
-            self.mcphost_ready = True
-            self.set_card("mcphost", "ok", "Ready")
-            self.set_ollama_card_for_model("ok", model)
+            # Popen only proves that the host process exists. Keep the UI in a
+            # starting state until MCPHost reports its tool inventory or input
+            # prompt; otherwise heavyweight server discovery can overlap with
+            # Garden construction while the app incorrectly says Ready.
+            self.set_card("mcphost", "busy", "Loading tools")
 
         QTimer.singleShot(15000, self.check_mcphost_startup_visibility)
 
