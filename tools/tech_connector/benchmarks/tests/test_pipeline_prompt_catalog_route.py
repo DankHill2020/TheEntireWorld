@@ -367,6 +367,56 @@ class PipelinePromptCatalogRouteTest(unittest.TestCase):
         self.assertEqual(tab.current, 3)
         self.assertIn("Unsaved draft", notes[-1])
 
+    def test_prompt_name_replaces_loaded_pipeline_identity_for_new_draft(self):
+        tab = SimpleNamespace(current=None)
+        tab.setCurrentIndex = lambda index: setattr(tab, "current", index)
+        name_field = _TextField("previous_saved_pipeline")
+        starts = []
+
+        def start_new():
+            starts.append(True)
+            name_field.setText("")
+
+        owner = SimpleNamespace(
+            wf_build_goal=_TextField(),
+            wf_build_name=name_field,
+            wf_node_view=SimpleNamespace(
+                links=[],
+                focus_all=lambda: None,
+                context_addition_plans=lambda *_args, **_kwargs: [],
+            ),
+            workspace_tabs=tab,
+            _workflow_intent_roots=lambda: [],
+            start_new_workflow_builder=start_new,
+            add_builder_step=lambda custom_sym: {"graph_step_id": "node_1", "symbol": custom_sym},
+            _apply_workflow_intent_links=lambda _steps, _plan: None,
+            update_builder_code_preview=lambda: None,
+            _report_workflow_builder_event=lambda _message: None,
+            _report_workflow_error=lambda label, exc: self.fail(f"{label}: {exc}"),
+        )
+        flow = {
+            "route_decision": {"route": "pipeline_graph"},
+            "understanding_validation": {"valid": True},
+            "action_graph": {},
+            "pipeline_language_intent": {"requested_name": "Test Pipe"},
+            "workflow_plan": {
+                "success": True,
+                "steps": [{"symbol": {"name": "publish_asset"}}],
+                "data_links": [],
+                "flow_links": [],
+            },
+        }
+
+        receipt = MainWindowWorkflowsMixin.build_pipeline_graph_from_prompt(
+            owner,
+            precomputed_flow=flow,
+            prompt_text='Create a pipeline named "Test Pipe" with context.',
+        )
+
+        self.assertTrue(receipt["built"])
+        self.assertEqual([True], starts)
+        self.assertEqual("Test Pipe", name_field.text())
+
 
 if __name__ == "__main__":
     unittest.main()

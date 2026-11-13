@@ -1944,6 +1944,7 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
 
     def build_pipeline_graph_from_prompt(self, precomputed_flow=None, prompt_text=None):
         prompt = str(prompt_text or "").strip()
+        prompt_was_supplied = bool(prompt)
         try:
             if not prompt:
                 prompt = self.wf_build_goal.text().strip()
@@ -1957,18 +1958,20 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             )
             return
 
-        name = ""
-        try:
-            name = self.wf_build_name.text().strip()
-        except Exception:
-            pass
-        if not name:
-            name = MainWindowWorkflowsMixin._pipeline_name_from_prompt(prompt)
+        # A chat/prompt build always creates a new draft. Its explicit name
+        # must outrank the name of whichever saved pipeline happened to be
+        # loaded in the editor before the request arrived.
+        name = MainWindowWorkflowsMixin._pipeline_name_from_prompt(prompt)
         if not name and isinstance(precomputed_flow, dict):
             name = str(
                 (precomputed_flow.get("pipeline_language_intent") or {}).get("requested_name")
                 or ""
             ).strip()
+        if not name and not prompt_was_supplied:
+            try:
+                name = self.wf_build_name.text().strip()
+            except Exception:
+                pass
 
         if not isinstance(precomputed_flow, dict):
             precomputed_flow = self._explicit_context_pipeline_flow(prompt)
