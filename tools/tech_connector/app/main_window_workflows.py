@@ -12,8 +12,9 @@ ensure_tools_root_on_path(__file__)
 
 import re
 import time
+import json
 
-from PySide6.QtCore import Qt, QThread, QTimer, QUrl, Signal, QEvent, QPoint
+from PySide6.QtCore import QObject, Qt, QThread, QTimer, QUrl, Signal, QEvent, QPoint
 from PySide6.QtGui import QTextCursor, QKeySequence, QShortcut
 
 from PySide6.QtWidgets import (
@@ -106,6 +107,67 @@ class PipelineBridgeRunWorker(QThread):
             self.failed.emit(str(exc))
 
 
+def _discover_pipeline_manifests(roots, manifest_cache=None):
+    """Read pipeline manifests without touching Qt widgets.
+
+    The filesystem walk can take seconds on a large or cold project tree, so
+    callers that originate from a tab activation must run this helper in a
+    worker thread and only publish the completed snapshot on the UI thread.
+    """
+
+    manifest_cache = manifest_cache or {}
+    refreshed_cache = {}
+    discovered = []
+    seen_roots: set[Path] = set()
+    for root in roots:
+        project_root = Path(root).expanduser().resolve()
+        if project_root in seen_roots:
+            continue
+        seen_roots.add(project_root)
+        workflows_dir = project_root / "workflows"
+        if not workflows_dir.is_dir():
+            continue
+        for path in sorted(workflows_dir.rglob("*.workflow.json")):
+            if not path.is_file():
+                continue
+            try:
+                path_key = str(path)
+                stat = path.stat()
+                signature = (int(stat.st_mtime_ns), int(stat.st_size))
+                cached = manifest_cache.get(path_key)
+                if cached and cached[0] == signature:
+                    data = cached[1]
+                else:
+                    data = json.loads(path.read_text(encoding="utf-8"))
+                refreshed_cache[path_key] = (signature, data)
+                discovered.append((path_key, path, data))
+            except (OSError, UnicodeDecodeError, ValueError, TypeError):
+                continue
+    return refreshed_cache, discovered
+
+
+class PipelineLibraryDiscoveryWorker(QThread):
+    """Discover saved pipelines without delaying workspace tab paints."""
+
+    completed = Signal(object, object)
+    failed = Signal(str)
+
+    def __init__(self, roots, manifest_cache=None, parent=None):
+        super().__init__(parent)
+        self.roots = tuple(roots or ())
+        self.manifest_cache = dict(manifest_cache or {})
+
+    def run(self) -> None:
+        try:
+            refreshed_cache, discovered = _discover_pipeline_manifests(
+                self.roots,
+                self.manifest_cache,
+            )
+            self.completed.emit(refreshed_cache, discovered)
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 class MainWindowWorkflowsMixin(MainWindowWorkflowAuthoringMixin):
     def sync_workflow_graph_from_python(self):
         """Synchronize Python into the graph without blocking the UI index path.
@@ -184,38 +246,27 @@ class MainWindowWorkflowsMixin(MainWindowWorkflowAuthoringMixin):
     def refresh_workflows_list(self):
         selected = {item.data(Qt.UserRole) for item in self.workflows_list.selectedItems()}
         manifest_cache = getattr(self, "_workflow_manifest_cache", {}) or {}
-        refreshed_cache = {}
-        discovered = []
+        refreshed_cache, discovered = _discover_pipeline_manifests(
+            self._pipeline_library_roots(),
+            manifest_cache,
+        )
+        self._apply_pipeline_library_snapshot(refreshed_cache, discovered, selected)
 
-        roots = list(self.all_roots() if hasattr(self, "all_roots") else
-                     self.project_roots() if hasattr(self, "project_roots") else [])
-        roots.append(Path(__file__).resolve().parents[2])  # Shipped tools workflows.
-        seen_roots: set[Path] = set()
-        for root in roots:
-            project_root = Path(root).expanduser().resolve()
-            if project_root in seen_roots:
-                continue
-            seen_roots.add(project_root)
-            workflows_dir = project_root / "workflows"
-            if not workflows_dir.is_dir():
-                continue
-            for path in sorted(workflows_dir.rglob("*.workflow.json")):
-                if not path.is_file():
-                    continue
-                try:
-                    import json
-                    path_key = str(path)
-                    stat = path.stat()
-                    signature = (int(stat.st_mtime_ns), int(stat.st_size))
-                    cached = manifest_cache.get(path_key)
-                    if cached and cached[0] == signature:
-                        data = cached[1]
-                    else:
-                        data = json.loads(path.read_text(encoding="utf-8"))
-                    refreshed_cache[path_key] = (signature, data)
-                    discovered.append((path_key, path, data))
-                except (OSError, UnicodeDecodeError, ValueError, TypeError):
-                    continue
+    def _pipeline_library_roots(self):
+        roots = list(
+            self.all_roots()
+            if hasattr(self, "all_roots")
+            else self.project_roots()
+            if hasattr(self, "project_roots")
+            else []
+        )
+        roots.append(Path(__file__).resolve().parents[2])
+        return roots
+
+    def _apply_pipeline_library_snapshot(self, refreshed_cache, discovered, selected=None):
+        """Publish a fully discovered library in one short UI-thread update."""
+
+        selected = set(selected or ())
         self._workflow_manifest_cache = refreshed_cache
         self.loaded_workflows = {path_key: data for path_key, _path, data in discovered}
 
@@ -243,19 +294,38 @@ class MainWindowWorkflowsMixin(MainWindowWorkflowAuthoringMixin):
         if selected and self.workflows_list.selectedItems() and hasattr(self, "wf_header"):
             self.on_workflow_selection_changed()
         self._pipeline_library_loaded = True
+        self._pipeline_library_loading = False
 
     def ensure_pipeline_library_loaded(self) -> None:
-        """Populate the library after the Pipelines workspace has painted."""
+        """Populate the library asynchronously after Pipelines has painted."""
 
         if getattr(self, "_pipeline_library_loaded", False):
             return
         if getattr(self, "_pipeline_library_loading", False):
             return
         self._pipeline_library_loading = True
-        try:
-            self.refresh_workflows_list()
-        finally:
-            self._pipeline_library_loading = False
+        selected = {item.data(Qt.UserRole) for item in self.workflows_list.selectedItems()}
+        worker = PipelineLibraryDiscoveryWorker(
+            self._pipeline_library_roots(),
+            getattr(self, "_workflow_manifest_cache", {}) or {},
+            parent=self if isinstance(self, QObject) else None,
+        )
+        self._pipeline_library_worker = worker
+        self._pipeline_library_selected_paths = selected
+        worker.completed.connect(self._on_pipeline_library_discovered)
+        worker.failed.connect(self._on_pipeline_library_discovery_failed)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _on_pipeline_library_discovered(self, refreshed_cache, discovered) -> None:
+        """Apply worker results through the main-window QObject thread."""
+
+        selected = getattr(self, "_pipeline_library_selected_paths", set())
+        self._apply_pipeline_library_snapshot(refreshed_cache, discovered, selected)
+
+    def _on_pipeline_library_discovery_failed(self, message: str) -> None:
+        self._pipeline_library_loading = False
+        print(f"[Workflow Builder] Pipeline discovery failed: {message}", flush=True)
 
     def _report_workflow_error(self, label: str, exc: BaseException):
         from tech_connector.services.chat_report_service import format_error_report

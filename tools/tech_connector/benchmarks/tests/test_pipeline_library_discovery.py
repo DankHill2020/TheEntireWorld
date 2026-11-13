@@ -6,12 +6,14 @@ import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import time
 import unittest
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -169,16 +171,60 @@ class PipelineLibraryDiscoveryTests(unittest.TestCase):
             self.assertEqual("updated value", third["goal"])
 
     def test_lazy_pipeline_library_load_runs_only_once(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            folder = root / "workflows" / "maya"
+            folder.mkdir(parents=True)
+            manifest = folder / "async.workflow.json"
+            manifest.write_text(
+                json.dumps({"host": "maya", "function": "async_pipeline"}),
+                encoding="utf-8",
+            )
+            harness = _WorkflowListHarness(root)
+            harness._pipeline_library_roots = Mock(return_value=[root])
+            harness.refresh_workflows_list = Mock()
+
+            harness.ensure_pipeline_library_loaded()
+            first_worker = harness._pipeline_library_worker
+            harness.ensure_pipeline_library_loaded()
+
+            # Tab activation must not fall back to the synchronous scanner.
+            harness.refresh_workflows_list.assert_not_called()
+            self.assertIs(first_worker, harness._pipeline_library_worker)
+            for _ in range(100):
+                if getattr(harness, "_pipeline_library_loaded", False):
+                    break
+                QTest.qWait(10)
+            first_worker.wait(1000)
+            self.assertTrue(harness._pipeline_library_loaded)
+            self.assertIn(str(manifest), harness.loaded_workflows)
+
+            harness.ensure_pipeline_library_loaded()
+            self.assertIs(first_worker, harness._pipeline_library_worker)
+
+    def test_slow_pipeline_discovery_does_not_block_tab_activation(self) -> None:
         harness = _WorkflowListHarness(Path.cwd())
 
-        def mark_loaded():
-            harness._pipeline_library_loaded = True
+        def slow_discovery(_roots, _cache):
+            time.sleep(0.2)
+            return {}, []
 
-        harness.refresh_workflows_list = Mock(side_effect=mark_loaded)
-        harness.ensure_pipeline_library_loaded()
-        harness.ensure_pipeline_library_loaded()
+        with patch(
+            "tech_connector.app.main_window_workflows._discover_pipeline_manifests",
+            side_effect=slow_discovery,
+        ):
+            started = time.perf_counter()
+            harness.ensure_pipeline_library_loaded()
+            elapsed = time.perf_counter() - started
+            worker = harness._pipeline_library_worker
 
-        harness.refresh_workflows_list.assert_called_once_with()
+            self.assertLess(elapsed, 0.08)
+            worker.wait(1000)
+            for _ in range(20):
+                if getattr(harness, "_pipeline_library_loaded", False):
+                    break
+                QTest.qWait(10)
+            self.assertTrue(harness._pipeline_library_loaded)
 
     def test_hidden_legacy_details_are_not_loaded_on_pipeline_selection(self) -> None:
         harness = _WorkflowListHarness(Path.cwd())
