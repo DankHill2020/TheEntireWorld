@@ -155,9 +155,9 @@ class PipelineAutoContextTest(unittest.TestCase):
     def test_twenty_prompt_built_pipelines_select_multi_step_project_context(self):
         prompt_templates = (
             'Create a pipeline named "{name}" using @{target} with added context.',
-            'Build @{target} as "{name}" and include how the project uses it.',
+            'Build a pipline from @{target} as "{name}" and include how the project uses it.',
             'Compose "{name}" around @{target}; Add From Context.',
-            'Make a workflow called "{name}" for @{target} with its prerequisites.',
+            'Make a workfow called "{name}" for @{target} with its prerequisites.',
             'Set up @{target} with the existing project usage and name it "{name}".',
         )
         for case_index in range(20):

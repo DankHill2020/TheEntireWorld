@@ -2449,15 +2449,16 @@ def _is_unreal_animation_blueprint_feature_request(lower: str) -> bool:
 
 def _is_explicit_pipeline_build_request(lower: str) -> bool:
     text = lower or ""
+    from tech_connector.services.prompt.pipeline_language_intent_service import (
+        has_pipeline_artifact_language,
+    )
+
     return bool(
         re.search(
             r"\b(build|create|make|design|compose|set up|setup)\b",
             text,
         )
-        and re.search(
-            r"\b(pipeline|workflow|node graph|pipeline graph)\b",
-            text,
-        )
+        and has_pipeline_artifact_language(text)
     )
 
 

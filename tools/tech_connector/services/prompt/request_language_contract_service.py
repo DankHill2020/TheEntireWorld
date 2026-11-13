@@ -180,6 +180,22 @@ def compile_request_language_contract(
     baseline = _deterministic_contract(prompt, host_hint=host_hint)
     if not callable(semantic_resolver):
         return baseline
+    discourse_reference = bool(
+        re.search(
+            r"\b(?:that|this|those|these|it|same|previous|last|again|"
+            r"what happened|why (?:did|does|is|was|won't|wouldn't))\b",
+            baseline.original_prompt,
+            re.IGNORECASE,
+        )
+    )
+    structurally_complete = bool(
+        baseline.confidence >= 0.90
+        and baseline.action != "respond"
+        and baseline.target_references
+        and not discourse_reference
+    )
+    if structurally_complete:
+        return baseline
     evidence = {
         "deterministic_baseline": baseline.to_dict(),
         "allowed_actions": [

@@ -1,7 +1,7 @@
 """Shared language-understanding checks across request categories."""
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tech_connector.services.prompt.prompt_intent_service import understand_prompt_request
 from tech_connector.services.prompt.request_language_contract_service import (
@@ -129,6 +129,19 @@ class RequestLanguageContractServiceTest(unittest.TestCase):
         )
 
         self.assertEqual(("pkg.real_function",), contract.target_references)
+
+    def test_structurally_complete_reference_does_not_queue_semantic_model(self):
+        resolver = Mock(
+            side_effect=AssertionError("explicit grounded syntax should stay deterministic")
+        )
+        contract = compile_request_language_contract(
+            'Build a pipline from @pkg.tools.publish with context named "Daily Build".',
+            semantic_resolver=resolver,
+        )
+
+        resolver.assert_not_called()
+        self.assertEqual("deterministic", contract.source)
+        self.assertEqual(("pkg.tools.publish",), contract.target_references)
 
     def test_prompt_understanding_consumes_shared_semantic_contract(self):
         semantic = {

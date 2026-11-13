@@ -5,6 +5,7 @@ import unittest
 
 from tech_connector.services.prompt.pipeline_language_intent_service import (
     compile_pipeline_language_intent,
+    has_pipeline_artifact_language,
     looks_like_pipeline_language_candidate,
 )
 
@@ -23,6 +24,20 @@ def _target_symbol():
 
 
 class PipelineLanguageIntentServiceTest(unittest.TestCase):
+    def test_artifact_detection_tolerates_bounded_typing_noise(self):
+        families = {
+            "pipeline": ("pipeline", "pipline", "piepline", "pipleine", "pipelne"),
+            "workflow": ("workflow", "workfow", "wrokflow", "workflo", "workflwo"),
+        }
+        for canonical, variants in families.items():
+            for variant in variants:
+                with self.subTest(canonical=canonical, variant=variant):
+                    self.assertTrue(
+                        has_pipeline_artifact_language(
+                            f'Please build a {variant} named "Example" with context.'
+                        )
+                    )
+
     def test_context_intent_is_tense_and_word_order_independent(self):
         relation_phrases = (
             "add context",

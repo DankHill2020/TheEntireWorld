@@ -108,6 +108,53 @@ _IMPLICIT_CONTEXT_RE = re.compile(
 )
 
 
+def _bounded_damerau_distance(left: str, right: str, limit: int = 2) -> int:
+    """Return a small typo distance, stopping once the limit is exceeded."""
+    left = str(left or "").casefold()
+    right = str(right or "").casefold()
+    if abs(len(left) - len(right)) > limit:
+        return limit + 1
+    previous_previous: list[int] | None = None
+    previous = list(range(len(right) + 1))
+    for row_index, left_char in enumerate(left, start=1):
+        current = [row_index]
+        for column_index, right_char in enumerate(right, start=1):
+            value = min(
+                current[column_index - 1] + 1,
+                previous[column_index] + 1,
+                previous[column_index - 1] + (left_char != right_char),
+            )
+            if (
+                previous_previous is not None
+                and row_index > 1
+                and column_index > 1
+                and left_char == right[column_index - 2]
+                and left[row_index - 2] == right_char
+            ):
+                value = min(value, previous_previous[column_index - 2] + 1)
+            current.append(value)
+        if min(current) > limit:
+            return limit + 1
+        previous_previous, previous = previous, current
+    return previous[-1]
+
+
+def has_pipeline_artifact_language(text: str) -> bool:
+    """Recognize pipeline/workflow language with bounded ordinary typos."""
+    value = str(text or "")
+    if _PIPELINE_ARTIFACT_RE.search(value):
+        return True
+    words = re.findall(r"[A-Za-z]+", value.casefold())
+    return any(
+        len(word) >= 6
+        and any(
+            _bounded_damerau_distance(word, canonical, 2) <= 2
+            for canonical in ("pipeline", "workflow")
+        )
+        for word in words
+    )
+
+
 def _normalize_reference(value: str) -> str:
     return str(value or "").replace("\\", ".").replace("/", ".").strip(".")
 
@@ -178,7 +225,7 @@ def looks_like_pipeline_language_candidate(prompt: str) -> bool:
     """Cheap gate used before invoking any semantic fallback."""
     text = str(prompt or "")
     has_reference = bool(_REFERENCE_RE.search(text))
-    has_artifact = bool(_PIPELINE_ARTIFACT_RE.search(text))
+    has_artifact = has_pipeline_artifact_language(text)
     has_graph_language = bool(
         _CREATE_RE.search(text) or _context_policy_from_text(text) == "indexed_usage"
     )
@@ -198,9 +245,9 @@ def _deterministic_action(text: str) -> str:
         re.IGNORECASE,
     ):
         return "create"
-    if _RUN_RE.search(text) and _PIPELINE_ARTIFACT_RE.search(text):
+    if _RUN_RE.search(text) and has_pipeline_artifact_language(text):
         return "run"
-    if _OPEN_RE.search(text) and _PIPELINE_ARTIFACT_RE.search(text):
+    if _OPEN_RE.search(text) and has_pipeline_artifact_language(text):
         return "open"
     return ""
 
