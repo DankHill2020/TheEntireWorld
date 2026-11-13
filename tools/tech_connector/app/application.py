@@ -186,7 +186,25 @@ def run_application():
         QTimer.singleShot(0, app.quit)
         sys.exit(app.exec())
 
+    from tech_connector.services.single_instance_service import (
+        DesktopSingleInstance,
+        desktop_instance_name,
+    )
+
+    single_instance = DesktopSingleInstance(
+        desktop_instance_name(app_root=APP_ROOT),
+        parent=app,
+    )
+    app._tech_connector_single_instance = single_instance
+    if not single_instance.claim():
+        app.quit()
+        return
+
     def _on_app_exit():
+        try:
+            single_instance.close()
+        except Exception:
+            pass
         try:
             from tech_connector.bridges.session_authorization import clear_bridge_session
 
@@ -229,6 +247,7 @@ def run_application():
             application_service=service,
             license_preflight_complete=True,
         )
+        single_instance.set_activation_target(win)
         show_main_window(win)
     else:
         # 1. Initialize and show video splash screen
@@ -246,6 +265,7 @@ def run_application():
         if not video_path:
             video_path = str((APP_ROOT / "assets" / "tech_connector_logo.mp4").resolve())
         splash = VideoSplashScreen(video_path)
+        single_instance.set_activation_target(splash)
         splash.show()
         splash.play()
 
@@ -320,6 +340,7 @@ def run_application():
                     application_service=service,
                     license_preflight_complete=True,
                 )
+                single_instance.set_activation_target(win)
                 win._splash_import_worker = importer
                 win._splash_preloaded_cache = {}
                 win._splash_reveal_complete = False
