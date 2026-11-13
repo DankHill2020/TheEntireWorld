@@ -507,6 +507,54 @@ def _find_producer_for_param(
     return symbol, output, reason
 
 
+def _find_indexed_usage_producer_for_param(
+    consumer: dict[str, Any],
+    param: dict[str, Any],
+    symbols: list[dict[str, Any]],
+    used_names: set[str],
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None, str]:
+    """Resolve a producer explicitly observed feeding one consumer input.
+
+    Add From Context evidence is stronger than generic name/type similarity.
+    Multiple distinct observed producers remain ambiguous so the UI can offer
+    its normal context-selection dialog instead of silently choosing one.
+    """
+    param_name = str(param.get("name") or "")
+    bindings: dict[tuple[str, str], tuple[dict[str, Any], dict[str, Any], str]] = {}
+    for pattern in list(consumer.get("usage_patterns") or []):
+        binding = dict((pattern.get("inputs") or {}).get(param_name) or {})
+        producer_ref = str(binding.get("producer") or "").strip()
+        output_name = str(binding.get("output") or "").strip()
+        if not producer_ref or not output_name:
+            continue
+        matches = [
+            symbol for symbol in symbols
+            if str(symbol.get("name") or "") not in used_names
+            and _symbol_matches_request(symbol, producer_ref)
+        ]
+        if len(matches) != 1:
+            continue
+        producer = matches[0]
+        outputs = [
+            output for output in _outputs(producer)
+            if str(output.get("name") or "") == output_name
+        ]
+        if len(outputs) != 1:
+            continue
+        key = (
+            str(producer.get("function_path") or producer_ref).casefold(),
+            output_name.casefold(),
+        )
+        bindings[key] = (
+            producer,
+            outputs[0],
+            "matched observed Add From Context producer and input binding",
+        )
+    if len(bindings) != 1:
+        return None, None, ""
+    return next(iter(bindings.values()))
+
+
 def _clean_annotation(value: Any) -> str:
     return str(value or "").replace("typing.", "").strip()
 
@@ -780,7 +828,16 @@ def _satisfy_required_dependencies(
                 reorder_limit_reported = True
 
             used_names = {str(item.get("symbol", {}).get("name") or "") for item in steps}
-            producer, output, reason = _find_producer_for_param(param, symbols, prompt, used_names)
+            producer, output, reason = _find_indexed_usage_producer_for_param(
+                symbol,
+                param,
+                symbols,
+                used_names,
+            )
+            if producer is None:
+                producer, output, reason = _find_producer_for_param(
+                    param, symbols, prompt, used_names
+                )
             if producer and output and insertions < max_insertions:
                 producer_step = _step_for_symbol(
                     producer,
@@ -1033,15 +1090,35 @@ def _logical_scope_symbol_pools(
     tokens = _scope_reference_tokens(prompt)
     matched_tokens: list[str] = []
     matched_symbols: list[dict[str, Any]] = []
+    exact_callable_scope = False
     for token in tokens:
         current = [symbol for symbol in symbols if _symbol_in_logical_scope(symbol, token)]
         if not current:
             continue
         matched_tokens.append(token)
+        requested = ".".join(_logical_scope_parts(token))
+        if any(_symbol_matches_request(symbol, requested) for symbol in current):
+            exact_callable_scope = True
         for symbol in current:
             if symbol not in matched_symbols:
                 matched_symbols.append(symbol)
-    return matched_symbols, matched_symbols, matched_tokens
+    if not exact_callable_scope:
+        return matched_symbols, matched_symbols, matched_tokens
+
+    # An exact @callable narrows the requested outcome, not the universe of
+    # possible prerequisites. Keep dependencies inside the same top-level
+    # package so indexed usage evidence can recover upstream functions without
+    # opening the target search to unrelated callables.
+    package_roots = {
+        str(symbol.get("module") or "").split(".", 1)[0].casefold()
+        for symbol in matched_symbols
+        if str(symbol.get("module") or "").strip()
+    }
+    dependency_symbols = [
+        symbol for symbol in symbols
+        if str(symbol.get("module") or "").split(".", 1)[0].casefold() in package_roots
+    ]
+    return matched_symbols, dependency_symbols or matched_symbols, matched_tokens
 
 
 def _prompt_without_scope_references(prompt: str) -> str:

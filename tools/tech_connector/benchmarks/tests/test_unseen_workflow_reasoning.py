@@ -95,6 +95,37 @@ class UnseenWorkflowReasoningTests(unittest.TestCase):
     ],
     [step['symbol']['function_path'] for step in plan['steps']],
    )
+ def test_exact_terminal_scope_preserves_observed_context_dependencies(self):
+  with tempfile.TemporaryDirectory() as folder:
+   root=Path(folder);pkg=root/'sample_tools';pkg.mkdir();(pkg/'__init__.py').write_text('',encoding='utf-8')
+   (pkg/'prepare.py').write_text(
+    "def prepare_bundle():\n"
+    "    geometry = {}\n"
+    "    metadata = {}\n"
+    "    return geometry, metadata\n",encoding='utf-8')
+   (pkg/'publish.py').write_text(
+    "def publish_bundle(geometry, metadata):\n"
+    "    return True\n",encoding='utf-8')
+   (pkg/'project_ui.py').write_text(
+    "from sample_tools.prepare import prepare_bundle\n"
+    "from sample_tools.publish import publish_bundle\n\n"
+    "def publish_current():\n"
+    "    geometry, metadata = prepare_bundle()\n"
+    "    return publish_bundle(geometry, metadata)\n",encoding='utf-8')
+   wording=(
+    'Compose a workflow around @sample_tools.publish.publish_bundle and include '
+    'the way the project already uses it.'
+   )
+   plan=resolve_workflow_intent(wording,[str(root)])
+   self.assertTrue(plan['success'],plan)
+   self.assertEqual(
+    ['sample_tools.prepare.prepare_bundle','sample_tools.publish.publish_bundle'],
+    [step['symbol']['function_path'] for step in plan['steps']],
+   )
+   self.assertEqual(
+    {'geometry','metadata'},
+    {link['to_input'] for link in plan['data_links']},
+   )
  def test_rough_short_names_use_dependency_flow_to_disambiguate_context(self):
   with tempfile.TemporaryDirectory() as folder:
    root=Path(folder);pkg=root/'maya_tools';pkg.mkdir();(pkg/'__init__.py').write_text('',encoding='utf-8')
