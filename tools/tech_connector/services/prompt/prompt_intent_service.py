@@ -390,6 +390,84 @@ def prompt_intent_from_understanding(
     )
 
 
+def _bounded_semantic_conversation_context(context: dict[str, Any]) -> dict[str, Any]:
+    """Return the small conversational state needed to interpret references.
+
+    The language stage needs meaning-bearing state, not the full project index
+    or tool result payload.  This keeps local-model latency and context usage
+    predictable while retaining prior turns, selected entities, and outcomes.
+    """
+    workspace = dict(context.get("conversation_workspace") or {})
+    memory = dict(context.get("operation_memory") or {})
+    prior = dict(context.get("prior_result_metadata") or {})
+    turn = dict(context.get("conversation_turn_context") or {})
+    entities = dict(workspace.get("entities") or {})
+    primary_ids = set(str(value) for value in dict(workspace.get("primary_entities") or {}).values())
+    selected_ids = {
+        str(value)
+        for values in dict(workspace.get("selected_entity_sets") or {}).values()
+        for value in (values if isinstance(values, list) else [])
+    }
+    wanted_ids = primary_ids | selected_ids
+    if not wanted_ids:
+        wanted_ids = set(list(entities)[-12:])
+    bounded_entities = []
+    for entity_id in list(wanted_ids)[:16]:
+        entity = dict(entities.get(entity_id) or {})
+        if not entity:
+            continue
+        bounded_entities.append(
+            {
+                "entity_id": entity_id,
+                "kind": entity.get("kind") or "",
+                "name": entity.get("name") or "",
+                "ref": entity.get("ref") or "",
+                "host": entity.get("host") or "",
+            }
+        )
+    recent_frames = []
+    for frame in list(workspace.get("result_frames") or [])[-4:]:
+        if isinstance(frame, dict):
+            recent_frames.append(
+                {
+                    "summary": str(frame.get("summary") or "")[:800],
+                    "primary_entity_ids": list(frame.get("primary_entity_ids") or [])[:8],
+                    "selected_entity_ids": list(frame.get("selected_entity_ids") or [])[:8],
+                }
+            )
+    return {
+        "active_path": context.get("active_path") or "",
+        "primary_file": context.get("primary_file") or "",
+        "selected_files": list(context.get("selected_files") or [])[:12],
+        "previous_turn": {
+            "previous_user_message": str(turn.get("previous_user_message") or "")[-2000:],
+            "previous_assistant_message": str(turn.get("previous_assistant_message") or "")[-3000:],
+            "recent_transcript_excerpt": str(turn.get("recent_transcript_excerpt") or "")[-4000:],
+        },
+        "workspace": {
+            "entities": bounded_entities,
+            "recent_results": recent_frames,
+        },
+        "operation": {
+            "selected_host": memory.get("selected_host") or "",
+            "selected_workflow": memory.get("selected_workflow") or "",
+            "selected_graph": memory.get("selected_graph") or "",
+            "selected_file": memory.get("selected_file") or "",
+            "selected_callable": memory.get("selected_callable") or "",
+            "status": memory.get("status") or "",
+            "recent_results": list(memory.get("recent_results") or [])[-3:],
+        },
+        "prior_result": {
+            key: prior.get(key)
+            for key in (
+                "result_type", "status", "summary", "error", "selected_file",
+                "selected_callable", "resolved_target_file", "operation_mode",
+            )
+            if prior.get(key) not in (None, "", [], {})
+        },
+    }
+
+
 def understand_prompt_request(
     text: str,
     host: str = "",
@@ -410,11 +488,13 @@ def understand_prompt_request(
         clause_plan = None
         raw = re.sub(r"\s+", " ", text or "").strip()
     context = dict(context or {})
+    semantic_conversation_context = _bounded_semantic_conversation_context(context)
     context_key = json.dumps(
         {
             "active_path": context.get("active_path") or "",
             "primary_file": context.get("primary_file") or "",
             "selected_files": list(context.get("selected_files") or []),
+            "conversation": semantic_conversation_context,
         },
         sort_keys=True,
         default=str,
@@ -441,6 +521,7 @@ def understand_prompt_request(
         raw,
         host_hint=host,
         semantic_resolver=resolve_request_language_semantics,
+        conversation_context=semantic_conversation_context,
     )
     deterministic_facts = _apply_request_language_contract(
         deterministic_facts,

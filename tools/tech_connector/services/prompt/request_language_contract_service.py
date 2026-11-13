@@ -175,9 +175,10 @@ def compile_request_language_contract(
     *,
     host_hint: str = "",
     semantic_resolver: SemanticResolver | None = None,
+    conversation_context: dict[str, Any] | None = None,
 ) -> RequestLanguageContract:
     baseline = _deterministic_contract(prompt, host_hint=host_hint)
-    if not baseline.needs_semantic_interpretation or not callable(semantic_resolver):
+    if not callable(semantic_resolver):
         return baseline
     evidence = {
         "deterministic_baseline": baseline.to_dict(),
@@ -185,11 +186,10 @@ def compile_request_language_contract(
             "locate", "inspect", "explain", "generate", "modify", "execute",
             "validate", "compare", "plan", "compose", "respond",
         ],
-        "allowed_routes": [
-            "project_search", "target_discovery", "dcc_query", "dcc_execute",
-            "pipeline_graph", "action_graph", "chat",
-        ],
         "explicit_references": list(baseline.target_references),
+        # Patterns are evidence, not semantic authority.  The model receives
+        # bounded conversational and application state before routing.
+        "conversation_context": dict(conversation_context or {}),
     }
     try:
         semantic = dict(semantic_resolver(baseline.original_prompt, evidence) or {})
@@ -200,9 +200,6 @@ def compile_request_language_contract(
     action = str(semantic.get("action") or baseline.action).lower()
     if action not in evidence["allowed_actions"]:
         action = baseline.action
-    route = str(semantic.get("route_hint") or baseline.route_hint)
-    if route not in evidence["allowed_routes"]:
-        route = baseline.route_hint
     # Semantic interpretation may bind pronouns, but explicit target text is
     # immutable here; real grounding remains a downstream responsibility.
     targets = tuple(
@@ -226,18 +223,25 @@ def compile_request_language_contract(
     if read_only_requested:
         mutation_requested = False
         live_execution_requested = False
+    workflow_requested = bool(semantic.get("workflow_requested", baseline.workflow_requested))
+    semantic_host = str(semantic.get("host") or baseline.host)
+    semantic_object_kind = str(semantic.get("object_kind") or baseline.object_kind)
+    # Routing is deliberately derived only after conversational meaning has
+    # been interpreted.  The language model is not asked to select a tool or
+    # execution subsystem during this stage.
+    route = _route_for(action, workflow_requested, semantic_host, semantic_object_kind)
     return RequestLanguageContract(
         normalized_goal=str(semantic.get("normalized_goal") or baseline.normalized_goal),
         action=action,
         route_hint=route,
         artifact=str(semantic.get("artifact") or baseline.artifact),
-        object_kind=str(semantic.get("object_kind") or baseline.object_kind),
+        object_kind=semantic_object_kind,
         target_references=targets,
-        host=str(semantic.get("host") or baseline.host),
+        host=semantic_host,
         scope=str(semantic.get("scope") or baseline.scope),
         mutation_requested=mutation_requested,
         live_execution_requested=live_execution_requested,
-        workflow_requested=bool(semantic.get("workflow_requested", baseline.workflow_requested)),
+        workflow_requested=workflow_requested,
         read_only_requested=read_only_requested,
         constraints=tuple(str(value) for value in semantic.get("constraints") or []),
         ambiguity_reasons=tuple(str(value) for value in semantic.get("ambiguity_reasons") or []),
@@ -255,10 +259,12 @@ def resolve_request_language_semantics(prompt: str, evidence: dict[str, Any]) ->
         from tech_connector.services.ollama_service import semantic_intent_model
 
         system = (
-            "Interpret the user's requested outcome before routing. Return JSON only. "
+            "Interpret the user's requested outcome before any routing or tool selection. Return JSON only. "
             "People may use casual, incomplete, or indirect wording. Resolve pronouns from the supplied "
             "baseline and context, distinguish asking from doing, and preserve every explicit constraint. "
-            "Never invent files, symbols, hosts, or references."
+            "Recognize questions, frustration, corrections, continuations, and action requests without "
+            "treating emotional wording as an instruction. Never choose tools or routes, and never invent "
+            "files, symbols, hosts, or references."
         )
         packet = {
             "request": str(prompt or ""),
@@ -266,7 +272,6 @@ def resolve_request_language_semantics(prompt: str, evidence: dict[str, Any]) ->
             "schema": {
                 "normalized_goal": "string",
                 "action": "allowed action",
-                "route_hint": "allowed route",
                 "artifact": "string",
                 "object_kind": "string",
                 "target_references": ["only exact explicit references"],

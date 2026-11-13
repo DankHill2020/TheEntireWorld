@@ -2207,6 +2207,7 @@ class RequestEngine:
                     "conversation_workspace": workspace or {},
                     "operation_memory": memory or {},
                     "prior_result_metadata": extras.get("prior_result_metadata") or {},
+                    "conversation_turn_context": extras.get("conversation_turn_context") or {},
                     "clarification_binding": extras.get("clarification_binding") or {},
                     "settings": extras.get("settings") or {},
                     "request_language_contract": extras.get("request_language_contract") or {},

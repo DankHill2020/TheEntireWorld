@@ -2082,6 +2082,18 @@ def build_prompt_execution_context(
                 "request_language_contract": dict(
                     (decision_facts or {}).get("request_language_contract") or {}
                 ),
+                "conversation_turn_context": dict(
+                    (decision_facts or {}).get("conversation_turn_context") or {}
+                ),
+                "conversation_workspace": dict(
+                    (decision_facts or {}).get("conversation_workspace") or {}
+                ),
+                "operation_memory": dict(
+                    (decision_facts or {}).get("operation_memory") or {}
+                ),
+                "prior_result_metadata": dict(
+                    (decision_facts or {}).get("prior_result_metadata") or {}
+                ),
             },
         )
     understanding_data = understanding.to_dict()

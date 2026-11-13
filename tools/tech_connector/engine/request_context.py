@@ -158,6 +158,20 @@ def snapshot_from_window(window: Any, text: str = "") -> RequestContext:
             extras["prior_result_metadata"] = dict(prior_result)
     except Exception:
         pass
+    # Language understanding needs the conversational turn that made words
+    # such as "that", "it", or "do the same thing" meaningful.  Keep this
+    # bounded and text-only; full transcripts remain owned by the chat UI.
+    try:
+        last_user = str(getattr(window, "last_user_prompt", "") or "").strip()
+        last_assistant = str(getattr(window, "last_assistant_output", "") or "").strip()
+        transcript = str(getattr(window, "chat_history_raw", "") or "").strip()
+        extras["conversation_turn_context"] = {
+            "previous_user_message": last_user[-3000:],
+            "previous_assistant_message": last_assistant[-5000:],
+            "recent_transcript_excerpt": transcript[-8000:],
+        }
+    except Exception:
+        pass
     try:
         settings = getattr(window, "settings", None)
         if isinstance(settings, dict):

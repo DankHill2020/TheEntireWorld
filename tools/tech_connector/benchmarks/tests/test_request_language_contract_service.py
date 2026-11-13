@@ -51,6 +51,69 @@ class RequestLanguageContractServiceTest(unittest.TestCase):
         self.assertEqual("locate", contract.action)
         self.assertEqual("project_search", contract.route_hint)
 
+    def test_keyword_heuristics_never_bypass_semantic_interpretation(self):
+        seen = []
+
+        def resolver(_prompt, evidence):
+            seen.append(evidence)
+            return {
+                "normalized_goal": "Explain the prior outcome.",
+                "action": "explain",
+                "read_only_requested": True,
+                "confidence": 0.94,
+            }
+
+        # Cross the heuristic categories that previously short-circuited the
+        # model. The assertion is about orchestration, not any fixed sentence.
+        prompt_families = (
+            ("fix", "that result"),
+            ("build", "the same workflow"),
+            ("run", "it again"),
+            ("find", "the one we discussed"),
+            ("review", "what just happened"),
+        )
+        contracts = [
+            compile_request_language_contract(
+                f"Please {verb} {subject}",
+                semantic_resolver=resolver,
+                conversation_context={"previous_assistant_message": "A prior operation completed."},
+            )
+            for verb, subject in prompt_families
+        ]
+
+        self.assertTrue(all(contract.source == "semantic" for contract in contracts))
+        self.assertTrue(all(contract.action == "explain" for contract in contracts))
+        self.assertEqual(len(prompt_families), len(seen))
+        self.assertTrue(all("conversation_context" in evidence for evidence in seen))
+
+    def test_conversation_context_reaches_prompt_understanding(self):
+        with patch(
+            "tech_connector.services.prompt.request_language_contract_service.resolve_request_language_semantics"
+        ) as resolver:
+            resolver.return_value = {
+                "normalized_goal": "Explain the previous pipeline failure.",
+                "action": "explain",
+                "read_only_requested": True,
+                "confidence": 0.92,
+            }
+            understand_prompt_request(
+                "Why didn't that work?",
+                context={
+                    "conversation_turn_context": {
+                        "previous_assistant_message": "The pipeline run failed."
+                    },
+                    "operation_memory": {"selected_workflow": "Test_Pipe"},
+                },
+            )
+
+        evidence = resolver.call_args.args[1]
+        semantic_context = evidence["conversation_context"]
+        self.assertEqual(
+            "The pipeline run failed.",
+            semantic_context["previous_turn"]["previous_assistant_message"],
+        )
+        self.assertEqual("Test_Pipe", semantic_context["operation"]["selected_workflow"])
+
     def test_model_cannot_replace_explicit_references(self):
         def resolver(_prompt, _evidence):
             return {
