@@ -70,6 +70,42 @@ class PipelinePromptCatalogRouteTest(unittest.TestCase):
         self.assertEqual(route.provider, "action_graph")
         self.assertEqual(route.operation_mode, "compose_pipeline")
 
+    def test_qualified_function_set_up_with_context_uses_pipeline_graph(self):
+        prompt = (
+            '@maya_tools/Rigging.create_rig.create_rig_from_mapping, '
+            'I want a pipeline set up to use that function with Context. '
+            'Please name the pipeline "Test Pipe".'
+        )
+
+        route = classify_prompt_route(
+            prompt,
+            project_roots=[r"C:\depot\tools"],
+        )
+
+        self.assertEqual(route.route, "pipeline_graph")
+        self.assertEqual(route.execution_route, "engine.action_graph")
+
+    def test_request_engine_fast_routes_qualified_context_pipeline(self):
+        prompt = (
+            '@maya_tools/Rigging.create_rig.create_rig_from_mapping, '
+            'set up a pipeline with Context named "Test Pipe".'
+        )
+        engine = RequestEngine(runtime_kernel=object())
+        context = RequestContext(text=prompt, project_roots=(r"C:\depot\tools",))
+        with patch.object(
+            engine.runtime_preparation,
+            "prepare",
+            side_effect=AssertionError("generic model preparation should not run"),
+        ), patch.object(
+            engine,
+            "_dispatch_preclassified",
+            return_value=EngineResult(action="pipeline_plan", label="Pipeline Graph"),
+        ) as dispatch:
+            result = engine.process(context)
+
+        self.assertEqual(result.action, "pipeline_plan")
+        self.assertEqual(dispatch.call_args.args[0]["route"], "pipeline_graph")
+
     def test_function_question_remains_project_search(self):
         route = classify_prompt_route(
             "Where is the Maya export FBX function?",

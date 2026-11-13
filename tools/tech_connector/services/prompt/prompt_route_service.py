@@ -2105,7 +2105,10 @@ def classify_prompt_route(
         is_pipeline = True
         
     if is_pipeline:
-        route = "pipeline_graph" if re.search(r"\b(create|make|setup|build|design|scaffold|graph|ui|nodes?|nodes? view|compose|sequence)\b", lower) else "action_graph"
+        route = "pipeline_graph" if re.search(
+            r"\b(create|make|set\s*up|setup|build|design|scaffold|graph|ui|nodes?|nodes? view|compose|sequence)\b",
+            lower,
+        ) else "action_graph"
         return _finalize_with_context(PromptRouteDecision(
             route=route,
             provider="action_graph",

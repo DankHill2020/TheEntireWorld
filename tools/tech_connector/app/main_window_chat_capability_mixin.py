@@ -272,6 +272,7 @@ class MainWindowChatCapabilityMixin:
             self.request_preparation_worker.finished_result.connect(self.on_intelligence_engine_result)
             self.request_preparation_worker.start()
             return True
+
         except Exception as exc:
             self.input.clear()
             self._append_runtime_error("Prompt dispatch failed", exc)
@@ -295,6 +296,28 @@ class MainWindowChatCapabilityMixin:
             self.request_preparation_worker.start()
         except Exception as exc:
             self._append_runtime_error("The intelligence engine failed", exc)
+
+    def _try_fast_explicit_context_pipeline_prompt(self, text: str) -> bool:
+        """Build an explicit indexed Add From Context graph immediately."""
+        resolver = getattr(self, "_explicit_context_pipeline_flow", None)
+        builder = getattr(self, "build_pipeline_graph_from_prompt", None)
+        if not callable(resolver) or not callable(builder):
+            return False
+        flow = resolver(text)
+        if not isinstance(flow, dict):
+            return False
+        self.input.clear()
+        self.append(f"\nYOU [Pipeline Graph]:\n{self._visible_prompt_text(text)}\n")
+        self.set_live_process("Building indexed context pipeline")
+        receipt = builder(precomputed_flow=flow, prompt_text=text)
+        if receipt and receipt.get("built"):
+            self.set_live_process("Pipeline graph built")
+            self.append(
+                "\nASSISTANT [Pipeline Graph]:\n"
+                f"Built {receipt.get('nodes', 0)} node(s) from indexed project context. "
+                "The graph is ready in Pipelines.\n"
+            )
+        return True
 
     def on_intelligence_engine_result(self, result) -> None:
         """Handle RequestPreparationWorker results safely on the UI thread."""
@@ -1960,6 +1983,12 @@ class MainWindowChatCapabilityMixin:
         except Exception as exc:
             self.input.clear()
             self.append(f"\n[Docstrings Error] {exc}\n")
+            return
+
+        if (
+            not prepared_resume
+            and self._try_fast_explicit_context_pipeline_prompt(text)
+        ):
             return
 
         if not prepared_resume and self._try_fast_mcp_dcc_query(text):

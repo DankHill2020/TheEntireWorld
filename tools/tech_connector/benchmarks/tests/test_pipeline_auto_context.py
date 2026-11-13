@@ -417,6 +417,67 @@ class PipelineAutoContextTest(unittest.TestCase):
         finally:
             view.close()
 
+    def test_explicit_qualified_context_prompt_uses_indexed_fast_flow(self):
+        producer = {
+            "name": "create_rig_mapping",
+            "function_path": "maya_tools.Rigging.mocap.setup_hik.create_rig_mapping",
+            "kind": "function",
+            "provider_id": "maya",
+            "params": [{"name": "root_joint", "default": "origin", "has_default": True}],
+            "outputs": [
+                {"name": "body_joint_map"},
+                {"name": "face_joint_map"},
+            ],
+        }
+        consumer = {
+            "name": "create_rig_from_mapping",
+            "function_path": "maya_tools.Rigging.create_rig.create_rig_from_mapping",
+            "kind": "function",
+            "provider_id": "maya",
+            "params": [
+                {"name": "body_joint_map", "required": True},
+                {"name": "face_joint_map", "required": True},
+            ],
+            "outputs": [],
+            "usage_patterns": [{
+                "title": "HIKDefinitionUI.build_full_rig workflow",
+                "predecessors": [producer["function_path"]],
+                "inputs": {
+                    "body_joint_map": {
+                        "producer": producer["function_path"],
+                        "output": "body_joint_map",
+                    },
+                    "face_joint_map": {
+                        "producer": producer["function_path"],
+                        "output": "face_joint_map",
+                    },
+                },
+            }],
+        }
+        view = PipelineNodeView()
+        try:
+            view.set_tool_symbols([producer, consumer])
+            harness = MainWindowWorkflowsMixin()
+            harness.wf_node_view = view
+
+            flow = harness._explicit_context_pipeline_flow(
+                '@maya_tools/Rigging.create_rig.create_rig_from_mapping, '
+                'set up a pipeline with Context named "Test Pipe".'
+            )
+
+            self.assertEqual("explicit_indexed_context", flow["fast_path"])
+            plan = flow["workflow_plan"]
+            self.assertEqual(
+                "create_rig_from_mapping",
+                plan["steps"][0]["symbol"]["name"],
+            )
+            self.assertEqual(
+                {"body_joint_map", "face_joint_map"},
+                {gap["argument"] for gap in plan["capability_gaps"]},
+            )
+        finally:
+            view.close()
+
     def test_ambiguous_short_predecessor_is_not_guessed(self):
         first = _symbol("prepare", output_name="asset")
         first["function_path"] = "maya.first.prepare"

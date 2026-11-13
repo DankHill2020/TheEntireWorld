@@ -1886,6 +1886,87 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                 return str(match.group("name") or "").strip()
         return ""
 
+    def _explicit_context_pipeline_flow(self, prompt: str) -> dict | None:
+        """Resolve an explicit @callable + Context request without replanning.
+
+        The indexed usage pattern already is the grounded plan. Sending this
+        narrow request through generic request understanding and the complete
+        action planner adds latency and can incorrectly ask the user to restate
+        an unambiguous graph operation.
+        """
+        text = str(prompt or "").strip()
+        if not MainWindowWorkflowsMixin._prompt_requests_usage_context(text):
+            return None
+        if not re.search(r"\b(?:pipeline|workflow|graph)\b", text, re.IGNORECASE):
+            return None
+        reference_match = re.search(
+            r"@(?P<reference>[A-Za-z_][A-Za-z0-9_./\\-]*\.[A-Za-z_][A-Za-z0-9_.]*)",
+            text,
+        )
+        if not reference_match:
+            return None
+        reference = reference_match.group("reference").replace("\\", ".").replace("/", ".")
+        reference_key = reference.casefold().strip(".")
+        view = getattr(self, "wf_node_view", None)
+        symbols = list(getattr(view, "tool_symbols", []) or [])
+        if not symbols:
+            symbols = list(getattr(self, "all_discovered_symbols", []) or [])
+
+        def symbol_keys(symbol: dict) -> set[str]:
+            values = {
+                str(symbol.get("function_path") or ""),
+                str(symbol.get("qualified_name") or ""),
+                str(symbol.get("pipeline_operation") or ""),
+            }
+            return {
+                value.replace("\\", ".").replace("/", ".").casefold().strip(".")
+                for value in values if value
+            }
+
+        exact = [symbol for symbol in symbols if reference_key in symbol_keys(symbol)]
+        if len(exact) != 1:
+            return None
+        target = dict(exact[0])
+        if not list(target.get("usage_patterns") or []):
+            return None
+        gaps = [
+            {
+                "kind": "missing_required_argument",
+                "callable": str(target.get("name") or ""),
+                "argument": str(param.get("name") or ""),
+            }
+            for param in list(target.get("params") or [])
+            if param.get("required") and not param.get("has_default")
+            and str(param.get("name") or "")
+        ]
+        plan = {
+            "success": not gaps,
+            "steps": [{
+                "symbol": target,
+                "params": list(target.get("params") or []),
+                "outputs": list(target.get("outputs") or []),
+                "literal_values": {},
+            }],
+            "data_links": [],
+            "flow_links": [],
+            "capability_gaps": gaps,
+            "diagnostics": ["Using indexed Add From Context evidence for the explicit callable."],
+        }
+        return {
+            "ok": True,
+            "original_prompt": text,
+            "route_decision": {
+                "route": "pipeline_graph",
+                "provider": "action_graph",
+                "execution_route": "engine.action_graph",
+                "operation_mode": "compose_pipeline",
+            },
+            "understanding_validation": {"valid": True, "reasons": []},
+            "action_graph": {"intent": "explicit_context_pipeline"},
+            "workflow_plan": plan,
+            "fast_path": "explicit_indexed_context",
+        }
+
     def build_pipeline_graph_from_prompt(self, precomputed_flow=None, prompt_text=None):
         prompt = str(prompt_text or "").strip()
         try:
@@ -1908,6 +1989,9 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             pass
         if not name:
             name = MainWindowWorkflowsMixin._pipeline_name_from_prompt(prompt)
+
+        if not isinstance(precomputed_flow, dict):
+            precomputed_flow = self._explicit_context_pipeline_flow(prompt)
 
         try:
             from tech_connector.services.prompt.pipeline_prompt_flow_service import (
