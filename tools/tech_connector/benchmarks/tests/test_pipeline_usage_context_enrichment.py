@@ -18,6 +18,50 @@ from tech_connector.services.workflow_service import resolve_workflow_intent
 
 
 class PipelineUsageContextEnrichmentTest(unittest.TestCase):
+    def test_conditional_fallback_import_does_not_hide_native_usage_flow(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            files = {
+                "pkg/setup_hik.py": """
+                    def create_rig_mapping():
+                        return {}, {}
+                """,
+                "pkg/create_rig.py": """
+                    def create_rig_from_mapping(body_joint_map, face_joint_map, mapping_only=False):
+                        return body_joint_map, face_joint_map
+                """,
+                "pkg/ui.py": """
+                    if MAYA_HOST:
+                        from pkg import setup_hik, create_rig
+                    else:
+                        from pkg.fallback import setup_hik, create_rig
+
+                    def build_full_rig():
+                        body_joint_map, face_joint_map = setup_hik.create_rig_mapping()
+                        return create_rig.create_rig_from_mapping(
+                            body_joint_map, face_joint_map, mapping_only=True
+                        )
+                """,
+            }
+            symbols = []
+            for relative, source in files.items():
+                path = root / relative
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(textwrap.dedent(source), encoding="utf-8")
+                symbols.extend(extract_symbols_from_file(path))
+
+            target = next(
+                symbol for symbol in enrich_symbols_with_project_usage(symbols, [str(root)])
+                if symbol.get("name") == "create_rig_from_mapping"
+            )
+
+            patterns = target.get("usage_patterns") or []
+            self.assertTrue(patterns)
+            self.assertEqual(
+                "create_rig_mapping",
+                patterns[0]["inputs"]["body_joint_map"]["producer_name"],
+            )
+
     def _fixture(self, root: Path) -> list[dict]:
         files = {
             "pkg/producer.py": """

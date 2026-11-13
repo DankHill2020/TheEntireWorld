@@ -730,8 +730,8 @@ for _p in [str(_PROJECT_ROOT), str(_PROJECT_ROOT / "tools"), str(_PROJECT_ROOT /
 _REAL_IMPORT_MODULE = importlib.import_module
 
 def _ai_import_module(name, package=None):
-    if isinstance(name, str) and (":" in name or "\" in name or "/" in name):
-        raw = name.replace("\", "/")
+    if isinstance(name, str) and (":" in name or "\\" in name or "/" in name):
+        raw = name.replace("\\", "/")
         guesses = []
         if ":." in raw:
             guesses.append(raw.replace(":.", ":/"))
@@ -1107,6 +1107,9 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
     def load_selected_workflow_to_builder(self):
         """Load one saved pipeline without reacting to each intermediate node."""
         self._pipeline_graph_bulk_loading = True
+        view = getattr(self, "wf_node_view", None)
+        if view is not None:
+            view.setUpdatesEnabled(False)
         timer = getattr(self, "_pipeline_graph_refresh_timer", None)
         if timer is not None:
             timer.stop()
@@ -1114,6 +1117,31 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             return self._load_selected_workflow_to_builder_impl()
         finally:
             self._pipeline_graph_bulk_loading = False
+            if view is not None:
+                view.setUpdatesEnabled(True)
+                view.viewport().update()
+
+    def _restore_saved_pipeline_python_preview(self, manifest_path_str: str) -> bool:
+        """Restore compiled source without regenerating it during graph hydration."""
+        manifest_path = Path(str(manifest_path_str or ""))
+        code_path = manifest_path.with_name(
+            manifest_path.name.removesuffix(".workflow.json") + ".py"
+        )
+        try:
+            composed_code = code_path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return False
+        editor = getattr(self, "wf_builder_code_edit", None)
+        self._last_workflow_generated_code = composed_code
+        self._workflow_python_manually_edited = False
+        if editor is not None and editor.toPlainText() != composed_code:
+            previous_signal_state = editor.blockSignals(True)
+            try:
+                editor.setPlainText(composed_code)
+            finally:
+                editor.blockSignals(previous_signal_state)
+        self._set_pipeline_python_warning("")
+        return True
 
     def _load_selected_workflow_to_builder_impl(self):
         selected = self.workflows_list.selectedItems()
@@ -1253,7 +1281,11 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                 self.wf_builder_steps,
                 {"data_links": data_links, "flow_links": flow_links},
             )
-            self.update_builder_code_preview(force=True)
+            restored_saved_code = self._restore_saved_pipeline_python_preview(
+                manifest_path_str
+            )
+            if not restored_saved_code:
+                self.update_builder_code_preview(force=True)
             for step_idx in range(1, len(self.wf_builder_steps) + 1):
                 self._refresh_builder_output_consumers(step_idx)
             self.wf_stack.setCurrentIndex(1)
@@ -3177,6 +3209,8 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
         self.update_builder_code_preview()
 
     def update_builder_code_preview(self, force: bool = False):
+        if getattr(self, "_pipeline_graph_bulk_loading", False) and not force:
+            return
         wf_name = getattr(self, "wf_build_name", None)
         if not wf_name:
             return

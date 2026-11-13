@@ -7,6 +7,7 @@ import math
 from maya_tools.Rigging import create_rig_core as _core
 from maya_tools.Rigging.undo_utils import undoable
 from maya_tools.Rigging.temp_cleanup import cleanup_temp_bones, delete_temp_bones
+from maya_tools.Rigging.hierarchy_utils import parent_if_needed
 from maya_tools.Rigging.create_rig_core import (
     GLOBAL_RIG_STORE,
     MODULE_STORE_NODE,
@@ -2370,15 +2371,21 @@ def remove_full_rig(body_joint_map, face_joint_map=None):
 
 @undoable("Build Full Rig")
 @cleanup_temp_bones
-def create_rig_from_mapping(body_joint_map, face_joint_map):
+def create_rig_from_mapping(body_joint_map, face_joint_map, mapping_only=False):
     """
         Runs create_full_rig using the mapped joints from HIK/Face mappings.
     :param body_joint_map: body joint mapping dictionary
     :param face_joint_map: face joint mapping dictionary
-    :return: None
+    :param mapping_only: Prepare and return normalized maps without building.
+        The HIK UI uses this mode before its detailed transactional module
+        builder, making the public mapping workflow a real indexed call path.
+    :return: Prepared maps when ``mapping_only`` is true; otherwise None.
     """
     repair_preserved_extension_body_mapping(body_joint_map)
     face_joint_map = _filter_existing_face_joint_map(face_joint_map)
+
+    if mapping_only:
+        return body_joint_map, face_joint_map
 
     def j(slot):
         """
@@ -4942,7 +4949,9 @@ def rig_leg_module(
             knee_pad = control_data.get("pad")
             if not knee_pad or not cmds.objExists(knee_pad):
                 continue
-            cmds.parent(knee_pad, f"{side}_knee_driver", absolute=True)
+            parent_if_needed(
+                cmds, knee_pad, f"{side}_knee_driver", absolute=True
+            )
             # Twists translate only along local X. Put each pivot on its own
             # pad and clear nested child offsets so stretch moves it correctly.
             for axis, value in zip("XYZ", (knee_twist_rest_x[index], 0.0, 0.0)):

@@ -8,6 +8,12 @@ import time
 import copy
 import inspect
 
+from maya_tools.Rigging import mapping_utils
+
+# Maya tools are routinely reloaded in-place while the host remains open.
+# Refresh this small pure helper module before resolving newly added symbols.
+importlib.reload(mapping_utils)
+
 try:
     import maya.cmds as cmds
     from maya import OpenMayaUI as omui
@@ -3095,32 +3101,16 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         )
         return report_path
 
-    def create_rig_mapping(self, refresh_details=True):
-        # Check if there are empty slots in HIK fields
-        empty_slots = [slot for slot in self.default_map if not self.fields.get(slot)]
+    def _mapping_values_from_ui(self):
+        """Return artist-authored body/face values without auto-detection."""
+        body_joint_map = copy.deepcopy(self.default_map)
+        for slot in body_joint_map:
+            body_joint_map[slot]["joint"] = self.fields.get(slot, "")
 
-        if empty_slots:
-            try:
-                top_joints = joints.find_skinned_or_top_joints(namespace='')
-                if top_joints:
-                    joint_map = self.guess_joint_map_from_root(top_joints[0])
-                    for slot in empty_slots:
-                        if slot in joint_map:
-                            detected_joint = joint_map[slot].get("joint")
-                            if detected_joint and cmds.objExists(detected_joint):
-                                self.fields[slot] = detected_joint
-                                self.update_button_color(slot)
-            except Exception as e:
-                print(f"[Warning] Auto-population failed: {e}")
-
-        # Synchronize default_map with fields
-        for slot in self.default_map:
-            self.default_map[slot]["joint"] = self.fields.get(slot, "")
-
-        # Synchronize face mapping
+        face_joint_map = copy.deepcopy(self.default_face_map)
         for key_path, list_widget in self.face_lists.items():
             items = [list_widget.item(i).text().split(" ")[0] for i in range(list_widget.count())]
-            data = self.default_face_map
+            data = face_joint_map
             for key in key_path[:-1]:
                 data = data[key]
             last_key = key_path[-1]
@@ -3128,8 +3118,53 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 data[last_key] = items
             else:
                 data[last_key] = items[0] if items else ""
+        return body_joint_map, face_joint_map
 
-        new_map = create_rig.hik_map_to_rig_args(self.default_map, self.default_face_map)
+    def _apply_rig_mapping_to_ui(self, body_joint_map, face_joint_map):
+        """Synchronize a completed mapping into the window's model/widgets."""
+        self.default_map = body_joint_map
+        self.default_face_map = face_joint_map
+        for slot, data in self.default_map.items():
+            joint = (data or {}).get("joint", "")
+            self.fields[slot] = joint
+            self.update_button_color(slot)
+        for key_path, list_widget in self.face_lists.items():
+            data = self.default_face_map
+            try:
+                for key in key_path:
+                    data = data[key]
+            except (KeyError, TypeError):
+                data = None
+            if isinstance(data, dict):
+                values = data.get("joints") or (
+                    [data.get("joint")] if data.get("joint") else []
+                )
+            elif isinstance(data, list):
+                values = data
+            else:
+                values = [data] if data else []
+            self._update_list_widget(list_widget, values)
+
+    def create_rig_mapping(self, refresh_details=True):
+        # Capture every artist-authored UI value before completing missing
+        # body and face slots through the same public operation pipelines use.
+        body_joint_map, face_joint_map = self._mapping_values_from_ui()
+        try:
+            detected_body_map, detected_face_map = setup_hik.create_rig_mapping()
+            body_joint_map = mapping_utils.overlay_authored_mapping_values(
+                detected_body_map,
+                body_joint_map,
+            )
+            face_joint_map = mapping_utils.overlay_authored_mapping_values(
+                detected_face_map,
+                face_joint_map,
+            )
+        except Exception as exc:
+            print(f"[Warning] Auto-population failed: {exc}")
+            traceback.print_exc()
+            return False
+
+        self._apply_rig_mapping_to_ui(body_joint_map, face_joint_map)
 
         if refresh_details:
             self._refresh_all_module_details()
@@ -3272,7 +3307,23 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         build_started = time.perf_counter()
         build_revision = reload_rig_function_stack(force=True)
         print("[HIK UI] Full Build reloaded rig stack: {}".format(build_revision))
-        self.create_rig_mapping(refresh_details=False)
+        body_joint_map, face_joint_map = self._mapping_values_from_ui()
+        detected_body_map, detected_face_map = setup_hik.create_rig_mapping()
+        mapping_utils.overlay_authored_mapping_values(
+            detected_body_map, body_joint_map
+        )
+        mapping_utils.overlay_authored_mapping_values(
+            detected_face_map, face_joint_map
+        )
+        # Run the exact public pipeline boundary before the UI's richer
+        # transactional module builder.  Add From Context can now discover the
+        # real create_rig_mapping -> create_rig_from_mapping HIK workflow.
+        prepared_body_map, prepared_face_map = create_rig.create_rig_from_mapping(
+            detected_body_map,
+            detected_face_map,
+            mapping_only=True,
+        )
+        self._apply_rig_mapping_to_ui(prepared_body_map, prepared_face_map)
         repaired_slots = create_rig.repair_preserved_extension_body_mapping(
             self.default_map
         )
@@ -4381,21 +4432,16 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             )
             return
         root_joint = roots[0]
-        joint_map = self.guess_joint_map_from_root(root_joint)
-        for slot in self.default_map:
-            if slot in joint_map:
-                joint_name = joint_map[slot].get("joint") or ""
-                self.fields[slot] = joint_name
-                button = self.buttons.get(slot)
-                if button:
-                    button.setStyleSheet(
-                        "background-color: green;" if joint_name
-                        else "background-color: lightcoral;"
-                    )
-            self.default_map[slot]["joint"] = self.fields.get(slot, "")
+        if not self.create_rig_mapping(refresh_details=False):
+            self._notify_operation(
+                "Auto Detect Bones",
+                "The scene mapping could not be completed. See the Script Editor for details.",
+                "error",
+            )
+            return
         self._notify_operation(
             "Auto Detect Bones",
-            "Mapped joints from {}. Module and connection details were left untouched.".format(
+            "Mapped body and face joints from {}. Existing manual assignments were preserved.".format(
                 root_joint
             ),
             "success",

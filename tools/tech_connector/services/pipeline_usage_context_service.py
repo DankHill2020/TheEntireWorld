@@ -380,14 +380,21 @@ def _import_aliases(tree: ast.AST) -> dict[str, str]:
         if isinstance(node, ast.Import):
             for item in node.names:
                 local = str(item.asname or item.name.split(".", 1)[0]).casefold()
-                aliases[local] = str(item.name).casefold()
+                # Conditional host/fallback imports can bind the same local
+                # name to different modules. Preserve the first declared
+                # binding so a later fallback branch cannot erase the native
+                # host call path from static project-usage evidence.
+                aliases.setdefault(local, str(item.name).casefold())
         elif isinstance(node, ast.ImportFrom):
             module = str(node.module or "").casefold()
             for item in node.names:
                 if item.name == "*":
                     continue
                 local = str(item.asname or item.name).casefold()
-                aliases[local] = f"{module}.{item.name}".strip(".").casefold()
+                aliases.setdefault(
+                    local,
+                    f"{module}.{item.name}".strip(".").casefold(),
+                )
     return aliases
 
 

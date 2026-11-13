@@ -13,7 +13,7 @@ APP_ROOT = Path(__file__).resolve().parent.parent
 APP_PACKAGE = "tech_connector"
 APP_DISPLAY_NAME = "The Entire World Tech Connector"
 APP_SHORT_NAME = "Tech Connector"
-APP_VERSION = "v6.7-beta.13"
+APP_VERSION = "v6.7-beta.14"
 LOGO_PATH = APP_ROOT / "assets" / "tech_connector_logo.png"
 FALLBACK_LOGO_PATH = APP_ROOT / "assets" / "the_entire_world_logo.png"
 

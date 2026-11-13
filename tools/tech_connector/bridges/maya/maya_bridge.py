@@ -26,6 +26,18 @@ from tech_connector.game_engine.authoring.rig_topology_contract import normalize
 
 
 def _captured_maya_output_has_error(output: str) -> bool:
+    text = str(output or "")
+    start_marker = "__AI_STUDIO_PIPELINE_JSON_START__"
+    end_marker = "__AI_STUDIO_PIPELINE_JSON_END__"
+    if start_marker in text and end_marker in text:
+        payload = text.split(start_marker, 1)[1].split(end_marker, 1)[0].strip()
+        try:
+            envelope = json.loads(payload)
+        except (TypeError, ValueError):
+            pass
+        else:
+            if isinstance(envelope, dict) and "ok" in envelope:
+                return not bool(envelope.get("ok"))
     return bridge_output_has_error(output)
 
 

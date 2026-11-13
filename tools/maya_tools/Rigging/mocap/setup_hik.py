@@ -2337,18 +2337,22 @@ def guess_joint_map_from_root(root_joint, base_joint_map=None):
 
 def create_rig_mapping(root_joint="origin"):
     """
-    Standalone HIK mapping function. Auto-detects the skeleton root if none is provided,
-    then runs guess_joint_map_from_root and populate_default_face_map_from_scene.
-    Returns a tuple of (body_joint_map, face_joint_map) suitable for passing to
-    create_rig.hik_map_to_rig_args.
+    Build the complete HIK body and face mapping used by the HIK UI.
+
+    The function owns creation of both maps. UI-specific preservation of
+    manual assignments is applied outside this public pipeline operation.
 
     :param root_joint: Optional root joint name. If None, auto-detected from scene.
     :return: (body_joint_map dict, face_joint_map dict)
     """
-    if root_joint is None:
+    if root_joint is None or not cmds.objExists(root_joint):
         top_joints = joints_util.find_skinned_or_top_joints(namespace='')
         if not top_joints:
-            print("[create_rig_mapping] No root joint found in scene.")
+            print(
+                "[create_rig_mapping] No valid root joint found for {!r}.".format(
+                    root_joint
+                )
+            )
             return None, None
         root_joint = top_joints[0]
 

@@ -224,13 +224,42 @@ class PipelineLibraryDiscoveryTests(unittest.TestCase):
         harness = _WorkflowListHarness(Path.cwd())
         timer = Mock()
         harness._pipeline_graph_refresh_timer = timer
+        harness.wf_node_view = Mock()
         harness._load_selected_workflow_to_builder_impl = Mock(return_value="loaded")
 
         result = harness.load_selected_workflow_to_builder()
 
         self.assertEqual(result, "loaded")
         timer.stop.assert_called_once_with()
+        harness.wf_node_view.setUpdatesEnabled.assert_any_call(False)
+        harness.wf_node_view.setUpdatesEnabled.assert_any_call(True)
+        harness.wf_node_view.viewport.return_value.update.assert_called_once_with()
         self.assertFalse(harness._pipeline_graph_bulk_loading)
+
+    def test_saved_pipeline_load_restores_compiled_python_without_codegen(self) -> None:
+        with TemporaryDirectory() as directory:
+            workflow_dir = Path(directory)
+            manifest = workflow_dir / "fast.workflow.json"
+            manifest.write_text("{}", encoding="utf-8")
+            compiled = workflow_dir / "fast.py"
+            compiled.write_text("def fast():\n    return True\n", encoding="utf-8")
+            harness = _WorkflowListHarness(workflow_dir)
+            harness.wf_builder_code_edit = QPlainTextEdit("stale")
+            harness._set_pipeline_python_warning = Mock()
+
+            restored = harness._restore_saved_pipeline_python_preview(str(manifest))
+
+            self.assertTrue(restored)
+            self.assertEqual(harness.wf_builder_code_edit.toPlainText(), compiled.read_text(encoding="utf-8"))
+            self.assertEqual(harness._last_workflow_generated_code, compiled.read_text(encoding="utf-8"))
+            self.assertFalse(harness._workflow_python_manually_edited)
+            harness._set_pipeline_python_warning.assert_called_once_with("")
+
+    def test_bulk_pipeline_load_skips_intermediate_codegen(self) -> None:
+        harness = _WorkflowListHarness(Path.cwd())
+        harness._pipeline_graph_bulk_loading = True
+
+        harness.update_builder_code_preview()
 
 
 if __name__ == "__main__":
