@@ -80,6 +80,10 @@ class PipelineLanguageIntentServiceTest(unittest.TestCase):
             f'Set up @{TARGET} as a pipeline, Add From Context, named "Test Pipe".',
             f'Create "Test Pipe" as a workflow using @{TARGET} the same way the UI does.',
             f'Build @{TARGET} into a pipeline and include the real project usage; call this pipeline "Test Pipe".',
+            f'I want to create a pipeline from @{TARGET} with added context, and name that "Test Pipe".',
+            f'Use @{TARGET} and its context; title that workflow "Test Pipe".',
+            f'Please make the graph around @{TARGET} with its normal context; the pipeline name: "Test Pipe".',
+            f'Compose @{TARGET} with its normal setup under the name "Test Pipe".',
         )
         for prompt in prompts:
             with self.subTest(prompt=prompt):

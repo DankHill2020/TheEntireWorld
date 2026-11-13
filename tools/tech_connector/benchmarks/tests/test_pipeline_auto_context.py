@@ -328,6 +328,14 @@ class PipelineAutoContextTest(unittest.TestCase):
             ),
         )
 
+    def test_pipeline_name_is_read_from_trailing_pronoun_phrase(self):
+        self.assertEqual(
+            "Test Pipe",
+            MainWindowWorkflowsMixin._pipeline_name_from_prompt(
+                'Create a pipeline from @sample_tools.rig with added context, and name that "Test Pipe".'
+            ),
+        )
+
     def test_saved_cross_host_recipe_recreates_functions_but_not_bridge_helpers(self):
         producer = _symbol("export_character", output_name="character_file")
         producer["provider_id"] = "maya"

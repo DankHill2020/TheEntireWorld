@@ -199,7 +199,15 @@ def _symbol_keys(symbol: dict[str, Any]) -> set[str]:
 
 def _extract_name(text: str) -> str:
     patterns = (
-        r"\b(?:name|call|title)\s+it\s+(?P<quote>['\"])(?P<name>.+?)(?P=quote)",
+        r"\b(?:name|call|title)\s+"
+        r"(?:it|this|that|this\s+(?:pipeline|workflow|graph|recipe)|"
+        r"that\s+(?:pipeline|workflow|graph|recipe)|the\s+(?:pipeline|workflow|graph|recipe))\s+"
+        r"(?:as\s+)?(?P<quote>['\"])(?P<name>.+?)(?P=quote)",
+        r"\b(?:the\s+)?(?:pipeline|workflow|graph|recipe)\s+name\s*"
+        r"(?:is|should\s+be|will\s+be|=|:)\s*"
+        r"(?P<quote>['\"])(?P<name>.+?)(?P=quote)",
+        r"\b(?:with|using|under)\s+(?:the\s+)?name\s+"
+        r"(?P<quote>['\"])(?P<name>.+?)(?P=quote)",
         r"\b(?:build|create|make|compose|construct|assemble|set\s*up)\b"
         r"[^'\"]{0,200}?@[A-Za-z_][A-Za-z0-9_./\\-]*\.[A-Za-z_][A-Za-z0-9_.]*"
         r"\s+as\s+(?P<quote>['\"])(?P<name>.+?)(?P=quote)",
@@ -237,6 +245,13 @@ def _deterministic_action(text: str) -> str:
         return "create"
     if _MODIFY_RE.search(text):
         return "modify"
+    if re.search(
+        r"\b(?:name|call|title)\s+(?:it|this|that|this\s+(?:pipeline|workflow|graph|recipe)|"
+        r"that\s+(?:pipeline|workflow|graph|recipe)|the\s+(?:pipeline|workflow|graph|recipe))\b",
+        text,
+        re.IGNORECASE,
+    ):
+        return "create"
     # Creation phrasing wins before run/open detection because a requested
     # name such as "Test Pipeline" is not an instruction to test it.
     if re.search(
