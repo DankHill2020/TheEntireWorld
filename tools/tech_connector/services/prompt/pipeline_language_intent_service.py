@@ -82,11 +82,15 @@ _CREATE_RE = re.compile(
 _MODIFY_RE = re.compile(r"\b(?:change|edit|update|extend|add\s+to|modify)\b", re.IGNORECASE)
 _OPEN_RE = re.compile(r"\b(?:open|show|load|view)\b", re.IGNORECASE)
 _RUN_RE = re.compile(r"\b(?:run|execute|start|launch|test)\b", re.IGNORECASE)
-_CONTEXT_RE = re.compile(
-    r"\b(?:add|include|use|with|show|choose|select)?\s*(?:the\s+)?"
-    r"(?:usual|normal|typical|existing|project|usage|real|current)?\s*"
-    r"(?:context|usage|use\s*case|setup\s+pattern|dependencies|prerequisites|"
-    r"upstream\s+steps?|inputs?)\b|"
+_EXPLICIT_CONTEXT_RE = re.compile(r"\bcontext\b", re.IGNORECASE)
+_CONTEXT_RELATION_RE = re.compile(
+    r"\b(?:add(?:ed|ing)?|includ(?:e|ed|ing)|use(?:d|ing)?|show(?:n|ing)?|"
+    r"select(?:ed|ing)?|bring(?:ing)?\s+in|pull(?:ed|ing)?\s+in|with)\b"
+    r".{0,48}?\b(?:usage|use\s*case|setup\s+pattern|dependencies|prerequisites|"
+    r"upstream\s+steps?)\b|"
+    r"\b(?:usual|normal|typical|existing|project|real|current)\s+"
+    r"(?:usage|use\s*case|setup|dependencies|prerequisites|upstream\s+steps?)\b|"
+    r"\b(?:its|the)\s+(?:usage|use\s*case|dependencies|prerequisites|upstream\s+steps?)\b|"
     r"\bhow\s+(?:it|this|that)\s+(?:is|gets)\s+used\b|"
     r"\bwhat\s+(?:normally|usually)\s+(?:feeds|precedes|comes\s+before)\b|"
     r"\b(?:same|the)\s+way\s+(?:the\s+)?(?:ui|project|tool)\s+does\b|"
@@ -106,6 +110,19 @@ _IMPLICIT_CONTEXT_RE = re.compile(
 
 def _normalize_reference(value: str) -> str:
     return str(value or "").replace("\\", ".").replace("/", ".").strip(".")
+
+
+def _context_policy_from_text(text: str) -> str:
+    """Return indexed usage intent without depending on one sentence shape.
+
+    Within a pipeline request, an explicit reference to "context" names the
+    product's Add From Context behavior regardless of tense or word order.
+    Other dependency language must express a relationship to avoid treating an
+    arbitrary input/value mention as a request to add prerequisite nodes.
+    """
+    if _EXPLICIT_CONTEXT_RE.search(text) or _CONTEXT_RELATION_RE.search(text):
+        return "indexed_usage"
+    return "none"
 
 
 def _symbol_reference(symbol: dict[str, Any]) -> str:
@@ -156,7 +173,9 @@ def looks_like_pipeline_language_candidate(prompt: str) -> bool:
     text = str(prompt or "")
     has_reference = bool(_REFERENCE_RE.search(text))
     has_artifact = bool(_PIPELINE_ARTIFACT_RE.search(text))
-    has_graph_language = bool(_CREATE_RE.search(text) or _CONTEXT_RE.search(text))
+    has_graph_language = bool(
+        _CREATE_RE.search(text) or _context_policy_from_text(text) == "indexed_usage"
+    )
     return has_artifact and (has_reference or has_graph_language)
 
 
@@ -239,7 +258,7 @@ def compile_pipeline_language_intent(
         "modify": "modify",
         "execute": "run",
     }.get(shared_contract.action, _deterministic_action(text))
-    context_policy = "indexed_usage" if _CONTEXT_RE.search(text) else "none"
+    context_policy = _context_policy_from_text(text)
     requested_name = _extract_name(text)
     source = shared_contract.source
     confidence = max(shared_contract.confidence, 0.96 if action and references else 0.65)

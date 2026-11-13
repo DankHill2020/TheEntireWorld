@@ -23,6 +23,34 @@ def _target_symbol():
 
 
 class PipelineLanguageIntentServiceTest(unittest.TestCase):
+    def test_context_intent_is_tense_and_word_order_independent(self):
+        relation_phrases = (
+            "add context",
+            "added context",
+            "adding context",
+            "include its project usage",
+            "included with its dependencies",
+            "including the prerequisites",
+            "bring in the upstream steps",
+            "pull in the normal setup",
+        )
+        templates = (
+            "Build a pipeline for @{target} and {relation}.",
+            "With {relation}, make @{target} into a workflow.",
+            "I need {relation} in a graph using @{target}.",
+        )
+
+        for relation in relation_phrases:
+            for template in templates:
+                prompt = template.format(target=TARGET, relation=relation)
+                with self.subTest(relation=relation, template=template):
+                    intent = compile_pipeline_language_intent(
+                        prompt,
+                        symbols=[_target_symbol()],
+                    )
+                    self.assertEqual("indexed_usage", intent.context_policy)
+                    self.assertTrue(intent.ready_to_compose)
+
     def test_creation_paraphrases_share_one_grounded_contract(self):
         prompts = (
             f'@{TARGET}, create a pipeline with context named "Test Pipe".',
