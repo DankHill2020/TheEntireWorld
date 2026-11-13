@@ -106,6 +106,42 @@ class PipelinePromptCatalogRouteTest(unittest.TestCase):
         self.assertEqual(result.action, "pipeline_plan")
         self.assertEqual(dispatch.call_args.args[0]["route"], "pipeline_graph")
 
+    def test_request_engine_normalizes_rough_pipeline_language_before_routing(self):
+        target = "maya_tools.Rigging.create_rig.create_rig_from_mapping"
+        prompt = f"Could @{target} become the pipeline version with its surrounding pieces?"
+        engine = RequestEngine(runtime_kernel=object())
+        context = RequestContext(text=prompt, project_roots=(r"C:\depot\tools",))
+        interpreted = {
+            "action": "create",
+            "target_references": [target],
+            "context_policy": "indexed_usage",
+            "requested_name": "Rough Request",
+            "confidence": 0.93,
+        }
+        with patch(
+            "tech_connector.services.prompt.pipeline_language_intent_service.resolve_pipeline_language_semantics",
+            return_value=interpreted,
+        ), patch.object(
+            engine.runtime_preparation,
+            "prepare",
+            side_effect=AssertionError("generic model preparation should not run"),
+        ), patch.object(
+            engine,
+            "_dispatch_preclassified",
+            return_value=EngineResult(action="pipeline_plan", label="Pipeline Graph"),
+        ) as dispatch:
+            result = engine.process(context)
+
+        self.assertEqual("pipeline_plan", result.action)
+        self.assertEqual("pipeline_graph", dispatch.call_args.args[0]["route"])
+        routed_context = dispatch.call_args.args[1]
+        self.assertIn('named "Rough Request"', routed_context.text)
+        self.assertIn("Add From Context", routed_context.text)
+        self.assertEqual(
+            prompt,
+            routed_context.extras["original_user_prompt"],
+        )
+
     def test_function_question_remains_project_search(self):
         route = classify_prompt_route(
             "Where is the Maya export FBX function?",

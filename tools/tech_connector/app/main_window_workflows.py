@@ -1804,14 +1804,11 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
 
     @staticmethod
     def _prompt_requests_usage_context(prompt: str) -> bool:
-        return bool(re.search(
-            r"\b(?:add|include|use|with|show|choose|select)?\s*"
-            r"(?:the\s+)?(?:usual|normal|typical|project|usage)?\s*"
-            r"(?:context|usage|use\s+case|usecase|setup\s+pattern)\b|"
-            r"\bhow\s+(?:it|this|that)\s+is\s+used\b",
-            str(prompt or ""),
-            re.IGNORECASE,
-        ))
+        from tech_connector.services.prompt.pipeline_language_intent_service import (
+            compile_pipeline_language_intent,
+        )
+
+        return compile_pipeline_language_intent(prompt).context_policy == "indexed_usage"
 
     def _select_prompt_usage_context(self, prompt: str, plan: dict) -> dict:
         """Reuse Add From Context choices for prompt-built terminal nodes."""
@@ -1873,18 +1870,11 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
 
     @staticmethod
     def _pipeline_name_from_prompt(prompt: str) -> str:
-        text = str(prompt or "")
-        patterns = (
-            r"\b(?:name|call)\s+(?:this\s+|the\s+)?pipeline\s+(?:as\s+)?"
-            r"(?P<quote>['\"])(?P<name>.+?)(?P=quote)",
-            r"\bpipeline\s+(?:named|called)\s+"
-            r"(?P<quote>['\"])(?P<name>.+?)(?P=quote)",
+        from tech_connector.services.prompt.pipeline_language_intent_service import (
+            compile_pipeline_language_intent,
         )
-        for pattern in patterns:
-            match = re.search(pattern, text, re.IGNORECASE)
-            if match:
-                return str(match.group("name") or "").strip()
-        return ""
+
+        return compile_pipeline_language_intent(prompt).requested_name
 
     def _explicit_context_pipeline_flow(self, prompt: str) -> dict | None:
         """Resolve an explicit @callable + Context request without replanning.
@@ -1895,38 +1885,22 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
         an unambiguous graph operation.
         """
         text = str(prompt or "").strip()
-        if not MainWindowWorkflowsMixin._prompt_requests_usage_context(text):
-            return None
-        if not re.search(r"\b(?:pipeline|workflow|graph)\b", text, re.IGNORECASE):
-            return None
-        reference_match = re.search(
-            r"@(?P<reference>[A-Za-z_][A-Za-z0-9_./\\-]*\.[A-Za-z_][A-Za-z0-9_.]*)",
-            text,
-        )
-        if not reference_match:
-            return None
-        reference = reference_match.group("reference").replace("\\", ".").replace("/", ".")
-        reference_key = reference.casefold().strip(".")
         view = getattr(self, "wf_node_view", None)
         symbols = list(getattr(view, "tool_symbols", []) or [])
         if not symbols:
             symbols = list(getattr(self, "all_discovered_symbols", []) or [])
+        from tech_connector.services.prompt.pipeline_language_intent_service import (
+            compile_pipeline_language_intent,
+        )
 
-        def symbol_keys(symbol: dict) -> set[str]:
-            values = {
-                str(symbol.get("function_path") or ""),
-                str(symbol.get("qualified_name") or ""),
-                str(symbol.get("pipeline_operation") or ""),
-            }
-            return {
-                value.replace("\\", ".").replace("/", ".").casefold().strip(".")
-                for value in values if value
-            }
-
-        exact = [symbol for symbol in symbols if reference_key in symbol_keys(symbol)]
-        if len(exact) != 1:
+        intent = compile_pipeline_language_intent(text, symbols=symbols)
+        if (
+            not intent.ready_to_compose
+            or intent.context_policy != "indexed_usage"
+            or len(intent.grounded_targets) != 1
+        ):
             return None
-        target = dict(exact[0])
+        target = dict(intent.grounded_targets[0])
         if not list(target.get("usage_patterns") or []):
             return None
         gaps = [
@@ -1965,6 +1939,7 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             "action_graph": {"intent": "explicit_context_pipeline"},
             "workflow_plan": plan,
             "fast_path": "explicit_indexed_context",
+            "pipeline_language_intent": intent.to_dict(),
         }
 
     def build_pipeline_graph_from_prompt(self, precomputed_flow=None, prompt_text=None):
@@ -1989,6 +1964,11 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             pass
         if not name:
             name = MainWindowWorkflowsMixin._pipeline_name_from_prompt(prompt)
+        if not name and isinstance(precomputed_flow, dict):
+            name = str(
+                (precomputed_flow.get("pipeline_language_intent") or {}).get("requested_name")
+                or ""
+            ).strip()
 
         if not isinstance(precomputed_flow, dict):
             precomputed_flow = self._explicit_context_pipeline_flow(prompt)
@@ -2208,7 +2188,7 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
             if view and hasattr(view, "focus_all"):
                 view.focus_all()
             self.update_builder_code_preview()
-            
+
             unconnected_details = []
             if view:
                 for idx, step in enumerate(added_steps, start=1):
@@ -2230,7 +2210,7 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                         )
                         if not has_value:
                             unconnected_details.append(f"- Step {idx} ({symbol.get('name')}): Param '{p_name}' is unconnected")
-            
+
             if unconnected_details:
                 QMessageBox.warning(
                     self,

@@ -2079,6 +2079,9 @@ def build_prompt_execution_context(
             context={
                 "active_path": (decision_facts or {}).get("active_path") or "",
                 "settings": dict((decision_facts or {}).get("settings") or {}),
+                "request_language_contract": dict(
+                    (decision_facts or {}).get("request_language_contract") or {}
+                ),
             },
         )
     understanding_data = understanding.to_dict()

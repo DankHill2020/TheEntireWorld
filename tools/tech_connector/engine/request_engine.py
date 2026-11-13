@@ -1963,6 +1963,22 @@ class RequestEngine:
                         "route_decision": supplied_route,
                     },
                 )
+        # Every request gets the same lightweight language contract before any
+        # specialized route runs.  It records the requested outcome and keeps
+        # flexible wording separate from later evidence grounding.
+        from tech_connector.services.prompt.request_language_contract_service import (
+            compile_request_language_contract,
+        )
+
+        request_language_contract = compile_request_language_contract(
+            context.text,
+            host_hint=str(extras.get("host_hint") or ""),
+        )
+        extras = {
+            **extras,
+            "request_language_contract": request_language_contract.to_dict(),
+        }
+        context = replace(context, extras=extras)
         # Explicit repository ingestion already has a complete source contract.
         # Do not reinterpret its URL as a missing DCC callable during generic
         # model preparation. Execution still goes through normal approval.
@@ -1979,6 +1995,38 @@ class RequestEngine:
                     "reasons": ["Explicit GitHub repository ingestion uses the official ingest planner."],
                 }
                 return self._dispatch_preclassified(ingest_route, context)
+        # Normalize loose pipeline language before generic request preparation.
+        # This pass has a five-second ceiling, cannot invent callable targets,
+        # and turns unusual wording into the same canonical graph request used
+        # by the deterministic path below.
+        from tech_connector.services.prompt.pipeline_language_intent_service import (
+            compile_pipeline_language_intent,
+            looks_like_pipeline_language_candidate,
+            resolve_pipeline_language_semantics,
+        )
+
+        pipeline_intent = None
+        if looks_like_pipeline_language_candidate(context.text):
+            pipeline_intent = compile_pipeline_language_intent(
+                context.text,
+                semantic_resolver=resolve_pipeline_language_semantics,
+            )
+            if (
+                pipeline_intent.is_pipeline_request
+                and pipeline_intent.target_references
+                and not pipeline_intent.ambiguities
+            ):
+                canonical = pipeline_intent.canonical_prompt()
+                context = replace(
+                    context,
+                    text=canonical,
+                    extras={
+                        **dict(context.extras or {}),
+                        "original_user_prompt": pipeline_intent.original_prompt,
+                        "pipeline_language_intent": pipeline_intent.to_dict(),
+                    },
+                )
+
         # Graph construction has a deterministic route and its own bounded
         # semantic check. Running generic request preparation first can spend
         # a full local-model turn and misread "existing functions" as search.
@@ -2161,6 +2209,7 @@ class RequestEngine:
                     "prior_result_metadata": extras.get("prior_result_metadata") or {},
                     "clarification_binding": extras.get("clarification_binding") or {},
                     "settings": extras.get("settings") or {},
+                    "request_language_contract": extras.get("request_language_contract") or {},
                 }
                 execution_context = build_prompt_execution_context(
                     context.text,

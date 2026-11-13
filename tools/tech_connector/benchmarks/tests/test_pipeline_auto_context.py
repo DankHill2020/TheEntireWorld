@@ -208,6 +208,14 @@ class PipelineAutoContextTest(unittest.TestCase):
             ),
         )
 
+    def test_pipeline_name_is_read_after_context_modifier(self):
+        self.assertEqual(
+            "Test_Pipe",
+            MainWindowWorkflowsMixin._pipeline_name_from_prompt(
+                'I want a pipeline with context using that function named "Test_Pipe".'
+            ),
+        )
+
     def test_saved_cross_host_recipe_recreates_functions_but_not_bridge_helpers(self):
         producer = _symbol("export_character", output_name="character_file")
         producer["provider_id"] = "maya"

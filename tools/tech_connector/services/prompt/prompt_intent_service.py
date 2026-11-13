@@ -429,12 +429,33 @@ def understand_prompt_request(
     # fallback. It is not treated as the final semantic interpretation.
     deterministic_facts = _deterministic_understanding(raw, host=host)
 
+    # All request types share one bounded natural-language contract.  It is
+    # allowed to interpret casual wording, but it cannot ground or invent
+    # project references; those remain the responsibility of later resolvers.
+    from tech_connector.services.prompt.request_language_contract_service import (
+        compile_request_language_contract,
+        resolve_request_language_semantics,
+    )
+
+    language_contract = compile_request_language_contract(
+        raw,
+        host_hint=host,
+        semantic_resolver=resolve_request_language_semantics,
+    )
+    deterministic_facts = _apply_request_language_contract(
+        deterministic_facts,
+        language_contract.to_dict(),
+    )
+
     # Use the semantic model when grammar, sequencing, or route confidence
     # needs interpretation. Explicit high-confidence requests proceed directly
     # to the context-aware planning model instead of paying for a duplicate
     # interpretation pass.
     model_result = None
-    if _needs_semantic_model(raw, deterministic_facts):
+    if (
+        language_contract.source != "semantic"
+        and _needs_semantic_model(raw, deterministic_facts)
+    ):
         model_result = _model_understanding(
             raw,
             host=host,
@@ -466,6 +487,75 @@ def understand_prompt_request(
     with _CACHE_LOCK:
         _CACHE[cache_key] = result
     return _copy_request_understanding(result)
+
+
+def _apply_request_language_contract(
+    baseline: RequestUnderstanding,
+    contract: dict[str, Any] | None,
+) -> RequestUnderstanding:
+    """Merge interpreted language without treating it as grounded evidence."""
+    data = dict(contract or {})
+    if float(data.get("confidence") or 0.0) < 0.78:
+        return baseline
+    action = str(data.get("action") or "").strip().lower()
+    route = str(data.get("route_hint") or "").strip()
+    valid_routes = {
+        "project_search", "target_discovery", "dcc_query", "dcc_execute",
+        "pipeline_graph", "action_graph", "chat",
+    }
+    if route in valid_routes:
+        baseline.primary_route = route
+    intent_map = {
+        "locate": "project_search",
+        "inspect": "project_search",
+        "explain": "general_chat",
+        "generate": "project_code_edit",
+        "modify": "project_code_edit",
+        "execute": "dcc_execution",
+        "validate": "project_search",
+        "compare": "comparison",
+        "plan": "code_generation_guidance",
+        "compose": "workflow_pipeline",
+        "respond": "general_chat",
+    }
+    baseline.primary_intent = intent_map.get(action, baseline.primary_intent)
+    baseline.primary_action = action or baseline.primary_action
+    baseline.normalized_goal = str(data.get("normalized_goal") or baseline.normalized_goal)
+    baseline.primary_goal = baseline.normalized_goal
+    baseline.requested_artifact = str(data.get("artifact") or baseline.requested_artifact)
+    baseline.host = str(data.get("host") or baseline.host)
+    baseline.mutation_requested = bool(data.get("mutation_requested", baseline.mutation_requested))
+    baseline.live_host_execution_requested = bool(
+        data.get("live_execution_requested", baseline.live_host_execution_requested)
+    )
+    baseline.workflow_requested = bool(data.get("workflow_requested", baseline.workflow_requested))
+    baseline.read_only_requested = bool(data.get("read_only_requested", baseline.read_only_requested))
+    references = [str(value) for value in data.get("target_references") or [] if str(value)]
+    if references and not baseline.target_symbol and not baseline.target_file:
+        reference = references[0]
+        if re.search(r"\.(?:py|js|ts|tsx|cpp|h|json|ya?ml|md)$", reference, re.IGNORECASE):
+            baseline.target_file = reference
+        else:
+            baseline.target_symbol = reference
+    baseline.constraints = list(dict.fromkeys([
+        *baseline.constraints,
+        *[str(value) for value in data.get("constraints") or []],
+    ]))
+    baseline.ambiguity_reasons = [str(value) for value in data.get("ambiguity_reasons") or []]
+    baseline.requires_clarification = bool(baseline.ambiguity_reasons)
+    baseline.requires_graph = baseline.workflow_requested
+    baseline.requires_generation = action in {"generate", "modify"}
+    baseline.requires_validation = action == "validate"
+    baseline.requires_execution = action == "execute"
+    baseline.goal_type = _goal_type_for_request(
+        baseline.primary_action,
+        baseline.primary_intent,
+        baseline.primary_route,
+    )
+    baseline.confidence = max(baseline.confidence, float(data.get("confidence") or 0.0))
+    baseline.source = str(data.get("source") or baseline.source)
+    baseline.reasons.append("Shared request-language contract normalized the user's requested outcome.")
+    return baseline
 
 
 def understand_prompt_request_deterministic(
@@ -1708,7 +1798,10 @@ JSON schema:
             system=system,
             response_format="json",
             options=semantic_options,
-            timeout=max(60 if semantic_cloud else 5, int(semantic_budget.timeout_seconds))
+            # Request interpretation is an interactive classifier, not the
+            # long-form planning turn.  Keep it bounded so unclear wording can
+            # never stall the UI for roughly a minute.
+            timeout=min(10 if semantic_cloud else 5, int(semantic_budget.timeout_seconds))
         ).strip()
         parsed = _parse_json_object(raw_text)
         if not parsed:
