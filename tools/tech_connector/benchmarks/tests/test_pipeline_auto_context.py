@@ -152,6 +152,118 @@ class PipelineAutoContextTest(unittest.TestCase):
         self.assertIs(result["selected"], selected)
         chooser.assert_called_once()
 
+    def test_twenty_prompt_built_pipelines_select_multi_step_project_context(self):
+        prompt_templates = (
+            'Create a pipeline named "{name}" using @{target} with added context.',
+            'Build @{target} as "{name}" and include how the project uses it.',
+            'Compose "{name}" around @{target}; Add From Context.',
+            'Make a workflow called "{name}" for @{target} with its prerequisites.',
+            'Set up @{target} with the existing project usage and name it "{name}".',
+        )
+        for case_index in range(20):
+            with self.subTest(case=case_index):
+                view = PipelineNodeView()
+                try:
+                    contexts = []
+                    catalog = []
+                    for context_index in range(2):
+                        recipe = f"recipe_{case_index}_{context_index}"
+                        source = _symbol(
+                            f"load_case_{case_index}_{context_index}",
+                            output_name=f"raw_{case_index}",
+                        )
+                        source["function_path"] = (
+                            f"sample_tools.case_{case_index}.context_{context_index}.load"
+                        )
+                        prepare = _symbol(
+                            f"prepare_case_{case_index}_{context_index}",
+                            input_name=f"raw_{case_index}",
+                            output_name=f"prepared_{case_index}",
+                        )
+                        prepare["function_path"] = (
+                            f"sample_tools.case_{case_index}.context_{context_index}.prepare"
+                        )
+                        prepare["usage_patterns"] = [{
+                            "title": f"Context {context_index} preparation",
+                            "recipe_id": recipe,
+                            "predecessors": [source["function_path"]],
+                            "inputs": {
+                                f"raw_{case_index}": {
+                                    "producer": source["function_path"],
+                                    "output": f"raw_{case_index}",
+                                },
+                            },
+                        }]
+                        contexts.append((recipe, source, prepare))
+                        catalog.extend((source, prepare))
+
+                    target = _symbol(
+                        f"publish_case_{case_index}",
+                        input_name=f"prepared_{case_index}",
+                    )
+                    target["function_path"] = f"sample_tools.case_{case_index}.publish"
+                    target["usage_patterns"] = [
+                        {
+                            "title": f"Project context {context_index}",
+                            "recipe_id": recipe,
+                            "predecessors": [prepare["function_path"]],
+                            "inputs": {
+                                f"prepared_{case_index}": {
+                                    "producer": prepare["function_path"],
+                                    "output": f"prepared_{case_index}",
+                                },
+                            },
+                        }
+                        for context_index, (recipe, _source, prepare) in enumerate(contexts)
+                    ]
+                    bridge = _symbol(f"bridge_transport_{case_index}")
+                    bridge["function_path"] = f"sample_tools.case_{case_index}.bridge_transport"
+                    view.set_tool_symbols([*catalog, target, bridge])
+
+                    name = f"Context Pipeline {case_index + 1}"
+                    prompt = prompt_templates[case_index % len(prompt_templates)].format(
+                        name=name,
+                        target=target["function_path"],
+                    )
+                    harness = MainWindowWorkflowsMixin()
+                    harness.wf_node_view = view
+                    flow = harness._explicit_context_pipeline_flow(prompt)
+                    self.assertIsNotNone(flow)
+                    self.assertEqual(name, harness._pipeline_name_from_prompt(prompt))
+
+                    choices = view.context_addition_plans(target, include_existing=False)
+                    self.assertEqual(2, len(choices))
+                    selected_index = case_index % 2
+                    selected = choices[selected_index]
+                    self.assertEqual(2, len(selected["available"]))
+                    view.add_tool_node_with_context(target, selected)
+
+                    ordered_paths = [
+                        view.nodes[step_id].symbol.get("function_path")
+                        for step_id in view.execution_order()
+                    ]
+                    _recipe, expected_source, expected_prepare = contexts[selected_index]
+                    self.assertEqual(
+                        [
+                            expected_source["function_path"],
+                            expected_prepare["function_path"],
+                            target["function_path"],
+                        ],
+                        ordered_paths,
+                    )
+                    self.assertNotIn(bridge["function_path"], ordered_paths)
+                    self.assertEqual(
+                        2,
+                        len([link for link in view.links if link.link_type == "data"]),
+                    )
+                    self.assertEqual(
+                        2,
+                        len([link for link in view.links if link.link_type == "flow"]),
+                    )
+                    self.assertFalse(view.validate_data_flow())
+                finally:
+                    view.close()
+
     def test_selected_context_can_satisfy_preliminary_required_input_gaps(self):
         target = _symbol("consume_model", input_name="model")
         selected = {

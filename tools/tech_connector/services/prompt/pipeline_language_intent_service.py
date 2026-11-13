@@ -153,6 +153,12 @@ def _symbol_keys(symbol: dict[str, Any]) -> set[str]:
 def _extract_name(text: str) -> str:
     patterns = (
         r"\b(?:name|call|title)\s+it\s+(?P<quote>['\"])(?P<name>.+?)(?P=quote)",
+        r"\b(?:build|create|make|compose|construct|assemble|set\s*up)\b"
+        r"[^'\"]{0,200}?@[A-Za-z_][A-Za-z0-9_./\\-]*\.[A-Za-z_][A-Za-z0-9_.]*"
+        r"\s+as\s+(?P<quote>['\"])(?P<name>.+?)(?P=quote)",
+        r"\b(?:build|create|make|compose|construct|assemble|set\s*up)\s+"
+        r"(?P<quote>['\"])(?P<name>.+?)(?P=quote)\s+"
+        r"(?:around|for|using|with)\s+@",
         r"\b(?:create|make|build|compose)\s+(?P<quote>['\"])(?P<name>.+?)(?P=quote)"
         r"\s+as\s+(?:a\s+)?(?:pipeline|workflow|graph|recipe)",
         r"\b(?:name|call|title|save)\s+(?:this\s+|the\s+)?(?:pipeline|workflow|graph)?\s*"
