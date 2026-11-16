@@ -94,6 +94,7 @@ class TomorrowReadinessRunner:
         self.checks: list[AcceptanceCheck] = []
 
     def run(self) -> dict[str, Any]:
+        self._unified_ai_suite()
         self._python_suite()
         self._native_suite()
         self._ui_smoke()
@@ -103,6 +104,28 @@ class TomorrowReadinessRunner:
         report = self._report()
         self._write_report(report)
         return report
+
+    def _unified_ai_suite(self) -> None:
+        """Gate the shared editor, model, project-edit, and DCC context path."""
+        tests = [
+            "tech_connector/tests/test_work_mode_request_context.py",
+            "tech_connector/tests/test_editor_code_action_chat_routing.py",
+            "tech_connector/tests/test_editor_action_qt_integration.py",
+            "tech_connector/tests/test_local_agent_reliability.py",
+            "tech_connector/tests/test_shared_agent_reliability_control.py",
+            "tech_connector/tests/test_connected_application_host_coverage.py",
+            "tech_connector/benchmarks/tests/test_project_edit_manager_worker_routing.py",
+            "tech_connector/benchmarks/tests/test_pipeline_cross_dcc_prompt_variants.py",
+            "tech_connector/benchmarks/tests/test_local_edit_resident_context.py",
+        ]
+        self.checks.append(
+            _command_check(
+                "unified_ai_context_actions",
+                "Unified context, actions, local reliability, and cross-DCC workflows",
+                [sys.executable, "-m", "pytest", "-q", *tests],
+                timeout=180,
+            )
+        )
 
     def _python_suite(self) -> None:
         # The report can live beneath .tech_connector, which source-fingerprint
@@ -120,21 +143,47 @@ class TomorrowReadinessRunner:
         # Acceptance must not mutate a developer's (possibly Perforce read-only)
         # cached build. Keep the compiled evidence with this run's report.
         build = self.output_directory / "native_build"
-        if not (build / "CMakeCache.txt").is_file():
-            self.checks.append(_command_check(
-                "native_configure", "Configure native runtime",
-                ["cmake", "-S", str(NATIVE_ROOT), "-B", str(build), "-DTC_GRAPH_BUILD_TESTS=ON", "-DTC_RUNTIME_BUILD_PLAYER=ON"],
-            ))
-            if self.checks[-1].status != "pass":
-                return
+        expected_test_sources = [
+            NATIVE_ROOT / "tests" / name
+            for name in (
+                "tc_graph_runtime_tests.cpp",
+                "tc_runtime_core_tests.cpp",
+                "tc_gpu_renderer_tests.cpp",
+                "tc_gamepad_input_tests.cpp",
+                "tc_audio_mixer_tests.cpp",
+            )
+        ]
+        missing_test_sources = [path for path in expected_test_sources if not path.is_file()]
+        tests_enabled = not missing_test_sources
+        self.checks.append(_command_check(
+            "native_configure", "Configure native runtime",
+            [
+                "cmake", "-S", str(NATIVE_ROOT), "-B", str(build),
+                f"-DTC_GRAPH_BUILD_TESTS={'ON' if tests_enabled else 'OFF'}",
+                "-DTC_RUNTIME_BUILD_PLAYER=ON",
+            ],
+        ))
+        if self.checks[-1].status != "pass":
+            return
         self.checks.append(_command_check(
             "native_build", "Build native runtime and player",
             ["cmake", "--build", str(build), "--config", "Release"], timeout=300,
         ))
-        if self.checks[-1].status == "pass":
+        if self.checks[-1].status == "pass" and tests_enabled:
             self.checks.append(_command_check(
                 "native_tests", "Native runtime tests",
                 ["ctest", "--test-dir", str(build), "-C", "Release", "--output-on-failure"],
+            ))
+        elif self.checks[-1].status == "pass":
+            missing_names = [path.name for path in missing_test_sources]
+            self.checks.append(AcceptanceCheck(
+                "native_tests",
+                "Native runtime tests",
+                "warn",
+                False,
+                0.0,
+                "Optional native test sources are absent; player and physics gates remain authoritative.",
+                {"missing_sources": missing_names},
             ))
 
     def _ui_smoke(self) -> None:

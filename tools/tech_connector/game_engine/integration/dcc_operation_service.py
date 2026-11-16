@@ -979,6 +979,17 @@ GODOT_OPERATIONS: dict[str, DccOperation] = {
         mutates_project=True,
         description="Save the active Godot scene through the editor.",
     ),
+    "workflow.inspect_scene_assembly": DccOperation(
+        "workflow.inspect_scene_assembly",
+        "Godot Inspect Scene Assembly",
+        "godot.command.workflow.inspect_scene_assembly",
+        optional={
+            "node_path": "TC_WorkflowNode",
+            "expected_type": "Node3D",
+            "expected_position": [1.0, 2.0, 3.0],
+        },
+        description="Read back the saved scene, authored node type, and transform for workflow qualification.",
+    ),
 }
 
 

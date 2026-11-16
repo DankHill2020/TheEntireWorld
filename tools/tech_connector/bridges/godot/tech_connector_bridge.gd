@@ -100,7 +100,17 @@ func _dispatch(command: String, params: Dictionary) -> Dictionary:
 			return _set_transform(params)
 		"scene.save":
 			var save_error := get_editor_interface().save_scene()
-			return _ok({"saved": true}) if save_error == OK else _error("Godot failed to save the active scene: %s" % save_error)
+			if save_error != OK:
+				return _error("Godot failed to save the active scene: %s" % save_error)
+			var saved_root := get_editor_interface().get_edited_scene_root()
+			var scene_path := saved_root.scene_file_path if saved_root else ""
+			return _ok({
+				"saved": true,
+				"scene_path": scene_path,
+				"absolute_path": ProjectSettings.globalize_path(scene_path) if not scene_path.is_empty() else "",
+			})
+		"workflow.inspect_scene_assembly":
+			return _inspect_scene_assembly(params)
 		_:
 			return _error("Unknown Godot bridge command: %s" % command)
 
@@ -156,6 +166,34 @@ func _set_transform(params: Dictionary) -> Dictionary:
 	if params.get("scale") is Array and params.scale.size() == 3:
 		node.scale = Vector3(float(params.scale[0]), float(params.scale[1]), float(params.scale[2]))
 	return _ok({"node_path": str(node.get_path()), "position": [node.position.x, node.position.y, node.position.z]})
+
+
+func _inspect_scene_assembly(params: Dictionary) -> Dictionary:
+	var root := get_editor_interface().get_edited_scene_root()
+	var node := _find_node(str(params.get("node_path", "TC_WorkflowNode")))
+	var scene_path := root.scene_file_path if root else ""
+	var expected_type := str(params.get("expected_type", "Node3D"))
+	var expected_position = params.get("expected_position", [1.0, 2.0, 3.0])
+	var position_matches := false
+	if node is Node3D and expected_position is Array and expected_position.size() == 3:
+		position_matches = node.position.is_equal_approx(Vector3(
+			float(expected_position[0]),
+			float(expected_position[1]),
+			float(expected_position[2])
+		))
+	var scene_saved := not scene_path.is_empty() and FileAccess.file_exists(scene_path)
+	return _ok({
+		"scene_path": scene_path,
+		"absolute_path": ProjectSettings.globalize_path(scene_path) if scene_saved else "",
+		"node_path": str(node.get_path()) if node else "",
+		"node_type": node.get_class() if node else "",
+		"parity_checks": {
+			"scene tree": root != null and node != null,
+			"node type": node != null and node.get_class() == expected_type,
+			"node transform": position_matches,
+			"saved scene state": scene_saved,
+		},
+	})
 
 
 func _find_node(path: String) -> Node:

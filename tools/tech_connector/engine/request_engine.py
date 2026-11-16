@@ -612,16 +612,45 @@ class RequestEngine:
         )
 
     def _fast_contextual_symbol_inspection(self, context: RequestContext) -> EngineResult | None:
-        """Reuse a prior exact callable for a read-only 'that function' question."""
+        """Resolve a read-only contextual symbol from the editor or prior result."""
         text = context.text or ""
-        if not re.search(r"\b(?:that|this|the previous|the last)\s+(?:function|method|callable)\b", text, re.IGNORECASE):
+        if not re.search(
+            r"\b(?:that|this|current|active|selected|the previous|the last)\s+"
+            r"(?:function|method|callable|handler|class)\b|"
+            r"\b(?:function|method|callable|handler|class)\s+(?:here|at\s+the\s+cursor)\b",
+            text,
+            re.IGNORECASE,
+        ):
             return None
         if analyze_request_frame(text).wants_mutation:
             return None
+        extras = dict(context.extras or {})
+        editor = dict(extras.get("active_editor") or {})
         memory = dict((context.extras or {}).get("operation_memory") or {})
         prior = dict((context.extras or {}).get("prior_result_metadata") or {})
-        symbol = str(memory.get("selected_callable") or prior.get("selected_callable") or prior.get("selected_symbol") or "")
-        file_text = str(memory.get("selected_file") or prior.get("selected_file") or "")
+        asks_class = bool(re.search(r"\bclass\b", text, re.IGNORECASE))
+        current_function = str(editor.get("current_function") or "")
+        current_class = str(editor.get("current_class") or "")
+        editor_symbol = (
+            current_class
+            if asks_class
+            else f"{current_class}.{current_function}"
+            if current_class and current_function
+            else current_function
+        )
+        symbol = str(
+            editor_symbol
+            or memory.get("selected_callable")
+            or prior.get("selected_callable")
+            or prior.get("selected_symbol")
+            or ""
+        )
+        file_text = str(
+            editor.get("path")
+            or memory.get("selected_file")
+            or prior.get("selected_file")
+            or ""
+        )
         if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*", symbol) or not file_text:
             return None
         path = Path(re.sub(r"^File:\s*", "", file_text, flags=re.IGNORECASE))
@@ -638,9 +667,8 @@ class RequestEngine:
             return None
         from tech_connector.services.project_search_service import answer_explicit_symbol_inspection_question
 
-        operation = "Find callers of" if re.search(r"\bcallers?|who\s+calls\b", text, re.IGNORECASE) else "Explain"
         answer = answer_explicit_symbol_inspection_question(
-            f"{operation} @{module}.{symbol}",
+            f"{text}\nResolved target: @{module}.{symbol}",
             project_roots=list(context.project_roots), active_path=str(path),
         )
         if not answer:
@@ -651,6 +679,98 @@ class RequestEngine:
                 "engine_path": "exact_symbol_lookup",
                 "result_type": "contextual_symbol_inspection_direct",
                 "selected_file": str(path), "selected_callable": symbol,
+            },
+        )
+
+    def _fast_active_editor_guidance(self, context: RequestContext) -> EngineResult | None:
+        """Bind deictic read-only prompts to visible editor evidence before search."""
+
+        editor = dict((context.extras or {}).get("active_editor") or {})
+        if not editor or analyze_request_frame(context.text).wants_mutation:
+            return None
+        lower = str(context.text or "").lower()
+        if not re.search(
+            r"\b(?:this|here|current|active|open|highlighted|selected|cursor|"
+            r"diagnostics?|errors?|warnings?|traceback|stack\s+trace|console|"
+            r"runtime\s+output|imports?)\b",
+            lower,
+        ):
+            return None
+        if not re.search(
+            r"\b(?:explain|review|analy[sz]e|debug|describe|summari[sz]e|"
+            r"what|why|how|show|inspect|check|find)\b",
+            lower,
+        ):
+            return None
+
+        path = str(editor.get("path") or context.current_file_path or "")
+        selection = str(editor.get("selection_text") or "")[:12_000]
+        buffer_text = str(editor.get("buffer_text") or "")[:24_000]
+        diagnostics = list(editor.get("diagnostics") or [])[:40]
+        runtime_output = str(editor.get("runtime_output") or "")[-8_000:]
+        current_function = str(editor.get("current_function") or "")
+        current_class = str(editor.get("current_class") or "")
+        imports = list(editor.get("imports") or [])[:80]
+        references_selection = bool(re.search(
+            r"\b(?:this|the|current|active)\s+selection\b|"
+            r"\b(?:highlighted|selected)\s+(?:code|text|lines?|block)\b|"
+            r"\b(?:explain|review|analy[sz]e|debug|describe|summari[sz]e)\s+this\b",
+            lower,
+        ))
+        primary_scope = "selection" if selection and references_selection else "cursor"
+        evidence = [
+            "AUTHORITATIVE ACTIVE EDITOR CONTEXT",
+            f"Path: {path or '[unsaved buffer]'}",
+            f"Language: {editor.get('language') or 'text'}",
+            f"Cursor: line {int(editor.get('cursor_line') or 0)}, column {int(editor.get('cursor_column') or 0)}",
+            f"Primary scope: {primary_scope}",
+        ]
+        if current_class:
+            evidence.append(f"Current class: {current_class}")
+        if current_function:
+            evidence.append(f"Current function: {current_function}")
+        if selection:
+            evidence.extend([
+                f"Selection lines: {int(editor.get('selection_start_line') or 0)}-{int(editor.get('selection_end_line') or 0)}",
+                "Selected code:",
+                selection,
+            ])
+        if diagnostics:
+            evidence.extend(["Visible diagnostics:", repr(diagnostics)])
+        if runtime_output:
+            evidence.extend(["Visible runtime output:", runtime_output])
+        if imports:
+            evidence.append("Imports: " + ", ".join(str(item) for item in imports))
+        evidence.extend(["Active buffer:", buffer_text])
+        prepared_prompt = (
+            "You are Tech Connector's context-aware editor assistant. The context below is "
+            "authoritative for deictic words such as 'this', 'here', 'current', 'selected', "
+            "and 'highlighted'. Do not replace it with a broad project search. Answer the "
+            "user's exact question directly from the selected code, cursor symbol, diagnostics, "
+            "runtime output, and containing buffer as applicable. The declared Primary scope has "
+            "priority over incidental surrounding context. Explain actual behavior rather than "
+            "returning a generic plan. If reviewing code, report only defects demonstrated by the "
+            "supplied code or diagnostics and cite visible line numbers; if none are demonstrated, "
+            "say that no concrete defect is visible in the scoped code. Never invent a failure, "
+            "missing validation, or type problem. Do not claim context is missing when it is "
+            "supplied below. Do not modify files.\n\n"
+            + "\n".join(evidence)
+            + f"\n\nUSER REQUEST\n{context.text}"
+        )
+        return EngineResult(
+            action="send_raw",
+            label="Active Editor Context",
+            prompt=prepared_prompt,
+            metadata={
+                "engine_path": "active_editor_context",
+                "result_type": "active_editor_context_guidance",
+                "selected_file": path,
+                "selected_callable": (
+                    f"{current_class}.{current_function}"
+                    if current_class and current_function
+                    else current_function or current_class
+                ),
+                "context_scope": primary_scope,
             },
         )
 
@@ -2066,6 +2186,9 @@ class RequestEngine:
         contextual_symbol = self._fast_contextual_symbol_inspection(context)
         if contextual_symbol is not None:
             return contextual_symbol
+        active_editor_guidance = self._fast_active_editor_guidance(context)
+        if active_editor_guidance is not None:
+            return active_editor_guidance
         named_symbol = self._fast_named_symbol_lookup(context)
         if named_symbol is not None:
             return named_symbol
@@ -2211,6 +2334,11 @@ class RequestEngine:
                     "clarification_binding": extras.get("clarification_binding") or {},
                     "settings": extras.get("settings") or {},
                     "request_language_contract": extras.get("request_language_contract") or {},
+                    "application_context": extras.get("application_context") or {},
+                    "application_selection": extras.get("application_selection") or {},
+                    "active_editor": extras.get("active_editor") or {},
+                    "edit_safety": extras.get("edit_safety") or {},
+                    "code_prompt_profile": extras.get("code_prompt_profile") or {},
                 }
                 execution_context = build_prompt_execution_context(
                     context.text,

@@ -638,6 +638,7 @@ class MainWindowCoreMixin:
         self._schedule_startup_step("first paint startup", 0, self.run_after_first_paint_startup)
         self._schedule_startup_step("model availability check", 12000, self.ensure_required_models_on_startup)
         self._schedule_startup_step("DCC bridge setup check", 18000, self.ensure_dcc_bridge_setup_on_startup)
+        self._schedule_startup_step("release update check", 24000, self.start_background_release_check)
 
     def _schedule_startup_step(self, label, delay_ms, fn):
         def run_step():
@@ -1675,6 +1676,64 @@ class MainWindowCoreMixin:
         self._app_release_check_progress = progress
         worker.checked.connect(self.on_app_release_checked)
         worker.start()
+
+    def start_background_release_check(self):
+        """Check the website after startup without blocking or interrupting the workspace."""
+        worker = getattr(self, "_background_release_check_worker", None)
+        if worker is not None and worker.isRunning():
+            return
+        worker = AppReleaseCheckWorker(self)
+        self._background_release_check_worker = worker
+        worker.checked.connect(self.on_background_release_checked)
+        worker.start()
+
+    def on_background_release_checked(self, result):
+        worker = getattr(self, "_background_release_check_worker", None)
+        if worker is not None:
+            worker.deleteLater()
+        self._background_release_check_worker = None
+
+        from tech_connector.services.release_update_service import should_notify_about_release
+
+        last_notified = str(self.settings.get("last_notified_release_version") or "")
+        if not should_notify_about_release(result, last_notified):
+            return
+
+        release = result.release
+        self.settings["last_notified_release_version"] = release.version
+        try:
+            self.service.save_settings(self.settings)
+        except Exception:
+            pass
+        notes = "\n".join(f"• {note}" for note in release.notes[:5]) or "A new beta build is ready."
+        self.append(
+            f"\n[App Updates] Tech Connector {release.version} is available. "
+            "Open the download page from this notice or Help > Check for Updates.\n"
+        )
+        if hasattr(self, "status"):
+            self.status.setText(f"Update available: {release.version}")
+
+        box = QMessageBox(self)
+        box.setWindowTitle("Tech Connector Update Available")
+        box.setIcon(QMessageBox.Information)
+        box.setText(f"Tech Connector {release.version} is ready to download.")
+        box.setInformativeText(f"Installed: {result.installed_version}\n\nWhat's new:\n{notes}")
+        open_button = box.addButton("Open Download Page", QMessageBox.ActionRole)
+        box.addButton("Later", QMessageBox.RejectRole)
+
+        def handle_button(button):
+            if button is open_button:
+                QDesktopServices.openUrl(QUrl(release.download_page_url))
+
+        def release_box(*_args):
+            if getattr(self, "_background_release_notice", None) is box:
+                self._background_release_notice = None
+            box.deleteLater()
+
+        box.buttonClicked.connect(handle_button)
+        box.finished.connect(release_box)
+        self._background_release_notice = box
+        box.open()
 
     def on_app_release_checked(self, result):
         progress = getattr(self, "_app_release_check_progress", None)

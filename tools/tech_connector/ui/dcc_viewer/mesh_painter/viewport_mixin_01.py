@@ -543,6 +543,18 @@ class ThreeDMeshPainterViewportMixin01:
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        # QQuickWidget creates a native graphics surface.  Building it while
+        # this viewport is still hidden and waiting to be inserted into the
+        # Garden tab can make Windows briefly deactivate/minimize the main
+        # window.  Let the lightweight editor shell paint under its final
+        # top-level window first, then attach Quick 3D on the next frame.
+        if (
+            getattr(self, "gpu_viewport_enabled", False)
+            and getattr(self, "gpu_viewport", None) is None
+            and not getattr(self, "_initial_gpu_install_scheduled", False)
+        ):
+            self._initial_gpu_install_scheduled = True
+            QTimer.singleShot(75, self._finish_initial_gpu_viewport_install)
         if str(getattr(self, "viewport_display_source", "") or "").lower() == "dcc":
             QTimer.singleShot(0, lambda: self.start_dcc_viewport_stream(self.active_dcc_view_provider))
         if bool(getattr(self, "live_dcc_refresh_btn", None) and self.live_dcc_refresh_btn.isChecked()):
@@ -2422,7 +2434,7 @@ class ThreeDMeshPainterViewportMixin01:
         self.gpu_viewport = None
         self.gpu_viewport_enabled = os.environ.get("TECH_CONNECTOR_GPU_VIEWPORT", "1").strip().lower() not in {"0", "false", "off"}
         self._gpu_viewport_recreate_after_reparent = False
-        self._install_gpu_viewport()
+        self._initial_gpu_install_scheduled = False
         self.dcc_viewport_stream = None
         self._dcc_stream_frame = QImage()
         self._dcc_stream_provider = ""
@@ -2533,8 +2545,16 @@ class ThreeDMeshPainterViewportMixin01:
         bind_viewport_shortcut(QKeySequence.Delete, self.delete_selected_level_actors)
         bind_viewport_shortcut("F2", rename_actor)
         self.refresh_palette_swatches()
-        # Let the containing Garden tab paint before preparing restored scene buffers.
-        QTimer.singleShot(75, lambda: self.sync_gpu_viewport(full=True))
+        # GPU creation and the first scene upload are started by showEvent so
+        # construction never creates a hidden native render surface.
+
+    def _finish_initial_gpu_viewport_install(self) -> None:
+        """Attach Quick 3D only after Garden is visible in its final window."""
+        self._initial_gpu_install_scheduled = False
+        if not self.isVisible():
+            return
+        if self._install_gpu_viewport():
+            QTimer.singleShot(0, lambda: self.sync_gpu_viewport(full=True))
 
     def _install_gpu_viewport(self) -> bool:
         """Create a fresh Quick 3D surface under the current top-level window."""

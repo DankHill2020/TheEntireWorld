@@ -123,19 +123,15 @@ class KingdomViewportEditingTests(unittest.TestCase):
         self.assertTrue(window._prewarm_the_garden_workspace_tab())
         self.assertIs(window._garden_workspace_tab, workspace)
 
-    def test_garden_waits_for_real_mcphost_readiness_before_heavy_construction(self) -> None:
+    def test_garden_opens_without_waiting_for_mcphost_readiness(self) -> None:
         window = _UnifiedOpenHarness()
         window.bridge = SimpleNamespace(running=True)
         window.mcphost_ready = False
         callbacks = []
         with patch("tech_connector.app.main_window_ui.QTimer.singleShot", side_effect=lambda _delay, fn: callbacks.append(fn)):
             window.open_the_garden_workspace_tab()
-        self.assertEqual(window.calls, [])
-        self.assertEqual(len(callbacks), 1)
-
-        window.mcphost_ready = True
-        callbacks[0]()
         self.assertEqual(window.calls, [("The Garden", "_garden_workspace_tab")])
+        self.assertEqual(callbacks, [])
 
     def test_selection_and_modes_target_the_shared_garden_viewer(self) -> None:
         self.assertTrue(self.harness._select_kingdom_actor("actor-a", False))

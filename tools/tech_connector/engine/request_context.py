@@ -12,6 +12,42 @@ from reasoning_runtime.engine.request_context import (
 )
 
 
+def _active_editor_context(window: Any, current_file_path: str) -> dict[str, Any]:
+    """Capture bounded, already-loaded editor state without reading from disk."""
+
+    try:
+        from tech_connector.services.editor_action_context_service import (
+            capture_editor_action_context,
+        )
+
+        context = capture_editor_action_context(window, path=current_file_path)
+    except Exception:
+        context = {}
+    if not context:
+        return {}
+
+    diagnostics: list[dict[str, Any]] = []
+    try:
+        problems = getattr(window, "editor_problems_list", None)
+        count = min(int(problems.count()), 40) if problems is not None else 0
+        for index in range(count):
+            item = problems.item(index)
+            location = item.data(0x0100) or {}  # Qt.UserRole without importing Qt.
+            diagnostics.append(
+                {
+                    "message": str(item.text() or "")[:500],
+                    "line": int(location.get("line") or 0),
+                    "column": int(location.get("column") or 0),
+                    "path": str(location.get("path") or current_file_path),
+                }
+            )
+    except Exception:
+        diagnostics = []
+    if diagnostics:
+        context["diagnostics"] = diagnostics
+    return context
+
+
 def should_prioritize_open_file_context(window: Any, text: str = "") -> bool:
     """Decide whether already-open editor files should get ranking weight."""
 
@@ -81,14 +117,19 @@ def snapshot_from_window(window: Any, text: str = "") -> RequestContext:
     if current_file_path and not should_prioritize_open_file_context(window, text):
         current_file_path = ""
 
-    selection_text = ""
-    try:
-        editor = getattr(window, "code_editor", None)
-        if editor is not None:
-            cursor = editor.textCursor()
-            selection_text = cursor.selectedText().replace("\u2029", "\n")[:12000]
-    except Exception:
-        selection_text = ""
+    captured_editor = _active_editor_context(window, str(getattr(window, "current_file_path", "") or ""))
+    pending_editor = getattr(window, "_pending_editor_prompt_context", None)
+    if isinstance(pending_editor, dict) and pending_editor.get("path"):
+        current_diagnostics = (
+            list(captured_editor.get("diagnostics") or [])
+            if captured_editor.get("path") == pending_editor.get("path")
+            else []
+        )
+        captured_editor = dict(pending_editor)
+        if current_diagnostics:
+            captured_editor["diagnostics"] = current_diagnostics
+        captured_editor["explicitly_attached"] = True
+    selection_text = str(captured_editor.get("selection_text") or "")[:12_000]
 
     roots: list[str] = []
     try:
@@ -140,6 +181,55 @@ def snapshot_from_window(window: Any, text: str = "") -> RequestContext:
         extras["attached_images"] = tuple(images)
     if videos:
         extras["attached_videos"] = tuple(videos)
+    active_editor = captured_editor
+    if active_editor:
+        extras["active_editor"] = active_editor
+    try:
+        from tech_connector.services.app_context_service import (
+            app_context_prompt_block,
+            window_app_context,
+            window_application_selection,
+        )
+
+        app_context = window_app_context(window, text or "")
+        if app_context is not None:
+            extras["application_context"] = {
+                "id": app_context.id,
+                "name": app_context.name,
+                "category": app_context.category,
+                "mention_kinds": app_context.mention_kinds,
+                "source": app_context.source,
+                "prompt_block": app_context_prompt_block(text or ""),
+            }
+            selection = window_application_selection(window, app_context)
+            if selection:
+                extras["application_selection"] = selection
+            if app_context.category in {"DCC", "Engine"}:
+                extras["host_hint"] = app_context.id
+    except Exception:
+        pass
+    try:
+        profile_value = (
+            window.code_prompt_profile()
+            if hasattr(window, "code_prompt_profile")
+            else {}
+        )
+        profile = (
+            profile_value.to_dict()
+            if hasattr(profile_value, "to_dict")
+            else dict(profile_value or {})
+        )
+        if profile:
+            extras["code_prompt_profile"] = sanitize_prompt_context(profile)
+            extras["edit_safety"] = {
+                "allowed_roots": tuple(roots),
+                "permission": str(profile.get("permission") or ""),
+                "mode": str(profile.get("mode") or ""),
+                "scope": str(profile.get("scope") or ""),
+                "has_unsaved_active_buffer": bool(active_editor.get("modified")),
+            }
+    except Exception:
+        pass
     try:
         workspace = getattr(window, "_active_conversation_workspace", None)
         if isinstance(workspace, dict):

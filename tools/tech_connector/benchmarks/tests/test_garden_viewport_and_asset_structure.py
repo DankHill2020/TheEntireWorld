@@ -66,6 +66,21 @@ class GardenViewportAndStructureTests(unittest.TestCase):
         self.assertEqual(0.0, interactive_frame_sample_ms(10.0, 10.010, visible=False))
         self.assertAlmostEqual(10.0, interactive_frame_sample_ms(10.0, 10.010, visible=True))
 
+    def test_hidden_garden_defers_native_gpu_surface_until_first_show(self) -> None:
+        previous = os.environ.get("TECH_CONNECTOR_GPU_VIEWPORT")
+        os.environ["TECH_CONNECTOR_GPU_VIEWPORT"] = "1"
+        viewport = ThreeDMeshPainterViewport()
+        try:
+            self.assertTrue(viewport.gpu_viewport_enabled)
+            self.assertIsNone(viewport.gpu_viewport)
+            self.assertFalse(viewport._initial_gpu_install_scheduled)
+        finally:
+            viewport.close()
+            if previous is None:
+                os.environ.pop("TECH_CONNECTOR_GPU_VIEWPORT", None)
+            else:
+                os.environ["TECH_CONNECTOR_GPU_VIEWPORT"] = previous
+
     def test_effect_geometry_consumes_one_shared_render_stream(self) -> None:
         world = effect_world_from_properties(effect_system_defaults(preset="sparks"))
         runtime = SimulationRuntimeInstance(world)

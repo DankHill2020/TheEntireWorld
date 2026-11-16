@@ -18,7 +18,7 @@ def test_every_host_passes_offline_official_api_qualification() -> None:
         "offline_api_qualified": 11,
         "failed": 0,
         "official_reference_count": 28027,
-        "typed_operation_count": 278,
+        "typed_operation_count": 279,
         "workflow_count": 11,
         "live_host_verified": 0,
     }

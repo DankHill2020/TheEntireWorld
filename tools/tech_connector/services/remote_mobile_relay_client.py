@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import re
 import socket
 import threading
 from typing import Any
@@ -227,7 +228,17 @@ class RemoteMobileRelayClient:
 
     @staticmethod
     def _b64url_decode(value: str) -> bytes:
-        return base64.urlsafe_b64decode(value + ("=" * (-len(value) % 4)))
+        encoded = str(value or "")
+        if not encoded or not re.fullmatch(r"[A-Za-z0-9_-]+", encoded):
+            raise ValueError("Invalid Base64URL value.")
+        decoded = base64.urlsafe_b64decode(encoded + ("=" * (-len(encoded) % 4)))
+        # Reject alternate spellings created by non-zero unused padding bits.
+        # The authenticated bytes may be identical, but accepting a changed
+        # envelope string makes transport tampering ambiguous and audit logs
+        # unreliable.
+        if RemoteMobileRelayClient._b64url(decoded) != encoded:
+            raise ValueError("Non-canonical Base64URL value.")
+        return decoded
 
     @staticmethod
     def _headers(credential: str) -> dict[str, str]:

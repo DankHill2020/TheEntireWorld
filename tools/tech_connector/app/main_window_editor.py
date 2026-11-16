@@ -661,8 +661,26 @@ class MainWindowEditorMixin:
         duplicate_line(self.code_editor)
         self.update_cursor_status()
 
-    def comment_selection_python_style(self):
-        comment_selection_python_style(self.code_editor)
+    def comment_selection_python_style(self, target_context=None):
+        target = target_context if isinstance(target_context, dict) else None
+        editor, _path = self._resolve_editor_action_target(target)
+        if editor is None:
+            return False
+        if target:
+            try:
+                cursor = editor.textCursor()
+                cursor.setPosition(int(target.get("selection_start") or 0))
+                cursor.setPosition(
+                    int(target.get("selection_end") or target.get("selection_start") or 0),
+                    QTextCursor.KeepAnchor,
+                )
+                editor.setTextCursor(cursor)
+            except Exception:
+                pass
+        comment_selection_python_style(editor)
+        editor.document().setModified(True)
+        self.schedule_editor_syntax_status()
+        return True
 
     def format_python_basic(self):
         trim_trailing_whitespace(self.code_editor)
@@ -3489,6 +3507,7 @@ class MainWindowEditorMixin:
         editor.cursorPositionChanged.connect(self.update_cursor_status)
         editor.textChanged.connect(self.schedule_editor_syntax_status)
         editor.file_path = path
+        self._install_editor_prompt_context_menu(editor)
 
         self.open_editors[path] = editor
         title = Path(path).name
@@ -3525,17 +3544,101 @@ class MainWindowEditorMixin:
         self.start_async_symbol_indexing()
         self.append(f"\n[Saved file: {msg}]\n")
 
-    def analyze_current_editor_file(self) -> bool:
-        path = getattr(self, "current_file_path", "")
+    def _capture_editor_action_target(self, editor=None, path: str = "") -> dict:
+        from tech_connector.services.editor_action_context_service import (
+            capture_editor_action_context,
+        )
+
+        return capture_editor_action_context(self, editor=editor, path=path)
+
+    def _resolve_editor_action_target(self, target_context=None):
+        from tech_connector.services.editor_action_context_service import (
+            resolve_bound_editor,
+        )
+
+        target = (
+            dict(target_context)
+            if isinstance(target_context, dict)
+            else self._capture_editor_action_target()
+        )
+        if not target:
+            QMessageBox.information(self, "No file", "Open a code file before running this action.")
+            return None, ""
+        editor, error = resolve_bound_editor(self, target, require_unchanged=True)
+        if editor is None:
+            self.append(f"\n[Editor Action Blocked] {error}\n")
+            return None, str(target.get("path") or "")
+        return editor, str(target.get("path") or "")
+
+    def execute_existing_editor_action(self, action: str, target_context=None) -> bool:
+        """Shared dispatcher used by toolbar shortcuts and natural-language prompts."""
+        handlers = {
+            "analyze": self.analyze_current_editor_file,
+            "format": self.reformat_current_editor_file,
+            "reformat": self.reformat_current_editor_file,
+            "fix_issues": self.fix_current_editor_quality_issues,
+            "fix_quality": self.fix_current_editor_quality_issues,
+            "comment": self.comment_selection_python_style,
+        }
+        handler = handlers.get(str(action or "").strip().lower())
+        if handler is None:
+            return False
+        return bool(handler(target_context))
+
+    def _install_editor_prompt_context_menu(self, editor) -> None:
+        if editor is None or getattr(editor, "_tech_connector_prompt_menu", False):
+            return
+        editor._tech_connector_prompt_menu = True
+        editor.setContextMenuPolicy(Qt.CustomContextMenu)
+        editor.customContextMenuRequested.connect(
+            lambda position, target=editor: self._show_editor_prompt_context_menu(target, position)
+        )
+
+    def _show_editor_prompt_context_menu(self, editor, position) -> None:
+        menu = editor.createStandardContextMenu()
+        menu.addSeparator()
+        ask_action = menu.addAction("Ask Tech Connector")
+        ask_action.triggered.connect(
+            lambda checked=False, target=editor: self._attach_editor_selection_to_prompt(target)
+        )
+        menu.exec(editor.mapToGlobal(position))
+
+    def _attach_editor_selection_to_prompt(self, editor) -> None:
+        path = str(getattr(editor, "file_path", "") or "")
+        context = self._capture_editor_action_target(editor, path)
+        if not context:
+            return
+        context["explicitly_attached"] = True
+        self._pending_editor_prompt_context = context
+        selection = str(context.get("selection_text") or "").strip()
+        target = Path(path).name if path else "current editor"
+        detail = f"{target}, lines {context.get('selection_start_line')}-{context.get('selection_end_line')}" if selection else target
+        if hasattr(self, "input"):
+            self.input.setPlaceholderText(f"Ask Tech Connector about {detail}")
+            self.input.setFocus()
+        if hasattr(self, "update_prompt_context_label"):
+            self.update_prompt_context_label()
+        self.set_live_process(f"Attached editor context: {detail}")
+
+    def analyze_current_editor_file(self, target_context=None) -> bool:
+        editor, path = self._resolve_editor_action_target(
+            target_context if isinstance(target_context, dict) else None
+        )
+        if editor is None:
+            return False
         if not path:
             QMessageBox.information(self, "No file", "Open a Python file before running analysis.")
             return False
         if Path(path).suffix.lower() in {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}:
+            if path != str(getattr(self, "current_file_path", "") or ""):
+                self.append("\n[Editor Action Blocked] Native analysis target is no longer the active file.\n")
+                return False
             return self.build_current_native_project("analyze")
         if not str(path).lower().endswith(".py"):
             QMessageBox.information(self, "Unsupported file", "Analysis supports Python and CMake-based C/C++ projects.")
             return False
-        self.update_editor_syntax_status()
+        diagnostics = python_quality_diagnostics(editor.toPlainText(), path)
+        self.update_editor_problems(diagnostics)
         problems = getattr(self, "editor_problems_list", None)
         count = problems.count() if problems is not None else 0
         if hasattr(self, "append"):
@@ -3614,12 +3717,12 @@ class MainWindowEditorMixin:
         editor.setFocus()
         return True
 
-    def reformat_current_editor_file(self) -> bool:
-        path = getattr(self, "current_file_path", "")
-        if not path:
-            QMessageBox.information(self, "No file", "Open a Python file before reformatting.")
+    def reformat_current_editor_file(self, target_context=None) -> bool:
+        editor, path = self._resolve_editor_action_target(
+            target_context if isinstance(target_context, dict) else None
+        )
+        if editor is None:
             return False
-        editor = self.open_editors.get(path, self.code_editor)
         if Path(path).suffix.lower() in {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx"}:
             return self._apply_editor_quality_transform(
                 editor,
@@ -3635,15 +3738,15 @@ class MainWindowEditorMixin:
             "Reformat File",
         )
 
-    def fix_current_editor_quality_issues(self) -> bool:
-        path = getattr(self, "current_file_path", "")
-        if not path:
-            QMessageBox.information(self, "No file", "Open a Python file before fixing issues.")
+    def fix_current_editor_quality_issues(self, target_context=None) -> bool:
+        editor, path = self._resolve_editor_action_target(
+            target_context if isinstance(target_context, dict) else None
+        )
+        if editor is None:
             return False
         if not str(path).lower().endswith(".py"):
             QMessageBox.information(self, "Unsupported file", "Fix Issues is currently enabled for Python files.")
             return False
-        editor = self.open_editors.get(path, self.code_editor)
         return self._apply_editor_quality_transform(
             editor,
             lambda text: fix_python_quality_issues(text, path),
@@ -3656,25 +3759,42 @@ class MainWindowEditorMixin:
         before = editor.toPlainText()
         cursor = editor.textCursor()
         position = cursor.position()
+        selection_start = cursor.selectionStart()
+        selection_end = cursor.selectionEnd()
+        has_selection = bool(cursor.hasSelection())
+        transform_source = (
+            str(cursor.selectedText() or "").replace("\u2029", "\n")
+            if has_selection
+            else before
+        )
         try:
-            after, messages = transform(before)
+            transformed, messages = transform(transform_source)
         except Exception as exc:
             QMessageBox.warning(self, label, str(exc))
             return False
-        if after == before:
+        if transformed == transform_source:
             if hasattr(self, "append"):
                 self.append(f"\n[Editor {label}] No changes needed.\n")
             self.update_editor_syntax_status()
             return True
-        editor.setPlainText(after)
+        edit_cursor = editor.textCursor()
+        if has_selection:
+            edit_cursor.setPosition(selection_start)
+            edit_cursor.setPosition(selection_end, QTextCursor.KeepAnchor)
+        else:
+            edit_cursor.select(QTextCursor.Document)
+        edit_cursor.beginEditBlock()
+        edit_cursor.insertText(transformed)
+        edit_cursor.endEditBlock()
         cursor = editor.textCursor()
-        cursor.setPosition(min(position, len(after)))
+        cursor.setPosition(min(position, len(editor.toPlainText())))
         editor.setTextCursor(cursor)
         editor.document().setModified(True)
         self.schedule_editor_syntax_status()
         if hasattr(self, "append"):
             detail = " ".join(str(message) for message in messages if message)
-            self.append(f"\n[Editor {label}] Updated current buffer. {detail}\n")
+            scope = "selection" if has_selection else "current buffer"
+            self.append(f"\n[Editor {label}] Updated {scope}. {detail}\n")
         return True
 
     def add_docstrings_to_current_file(self, request_text: str = "") -> bool:

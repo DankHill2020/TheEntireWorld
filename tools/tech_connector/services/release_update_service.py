@@ -60,6 +60,13 @@ def is_newer_version(candidate: str, installed: str) -> bool:
     return _version_key(candidate) > _version_key(installed)
 
 
+def should_notify_about_release(result: ReleaseUpdateCheck, last_notified_version: str = "") -> bool:
+    """Return whether a successful update check represents a new user-visible release."""
+    if not result.ok or not result.update_available or result.release is None:
+        return False
+    return _version_key(result.release.version) != _version_key(last_notified_version)
+
+
 class WebsiteReleaseChecker:
     def __init__(
         self,

@@ -42,6 +42,7 @@ def test_godot_registry_and_qualification_profile_are_executable():
     assert set(profile.representative_operations) <= set(registry)
     assert registry["scene.snapshot"].mutates_project is False
     assert registry["scene.create_node"].mutates_project is True
+    assert registry["workflow.inspect_scene_assembly"].mutates_project is False
     assert "godot" in MCP_HOSTS
     assert isinstance(bridge_for_host("godot"), GodotBridge)
 

@@ -6,7 +6,13 @@ import io
 import json
 import unittest
 
-from tech_connector.services.release_update_service import WebsiteReleaseChecker, is_newer_version
+from tech_connector.services.release_update_service import (
+    PublishedRelease,
+    ReleaseUpdateCheck,
+    WebsiteReleaseChecker,
+    is_newer_version,
+    should_notify_about_release,
+)
 
 
 class _Response(io.BytesIO):
@@ -47,6 +53,27 @@ class ReleaseUpdateServiceTests(unittest.TestCase):
         ).check("v6.7-beta.3")
         self.assertFalse(result.ok)
         self.assertIn("metadata", result.message.lower())
+
+    def test_background_notice_is_emitted_once_per_available_version(self) -> None:
+        result = ReleaseUpdateCheck(
+            ok=True,
+            installed_version="v6.7-beta.16",
+            release=PublishedRelease("v6.7-beta.17", (), "https://example.test/download"),
+            update_available=True,
+        )
+        self.assertTrue(should_notify_about_release(result, "v6.7-beta.16"))
+        self.assertFalse(should_notify_about_release(result, "v6.7-beta.17"))
+
+    def test_background_notice_ignores_failures_and_current_releases(self) -> None:
+        failed = ReleaseUpdateCheck(ok=False, installed_version="v6.7-beta.16")
+        current = ReleaseUpdateCheck(
+            ok=True,
+            installed_version="v6.7-beta.16",
+            release=PublishedRelease("v6.7-beta.16", (), "https://example.test/download"),
+            update_available=False,
+        )
+        self.assertFalse(should_notify_about_release(failed))
+        self.assertFalse(should_notify_about_release(current))
 
 
 if __name__ == "__main__":

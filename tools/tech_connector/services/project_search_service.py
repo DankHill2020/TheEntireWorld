@@ -1355,6 +1355,11 @@ def answer_explicit_symbol_inspection_question(
             for caller in callers:
                 lines.append(f"- `{caller}`")
 
+        if "find_callees" in operations:
+            callees = _function_callees(node)
+            lines.extend(["", "Calls:" if callees else "Calls: none found in this function body."])
+            lines.extend(f"- `{callee}`" for callee in callees)
+
         returns = return_doc or _return_summary(node)
         if returns:
             lines.extend(["", "Returns:", returns])
@@ -1421,6 +1426,14 @@ def _symbol_inspection_operations(question: str) -> list[str]:
         add("explain_usage")
     if re.search(r"\b(who\s+calls|what\s+calls|find\s+callers?|called\s+by|callers?)\b", lower):
         add("find_callers")
+    if re.search(
+        r"\bwhat\s+does\s+(?:it|this(?:\s+(?:function|method|callable))?)\s+call\b|"
+        r"\b(?:find|show|list)\s+(?:its\s+)?callees?\b",
+        lower,
+    ):
+        add("find_callees")
+    if re.search(r"\b(?:show|what\s+is)\s+(?:its|the)?\s*(?:signature|parameters?|arguments?)\b", lower):
+        add("show_signature")
     if re.search(r"\b(show|read|inspect|open)\s+(?:the\s+)?(?:implementation|source|body|code)\b", lower):
         add("show_implementation")
     return operations
@@ -1571,6 +1584,17 @@ def _function_behavior_summary(node: ast.FunctionDef | ast.AsyncFunctionDef) -> 
     return summary[:6]
 
 
+def _function_callees(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
+    calls: list[str] = []
+    for child in _walk_function_body_without_nested_defs(node):
+        if not isinstance(child, ast.Call):
+            continue
+        name = _call_name(child.func)
+        if name and name not in calls:
+            calls.append(name)
+    return calls[:40]
+
+
 def _call_name(node: ast.AST) -> str:
     if isinstance(node, ast.Name):
         return node.id
@@ -1706,10 +1730,31 @@ def _find_symbol_callers(path: Path, function_name: str, project_roots: list[str
                         and int(getattr(node, "lineno", 0) or 0) > 0
                     })
                     for line_no in call_lines:
-                        callers.append(f"{candidate}:{line_no}")
+                        owner = _enclosing_symbol_name(tree, line_no)
+                        suffix = f" (in {owner})" if owner else ""
+                        callers.append(f"{candidate}:{line_no}{suffix}")
                 except Exception:
                     continue
     return ranked_callers()
+
+
+def _enclosing_symbol_name(tree: ast.AST, line_no: int) -> str:
+    matches: list[tuple[int, int, str]] = []
+
+    def visit(node: ast.AST, parents: list[str]) -> None:
+        next_parents = parents
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+            start = int(getattr(node, "lineno", 0) or 0)
+            end = int(getattr(node, "end_lineno", start) or start)
+            name = ".".join([*parents, node.name])
+            if start <= line_no <= end:
+                matches.append((end - start, -start, name))
+            next_parents = [*parents, node.name]
+        for child in ast.iter_child_nodes(node):
+            visit(child, next_parents)
+
+    visit(tree, [])
+    return min(matches, default=(0, 0, ""))[2]
 
 
 def _explicit_caller_target(question: str) -> str:

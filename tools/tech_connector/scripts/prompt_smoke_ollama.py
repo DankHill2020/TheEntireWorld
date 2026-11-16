@@ -25,6 +25,7 @@ from tech_connector.engine.request_engine import RequestEngine
 from tech_connector.knowledge.search import get_installed_ollama_models, resolve_installed_ollama_model
 from tech_connector.router.ai_router import AIRouter, ModelTiers
 from tech_connector.services.ollama_resource_service import build_ollama_options, choose_ollama_generation_budget, ollama_keep_alive
+from tech_connector.services.editor_action_context_service import editor_action_context_from_source
 from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
 from tech_connector.services.settings_service import load_settings
 from tech_connector.models.constants import temp_output_path
@@ -571,11 +572,63 @@ def _compact_model_evidence(engine_result: Any, *, max_chars: int = 1800) -> str
     return text[:max_chars].rstrip() + "\n[deterministic evidence truncated]"
 
 
+def _headless_editor_context(
+    active_path: str,
+    active_line: int,
+    selection_start_line: int = 0,
+    selection_end_line: int = 0,
+) -> dict[str, Any]:
+    path = Path(active_path)
+    try:
+        source = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return {}
+    lines = source.splitlines(keepends=True)
+    start_line = max(0, int(selection_start_line or 0))
+    end_line = max(start_line, int(selection_end_line or start_line))
+    selection_start = sum(len(line) for line in lines[: max(0, start_line - 1)]) if start_line else 0
+    selection_end = sum(len(line) for line in lines[:end_line]) if end_line else selection_start
+    selection_text = source[selection_start:selection_end] if start_line else ""
+    return editor_action_context_from_source(
+        str(path),
+        source,
+        cursor_line=max(0, int(active_line or 0)),
+        cursor_column=1,
+        selection_start=selection_start,
+        selection_end=selection_end,
+        selection_start_line=start_line,
+        selection_end_line=end_line,
+        selection_text=selection_text,
+    )
+
+
+def _compact_editor_evidence(context: dict[str, Any], *, max_chars: int = 12_000) -> str:
+    if not context:
+        return "[none]"
+    lines = [
+        f"Path: {context.get('path') or ''}",
+        f"Language: {context.get('language') or ''}",
+        f"Cursor: line {context.get('cursor_line') or 0}, column {context.get('cursor_column') or 0}",
+    ]
+    if context.get("current_class"):
+        lines.append(f"Current class: {context['current_class']}")
+    if context.get("current_function"):
+        lines.append(f"Current function: {context['current_function']}")
+    if context.get("selection_text"):
+        lines.extend(("Selected text:", str(context["selection_text"])))
+    lines.extend(("Active buffer:", str(context.get("buffer_text") or "")))
+    text = "\n".join(lines)
+    return text if len(text) <= max_chars else text[:max_chars].rstrip() + "\n[active editor context truncated]"
+
+
 def run_prompt(
     case: PromptEvalCase,
     *,
     run_index: int,
     active_path: str,
+    active_line: int,
+    selection_start_line: int,
+    selection_end_line: int,
     project_root: str,
     model: str,
     force_ollama: bool,
@@ -583,12 +636,11 @@ def run_prompt(
     timeout: int,
 ) -> PromptSmokeResult:
     prompt = case.prompt
-    context = RequestContext(
-        text=prompt,
-        current_file_path=active_path,
-        project_roots=(project_root,),
-        model=model,
-        index_state="Index ready",
+    editor_context = _headless_editor_context(
+        active_path,
+        active_line,
+        selection_start_line,
+        selection_end_line,
     )
 
     started = time.perf_counter()
@@ -599,7 +651,15 @@ def run_prompt(
         project_roots=(project_root,),
         model=model,
         index_state="Index ready",
-        extras={"prompt_route_decision": decision.to_dict()},
+        extras={
+            "active_editor": editor_context,
+            "edit_safety": {
+                "target_path": active_path,
+                "buffer_fingerprint": str(editor_context.get("buffer_fingerprint") or ""),
+                "has_unsaved_active_buffer": False,
+                "requires_target_revalidation": True,
+            },
+        },
     )
     engine_result = RequestEngine(progress=lambda _event: None, activity=lambda _event: None).process(context)
     deterministic_ms = int((time.perf_counter() - started) * 1000)
@@ -626,7 +686,11 @@ def run_prompt(
         requested_model = ((model_route.model if use_router_model else model) or model).replace("ollama:", "", 1)
         budget = choose_ollama_generation_budget(
             prompt=prompt,
-            evidence_text=f"{_grounding_packet(engine_result, prompt)}\n\n{_compact_model_evidence(engine_result)}",
+            evidence_text=(
+                f"{_grounding_packet(engine_result, prompt)}\n\n"
+                f"{_compact_model_evidence(engine_result)}\n\n"
+                f"{_compact_editor_evidence(editor_context)}"
+            ),
             route=decision.route,
             llm_mode=case.llm_mode,
             confidence=getattr(decision, "confidence", None),
@@ -643,7 +707,18 @@ def run_prompt(
             model_tier=budget.model_tier,
         )
         standalone_code_request = _is_code_generation_request(prompt)
-        if standalone_code_request:
+        active_context_guidance = str(
+            (getattr(engine_result, "metadata", None) or {}).get("result_type") or ""
+        ) == "active_editor_context_guidance"
+        if active_context_guidance:
+            system_prompt = (
+                "You are the Tech Connector active-editor evaluator. Treat the prepared editor "
+                "context as authoritative. Answer the user's question directly about the primary "
+                "selection or cursor target. Do not return a generic plan. Do not invent a defect; "
+                "when reviewing code, every finding must be demonstrated by the supplied source or "
+                "diagnostics, and otherwise state that no concrete defect is visible."
+            )
+        elif standalone_code_request:
             system_prompt = (
                 "You are the Tech Connector local coding evaluator. Return complete, runnable code that fulfills every explicit request. "
                 "A self-contained code request does not require project-index evidence. Do not refuse merely because no target file was found. "
@@ -661,6 +736,12 @@ def run_prompt(
         response_contract = (
             "Return only the complete runnable code in one Python fenced code block. Do not return a plan, refusal, TODO, pass, or ellipsis."
             if standalone_code_request
+            else (
+                "Answer the editor question directly. Focus on the declared primary scope. For a "
+                "code review, give only evidence-backed findings with line references, or state "
+                "that no concrete defect is visible. Do not return generic next steps or a project-search plan."
+            )
+            if active_context_guidance
             else
             "Return the useful answer the user should see with these sections when applicable:\n"
             "1. Evidence used\n"
@@ -679,6 +760,8 @@ def run_prompt(
             f"{grounding or '[none]'}\n\n"
             "Deterministic project evidence/result:\n"
             f"{_compact_model_evidence(engine_result)}\n\n"
+            "Active editor context:\n"
+            f"{_compact_editor_evidence(editor_context)}\n\n"
             f"User prompt:\n{prompt}\n\n"
             f"{response_contract}"
         )
@@ -857,6 +940,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Run Tech Connector prompt smoke checks against local Ollama.")
     parser.add_argument("--model", default="qwen2.5-coder:7b")
     parser.add_argument("--active-path", default=str(TOOLS_ROOT / "custom_qt" / "custom_widgets.py"))
+    parser.add_argument("--active-line", type=int, default=0, help="One-based cursor line for resolving 'this function' and similar references.")
+    parser.add_argument("--selection-start-line", type=int, default=0, help="One-based first line of a simulated editor selection.")
+    parser.add_argument("--selection-end-line", type=int, default=0, help="One-based final line of a simulated editor selection.")
     parser.add_argument("--project-root", default=str(TOOLS_ROOT))
     parser.add_argument("--timeout", type=int, default=180)
     parser.add_argument("--repeat", type=int, default=1)
@@ -891,6 +977,9 @@ def main() -> int:
                     case,
                     run_index=run_index,
                     active_path=args.active_path,
+                    active_line=args.active_line,
+                    selection_start_line=args.selection_start_line,
+                    selection_end_line=args.selection_end_line,
                     project_root=args.project_root,
                     model=args.model,
                     force_ollama=bool(args.force_ollama or args.require_synthesis),

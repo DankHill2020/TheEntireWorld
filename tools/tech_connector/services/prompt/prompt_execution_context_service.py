@@ -329,6 +329,275 @@ def gather_prompt_context_candidates(
     if not workspace and isinstance(memory, dict):
         workspace = memory.get("conversation_workspace") or {}
 
+    application_context = dict(facts.get("application_context") or {})
+    if application_context:
+        app_id = str(application_context.get("id") or application_context.get("name") or "")
+        _add_context_candidate(
+            candidates,
+            kind="application_context",
+            value={
+                "id": app_id,
+                "name": str(application_context.get("name") or app_id),
+                "category": str(application_context.get("category") or ""),
+                "mention_kinds": list(application_context.get("mention_kinds") or []),
+            },
+            source=str(application_context.get("source") or "prompt_application_scope"),
+            confidence=1.0,
+        )
+        resolved["application_context"] = {
+            "value": app_id,
+            "source": "explicit_slash_scope",
+            "confidence": 1.0,
+        }
+
+    application_selection = dict(facts.get("application_selection") or {})
+    if application_selection:
+        _add_context_candidate(
+            candidates,
+            kind="application_selection",
+            value={
+                "application": str(application_selection.get("application") or ""),
+                "provider": str(application_selection.get("provider") or ""),
+                "selected_objects": list(
+                    application_selection.get("selected_objects") or []
+                )[:25],
+                "selection_count": int(application_selection.get("selection_count") or 0),
+            },
+            source=str(
+                application_selection.get("source") or "cached_application_workspace"
+            ),
+            confidence=0.95,
+        )
+        resolved["selected_objects"] = {
+            "value": list(application_selection.get("selected_objects") or [])[:25],
+            "source": str(
+                application_selection.get("source") or "cached_application_workspace"
+            ),
+            "confidence": 0.95,
+        }
+
+    active_editor = dict(facts.get("active_editor") or {})
+    if active_editor:
+        _add_context_candidate(
+            candidates,
+            kind="active_editor_state",
+            value={
+                "path": str(active_editor.get("path") or ""),
+                "modified": bool(active_editor.get("modified")),
+                "cursor_line": int(active_editor.get("cursor_line") or 0),
+                "cursor_column": int(active_editor.get("cursor_column") or 0),
+                "selection_start_line": int(
+                    active_editor.get("selection_start_line") or 0
+                ),
+                "selection_end_line": int(
+                    active_editor.get("selection_end_line") or 0
+                ),
+                "selection_text": str(active_editor.get("selection_text") or "")[:12_000],
+                "current_function": str(active_editor.get("current_function") or ""),
+                "current_class": str(active_editor.get("current_class") or ""),
+                "imports": list(active_editor.get("imports") or [])[:80],
+                "buffer_text": str(active_editor.get("buffer_text") or "")[:24_000],
+                "buffer_truncated": bool(active_editor.get("buffer_truncated")),
+                "diagnostics": list(active_editor.get("diagnostics") or [])[:40],
+                "runtime_output": str(active_editor.get("runtime_output") or "")[-8_000:],
+                "available_actions": list(active_editor.get("available_actions") or []),
+            },
+            source="active_editor",
+            confidence=1.0,
+        )
+
+        editor_path = str(active_editor.get("path") or facts.get("active_path") or "")
+        current_function = str(active_editor.get("current_function") or "")
+        current_class = str(active_editor.get("current_class") or "")
+        selection_text = str(active_editor.get("selection_text") or "")[:12_000]
+        diagnostics = list(active_editor.get("diagnostics") or [])[:40]
+        runtime_output = str(active_editor.get("runtime_output") or "")[-8_000:]
+        imports = list(active_editor.get("imports") or [])[:80]
+        explicitly_attached = bool(active_editor.get("explicitly_attached"))
+
+        active_file_reference = bool(re.search(
+            r"\b(?:this|current|active|open)\s+(?:file|script|buffer|module)\b|"
+            r"\b(?:this|current)\s+code\s+file\b|\bin\s+this\s+file\b",
+            lower,
+        ))
+        active_function_reference = bool(re.search(
+            r"\b(?:this|current|active|selected)\s+(?:function|method|callable|handler)\b|"
+            r"\b(?:function|method|callable|handler)\s+(?:here|at\s+the\s+cursor)\b",
+            lower,
+        ))
+        active_class_reference = bool(re.search(
+            r"\b(?:this|current|active|selected)\s+class\b|"
+            r"\bclass\s+(?:here|at\s+the\s+cursor)\b",
+            lower,
+        ))
+        selection_reference = bool(re.search(
+            r"\b(?:this|the|current|active)\s+selection\b|"
+            r"\b(?:highlighted|selected)\s+(?:code|text|lines?|block|function|method)\b|"
+            r"\bthese\s+(?:selected\s+)?lines\b",
+            lower,
+        ))
+        cursor_reference = bool(re.search(
+            r"\b(?:right\s+)?here\b|\bat\s+the\s+cursor\b|"
+            r"\b(?:this|current)\s+line\b|\bunder\s+the\s+cursor\b",
+            lower,
+        ))
+        diagnostic_reference = bool(re.search(
+            r"\b(?:these|the|current|visible)\s+(?:errors?|warnings?|diagnostics?|problems?)\b|"
+            r"\b(?:this|the)\s+(?:error|warning|diagnostic|problem)\b",
+            lower,
+        ))
+        runtime_reference = bool(re.search(
+            r"\b(?:this|the|current|last|visible)\s+(?:traceback|stack\s+trace|"
+            r"console(?:\s+output)?|runtime\s+output|log(?:\s+output)?|exception)\b",
+            lower,
+        ))
+        imports_reference = bool(re.search(
+            r"\b(?:these|the|current|selected)\s+imports?\b|"
+            r"\bimports?\s+(?:here|in\s+this\s+file)\b",
+            lower,
+        ))
+        generic_editor_reference = bool(re.search(
+            r"\b(?:explain|review|fix|debug|analy[sz]e|refactor|document|format|"
+            r"comment\s+on|summari[sz]e)\s+(?:this|here)\b|"
+            r"\bwhat(?:'s|\s+is)\s+wrong\s+(?:here|with\s+this)\b|"
+            r"\bwhat\s+does\s+this\s+do\b|\bhow\s+does\s+this\s+work\b",
+            lower,
+        ))
+
+        if editor_path and active_file_reference:
+            resolved["that_file"] = {
+                "value": editor_path,
+                "source": "active_editor",
+                "confidence": 1.0,
+            }
+        generic_selection_reference = bool(
+            generic_editor_reference
+            and not active_file_reference
+            and not active_function_reference
+            and not active_class_reference
+            and not cursor_reference
+            and not diagnostic_reference
+            and not runtime_reference
+            and not imports_reference
+        )
+        if selection_text and (selection_reference or generic_selection_reference):
+            resolved["editor_selection"] = {
+                "value": selection_text,
+                "source": "explicit_editor_attachment" if explicitly_attached else "active_editor_selection",
+                "confidence": 1.0,
+                "path": editor_path,
+                "start_line": int(active_editor.get("selection_start_line") or 0),
+                "end_line": int(active_editor.get("selection_end_line") or 0),
+            }
+            if editor_path:
+                resolved.setdefault("that_file", {
+                    "value": editor_path,
+                    "source": "active_editor_selection",
+                    "confidence": 1.0,
+                })
+        qualified_function = (
+            f"{current_class}.{current_function}"
+            if current_class and current_function
+            else current_function
+        )
+        if qualified_function and (
+            active_function_reference
+            or generic_editor_reference and not selection_text
+            or explicitly_attached and selection_reference
+        ):
+            resolved["that_function"] = {
+                "value": qualified_function,
+                "source": "active_editor_cursor",
+                "confidence": 1.0,
+                "path": editor_path,
+                "line": int(active_editor.get("cursor_line") or 0),
+            }
+            if editor_path:
+                resolved.setdefault("that_file", {
+                    "value": editor_path,
+                    "source": "active_editor_cursor",
+                    "confidence": 1.0,
+                })
+        if current_class and (active_class_reference or generic_editor_reference and not selection_text and not current_function):
+            resolved["that_class"] = {
+                "value": current_class,
+                "source": "active_editor_cursor",
+                "confidence": 1.0,
+                "path": editor_path,
+                "line": int(active_editor.get("cursor_line") or 0),
+            }
+            if editor_path:
+                resolved.setdefault("that_file", {
+                    "value": editor_path,
+                    "source": "active_editor_cursor",
+                    "confidence": 1.0,
+                })
+        if cursor_reference:
+            resolved["cursor_location"] = {
+                "value": {
+                    "path": editor_path,
+                    "line": int(active_editor.get("cursor_line") or 0),
+                    "column": int(active_editor.get("cursor_column") or 0),
+                },
+                "source": "active_editor_cursor",
+                "confidence": 1.0,
+            }
+            if editor_path:
+                resolved.setdefault("that_file", {
+                    "value": editor_path,
+                    "source": "active_editor_cursor",
+                    "confidence": 1.0,
+                })
+        if diagnostic_reference:
+            resolved["editor_diagnostics"] = {
+                "value": diagnostics,
+                "source": "active_editor_diagnostics",
+                "confidence": 1.0,
+                "path": editor_path,
+            }
+            if editor_path:
+                resolved.setdefault("that_file", {
+                    "value": editor_path,
+                    "source": "active_editor_diagnostics",
+                    "confidence": 1.0,
+                })
+        if runtime_reference:
+            resolved["runtime_output"] = {
+                "value": runtime_output,
+                "source": "active_editor_runtime_output",
+                "confidence": 1.0,
+                "path": editor_path,
+            }
+            if editor_path:
+                resolved.setdefault("that_file", {
+                    "value": editor_path,
+                    "source": "active_editor_runtime_output",
+                    "confidence": 1.0,
+                })
+        if imports_reference:
+            resolved["editor_imports"] = {
+                "value": imports,
+                "source": "active_editor_imports",
+                "confidence": 1.0,
+                "path": editor_path,
+            }
+            if editor_path:
+                resolved.setdefault("that_file", {
+                    "value": editor_path,
+                    "source": "active_editor_imports",
+                    "confidence": 1.0,
+                })
+
+    edit_safety = dict(facts.get("edit_safety") or {})
+    if edit_safety:
+        _add_context_candidate(
+            candidates,
+            kind="edit_safety",
+            value=edit_safety,
+            source="visible_code_prompt_profile",
+            confidence=1.0,
+        )
+
     try:
         from tech_connector.services.ai_work_memory_service import relevant_contextual_knowledge
 
@@ -391,8 +660,8 @@ def gather_prompt_context_candidates(
                 for entity_id in resolution.entity_ids
                 if entity_id in current.entities and current.entities[entity_id].ref
             ]
-            if refs:
-                plural = bool(re.search(r"\b(those|these)\s+files\b", lower))
+            plural = bool(re.search(r"\b(those|these)\s+files\b", lower))
+            if refs and not resolved.get("those_files" if plural else "that_file"):
                 resolved["those_files" if plural else "that_file"] = {
                     "value": refs if plural else refs[0],
                     "source": resolution.source,
@@ -433,7 +702,7 @@ def gather_prompt_context_candidates(
                 for entity_id in resolution.entity_ids
                 if entity_id in current.entities and current.entities[entity_id].ref
             ]
-            if refs:
+            if refs and not resolved.get("that_function"):
                 resolved["that_function"] = {
                     "value": refs[0],
                     "source": resolution.source,
@@ -459,7 +728,7 @@ def gather_prompt_context_candidates(
             confidence=0.98,
         )
 
-    if has_file_reference and not resolved:
+    if has_file_reference and not resolved.get("that_file") and not resolved.get("those_files"):
         prior = dict(facts.get("prior_result_metadata") or {})
         memory_values = [
             prior.get("selected_file"),
@@ -485,7 +754,7 @@ def gather_prompt_context_candidates(
                 )
                 break
 
-    active_path = str(facts.get("active_path") or "")
+    active_path = str(facts.get("active_path") or active_editor.get("path") or "")
     if active_path:
         _add_context_candidate(
             candidates,
@@ -494,7 +763,7 @@ def gather_prompt_context_candidates(
             source="active_editor",
             confidence=0.7 if has_file_reference else 0.85,
         )
-        if has_file_reference and not resolved:
+        if has_file_reference and not resolved.get("that_file") and not resolved.get("those_files"):
             resolved["that_file"] = {
                 "value": active_path,
                 "source": "active_editor_fallback",
@@ -1062,9 +1331,10 @@ def _fallback_planning_result(
         if primary_route in {"project_search", "target_discovery"}
         else "conversation"
     )
-    unknowns = []
-    if re.search(r"\b(that|this|those|these)\s+files?\b", prompt, re.I) and not resolved_references:
-        unknowns.append("conversational file reference")
+    unknowns = [
+        f"unresolved context reference: {key}"
+        for key in _missing_context_reference_keys(prompt, resolved_references)
+    ]
     return {
         "interpreted_request": str(understanding.get("normalized_goal") or prompt),
         "intent_category": str(understanding.get("primary_intent") or "general_chat"),
@@ -1126,16 +1396,92 @@ def _is_deterministic_project_lookup(
 
 
 def _needs_context_reference_resolution(prompt: str) -> bool:
-    return bool(re.search(
-        r"\b(?:that|this|those|these|previous|last|same)"
-        r"(?:\s+(?:top|bottom|middle|first|second|third|fourth|last|"
-        r"\d+(?:st|nd|rd|th)))?\s+"
-        r"(?:files?|functions?|methods?|classes?)\b|\bin that file\b|"
-        r"\b(?:top|bottom|middle|first|second|third|fourth|last|"
-        r"\d+(?:st|nd|rd|th))\s+(?:file|function|method|class)\b",
-        str(prompt or ""),
-        re.IGNORECASE,
-    ))
+    return bool(_required_context_reference_keys(prompt))
+
+
+def _required_context_reference_keys(prompt: str) -> list[tuple[str, ...]]:
+    """Return alternative reference keys required by deictic editor language."""
+
+    lower = str(prompt or "").lower()
+    requirements: list[tuple[str, ...]] = []
+
+    def add(*keys: str) -> None:
+        row = tuple(keys)
+        if row and row not in requirements:
+            requirements.append(row)
+
+    if re.search(
+        r"\b(?:this|the|current|active)\s+selection\b|"
+        r"\b(?:highlighted|selected)\s+(?:code|text|lines?|block)\b|"
+        r"\bthese\s+(?:selected\s+)?lines\b",
+        lower,
+    ):
+        add("editor_selection")
+    if re.search(
+        r"\b(?:this|that|current|active|selected|previous|last|same)\s+"
+        r"(?:function|method|callable|handler)\b|"
+        r"\b(?:function|method|callable|handler)\s+(?:here|at\s+the\s+cursor)\b",
+        lower,
+    ):
+        add("that_function")
+    if re.search(
+        r"\b(?:this|that|current|active|selected|previous|last|same)\s+class\b|"
+        r"\bclass\s+(?:here|at\s+the\s+cursor)\b",
+        lower,
+    ):
+        add("that_class")
+    if re.search(
+        r"\b(?:that|this|current|active|open|previous|last|same)\s+"
+        r"(?:file|script|buffer|module)\b|\bin\s+(?:that|this)\s+file\b|"
+        r"\b(?:those|these)\s+files\b",
+        lower,
+    ):
+        add("that_file", "those_files")
+    if re.search(
+        r"\b(?:right\s+)?here\b|\bat\s+the\s+cursor\b|"
+        r"\b(?:this|current)\s+line\b|\bunder\s+the\s+cursor\b",
+        lower,
+    ):
+        add("cursor_location")
+    if re.search(
+        r"\b(?:these|the|current|visible)\s+(?:errors?|warnings?|diagnostics?|problems?)\b|"
+        r"\b(?:this|the)\s+(?:error|warning|diagnostic|problem)\b",
+        lower,
+    ):
+        add("editor_diagnostics")
+    if re.search(
+        r"\b(?:this|the|current|last|visible)\s+(?:traceback|stack\s+trace|"
+        r"console(?:\s+output)?|runtime\s+output|log(?:\s+output)?|exception)\b",
+        lower,
+    ):
+        add("runtime_output")
+    if re.search(
+        r"\b(?:these|the|current|selected)\s+imports?\b|"
+        r"\bimports?\s+(?:here|in\s+this\s+file)\b",
+        lower,
+    ):
+        add("editor_imports")
+    if not requirements and re.search(
+        r"\b(?:explain|review|fix|debug|analy[sz]e|refactor|document|format|"
+        r"comment\s+on|summari[sz]e)\s+(?:this|here)\b|"
+        r"\bwhat(?:'s|\s+is)\s+wrong\s+(?:here|with\s+this)\b|"
+        r"\bwhat\s+does\s+this\s+do\b|\bhow\s+does\s+this\s+work\b",
+        lower,
+    ):
+        add("editor_selection", "that_function", "that_class", "that_file")
+    return requirements
+
+
+def _missing_context_reference_keys(
+    prompt: str,
+    resolved_references: dict[str, Any] | None,
+) -> list[str]:
+    resolved = dict(resolved_references or {})
+    missing: list[str] = []
+    for alternatives in _required_context_reference_keys(prompt):
+        if not any(key in resolved for key in alternatives):
+            missing.append("|".join(alternatives))
+    return missing
 
 
 def _is_function_backed_artifact_request(prompt: str) -> bool:
@@ -1219,9 +1565,8 @@ def _should_pause_for_user_context(
 ) -> bool:
     """Pause only for missing meaning or context that tools cannot resolve."""
     confidence = float(understanding.get("confidence") or 0.0)
-    unresolved_reference = (
-        _needs_context_reference_resolution(prompt)
-        and not resolved_references
+    unresolved_reference = bool(
+        _missing_context_reference_keys(prompt, resolved_references)
     )
     malformed_outcome = bool(re.search(
         r"^\s*(?:file|files|function|functions|method|methods|class|classes|code)\s+to\b",
@@ -2094,6 +2439,18 @@ def build_prompt_execution_context(
                 "prior_result_metadata": dict(
                     (decision_facts or {}).get("prior_result_metadata") or {}
                 ),
+                "application_context": dict(
+                    (decision_facts or {}).get("application_context") or {}
+                ),
+                "application_selection": dict(
+                    (decision_facts or {}).get("application_selection") or {}
+                ),
+                "active_editor": dict(
+                    (decision_facts or {}).get("active_editor") or {}
+                ),
+                "edit_safety": dict(
+                    (decision_facts or {}).get("edit_safety") or {}
+                ),
             },
         )
     understanding_data = understanding.to_dict()
@@ -2464,8 +2821,12 @@ def validate_prompt_understanding(
     behavior = str(plan.get("behavior") or contract.get("behavior") or understanding.get("behavior_description") or "").strip()
     scope = str(plan.get("scope") or contract.get("scope") or "").lower()
     unknowns = [str(item) for item in plan.get("unknowns") or contract.get("unresolved_fields") or [] if str(item).strip()]
-    reference_required = bool(re.search(r"\b(that|this|those|these|previous|last|same)\s+files?\b|\bin that file\b", lower))
-    reference_resolved = not reference_required or bool(target or selected_files)
+    missing_context_references = _missing_context_reference_keys(
+        prompt,
+        context.resolved_references,
+    )
+    reference_required = bool(_required_context_reference_keys(prompt))
+    reference_resolved = not missing_context_references
 
     actionable_domain = bool(
         re.search(r"\b(file|files|function|functions|method|methods|class|code|project|run|execute|edit|modify|create|build|write|find|locate|search|verify)\b", lower)
@@ -2496,7 +2857,10 @@ def validate_prompt_understanding(
 
     if not reference_resolved:
         missing.append("resolved_references")
-        reasons.append("A conversational reference remains unresolved.")
+        reasons.append(
+            "Conversational context remains unresolved: "
+            + ", ".join(missing_context_references)
+        )
 
     mutation = bool(plan.get("mutation_requested") or understanding.get("mutation_requested"))
     execution = bool(plan.get("execution_requested") or understanding.get("live_host_execution_requested"))
@@ -2533,7 +2897,19 @@ def validate_prompt_understanding(
     question = str(plan.get("clarification_question") or "").strip()
     if clarification_required and not question:
         if not reference_resolved:
-            question = "Which file do you mean by 'that file'?"
+            unresolved = set(missing_context_references)
+            if "editor_selection" in unresolved:
+                question = "Which code should I use? Highlight it in the editor or name the file and symbol."
+            elif "that_function" in unresolved:
+                question = "Which function do you mean? Place the cursor inside it or name it."
+            elif "that_class" in unresolved:
+                question = "Which class do you mean? Place the cursor inside it or name it."
+            elif any("that_file" in item or "those_files" in item for item in unresolved):
+                question = "Which file do you mean? Open it in the editor or name its path."
+            elif "runtime_output" in unresolved:
+                question = "Which runtime output should I inspect? Open or attach the relevant console output."
+            else:
+                question = "Which editor context do you mean? Select it or place the cursor on it."
         elif "requested_action" in missing:
             subject = behavior or "that code"
             question = f"Do you want me to find an existing implementation for {subject}, or help write one?"

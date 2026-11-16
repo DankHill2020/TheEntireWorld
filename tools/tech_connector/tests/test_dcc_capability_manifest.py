@@ -139,7 +139,10 @@ def test_godot_workflow_executes_with_versioned_independent_readback(tmp_path) -
 
     def executor(_host, operation, _callable, _params, _session_port):
         payload = {"ok": True, "operation": operation}
-        if operation == "scene.snapshot":
+        if operation == "workflow.inspect_scene_assembly":
+            scene_path = tmp_path / "main.tscn"
+            scene_path.write_text("[gd_scene format=3]\n", encoding="utf-8")
+            payload["absolute_path"] = str(scene_path)
             payload["parity_checks"] = {check: True for check in workflow.parity_checks}
         return True, payload
 

@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import os
 import sys
-import time
 from pathlib import Path
 
 from tech_connector.path_bootstrap import ensure_tools_root_on_path
@@ -3914,41 +3913,10 @@ class MainWindowUiMixin:
 
     def open_the_garden_workspace_tab(self):
         """Open the sole DCC, level-authoring, asset, Play, and build workspace."""
-        garden_exists = (
-            getattr(self, "_garden_workspace_tab", None) is not None
-            or self._find_workspace_tab("The Garden") is not None
-        )
-        bridge = getattr(self, "bridge", None)
-        mcphost_loading = bool(
-            not garden_exists
-            and bridge is not None
-            and getattr(bridge, "running", False)
-            and not bool(getattr(self, "mcphost_ready", False))
-        )
-        if mcphost_loading:
-            deadline = float(getattr(self, "_garden_mcp_wait_deadline", 0.0) or 0.0)
-            if deadline <= 0.0:
-                # Yield only through the initial process-spawn burst. Local
-                # model loading can take tens of seconds and must continue in
-                # the background rather than holding the Garden closed.
-                deadline = time.monotonic() + 1.5
-                self._garden_mcp_wait_deadline = deadline
-                try:
-                    self.status.setText("Preparing MCP tools before opening The Garden…")
-                except Exception:
-                    pass
-            if time.monotonic() < deadline:
-                if not bool(getattr(self, "_garden_mcp_wait_scheduled", False)):
-                    self._garden_mcp_wait_scheduled = True
-
-                    def retry_garden_open():
-                        self._garden_mcp_wait_scheduled = False
-                        self.open_the_garden_workspace_tab()
-
-                    QTimer.singleShot(200, retry_garden_open)
-                return
-        self._garden_mcp_wait_deadline = 0.0
-        self._garden_mcp_wait_scheduled = False
+        # Garden is a local authoring workspace and does not depend on the MCP
+        # host.  Waiting for model/bridge startup here added up to 1.5 seconds
+        # to every cold open and made a healthy editor look hung.  MCP-backed
+        # tools become available independently after the workspace is visible.
         self._show_workspace_tab(
             "The Garden",
             "_garden_workspace_tab",
@@ -4124,11 +4092,24 @@ class MainWindowUiMixin:
                 parts.append("Current file")
 
         try:
-            if hasattr(self, "code_editor"):
-                cursor = self.code_editor.textCursor()
-                selected = cursor.selectedText().replace("\u2029", "\n").strip()
-                if selected:
-                    parts.append(f"Selection {len(selected.splitlines())} lines")
+            from tech_connector.services.editor_action_context_service import (
+                capture_editor_action_context,
+            )
+
+            editor_context = getattr(self, "_pending_editor_prompt_context", None)
+            if not isinstance(editor_context, dict):
+                editor_context = capture_editor_action_context(self)
+            selected = str(editor_context.get("selection_text") or "").strip()
+            if selected:
+                parts.append(f"Selection {len(selected.splitlines())} lines")
+            current_function = str(editor_context.get("current_function") or "")
+            current_class = str(editor_context.get("current_class") or "")
+            if current_function:
+                parts.append(f"Function {current_function}")
+            if current_class:
+                parts.append(f"Class {current_class}")
+            if editor_context.get("explicitly_attached"):
+                parts.append("Attached")
         except Exception:
             pass
 
@@ -4158,11 +4139,10 @@ class MainWindowUiMixin:
             parts.append("Model")
 
         try:
-            from tech_connector.services.app_context_service import active_app_context
+            from tech_connector.services.app_context_service import window_app_context
 
             text = self.input.text() if hasattr(self, "input") else ""
-            cursor_pos = self.input.cursorPosition() if hasattr(self, "input") else None
-            app_context = active_app_context(text, cursor_pos)
+            app_context = window_app_context(self, text)
             if app_context:
                 parts.append(app_context.slash_token())
         except Exception:

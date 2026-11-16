@@ -111,6 +111,91 @@ def active_app_context(text: str, cursor_pos: int | None = None, contexts: Itera
     return app_context_for_token(matches[-1].group(2), contexts)
 
 
+def window_app_context(window, text: str = "") -> AppContext | None:
+    """Resolve explicit or already-visible application state without live queries."""
+
+    explicit = active_app_context(text)
+    if explicit is not None:
+        return explicit
+    candidates: list[str] = []
+    for name in ("active_dcc_host", "selected_dcc_host", "active_host"):
+        candidates.append(str(getattr(window, name, "") or ""))
+    garden = getattr(window, "_garden_workspace_tab", None)
+    if garden is not None:
+        candidates.append(str(getattr(garden, "active_dcc_view_provider", "") or ""))
+    decision = getattr(window, "_last_prompt_route_decision", None)
+    if decision is not None:
+        if isinstance(decision, dict):
+            candidates.extend(
+                [str(decision.get("host") or ""), str(decision.get("detected_host") or "")]
+            )
+        else:
+            candidates.extend(
+                [
+                    str(getattr(decision, "host", "") or ""),
+                    str(getattr(decision, "detected_host", "") or ""),
+                ]
+            )
+    try:
+        if hasattr(window, "workspace_tabs"):
+            candidates.append(
+                str(window.workspace_tabs.tabText(window.workspace_tabs.currentIndex()) or "")
+            )
+    except Exception:
+        pass
+    for candidate in candidates:
+        context = app_context_for_token(candidate)
+        if context is not None:
+            return context
+        normalized = _normalize(candidate)
+        for known in installed_app_contexts():
+            if any(alias and alias in normalized for alias in known.aliases):
+                return known
+    return None
+
+
+def window_application_selection(window, context: AppContext | None = None) -> dict:
+    """Return bounded cached selection facts from the active creative workspace."""
+
+    garden = getattr(window, "_garden_workspace_tab", None)
+    if garden is None:
+        return {}
+    provider = str(getattr(garden, "active_dcc_view_provider", "") or "")
+    selected_provider = getattr(garden, "selected_level_actor_proxies", None)
+    if not callable(selected_provider):
+        return {"application": (context.id if context else provider), "provider": provider}
+    try:
+        selected = list(selected_provider() or [])[:25]
+    except Exception:
+        selected = []
+    objects: list[dict] = []
+    for item in selected:
+        if isinstance(item, dict):
+            payload = item
+        else:
+            payload = {
+                "name": getattr(item, "name", ""),
+                "native_id": getattr(item, "native_id", ""),
+                "entity_id": getattr(item, "entity_id", ""),
+                "object_type": getattr(item, "object_type", ""),
+                "representation": getattr(item, "representation", ""),
+            }
+        objects.append(
+            {
+                key: payload.get(key)
+                for key in ("name", "native_id", "entity_id", "object_type", "representation")
+                if payload.get(key) not in (None, "")
+            }
+        )
+    return {
+        "application": context.id if context else provider,
+        "provider": provider,
+        "selected_objects": objects,
+        "selection_count": len(objects),
+        "source": "cached_garden_workspace",
+    }
+
+
 def slash_suggestions(query: str = "", contexts: Iterable[AppContext] | None = None, limit: int = 12) -> list[AppContext]:
     q = _normalize(query)
     matches = []

@@ -66,6 +66,7 @@ class StartupSplashResponsivenessTests(unittest.TestCase):
         self.assertIsNotNone(visible_startup)
         visible_source = ast.get_source_segment(source.read_text(encoding="utf-8"), visible_startup) or ""
         self.assertIn("run_after_first_paint_startup", visible_source)
+        self.assertIn("start_background_release_check", visible_source)
         self.assertNotIn(
             "Garden workspace prewarm",
             source.read_text(encoding="utf-8"),

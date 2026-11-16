@@ -80,7 +80,13 @@ def create_rig():
         target = getattr(module, 'create_rig_from_mapping')
         create_rig_from_mapping = target
         step2_result = create_rig_from_mapping(body_joint_map=outputs['step1']['body_joint_map'], face_joint_map=outputs['step1']['face_joint_map'])
-        step2_outputs = {'result': step2_result}
+        step2_outputs = {}
+        if not isinstance(step2_result, (tuple, list)):
+            raise RuntimeError('Step 2 expected multiple outputs but returned a single value')
+        body_joint_map = step2_result[0]
+        step2_outputs['body_joint_map'] = body_joint_map
+        face_joint_map = step2_result[1]
+        step2_outputs['face_joint_map'] = face_joint_map
         outputs['step2'] = step2_outputs
         results['step2'] = step2_result
         print(f'[Pipeline 2/2] COMPLETE MAYA: create_rig_from_mapping ({(time.perf_counter() - _step2_started) * 1000.0:.1f} ms)')

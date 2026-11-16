@@ -131,6 +131,43 @@ class FastMcpDccQueryWorker(QThread):
 
 
 class MainWindowChatCapabilityMixin:
+    def _try_existing_editor_code_action(self, text: str, *, read_only: bool = False) -> bool:
+        """Run a narrow natural-language request through an existing editor action."""
+        from tech_connector.services.editor_code_action_service import (
+            resolve_existing_editor_action,
+        )
+        from tech_connector.services.editor_action_context_service import (
+            capture_editor_action_context,
+        )
+
+        target_context = getattr(self, "_pending_editor_prompt_context", None)
+        if not isinstance(target_context, dict):
+            target_context = capture_editor_action_context(self)
+        action = resolve_existing_editor_action(
+            text,
+            has_selection=bool((target_context or {}).get("selection_text")),
+        )
+        if not action:
+            return False
+        if action != "analyze" and read_only:
+            return False
+        labels = {
+            "analyze": "Analyze Current File",
+            "reformat": "Reformat Current File",
+            "fix_quality": "Fix Current File Issues",
+            "comment": "Comment Selection",
+        }
+        dispatcher = getattr(self, "execute_existing_editor_action", None)
+        if not callable(dispatcher):
+            return False
+        self.input.clear()
+        self.append(f"\nYOU [Editor Action]:\n{self._visible_prompt_text(text)}\n")
+        ok = bool(dispatcher(action, target_context))
+        self._pending_editor_prompt_context = None
+        label = labels[action]
+        self.set_live_process(f"{label} {'complete' if ok else 'could not run'}")
+        return True
+
     def _try_fast_mcp_dcc_query(self, text: str) -> bool:
         """Dispatch unambiguous read-only MCP queries without agent planning."""
         from tech_connector.services.dcc_mcp_fast_query_service import resolve_fast_mcp_dcc_query
@@ -169,6 +206,7 @@ class MainWindowChatCapabilityMixin:
 
             prompt_route_decision = decision
             base_context = snapshot_from_window(self, text)
+            self._pending_editor_prompt_context = None
             extras = dict(base_context.extras or {})
             extras.pop("prompt_route_decision", None)
             extras.pop("prompt_execution_context", None)
@@ -252,6 +290,7 @@ class MainWindowChatCapabilityMixin:
             from tech_connector.engine import snapshot_from_window, RequestPreparationWorker
 
             base_context = snapshot_from_window(self, text)
+            self._pending_editor_prompt_context = None
             extras = dict(base_context.extras or {})
             extras["prompt_execution_context"] = dict(getattr(self, "_last_prompt_execution_context", {}) or {})
             extras["prompt_route_decision"] = decision.to_dict()
@@ -281,6 +320,7 @@ class MainWindowChatCapabilityMixin:
         try:
             from tech_connector.engine import snapshot_from_window, RequestPreparationWorker
             context = snapshot_from_window(self, text)
+            self._pending_editor_prompt_context = None
             self.set_live_process("Understanding request")
             self.append(f"\nYOU [Intelligence Engine]:\n{self._visible_prompt_text(text)}\n")
             try:
@@ -1202,6 +1242,7 @@ class MainWindowChatCapabilityMixin:
             if reply:
                 clarified_prompt = f"{original_prompt}\n\nClarification answer: {reply}".strip()
             base_context = snapshot_from_window(self, clarified_prompt)
+            self._pending_editor_prompt_context = None
             if resolved_target and str(pending_execution.get("operation_mode") or "").strip().lower() == "plan":
                 if not str(base_context.current_file_path or "").strip() or (
                     str(base_context.current_file_path).strip() != resolved_target
@@ -1983,6 +2024,12 @@ class MainWindowChatCapabilityMixin:
         except Exception as exc:
             self.input.clear()
             self.append(f"\n[Docstrings Error] {exc}\n")
+            return
+
+        if not prepared_resume and self._try_existing_editor_code_action(
+            text,
+            read_only=read_only_code_mode,
+        ):
             return
 
         if (
