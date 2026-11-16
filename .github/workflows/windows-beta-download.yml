@@ -64,6 +64,9 @@ jobs:
           & $scanner -Scan -ScanType 3 -File (Resolve-Path 'tools/dist/windows/installer').Path -DisableRemediation
           if ($LASTEXITCODE -ne 0) { throw "Microsoft Defender scan failed with exit code $LASTEXITCODE." }
       - name: Upload workflow download
+        # A release asset is published below. Keep temporary Actions artifact
+        # storage from blocking the beta when the repository quota is full.
+        continue-on-error: true
         uses: actions/upload-artifact@v4
         with:
           name: TechConnectorCombined-${{ env.RELEASE_VERSION }}-windows-beta
