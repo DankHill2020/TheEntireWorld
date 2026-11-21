@@ -256,7 +256,6 @@ class MainWindowEditorMixin:
         if active is not None and active.isRunning():
             QMessageBox.information(self, "Player active", "A TC player action is already running.")
             return False
-        self.engine_console_toggle.setChecked(True)
         self.engine_console_output.appendPlainText(f"Compiling Play In Editor scene: {scene}")
         self.engine_play_btn.setEnabled(False)
         worker = TCPlayerActionWorker("play", scene, parent=self)
@@ -276,7 +275,6 @@ class MainWindowEditorMixin:
         if not output:
             return False
         output = str(Path(output) / (Path(scene).stem + "_WindowsPlayer"))
-        self.engine_console_toggle.setChecked(True)
         self.engine_console_output.appendPlainText(f"Building Windows player: {output}")
         self.engine_build_player_btn.setEnabled(False)
         worker = TCPlayerActionWorker("build", scene, output, self)
@@ -327,6 +325,7 @@ class MainWindowEditorMixin:
             f"TC standalone PIE started (PID {session.process.pid}).\n"
             f"Runtime profile: {session.profile_log}"
         )
+        self._maybe_auto_expand_engine_console(has_output=True)
         self._set_kingdom_session_state("playing", f"Playing current level (PID {session.process.pid})")
 
     def poll_tc_runtime_log(self) -> None:
@@ -382,12 +381,14 @@ class MainWindowEditorMixin:
         )
         for warning in receipt.warnings:
             self.engine_console_output.appendPlainText(f"Warning: {warning}")
+        self._maybe_auto_expand_engine_console(has_output=True)
 
     def _tc_player_action_failed(self, message: str) -> None:
         self.engine_play_btn.setEnabled(True)
         self.engine_build_player_btn.setEnabled(True)
         self._tc_player_worker = None
         self.engine_console_output.appendPlainText(f"TC player action failed: {message}")
+        self._maybe_auto_expand_engine_console(is_error=True)
         self._set_kingdom_session_state("error", str(message))
 
     def update_cursor_status(self):
@@ -481,28 +482,109 @@ class MainWindowEditorMixin:
             pass
         self._sync_editor_problems_visibility()
 
-    def set_engine_console_visible(self, visible: bool) -> None:
-        visible = bool(visible)
-        self.settings["engine_console_visible"] = visible
-        panel = getattr(self, "engine_console_panel", None)
-        if panel is not None:
-            panel.setVisible(visible)
-        splitter = getattr(self, "editor_vertical_splitter", None)
-        if splitter is not None and hasattr(splitter, "setSizes"):
-            if visible:
-                sizes = splitter.sizes()
-                total = max(600, sum(sizes) or splitter.height())
-                console_height = min(240, max(120, int(total * 0.24)))
-                splitter.setSizes([max(320, total - console_height), console_height])
-            else:
-                splitter.setSizes([max(600, splitter.height()), 0])
+    def _save_engine_console_settings(self) -> None:
         try:
-            self.service.settings["engine_console_visible"] = visible
+            self.service.settings.update(
+                {
+                    "engine_console_visible": bool(self.settings.get("engine_console_visible", False)),
+                    "engine_console_height": int(self.settings.get("engine_console_height", 170) or 170),
+                    "engine_console_auto_expand_output": bool(
+                        self.settings.get("engine_console_auto_expand_output", False)
+                    ),
+                    "engine_console_auto_expand_error": bool(
+                        self.settings.get("engine_console_auto_expand_error", False)
+                    ),
+                }
+            )
             self.service.save_settings()
         except Exception:
             pass
-        if visible and hasattr(self, "engine_console_input"):
+
+    def set_engine_console_visible(self, visible: bool, focus: bool = True) -> None:
+        visible = bool(visible)
+        self.settings["engine_console_visible"] = visible
+        panel = getattr(self, "engine_console_panel", None)
+        splitter = getattr(self, "editor_vertical_splitter", None)
+        if splitter is not None and hasattr(splitter, "setSizes"):
+            if visible:
+                if panel is not None:
+                    panel.setVisible(True)
+                sizes = splitter.sizes()
+                total = max(600, sum(sizes) or splitter.height())
+                remembered = int(self.settings.get("engine_console_height", 170) or 170)
+                console_height = min(max(120, remembered), max(120, total - 320))
+                splitter.setSizes([max(320, total - console_height), console_height])
+            else:
+                sizes = splitter.sizes()
+                if len(sizes) > 1 and int(sizes[1]) >= 80:
+                    self.settings["engine_console_height"] = int(sizes[1])
+                splitter.setSizes([max(600, splitter.height()), 0])
+                if panel is not None:
+                    panel.setVisible(False)
+        elif panel is not None:
+            panel.setVisible(visible)
+        self._save_engine_console_settings()
+        if hasattr(self, "schedule_window_state_save"):
+            self.schedule_window_state_save()
+        if visible and focus and hasattr(self, "engine_console_input"):
             self.engine_console_input.setFocus()
+
+    def toggle_engine_console(self) -> None:
+        toggle = getattr(self, "engine_console_toggle", None)
+        if toggle is not None:
+            toggle.setChecked(not toggle.isChecked())
+
+    def _on_engine_console_splitter_moved(self, *_args) -> None:
+        splitter = getattr(self, "editor_vertical_splitter", None)
+        if splitter is None:
+            return
+        sizes = splitter.sizes()
+        if len(sizes) < 2:
+            return
+        visible = int(sizes[1]) >= 80
+        if visible:
+            self.settings["engine_console_height"] = int(sizes[1])
+        self.settings["engine_console_visible"] = visible
+        toggle = getattr(self, "engine_console_toggle", None)
+        if toggle is not None and toggle.isChecked() != visible:
+            toggle.blockSignals(True)
+            toggle.setChecked(visible)
+            toggle.blockSignals(False)
+        panel = getattr(self, "engine_console_panel", None)
+        if panel is not None and not visible:
+            panel.setVisible(False)
+        self._save_engine_console_settings()
+        if hasattr(self, "schedule_window_state_save"):
+            self.schedule_window_state_save()
+
+    def restore_engine_console_state(self) -> None:
+        visible = bool(self.settings.get("engine_console_visible", False))
+        self.set_engine_console_visible(visible, focus=False)
+
+    def set_engine_console_auto_expand_output(self, enabled: bool) -> None:
+        self.settings["engine_console_auto_expand_output"] = bool(enabled)
+        self._save_engine_console_settings()
+
+    def set_engine_console_auto_expand_error(self, enabled: bool) -> None:
+        self.settings["engine_console_auto_expand_error"] = bool(enabled)
+        self._save_engine_console_settings()
+
+    def _maybe_auto_expand_engine_console(
+        self, *, has_output: bool = False, is_error: bool = False
+    ) -> bool:
+        should_expand = (
+            is_error and bool(self.settings.get("engine_console_auto_expand_error", False))
+        ) or (
+            has_output and bool(self.settings.get("engine_console_auto_expand_output", False))
+        )
+        if not should_expand:
+            return False
+        toggle = getattr(self, "engine_console_toggle", None)
+        if toggle is not None:
+            toggle.setChecked(True)
+        else:
+            self.set_engine_console_visible(True)
+        return True
 
     def on_engine_console_mode_changed(self, mode: str) -> None:
         editor = getattr(self, "engine_console_input", None)
@@ -561,6 +643,10 @@ class MainWindowEditorMixin:
         output.appendPlainText("")
         scrollbar = output.verticalScrollBar()
         scrollbar.setValue(scrollbar.maximum())
+        self._maybe_auto_expand_engine_console(
+            has_output=bool(receipt.output or receipt.result_repr),
+            is_error=not receipt.ok,
+        )
         return receipt.ok
 
     def reset_engine_console(self) -> None:
@@ -3664,7 +3750,6 @@ class MainWindowEditorMixin:
         self.editor_build_btn.setText("Building...")
         self.editor_problems_toggle.setChecked(True)
         self.editor_problems_list.clear()
-        self.engine_console_toggle.setChecked(True)
         self.engine_console_output.clear()
         self.engine_console_output.appendPlainText(
             f"CMake {plan.action.replace('_', ' ').title()} {plan.configuration}: {plan.project_root}\n"
@@ -3688,12 +3773,17 @@ class MainWindowEditorMixin:
             f"\nBuild {state} in {receipt.elapsed_seconds:.2f}s; "
             f"{len(receipt.diagnostics)} diagnostic(s)."
         )
+        self._maybe_auto_expand_engine_console(
+            has_output=True,
+            is_error=not receipt.ok,
+        )
         self._native_build_worker = None
 
     def _native_build_failed(self, message: str) -> None:
         self.editor_build_btn.setEnabled(True)
         self.editor_build_btn.setText("Build")
         self.engine_console_output.appendPlainText(f"\nBuild could not start: {message}")
+        self._maybe_auto_expand_engine_console(is_error=True)
         self._native_build_worker = None
 
     def open_output_source_location(self, path: str, line: int, column: int) -> bool:

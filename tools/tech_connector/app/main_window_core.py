@@ -2769,6 +2769,8 @@ class MainWindowCoreMixin:
             self._set_splitter_sizes_from_state("wf_graph_splitter", splitters.get("pipeline_graph"))
             self._set_splitter_sizes_from_state("editor_content_splitter", splitters.get("editor_horizontal"))
             self._set_splitter_sizes_from_state("editor_vertical_splitter", splitters.get("editor_vertical"))
+            if hasattr(self, "restore_engine_console_state"):
+                self.restore_engine_console_state()
 
             visibility = dict(state.get("workspace_visibility") or {})
             for title, visible in visibility.items():
