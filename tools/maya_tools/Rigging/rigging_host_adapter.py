@@ -323,6 +323,27 @@ def _mark_mapping_system_rig(definition: CharacterDefinition) -> dict[str, Any]:
     return marker
 
 def _op_rig_build_full(payload: dict[str, Any]) -> dict[str, Any]:
+    from maya_tools.Rigging import skeleton_detection
+    detection = skeleton_detection.detect_scene_skeleton()
+    build_mode = str(
+        payload.get("rig_type") or payload.get("skeleton_type") or "biped"
+    ).strip().casefold()
+    use_quadruped = build_mode == "quadruped" or (
+        build_mode == "auto" and detection.get("skeleton_type") == "quadruped"
+    )
+    if use_quadruped and not payload.get("force_biped"):
+        from maya_tools.Rigging import quadruped_rig
+        before = set(cmds.ls(long=True) or [])
+        result = quadruped_rig.build_quadruped_rig()
+        created = sorted(set(cmds.ls(long=True) or []) - before)
+        return _result(
+            bool(result.get("ok")),
+            "rig.build_full",
+            "Built Maya quadruped rig from automatically generated modules.",
+            created_ids=created,
+            warnings=[row.get("reason", "") for row in result.get("skipped_modules") or []],
+            data=result,
+        )
     definition = _definition(payload["definition"])
     requested_modules = list(payload.get("modules") or [])
     if requested_modules:

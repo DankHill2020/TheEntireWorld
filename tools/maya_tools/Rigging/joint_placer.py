@@ -1812,6 +1812,84 @@ def _affine_transfer_point(
     )
 
 
+def _topology_reference_matches_mesh(
+    mesh: str,
+    entry: Dict[str, object],
+    signature: Optional[Dict[str, object]] = None,
+) -> bool:
+    """Accept an exact topology or a proven index-compatible tiny extension.
+
+    Production character variants occasionally add a couple of vertices and
+    split a few polygons without renumbering the shared body vertices.  A
+    connectivity hash correctly differs in that case, but rejecting the
+    approved John/Danni landmark transfer throws away thousands of still-valid
+    vertex correspondences.  Counts alone are not sufficient: the normalized
+    positions of the stored reference samples must also agree with the target
+    at the same indices.
+    """
+    mesh = _as_mesh_transform(mesh)
+    signature = signature or mesh_topology_fingerprint(mesh)
+    topology = entry.get("topology") or {}
+    reference_vertices = int(topology.get("vertex_count") or 0)
+    reference_faces = int(topology.get("face_count") or 0)
+    target_vertices = int(signature.get("vertex_count") or 0)
+    target_faces = int(signature.get("face_count") or 0)
+    if (
+        topology.get("connectivity_sha256")
+        and topology.get("connectivity_sha256")
+        == signature.get("connectivity_sha256")
+        and reference_vertices == target_vertices
+        and reference_faces == target_faces
+    ):
+        return True
+
+    # Only tolerate a very small append/split edit. Target meshes with fewer
+    # vertices cannot preserve every stored reference index.
+    if not reference_vertices or not reference_faces:
+        return False
+    if target_vertices < reference_vertices or target_faces < reference_faces:
+        return False
+    if target_vertices - reference_vertices > max(8, int(reference_vertices * 0.0005)):
+        return False
+    if target_faces - reference_faces > max(16, int(reference_faces * 0.001)):
+        return False
+
+    source_vertices = topology.get("vertices") or {}
+    if len(source_vertices) < 128:
+        return False
+    target_points = om.MFnMesh(_mesh_dag_path(mesh)).getPoints(om.MSpace.kWorld)
+    bounds = get_mesh_bounds(mesh)
+    height = max(float(bounds["height"]), 1.0e-8)
+    origin = (
+        float(bounds["center"].x),
+        float(bounds["min"].y),
+        float(bounds["center"].z),
+    )
+    distances = []
+    for index_text, source in source_vertices.items():
+        index = int(index_text)
+        if index >= len(target_points):
+            return False
+        point = target_points[index]
+        normalized = (
+            (float(point.x) - origin[0]) / height,
+            (float(point.y) - origin[1]) / height,
+            (float(point.z) - origin[2]) / height,
+        )
+        distances.append(math.sqrt(sum(
+            (float(source[axis]) - normalized[axis]) ** 2
+            for axis in range(3)
+        )))
+    distances.sort()
+    mean_distance = sum(distances) / float(len(distances))
+    percentile_95 = distances[min(len(distances) - 1, int(len(distances) * 0.95))]
+    return (
+        mean_distance <= 0.035
+        and percentile_95 <= 0.075
+        and distances[-1] <= 0.12
+    )
+
+
 def solve_topology_reference_points(
     mesh: str,
 ) -> Tuple[Dict[str, Vector3], List[str]]:
@@ -1827,12 +1905,7 @@ def solve_topology_reference_points(
     ranked = [
         (distance, entry)
         for distance, entry in _rank_reference_entries(mesh, require_detail=True)
-        if (entry.get("topology") or {}).get("connectivity_sha256")
-        == topology_signature.get("connectivity_sha256")
-        and int((entry.get("topology") or {}).get("vertex_count") or 0)
-        == topology_signature["vertex_count"]
-        and int((entry.get("topology") or {}).get("face_count") or 0)
-        == topology_signature["face_count"]
+        if _topology_reference_matches_mesh(mesh, entry, topology_signature)
     ]
     if not ranked:
         return {}, []
@@ -1986,16 +2059,12 @@ def solve_topology_reference_points(
 
 
 def _reference_entries_matching_mesh_topology(mesh, entries):
-    """Keep vertex-correspondence transfers limited to identical connectivity."""
-    signature = mesh_topology_fingerprint(_as_mesh_transform(mesh))
+    """Keep vertex transfers limited to exact or proven index-compatible meshes."""
+    mesh = _as_mesh_transform(mesh)
+    signature = mesh_topology_fingerprint(mesh)
     return [
         entry for entry in entries
-        if (entry.get("topology") or {}).get("connectivity_sha256")
-        == signature.get("connectivity_sha256")
-        and int((entry.get("topology") or {}).get("vertex_count") or 0)
-        == signature["vertex_count"]
-        and int((entry.get("topology") or {}).get("face_count") or 0)
-        == signature["face_count"]
+        if _topology_reference_matches_mesh(mesh, entry, signature)
     ]
 
 
@@ -2322,8 +2391,6 @@ def solve_reference_eye_centers(
         (distance, entry)
         for distance, entry in ranked
         if entry in matching_entries
-        if int((entry.get("topology") or {}).get("vertex_count") or 0) == vertex_count
-        and int((entry.get("topology") or {}).get("face_count") or 0) == face_count
     ][:5]
     if not selected:
         return {}
@@ -2930,8 +2997,6 @@ def _solve_reference_proportional_joint_points(
         (distance, entry)
         for distance, entry in ranked_entries
         if entry in matching_entries
-        if int((entry.get("topology") or {}).get("vertex_count") or 0) == vertex_count
-        and int((entry.get("topology") or {}).get("face_count") or 0) == face_count
         and str(entry.get("case_id") or "") not in excluded
     ]
     if not ranked:
@@ -3930,13 +3995,65 @@ def _legacy_studio_pose_matches_mesh(
         ):
             inside += 1
     pose_height = max(ys) - min(ys) if ys else 0.0
-    return (
+    bounds_match = (
         inside / float(len(positions)) >= 0.95
         # Mapped HIK rigs often omit the auxiliary head-tip/root anchors used
         # by the full studio skeleton, so their verified body anchors can span
         # slightly less than 80% of the mesh while still covering pelvis-to-ankle.
         and 0.75 <= pose_height / height <= 1.15
     )
+    if not bounds_match:
+        return False
+
+    # An AABB match alone is not enough to identify an approved legacy pose.
+    # A template can have the right overall height while its arms sit in the
+    # empty head-level portion of that box (and its fingers extend beyond the
+    # hands).  That false positive makes the rerun path restore the bad world
+    # matrices after the production solver has found the correct T-pose arm
+    # band.  Require the deformation arm anchors to occupy, or lie very close
+    # to, the selected body volume before treating an untagged skeleton as an
+    # artist-approved placement.  Mapped hierarchies without studio joint
+    # names retain the older bounds/span fallback.
+    query = _cached_mesh_interior_query(mesh)
+    surface_tolerance = max(height * 0.01, query.tolerance * 20.0)
+
+    def _inside_or_near_surface(position: Vector3) -> bool:
+        if query.point_inside(position):
+            return True
+        try:
+            closest_result = query.mesh_fn.getClosestPoint(
+                om.MPoint(*position), om.MSpace.kWorld
+            )
+            closest = closest_result[0]
+        except RuntimeError:
+            return False
+        return (
+            om.MVector(
+                float(closest.x) - float(position[0]),
+                float(closest.y) - float(position[1]),
+                float(closest.z) - float(position[2]),
+            ).length()
+            <= surface_tolerance
+        )
+
+    checked_arm_chains = 0
+    for side in ("l", "r"):
+        arm_positions = [
+            current[name]
+            for name in (
+                "{0}_upperarm".format(side),
+                "{0}_lowerarm".format(side),
+                "{0}_hand".format(side),
+            )
+            if name in current
+        ]
+        if len(arm_positions) < 2:
+            continue
+        checked_arm_chains += 1
+        required = max(2, int(math.ceil(len(arm_positions) * 0.75)))
+        if sum(_inside_or_near_surface(point) for point in arm_positions) < required:
+            return False
+    return checked_arm_chains == 0 or checked_arm_chains == 2
 
 
 def tag_pose_metadata(root_joint: str, pose_type: str, pose_angle_degrees: float) -> None:
@@ -5029,13 +5146,10 @@ def solve_reference_joint_roll_vectors(
         for distance, entry in _rank_reference_entries(mesh, require_detail=True)
         if entry.get("joint_axes")
     ]
-    topology_matches = [
-        item for item in ranked
-        if int((item[1].get("topology") or {}).get("vertex_count") or 0)
-        == vertex_count
-        and int((item[1].get("topology") or {}).get("face_count") or 0)
-        == face_count
-    ]
+    matching_entries = _reference_entries_matching_mesh_topology(
+        mesh, [entry for _distance, entry in ranked]
+    )
+    topology_matches = [item for item in ranked if item[1] in matching_entries]
     selected = (topology_matches or ranked)[:5]
     samples_by_name = {name: [] for name in desired_x_by_name}
     for distance, reference in selected:
@@ -8040,8 +8154,6 @@ def fit_studio_brow_end_joints_to_surface(
         (distance, entry)
         for distance, entry in ranked_entries
         if entry in matching_entries
-        if int((entry.get("topology") or {}).get("vertex_count") or 0) == vertex_count
-        and int((entry.get("topology") or {}).get("face_count") or 0) == face_count
     ][:5]
 
     def _median(values: List[float]) -> float:
@@ -15776,6 +15888,11 @@ def build_basic_biped_skeleton(
 
     approved_world_matrices = None
     existing_root = _find_template_joint("origin", namespace=template_namespace)
+    topology_authority_available = False
+    if use_topology_reference and not mapped_hierarchy_requested(joint_map):
+        topology_authority_available = bool(
+            solve_topology_reference_points(mesh)[0]
+        )
     if (
         replace_existing
         and not mapped_hierarchy_requested(joint_map)
@@ -15785,7 +15902,15 @@ def build_basic_biped_skeleton(
             existing_root, namespace=template_namespace
         )
     ):
-        if _approved_placement_matches_mesh(existing_root, mesh):
+        if topology_authority_available:
+            # A topology-backed rerun is an explicit upgrade from a generic
+            # volume/atlas fit. Do not restore the previous same-mesh matrices
+            # over the approved project-rig landmarks.
+            cmds.warning(
+                "[joint_placer] Re-fitting the existing hierarchy from "
+                "approved topology-compatible project-rig landmarks."
+            )
+        elif _approved_placement_matches_mesh(existing_root, mesh):
             approved_world_matrices = _capture_studio_joint_world_matrices(
                 existing_root
             )

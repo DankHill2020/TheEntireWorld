@@ -14,6 +14,7 @@ from __future__ import annotations
 from collections import defaultdict
 from typing import Dict, Optional, Sequence, Tuple
 
+import maya.api.OpenMaya as om
 import maya.cmds as cmds
 
 
@@ -22,6 +23,9 @@ ROLE_ATTR = "tcQuadrupedRole"
 SIDE_ATTR = "tcQuadrupedSide"
 SCHEMA_VALUE = "tech_connector.quadruped_rig.v1"
 Vector3 = Tuple[float, float, float]
+ORIENTATION_POLICY_ATTR = "tcQuadrupedOrientationPolicy"
+BEND_AXIS_ATTR = "tcQuadrupedBendAxis"
+BEND_PLANE_ATTR = "tcQuadrupedBendPlane"
 
 
 def _long_name(node: str) -> str:
@@ -107,6 +111,187 @@ def _template_joints(root: Optional[str] = None) -> Tuple[str, Dict[str, Optiona
 
 def _world_position(node: str) -> Vector3:
     return tuple(float(v) for v in cmds.xform(node, query=True, worldSpace=True, translation=True))
+
+
+def _set_string_attr(node: str, name: str, value: str) -> None:
+    if not cmds.attributeQuery(name, node=node, exists=True):
+        cmds.addAttr(node, longName=name, dataType="string")
+    cmds.setAttr("{0}.{1}".format(node, name), str(value), type="string")
+
+
+def _leaf(node: str) -> str:
+    return str(node or "").rsplit("|", 1)[-1].rsplit(":", 1)[-1]
+
+
+def _named_joint_near(reference: str, leaf_name: str) -> Optional[str]:
+    """Resolve a unique namespaced helper such as ``front_L_toeTip``."""
+    reference_leaf = str(reference or "").rsplit("|", 1)[-1]
+    namespace = reference_leaf.rsplit(":", 1)[0] + ":" if ":" in reference_leaf else ""
+    matches = cmds.ls(namespace + leaf_name, long=True, type="joint") or []
+    return matches[0] if len(matches) == 1 else None
+
+
+def _limb_plane_normal(points: Sequence[Vector3], outward: om.MVector) -> om.MVector:
+    """Return the strongest shared hinge normal for a fitted limb."""
+    vectors = [om.MVector(*point) for point in points]
+    normals = []
+    for index in range(len(vectors) - 2):
+        first = vectors[index + 1] - vectors[index]
+        second = vectors[index + 2] - vectors[index + 1]
+        normal = first ^ second
+        if normal.length() <= 1.0e-8:
+            continue
+        normal.normalize()
+        if normals and normal * normals[0] < 0.0:
+            normal *= -1.0
+        normals.append(normal)
+    if normals:
+        normal = om.MVector()
+        for candidate in normals:
+            normal += candidate
+    else:
+        normal = om.MVector(outward)
+    if normal.length() <= 1.0e-8:
+        normal = om.MVector(1.0, 0.0, 0.0)
+    normal.normalize()
+    if outward.length() > 1.0e-8 and normal * outward < 0.0:
+        normal *= -1.0
+    return normal
+
+
+def _orient_joint_to_shared_plane(
+    joint: str,
+    direction: om.MVector,
+    plane_normal: om.MVector,
+) -> dict:
+    """Aim local X exactly at the landmark and use the plane as reference Z.
+
+    This matches the biped placer convention: bone aim is authoritative. The
+    common plane normal is projected perpendicular to that exact aim, avoiding
+    the distal carpus/hock miss caused by projecting the bone direction itself.
+    """
+    joint = (cmds.ls(joint, long=True) or [joint])[0]
+    x_axis = om.MVector(direction)
+    if x_axis.length() <= 1.0e-8:
+        raise RuntimeError("Quadruped limb has a zero-length landmark direction: {0}".format(joint))
+    x_axis.normalize()
+    z_axis = om.MVector(plane_normal)
+    z_axis -= x_axis * (z_axis * x_axis)
+    if z_axis.length() <= 1.0e-8:
+        raise RuntimeError("Quadruped landmark direction is parallel to its bend-plane normal: {0}".format(joint))
+    z_axis.normalize()
+    y_axis = z_axis ^ x_axis
+    y_axis.normalize()
+    z_axis = x_axis ^ y_axis
+    z_axis.normalize()
+    origin = om.MVector(*_world_position(joint))
+    before_position = tuple(origin)
+    before_matrix = cmds.xform(joint, query=True, worldSpace=True, matrix=True)
+    detached = []
+    for child in cmds.listRelatives(joint, children=True, fullPath=True) or []:
+        if not cmds.objectType(child, isAType="transform"):
+            continue
+        child_matrix = cmds.xform(child, query=True, worldSpace=True, matrix=True)
+        world_child = cmds.parent(child, world=True, absolute=True)[0]
+        detached.append((world_child, child_matrix))
+    previous_dof = cmds.joint(joint, query=True, degreeOfFreedom=True) or "xyz"
+    cmds.joint(joint, edit=True, degreeOfFreedom="xyz")
+    cmds.xform(joint, worldSpace=True, matrix=[
+        x_axis.x, x_axis.y, x_axis.z, 0.0,
+        y_axis.x, y_axis.y, y_axis.z, 0.0,
+        z_axis.x, z_axis.y, z_axis.z, 0.0,
+        origin.x, origin.y, origin.z, 1.0,
+    ])
+    cmds.makeIdentity(joint, apply=True, translate=False, rotate=True, scale=False)
+    for world_child, child_matrix in detached:
+        if not cmds.objExists(world_child):
+            continue
+        child = cmds.parent(world_child, joint, absolute=True)[0]
+        cmds.xform(child, worldSpace=True, matrix=child_matrix)
+    if previous_dof != "xyz":
+        cmds.joint(joint, edit=True, degreeOfFreedom=previous_dof)
+    after_position = _world_position(joint)
+    matrix = cmds.xform(joint, query=True, worldSpace=True, matrix=True)
+    return {
+        "joint": joint,
+        "position_drift": max(abs(a - b) for a, b in zip(before_position, after_position)),
+        "matrix_changed": max(abs(float(a) - float(b)) for a, b in zip(before_matrix, matrix)),
+        "x_axis": tuple(float(value) for value in matrix[0:3]),
+        "z_axis": tuple(float(value) for value in matrix[8:11]),
+        "aim_direction": (x_axis.x, x_axis.y, x_axis.z),
+    }
+
+
+def clean_quadruped_limb_orientations(
+    root: Optional[str] = None,
+    role_joints: Optional[Dict[str, Optional[str]]] = None,
+) -> dict:
+    """Author four clean, mirrored limb frames without changing placement.
+
+    Every primary limb joint uses local X exactly toward its child landmark.
+    The shared hinge normal becomes reference Z and is projected around that
+    exact aim, matching the biped placement convention. Left and right Z point
+    outward while all fitted world-space pivots and child branches are retained.
+    """
+    root_name, discovered = _template_joints(root) if role_joints is None else (
+        _long_name(root) if root else "", role_joints
+    )
+    role_joints = discovered
+    left_anchor = role_joints.get("L_front_shoulder") or role_joints.get("L_hind_hip")
+    right_anchor = role_joints.get("R_front_shoulder") or role_joints.get("R_hind_hip")
+    if left_anchor and right_anchor:
+        lateral = om.MVector(*_world_position(left_anchor)) - om.MVector(*_world_position(right_anchor))
+    else:
+        lateral = om.MVector(1.0, 0.0, 0.0)
+    if lateral.length() <= 1.0e-8:
+        lateral = om.MVector(1.0, 0.0, 0.0)
+    lateral.normalize()
+
+    specs = {
+        "front": ("front_shoulder", "front_elbow", "front_carpus", "front_paw"),
+        "hind": ("hind_hip", "hind_stifle", "hind_hock", "hind_paw"),
+    }
+    report = {}
+    for region, roles in specs.items():
+        for side in ("L", "R"):
+            label = "{0}_{1}".format(region, side)
+            chain = [role_joints.get("{0}_{1}".format(side, role)) for role in roles]
+            if not all(chain):
+                continue
+            positions = [_world_position(joint) for joint in chain]
+            outward = om.MVector(lateral if side == "L" else lateral * -1.0)
+            normal = _limb_plane_normal(positions[:3], outward)
+            terminal = _named_joint_near(chain[-1], "{0}_{1}_toeTip".format(region, side))
+            targets = list(chain[1:]) + [terminal]
+            rows = []
+            for index, joint in enumerate(chain):
+                if targets[index] and cmds.objExists(targets[index]):
+                    direction = om.MVector(*_world_position(targets[index])) - om.MVector(*_world_position(joint))
+                else:
+                    direction = om.MVector(*positions[-1]) - om.MVector(*positions[-2])
+                row = _orient_joint_to_shared_plane(joint, direction, normal)
+                _set_string_attr(joint, BEND_AXIS_ATTR, "z")
+                _set_string_attr(joint, BEND_PLANE_ATTR, label + "_shared_local_z")
+                rows.append(row)
+            z_dots = []
+            x_dots = []
+            for row in rows:
+                z_axis = om.MVector(*row["z_axis"])
+                z_dots.append(float(z_axis.normal() * normal))
+                x_axis = om.MVector(*row["x_axis"])
+                aim = om.MVector(*row["aim_direction"])
+                x_dots.append(float(x_axis.normal() * aim.normal()))
+            report[label] = {
+                "joints": [_leaf(joint) for joint in chain],
+                "plane_normal": (normal.x, normal.y, normal.z),
+                "minimum_shared_z_dot": min(z_dots) if z_dots else 0.0,
+                "minimum_landmark_x_dot": min(x_dots) if x_dots else 0.0,
+                "maximum_position_drift": max(row["position_drift"] for row in rows),
+                "rows": rows,
+            }
+    if root_name and cmds.objExists(root_name):
+        _set_string_attr(root_name, ORIENTATION_POLICY_ATTR, "four_limb_exact_x_reference_z_plane_v2")
+    return report
 
 
 def _mesh_bounds(mesh: str) -> Tuple[Vector3, Vector3]:
@@ -333,7 +518,8 @@ def place_quadruped_joints(
         return report
     joints = report["joints"]
     # Transform ancestors first, then descendants, so every desired world point
-    # remains exact after parent joints move. Rotation values stay untouched.
+    # remains exact after parent joints move. Once placement is final, author
+    # clean shared limb frames without changing any fitted pivot.
     nodes = [row["node"] for row in joints.values()]
     nodes = [node for node in nodes if node]
     nodes.sort(key=lambda node: len(node.split("|")))
@@ -362,6 +548,10 @@ def place_quadruped_joints(
                 cmds.setAttr("{0}.{1}".format(node, attr), value, type="string")
             cmds.xform(node, worldSpace=True, translation=row["position"])
             row["node"] = node
+        report["orientation_cleanup"] = clean_quadruped_limb_orientations(
+            root=report["root"],
+            role_joints={role: row.get("node") for role, row in joints.items()},
+        )
     finally:
         cmds.undoInfo(closeChunk=True)
     report["applied"] = True

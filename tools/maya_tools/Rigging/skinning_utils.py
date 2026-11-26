@@ -1753,8 +1753,68 @@ def _format_missing_influence_failure(mesh, missing_influences, suggestions):
     return "\n".join(lines)
 
 
+def _initialize_extra_target_vertex_weights(
+        mesh, skin_cluster, imported_vertex_count, target_vertex_count):
+    """Seed appended target vertices from their nearest imported neighbor."""
+    if target_vertex_count <= imported_vertex_count:
+        return []
+    shape = (cmds.listRelatives(
+        mesh, shapes=True, noIntermediate=True, fullPath=True
+    ) or [None])[0]
+    if not shape:
+        return []
+    selection = om.MSelectionList()
+    selection.add(shape)
+    dag_path = selection.getDagPath(0)
+    points = om.MFnMesh(dag_path).getPoints(om.MSpace.kWorld)
+    iterator = om.MItMeshVertex(dag_path)
+    influences = list(
+        cmds.skinCluster(skin_cluster, query=True, influence=True) or []
+    )
+    initialized = []
+    for target_index in range(imported_vertex_count, target_vertex_count):
+        iterator.setIndex(target_index)
+        connected = [
+            int(index) for index in iterator.getConnectedVertices()
+            if int(index) < imported_vertex_count
+        ]
+        if not connected:
+            # Tiny compatible topology edits normally connect appended
+            # vertices directly to retained ones. Keep a deterministic spatial
+            # fallback for isolated additions.
+            target_point = points[target_index]
+            connected = [min(
+                range(imported_vertex_count),
+                key=lambda index: (points[index] - target_point).length(),
+            )]
+        target_point = points[target_index]
+        source_index = min(
+            connected,
+            key=lambda index: (points[index] - target_point).length(),
+        )
+        source_component = "{}.vtx[{}]".format(mesh, source_index)
+        target_component = "{}.vtx[{}]".format(mesh, target_index)
+        values = list(cmds.skinPercent(
+            skin_cluster, source_component, query=True, value=True
+        ) or [])
+        if len(values) != len(influences):
+            continue
+        cmds.skinPercent(
+            skin_cluster,
+            target_component,
+            transformValue=list(zip(influences, values)),
+            normalize=True,
+        )
+        initialized.append({
+            "target_vertex": target_index,
+            "source_vertex": source_index,
+        })
+    return initialized
+
+
 def import_skin_weights(meshes, export_dir="C:/temp/weights",
-                        missing_influence_resolver=None):
+                        missing_influence_resolver=None,
+                        allow_topology_mismatch=False):
     """
     Import skin weights without rebuilding an existing skinCluster.
 
@@ -1766,6 +1826,9 @@ def import_skin_weights(meshes, export_dir="C:/temp/weights",
     :param missing_influence_resolver: optional confirmation callback. It
         receives ``mesh, proposals, unresolved, ambiguous`` and returns truthy
         to rename the proposed scene joints before retrying influence matching.
+    :param allow_topology_mismatch: explicit opt-in for index imports when
+        vertex counts differ. Shared indices are loaded; appended target
+        vertices inherit weights from their nearest connected imported vertex.
     """
     export_dir = os.path.normpath(export_dir)
     imported_meshes = []
@@ -1909,10 +1972,11 @@ def import_skin_weights(meshes, export_dir="C:/temp/weights",
         ]
         exported_vertex_count = _deformer_weights_vertex_count(xml_path)
         scene_vertex_count = int(cmds.polyEvaluate(mesh, vertex=True) or 0)
-        if (
+        topology_mismatch = bool(
                 exported_vertex_count is not None
                 and exported_vertex_count != scene_vertex_count
-        ):
+        )
+        if topology_mismatch and not allow_topology_mismatch:
             message = (
                 "Topology mismatch: weight file contains {} vertices, but "
                 "the target mesh contains {}. Index-based weights were not "
@@ -1927,6 +1991,26 @@ def import_skin_weights(meshes, export_dir="C:/temp/weights",
             })
             print("[!] Skipping '{}': {}".format(mesh_name, message))
             continue
+        topology_override = None
+        if topology_mismatch:
+            topology_override = {
+                "enabled": True,
+                "exported_vertex_count": exported_vertex_count,
+                "scene_vertex_count": scene_vertex_count,
+                "shared_index_count": min(
+                    exported_vertex_count, scene_vertex_count
+                ),
+                "initialized_extra_vertices": [],
+            }
+            cmds.warning(
+                "[skinning_utils] Topology mismatch override enabled for "
+                "'{}': importing {} shared vertex indices into {} target "
+                "vertices.".format(
+                    mesh_name,
+                    topology_override["shared_index_count"],
+                    scene_vertex_count,
+                )
+            )
 
         # Reuse an existing skinCluster so every current influence and its
         # dagPose membership remain intact. Imported influences missing from the
@@ -2014,6 +2098,15 @@ def import_skin_weights(meshes, export_dir="C:/temp/weights",
                 cmds.deformerWeights(
                     os.path.basename(prepared_xml_path), **import_options
                 )
+                if topology_override and scene_vertex_count > exported_vertex_count:
+                    topology_override["initialized_extra_vertices"] = (
+                        _initialize_extra_target_vertex_weights(
+                            mesh,
+                            skin_cluster,
+                            exported_vertex_count,
+                            scene_vertex_count,
+                        )
+                    )
             finally:
                 if os.path.exists(prepared_xml_path):
                     os.remove(prepared_xml_path)
@@ -2092,6 +2185,7 @@ def import_skin_weights(meshes, export_dir="C:/temp/weights",
             "mapped_influences": mapped_influences,
             "final_influences": final_influences,
             "bind_pose_preserved": True,
+            "topology_mismatch_override": topology_override,
         })
         print(f"[?] Imported: {mesh_name}")
 

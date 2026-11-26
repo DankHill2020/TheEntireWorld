@@ -4383,6 +4383,17 @@ def create_finger_rigs(finger_joints, hand_driver=None):
             _ik_root, ik_chain = duplicate_static_hierarchy(
                 thumb_ik_source, suffix="ik"
             )
+            source_preferred_angles = {
+                ik_joint: tuple(
+                    float(cmds.getAttr(
+                        source_joint + ".preferredAngle" + axis
+                    ))
+                    for axis in "XYZ"
+                )
+                for source_joint, ik_joint in zip(
+                    thumb_ik_source, ik_chain
+                )
+            }
             if actual_hand_driver and ik_chain:
                 current_parent = cmds.listRelatives(
                     ik_chain[0], parent=True, fullPath=True
@@ -4501,12 +4512,79 @@ def create_finger_rigs(finger_joints, hand_driver=None):
                 )
             cmds.parent(ik_handle, ik_ctrl_info["ctrl"])
 
-            # Put the thumb pole-vector control directly off the dorsal side
-            # of its hinge. The hand template's local +Y is the dorsal axis;
-            # it is mirrored between sides, so keep the authored sign instead
-            # of forcing both hands toward world +Z.
+            # Put the thumb pole vector on the bend side authored by the
+            # deformation hinge's preferred angle. The former hand-local +Y
+            # shortcut points to opposite world sides on mirrored hands and
+            # ignores an artist-set preferred angle, which makes the left
+            # thumb solve backwards even though its source joint is correct.
             dorsal_direction = None
-            if actual_hand_driver and cmds.objExists(actual_hand_driver):
+            preferred_source = (
+                thumb_ik_source[1]
+                if len(thumb_ik_source) > 2 else None
+            )
+            if preferred_source and cmds.objExists(preferred_source):
+                preferred_values = tuple(
+                    float(cmds.getAttr(
+                        preferred_source + ".preferredAngle" + axis
+                    ))
+                    for axis in "XYZ"
+                )
+                dominant_index = max(
+                    range(3),
+                    key=lambda index: abs(preferred_values[index]),
+                )
+                if abs(preferred_values[dominant_index]) > 1.0e-5:
+                    preferred_matrix = cmds.xform(
+                        preferred_source,
+                        query=True,
+                        worldSpace=True,
+                        matrix=True,
+                    )
+                    preferred_axes = (
+                        om.MVector(*preferred_matrix[0:3]).normal(),
+                        om.MVector(*preferred_matrix[4:7]).normal(),
+                        om.MVector(*preferred_matrix[8:11]).normal(),
+                    )
+                    preferred_children = cmds.listRelatives(
+                        preferred_source,
+                        children=True,
+                        type="joint",
+                        fullPath=True,
+                    ) or []
+                    preferred_child = next((
+                        child for child in preferred_children
+                        if "thumb" in child.lower()
+                    ), None)
+                    if preferred_child:
+                        segment_direction = (
+                            om.MVector(*cmds.xform(
+                                preferred_child,
+                                query=True,
+                                worldSpace=True,
+                                translation=True,
+                            ))
+                            - om.MVector(*cmds.xform(
+                                preferred_source,
+                                query=True,
+                                worldSpace=True,
+                                translation=True,
+                            ))
+                        )
+                        if segment_direction.length() > 1.0e-8:
+                            segment_direction.normalize()
+                            dorsal_direction = (
+                                preferred_axes[dominant_index]
+                                ^ segment_direction
+                            )
+                            dorsal_direction *= (
+                                1.0
+                                if preferred_values[dominant_index] < 0.0
+                                else -1.0
+                            )
+            if (
+                dorsal_direction is None
+                or dorsal_direction.length() <= 1.0e-8
+            ) and actual_hand_driver and cmds.objExists(actual_hand_driver):
                 hand_matrix = cmds.xform(
                     actual_hand_driver,
                     query=True,
@@ -4514,7 +4592,7 @@ def create_finger_rigs(finger_joints, hand_driver=None):
                     matrix=True,
                 )
                 dorsal_direction = om.MVector(*hand_matrix[4:7])
-            else:
+            elif dorsal_direction is None or dorsal_direction.length() <= 1.0e-8:
                 start_matrix = cmds.xform(
                     ik_chain[1], query=True, worldSpace=True, matrix=True
                 )
@@ -4546,6 +4624,7 @@ def create_finger_rigs(finger_joints, hand_driver=None):
                     pole_position.x, pole_position.y, pole_position.z
                 ),
                 base_rotate_values=ik_bind_rotations,
+                preferred_angle_values=source_preferred_angles,
             )
 
             pv_ctrl_info = create_joint_controls(

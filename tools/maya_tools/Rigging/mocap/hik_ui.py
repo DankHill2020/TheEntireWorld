@@ -1122,6 +1122,16 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         import_skin_btn.setToolTip(
             "Import skin weights to matching meshes without moving reverse-foot helpers."
         )
+        self.allow_skin_topology_mismatch_checkbox = QtWidgets.QCheckBox(
+            "Override vertex-count mismatch"
+        )
+        self.allow_skin_topology_mismatch_checkbox.setChecked(False)
+        self.allow_skin_topology_mismatch_checkbox.setToolTip(
+            "Opt in to index-based skin import when vertex counts differ. "
+            "Shared vertex indices are imported; extra target vertices copy "
+            "weights from their nearest connected imported vertex. Leave "
+            "disabled for unrelated topology."
+        )
         transfer_skin_btn = QtWidgets.QPushButton("Transfer Skin Weights")
         transfer_skin_btn.setToolTip(
             "Transfer skin weights from selected source mesh(es) to the last selected target mesh. The target must not already have a skinCluster.")
@@ -1206,6 +1216,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
 
         skin_layout.addWidget(export_skin_btn)
         skin_layout.addWidget(import_skin_btn)
+        skin_layout.addWidget(self.allow_skin_topology_mismatch_checkbox)
         skin_layout.addWidget(transfer_skin_btn)
         skin_layout.addSpacing(8)
         skin_layout.addLayout(spatial_settings)
@@ -1214,6 +1225,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         skin_layout.addLayout(brush_row)
 
         if self.host_mode != "maya":
+            self.allow_skin_topology_mismatch_checkbox.setEnabled(False)
             spatial_smooth_btn.setEnabled(False)
             spatial_full_smooth_btn.setEnabled(False)
             spatial_brush_btn.setEnabled(False)
@@ -1422,12 +1434,45 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             t_pose_btn.setEnabled(False)
             t_pose_btn.setToolTip("Setting the deformation skeleton T-pose requires Maya.")
 
+        rig_type_row = QtWidgets.QHBoxLayout()
+        rig_type_label = QtWidgets.QLabel("Rig Type:")
+        rig_type_label.setToolTip(
+            "Biped preserves the established HumanIK workflow. Quadruped builds "
+            "the four-legged module plan. Auto chooses from scene topology and metadata."
+        )
+        rig_type_row.addWidget(rig_type_label)
+        self.rig_build_mode_combo = QtWidgets.QComboBox()
+        self.rig_build_mode_combo.addItem("Biped (Default)", "biped")
+        self.rig_build_mode_combo.addItem("Quadruped", "quadruped")
+        self.rig_build_mode_combo.addItem("Auto Detect", "auto")
+        self.rig_build_mode_combo.setCurrentIndex(0)
+        self.rig_build_mode_combo.setToolTip(rig_type_label.toolTip())
+        rig_type_row.addWidget(self.rig_build_mode_combo, 1)
+        actions_layout.addLayout(rig_type_row)
+
         body_btn = QtWidgets.QPushButton("Build Full Rig")
-        body_btn.setToolTip("Construct the complete animation control rig for all mapped body and face modules.")
+        body_btn.setToolTip(
+            "Construct the complete animation control rig using the selected Biped, "
+            "Quadruped, or Auto Detect module workflow."
+        )
         body_btn.setStyleSheet(
             "background-color: #1a4d1a; color: white; font-weight: bold; font-size: 12pt; height: 30px;")
         body_btn.clicked.connect(self.build_full_rig)
         actions_layout.addWidget(body_btn)
+        self.full_rig_build_button = body_btn
+
+        def update_build_button_for_rig_type():
+            mode = str(self.rig_build_mode_combo.currentData() or "biped")
+            body_btn.setText({
+                "biped": "Build Full Biped Rig",
+                "quadruped": "Build Quadruped Modules",
+                "auto": "Build Auto-Detected Rig",
+            }.get(mode, "Build Full Biped Rig"))
+
+        self.rig_build_mode_combo.currentIndexChanged.connect(
+            update_build_button_for_rig_type
+        )
+        update_build_button_for_rig_type()
 
         remove_rig_btn = QtWidgets.QPushButton("Remove Full Rig")
         remove_rig_btn.setToolTip(
@@ -2808,9 +2853,13 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                     "import_skin_weights": False,
                 }
                 if (
-                    studio_namespace is not None
+                    not use_mapping
                     and "use_topology_reference" in builder_parameters
                 ):
+                    # Exact (or proven index-compatible) production topology
+                    # should always use the approved project-rig landmarks.
+                    # The solver abstains safely on unrelated meshes, so this
+                    # must not depend on an already-mapped studio namespace.
                     builder_kwargs["use_topology_reference"] = True
                 result = builder(**builder_kwargs)
             else:
@@ -2823,6 +2872,20 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                     orient=True,
                     replace_existing=True,
                     create_guides=True,
+                )
+            placement_rfl_report = {}
+            if (
+                supports_template_fit
+                and self.snap_rfl_checkbox.isChecked()
+                and getattr(result, "reverse_foot_joint_count", 0)
+            ):
+                # Footwear is placement input too. Snap only the independent
+                # RFL helper hierarchy here; do not run Set T-Pose or rotate
+                # the unskinned deformation legs away from their mesh fit.
+                placement_rfl_report = (
+                    joint_placer.snap_all_reverse_foot_helpers_after_t_pose(
+                        shoe_meshes=self._rfl_shoe_meshes_from_ui(),
+                    )
                 )
             solve_elapsed = time.perf_counter() - fit_started
             refresh_started = time.perf_counter()
@@ -2884,6 +2947,10 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 preserved_pose = bool(
                     detail_report.get("approved_same_mesh_pose_preserved")
                 )
+                snapped_rfl_sides = sum(
+                    len(report.get("snapped_sides") or [])
+                    for report in placement_rfl_report.get("reports") or []
+                )
                 self._notify_operation(
                     (
                         "Existing Placement Preserved"
@@ -2891,12 +2958,14 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                         ("Mapped Skeleton Fitted" if use_mapping else "Studio Template Fitted")
                     ),
                     "{0} {1} {2} skeleton joints using {3} verified anchors.\r\n"
-                    "Reverse-foot helpers: {4}\r\nReview required: {5}{6}".format(
+                    "Reverse-foot helpers: {4}; footwear-snapped sides: {5}\r\n"
+                    "Review required: {6}{7}".format(
                         "Preserved" if preserved_pose else "Fitted",
                         result.template_joint_count,
                         "mapped" if use_mapping else "high-resolution template",
                         len(result.points) - len(outside_joints),
                         getattr(result, "reverse_foot_joint_count", 0),
+                        snapped_rfl_sides,
                         requires_review,
                         detail_message,
                     ),
@@ -3307,6 +3376,44 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         build_started = time.perf_counter()
         build_revision = reload_rig_function_stack(force=True)
         print("[HIK UI] Full Build reloaded rig stack: {}".format(build_revision))
+        # Biped remains the explicit UI default. Quadruped is an opt-in module
+        # workflow, while Auto Detect routes role-tagged four-legged skeletons
+        # without changing the established HumanIK behavior for other scenes.
+        build_mode = "biped"
+        mode_combo = getattr(self, "rig_build_mode_combo", None)
+        if mode_combo is not None:
+            build_mode = str(mode_combo.currentData() or "biped")
+        if MAYA_HOST and build_mode in {"quadruped", "auto"}:
+            from maya_tools.Rigging import skeleton_detection
+            detection = skeleton_detection.detect_scene_skeleton()
+            print("[HIK UI] Automatic skeleton detection: {}".format(detection))
+            use_quadruped = build_mode == "quadruped" or (
+                build_mode == "auto" and detection.get("skeleton_type") == "quadruped"
+            )
+            if use_quadruped:
+                if detection.get("skeleton_type") != "quadruped":
+                    raise RuntimeError(
+                        "Quadruped build was selected, but the scene does not contain "
+                        "a complete quadruped role topology. Import/map a quadruped "
+                        "skeleton or choose Biped."
+                    )
+                from maya_tools.Rigging import quadruped_rig
+                result = quadruped_rig.build_quadruped_rig()
+                elapsed = time.perf_counter() - build_started
+                message = (
+                    "Quadruped Rig Build Completed!\r\n\r\n"
+                    "Detected: quadruped ({0:.0%} confidence)\r\n"
+                    "Built Modules ({1}):\r\n{2}\r\n\r\n"
+                    "Controls: {3}\r\nBuild time: {4:.2f}s"
+                ).format(
+                    float(detection.get("confidence") or 0.0),
+                    len(result.get("built_modules") or []),
+                    ", ".join(result.get("built_modules") or []) or "None",
+                    result.get("control_count", 0),
+                    elapsed,
+                )
+                self._notify_operation("Build Full Rig Complete", message, "success")
+                return result
         body_joint_map, face_joint_map = self._mapping_values_from_ui()
         detected_body_map, detected_face_map = setup_hik.create_rig_mapping()
         mapping_utils.overlay_authored_mapping_values(
@@ -3865,6 +3972,9 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             meshes,
             import_dir,
             missing_influence_resolver=self._confirm_skin_influence_renames,
+            allow_topology_mismatch=(
+                self.allow_skin_topology_mismatch_checkbox.isChecked()
+            ),
         )
         if self.host_mode == "maya" and isinstance(result, dict):
             imported = list(result.get("imported_meshes") or [])
@@ -3889,15 +3999,27 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 len(report.get("renamed_influences") or [])
                 for report in failure_reports
             )
+            topology_overrides = [
+                report.get("topology_mismatch_override")
+                for report in influence_reports
+                if report.get("topology_mismatch_override")
+            ]
+            overridden_mesh_count = len(topology_overrides)
+            initialized_extra_vertex_count = sum(
+                len(report.get("initialized_extra_vertices") or [])
+                for report in topology_overrides
+            )
             summary = (
                 "Imported skin weights for {0} mesh(es).\r\n"
                 "Existing bind influences preserved: {1}.\r\n"
                 "Missing imported influences added: {2}.\r\n"
                 "Saved influence names remapped: {3}.\r\n"
-                "Confirmed scene joint renames: {4}."
+                "Confirmed scene joint renames: {4}.\r\n"
+                "Topology overrides: {5}; extra target vertices initialized: {6}."
             ).format(
                 len(imported), preserved_count, added_count,
                 mapped_count, renamed_count,
+                overridden_mesh_count, initialized_extra_vertex_count,
             )
             if failure_reports:
                 details = []
