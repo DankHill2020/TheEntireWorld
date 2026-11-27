@@ -55,3 +55,49 @@ def test_unreal_cpp_preview_remains_available_without_mutation_policy(monkeypatc
     )
 
     assert result["status"] == "approval_required"
+
+
+def test_unreal_operation_search_and_schema_cover_full_typed_surface():
+    search = json.loads(unreal_mcp_server.unreal_operation_search(
+        query="compile errors", category="blueprint", mutates_project=False,
+    ))
+    schema = json.loads(unreal_mcp_server.unreal_operation_schema(
+        "blueprint.apply_graph_spec"
+    ))
+
+    assert search["ok"] is True
+    assert any(row["key"] == "blueprint.get_compile_errors" for row in search["operations"])
+    assert schema["ok"] is True
+    assert schema["operation"]["mutates_project"] is True
+    assert schema["operation"]["required"]
+
+
+def test_epic_proxy_limits_unapproved_calls_to_declared_read_only_tools(monkeypatch):
+    calls = []
+
+    class Client:
+        def list_tools(self, *_args, **_kwargs):
+            return {"ok": True, "tools": []}
+
+        def call_tool(self, server, tool, arguments, **kwargs):
+            calls.append((server, tool, arguments, kwargs))
+            return {"ok": True}
+
+    monkeypatch.setattr(unreal_mcp_server, "_epic_client", Client())
+
+    result = json.loads(unreal_mcp_server.unreal_epic_mcp_call(
+        "describe_toolsets", {}, approved=False,
+    ))
+
+    assert result["ok"] is True
+    assert calls[0][3]["require_read_only"] is True
+
+
+def test_epic_proxy_mutation_requires_installation_policy(monkeypatch):
+    monkeypatch.delenv(MUTATION_ENV, raising=False)
+
+    result = json.loads(unreal_mcp_server.unreal_epic_mcp_call(
+        "call_tool", {"name": "spawn_actor"}, approved=True,
+    ))
+
+    assert result["status"] == "approval_required"

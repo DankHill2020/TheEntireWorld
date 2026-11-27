@@ -1,5 +1,8 @@
 import json
+import shutil
 from pathlib import Path
+
+import pytest
 
 from tech_connector.services.mcp_config_service import (
     discover_mcp_configs,
@@ -12,6 +15,16 @@ from tech_connector.services.mcp_config_service import (
 )
 from tech_connector.services.settings_service import managed_host_mcp_server_specs, update_mcp_config
 from tech_connector.services import mcphost_service
+from tech_connector.packaging.stage_package import validate_staged_package
+from tech_connector.services.vendor_mcp_service import (
+    OFFICIAL_VENDOR_MCP_CATALOG,
+    official_vendor_mcp_server_specs,
+)
+from tech_connector.services.mcp_coverage_service import (
+    PREINSTALLED_MCP_SERVICES,
+    preinstalled_mcp_coverage,
+)
+from tech_connector.services.host_mcp_facade_service import MCP_HOSTS
 
 
 def test_loads_json_and_codex_toml_shapes(tmp_path):
@@ -128,6 +141,45 @@ def test_managed_sidecars_include_godot():
     assert "godot" in managed_host_mcp_server_specs()
 
 
+def test_every_supported_service_has_a_preinstalled_mcp_definition(tmp_path, monkeypatch):
+    target = tmp_path / "all-services.json"
+    monkeypatch.setattr(
+        "tech_connector.services.settings_service.resolve_mcp_python_command",
+        lambda: "packaged-python",
+    )
+
+    update_mcp_config(target)
+    report = preinstalled_mcp_coverage(target)
+
+    assert report["ok"] is True
+    assert report["missing"] == []
+    assert report["configured_count"] == len(PREINSTALLED_MCP_SERVICES)
+
+    for host in MCP_HOSTS:
+        scoped = json.loads(Path(scoped_mcp_config(
+            target, host, output_dir=tmp_path / "roles",
+        )).read_text(encoding="utf-8"))
+        assert "knowledge" in scoped["mcpServers"]
+        assert host in scoped["mcpServers"]
+
+
+def test_core_package_validation_fails_closed_when_mcp_coverage_regresses(tmp_path):
+    relative = Path("tech_connector/knowledge/mcp_unreal_maya_knowledge_config.json")
+    package = tmp_path / "package"
+    target = package / relative
+    target.parent.mkdir(parents=True)
+    source = Path(__file__).resolve().parents[1] / "knowledge" / relative.name
+    shutil.copy2(source, target)
+
+    validate_staged_package(package, required_files=(relative.as_posix(),))
+    payload = json.loads(target.read_text(encoding="utf-8"))
+    payload["mcpServers"].pop("unreal")
+    target.write_text(json.dumps(payload), encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="missing required services: unreal"):
+        validate_staged_package(package, required_files=(relative.as_posix(),))
+
+
 def test_restoring_managed_servers_updates_selected_config_and_preserves_custom(tmp_path, monkeypatch):
     target = tmp_path / "selected.json"
     target.write_text(json.dumps({"mcpServers": {
@@ -145,7 +197,62 @@ def test_restoring_managed_servers_updates_selected_config_and_preserves_custom(
     assert restored == target
     assert servers["studio_custom"] == {"command": "custom"}
     assert servers["maya"]["command"] == "packaged-python"
+    assert servers["epic_unreal"] == {
+        "type": "remote", "url": "http://127.0.0.1:8000/mcp",
+    }
+    assert servers["autodesk_product_help"] == {
+        "type": "remote",
+        "url": "https://developer.api.autodesk.com/knowledge/public/v1/mcp",
+    }
+    assert servers["unity_cli"] == {
+        "type": "stdio",
+        "command": "unity",
+        "args": ["mcp", "--exclude-tools", "eval"],
+    }
     assert (tmp_path / "selected.json.bak").is_file()
+
+
+def test_official_vendor_catalog_is_provenance_checked_and_safety_gates_blender():
+    assert set(OFFICIAL_VENDOR_MCP_CATALOG) == {
+        "epic_unreal", "autodesk_product_help", "blender_lab", "unity_cli",
+        "adobe_creative_cloud_preview", "autodesk_maya", "autodesk_3dsmax",
+    }
+    assert all(
+        entry["provenance"] == "official_vendor"
+        for entry in OFFICIAL_VENDOR_MCP_CATALOG.values()
+    )
+    blender = OFFICIAL_VENDOR_MCP_CATALOG["blender_lab"]
+    assert blender["default_enabled"] is True
+    assert blender["risk"] == "unrestricted_generated_code"
+    assert official_vendor_mcp_server_specs()["blender_lab"]["args"] == [
+        "-m", "tech_connector.services.blender_lab_mcp_launcher",
+    ]
+    assert OFFICIAL_VENDOR_MCP_CATALOG["autodesk_product_help"]["risk"] == "read_only"
+    assert "unity_cli" in official_vendor_mcp_server_specs()
+    assert "adobe_creative_cloud_preview" not in official_vendor_mcp_server_specs()
+    assert "autodesk_maya" not in official_vendor_mcp_server_specs()
+    assert "authentication token" in OFFICIAL_VENDOR_MCP_CATALOG["autodesk_maya"]["note"]
+
+
+def test_vendor_servers_are_role_scoped_away_from_general_chat(tmp_path):
+    source = tmp_path / "vendor.json"
+    source.write_text(json.dumps({"mcpServers": {
+        "knowledge": {"command": "python"},
+        "maya": {"command": "maya"},
+        "unreal": {"command": "unreal"},
+        **official_vendor_mcp_server_specs(),
+    }}))
+
+    general = json.loads(Path(scoped_mcp_config(source, "general", output_dir=tmp_path / "g")).read_text())
+    maya = json.loads(Path(scoped_mcp_config(source, "maya", output_dir=tmp_path / "m")).read_text())
+    unreal = json.loads(Path(scoped_mcp_config(source, "unreal", output_dir=tmp_path / "u")).read_text())
+    unity = json.loads(Path(scoped_mcp_config(source, "unity", output_dir=tmp_path / "y")).read_text())
+
+    assert "epic_unreal" not in general["mcpServers"]
+    assert "autodesk_product_help" not in general["mcpServers"]
+    assert "autodesk_product_help" in maya["mcpServers"]
+    assert "epic_unreal" in unreal["mcpServers"]
+    assert "unity_cli" in unity["mcpServers"]
 
 
 def test_scoped_configs_keep_custom_servers_and_only_relevant_managed_tools(tmp_path):

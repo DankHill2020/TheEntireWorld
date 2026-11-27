@@ -97,6 +97,27 @@ from tech_connector.ui.icons import configure_button
 from tech_connector.services.knowledge_background_service import KnowledgeBuildWorker, KnowledgeBuildPhase
 
 
+class BlenderLabMcpInstallWorker(QThread):
+    completed = Signal(dict)
+    failed = Signal(str)
+
+    def __init__(self, python_command: str, parent=None):
+        super().__init__(parent)
+        self.python_command = python_command
+
+    def run(self):
+        try:
+            from tech_connector.services.blender_lab_mcp_service import (
+                install_blender_lab_mcp,
+            )
+
+            self.completed.emit(install_blender_lab_mcp(
+                python_command=self.python_command,
+            ))
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 
 # Compatibility imports that the original monolithic file referenced indirectly.
 try:
@@ -1728,6 +1749,13 @@ class MainWindowHistoryAssetsMixin:
                 merge_mcp_configs,
             )
             from tech_connector.services.settings_service import update_mcp_config
+            from tech_connector.services.vendor_mcp_service import (
+                official_vendor_mcp_catalog,
+                official_vendor_mcp_provider,
+            )
+            from tech_connector.services.mcp_coverage_service import (
+                preinstalled_mcp_coverage,
+            )
 
             manager = QDialog(dialog)
             manager.setWindowTitle("MCP and Agent Tools")
@@ -1739,7 +1767,7 @@ class MainWindowHistoryAssetsMixin:
             intro = QLabel(
                 "MCP lets Tech Connector and other assistants use approved tools from DCC applications, "
                 "project services, and local or remote servers. Tech Connector includes its own DCC servers, "
-                "and you can safely import servers you already use elsewhere."
+                "preconfigures verified vendor servers where they exist, and can safely import servers you use elsewhere."
             )
             intro.setWordWrap(True)
             set_ui_role(intro, "muted")
@@ -1807,12 +1835,18 @@ class MainWindowHistoryAssetsMixin:
             result_label.setWordWrap(True)
             manager_layout.addWidget(result_label)
             close_row = QHBoxLayout()
-            restore_btn = QPushButton("Restore built-in MCP tools")
+            restore_btn = QPushButton("Restore built-in and vendor MCP tools")
             restore_btn.setToolTip(
-                "Recreate Tech Connector's managed DCC and knowledge servers while preserving imported servers."
+                "Recreate Tech Connector's managed tools and verified vendor definitions while preserving imported servers."
             )
-            configure_button(restore_btn, "refresh", text="Restore built-in MCP tools", role="secondary")
+            configure_button(restore_btn, "refresh", text="Restore built-in and vendor MCP tools", role="secondary")
             close_row.addWidget(restore_btn)
+            blender_mcp_btn = QPushButton("Install official Blender MCP")
+            blender_mcp_btn.setToolTip(
+                "Install the pinned Blender Foundation server and enable its extension in detected Blender 5.1+ installations."
+            )
+            configure_button(blender_mcp_btn, "download", text="Install official Blender MCP", role="secondary")
+            close_row.addWidget(blender_mcp_btn)
             refresh_btn = QPushButton("Refresh")
             configure_button(refresh_btn, "refresh", text="Refresh", role="secondary")
             close_row.addWidget(refresh_btn)
@@ -1836,12 +1870,15 @@ class MainWindowHistoryAssetsMixin:
                 rows = list(report.get("servers") or [])
                 server_table.setRowCount(len(rows))
                 built_in_count = 0
+                vendor_count = 0
                 configured_count = 0
                 for row_index, row in enumerate(rows):
                     built_in = row["name"] in MANAGED_MCP_SERVERS
                     built_in_count += int(built_in)
                     configured_count += int(bool(row.get("valid")))
-                    provider = "Tech Connector" if built_in else "Imported"
+                    vendor = official_vendor_mcp_provider(row["name"])
+                    vendor_count += int(bool(vendor))
+                    provider = f"{vendor} (official)" if vendor else ("Tech Connector" if built_in else "Imported")
                     connection = "Local process" if row.get("transport") == "stdio" else "Remote server"
                     launch = Path(str(row.get("command") or "")).name or "URL"
                     if row.get("has_environment") or row.get("has_headers"):
@@ -1854,17 +1891,39 @@ class MainWindowHistoryAssetsMixin:
                             item.setToolTip(str(row.get("command")))
                         server_table.setItem(row_index, column, item)
                 server_table.resizeColumnsToContents()
+                tech_connector_count = max(0, built_in_count - vendor_count)
                 imported_count = max(0, len(rows) - built_in_count)
                 summary_label.setText(
                     f"{configured_count} of {len(rows)} definitions are valid: "
-                    f"{built_in_count} built in and {imported_count} imported. "
+                    f"{tech_connector_count} Tech Connector, {vendor_count} official vendor, and {imported_count} imported. "
                     "Configured means the definition is valid; use Chat or Connected Applications to confirm a live connection."
                 )
+                try:
+                    coverage = preinstalled_mcp_coverage(target_path())
+                    if coverage["ok"]:
+                        summary_label.setText(
+                            summary_label.text()
+                            + f" Preinstalled service coverage: {coverage['configured_count']}/{coverage['required_count']}."
+                        )
+                    else:
+                        result_label.setText(
+                            "Missing preinstalled MCP services: " + ", ".join(coverage["missing"])
+                        )
+                except Exception as exc:
+                    result_label.setText(f"MCP coverage check failed: {exc}")
                 if report.get("errors"):
                     result_label.setText(" ".join(report["errors"]))
                 elif not rows:
                     result_label.setText(
-                        "No MCP tools are configured yet. Choose Restore built-in MCP tools to add Tech Connector's defaults."
+                        "No MCP tools are configured yet. Choose Restore built-in and vendor MCP tools to add the defaults."
+                    )
+                catalog = official_vendor_mcp_catalog()
+                if not result_label.text():
+                    result_label.setText(
+                        f"{len(catalog)} verified vendor integrations tracked. Official host setup: Blender Lab requires "
+                        "explicit installation because it executes generated "
+                        "Python without data guards. Maya and 3ds Max 2027.3+ create a per-session port and token; copy "
+                        "their entry from MCP Preferences and import it here. Adobe's local MCP is still a preview."
                     )
 
             def refresh_detected_summary():
@@ -1985,8 +2044,8 @@ class MainWindowHistoryAssetsMixin:
             def restore_managed_servers():
                 choice = QMessageBox.question(
                     manager,
-                    "Restore built-in MCP tools?",
-                    "This recreates Tech Connector's managed knowledge and DCC server definitions. "
+                    "Restore built-in and vendor MCP tools?",
+                    "This recreates Tech Connector's managed knowledge and DCC server definitions plus verified vendor MCPs. "
                     "Imported servers are preserved, and a backup is kept when possible.",
                     QMessageBox.Yes | QMessageBox.No,
                     QMessageBox.Yes,
@@ -2000,9 +2059,72 @@ class MainWindowHistoryAssetsMixin:
                     return
                 settings_config_box.setEditText(restored)
                 result_label.setText(
-                    "Built-in MCP tools restored. Restart the active routed chat before testing them."
+                    "Built-in and official vendor MCP tools restored. Restart the active routed chat before testing them."
                 )
                 refresh_server_table()
+
+            def install_official_blender_mcp():
+                choice = QMessageBox.warning(
+                    manager,
+                    "Install official Blender MCP?",
+                    "Blender Foundation warns that this MCP can execute model-generated Python without guards "
+                    "against data deletion or data being sent elsewhere. Tech Connector will install the pinned "
+                    "official v1.0.3 source and enable its extension in detected Blender 5.1+ installations.\n\n"
+                    "Close Blender first, use trusted projects, and review every requested action. Continue?",
+                    QMessageBox.Yes | QMessageBox.No,
+                    QMessageBox.No,
+                )
+                if choice != QMessageBox.Yes:
+                    return
+                from tech_connector.services.settings_service import resolve_mcp_python_command
+
+                progress = QProgressDialog(
+                    "Installing the verified Blender Lab MCP server and extension…",
+                    "",
+                    0,
+                    0,
+                    manager,
+                )
+                progress.setWindowTitle("Official Blender MCP")
+                progress.setCancelButton(None)
+                progress.setWindowModality(Qt.WindowModal)
+                progress.show()
+                worker = BlenderLabMcpInstallWorker(resolve_mcp_python_command(), manager)
+                manager._blender_mcp_worker = worker
+
+                def finished(result):
+                    progress.close()
+                    blender_mcp_btn.setEnabled(True)
+                    installed = list(result.get("installed_blenders") or [])
+                    failures = list(result.get("failures") or [])
+                    if result.get("needs_blender"):
+                        message = (
+                            "The official server and Blender extension package are installed. No compatible Blender "
+                            "installation was detected, so enable the cached extension after Blender 5.1+ is installed."
+                        )
+                    elif failures:
+                        message = (
+                            f"The official server is installed. The extension was enabled in {len(installed)} Blender "
+                            f"installation(s), with {len(failures)} installation(s) needing attention."
+                        )
+                    else:
+                        message = (
+                            f"Official Blender MCP v{result.get('version')} is installed and its extension was enabled "
+                            f"in {len(installed)} Blender installation(s). Ensure Blender Online Access is enabled, "
+                            "then restart Blender and the routed chat."
+                        )
+                    result_label.setText(message)
+                    refresh_server_table()
+
+                def failed(error):
+                    progress.close()
+                    blender_mcp_btn.setEnabled(True)
+                    QMessageBox.warning(manager, "Blender MCP Setup", error)
+
+                worker.completed.connect(finished)
+                worker.failed.connect(failed)
+                blender_mcp_btn.setEnabled(False)
+                worker.start()
 
             def open_mcp_guide():
                 from tech_connector.ui.documentation_browser import show_ui_documentation
@@ -2013,6 +2135,7 @@ class MainWindowHistoryAssetsMixin:
                     browser.open_page(guide)
 
             restore_btn.clicked.connect(restore_managed_servers)
+            blender_mcp_btn.clicked.connect(install_official_blender_mcp)
             guide_btn.clicked.connect(open_mcp_guide)
             close_btn.clicked.connect(manager.accept)
             refresh_server_table()

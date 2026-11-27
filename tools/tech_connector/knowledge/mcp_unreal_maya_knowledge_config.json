@@ -25,6 +25,14 @@
         "blender"
       ]
     },
+    "blender_lab": {
+      "type": "stdio",
+      "command": "C:\\depot\\tools\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-m",
+        "tech_connector.services.blender_lab_mcp_launcher"
+      ]
+    },
     "houdini": {
       "type": "stdio",
       "command": "C:\\depot\\tools\\.venv\\Scripts\\python.exe",
@@ -102,6 +110,23 @@
       "command": "C:\\depot\\tools\\.venv\\Scripts\\python.exe",
       "args": [
         "C:\\depot\\tools\\tech_connector\\bridges\\unreal\\unreal_mcp_server.py"
+      ]
+    },
+    "epic_unreal": {
+      "type": "remote",
+      "url": "http://127.0.0.1:8000/mcp"
+    },
+    "autodesk_product_help": {
+      "type": "remote",
+      "url": "https://developer.api.autodesk.com/knowledge/public/v1/mcp"
+    },
+    "unity_cli": {
+      "type": "stdio",
+      "command": "unity",
+      "args": [
+        "mcp",
+        "--exclude-tools",
+        "eval"
       ]
     }
   }

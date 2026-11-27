@@ -11,6 +11,11 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from tech_connector.models.constants import APP_DIR
+from tech_connector.services.host_mcp_facade_service import MCP_HOSTS
+from tech_connector.services.vendor_mcp_service import (
+    OFFICIAL_VENDOR_MCP_SERVER_NAMES,
+    official_vendor_mcp_roles,
+)
 
 try:
     import tomllib
@@ -22,10 +27,7 @@ class McpConfigError(ValueError):
     """Raised when an MCP config cannot be read without guessing."""
 
 
-MANAGED_MCP_SERVERS = frozenset({
-    "knowledge", "maya", "blender", "houdini", "unity", "motionbuilder",
-    "3dsmax", "substance_painter", "photoshop", "gimp", "godot", "unreal",
-})
+MANAGED_MCP_SERVERS = frozenset({"knowledge", *MCP_HOSTS}) | OFFICIAL_VENDOR_MCP_SERVER_NAMES
 
 
 def discover_mcp_configs(
@@ -378,9 +380,16 @@ def scoped_mcp_config(
         role_key = "3dsmax"
     if role_key == "dcc":
         allowed_managed = set(MANAGED_MCP_SERVERS)
-    elif role_key in MANAGED_MCP_SERVERS - {"knowledge"}:
+    elif role_key in MCP_HOSTS:
         allowed_managed = {"knowledge", role_key}
+        allowed_managed.update(
+            name for name in OFFICIAL_VENDOR_MCP_SERVER_NAMES
+            if role_key in official_vendor_mcp_roles(name)
+        )
     elif role_key == "general":
+        # General chat keeps the fast Tech Connector defaults. Vendor endpoints
+        # are loaded only for the corresponding DCC role so a closed editor or
+        # offline documentation service cannot slow unrelated prompts.
         allowed_managed = {"knowledge", "maya", "unreal"}
     else:
         allowed_managed = {"knowledge"}

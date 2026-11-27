@@ -478,12 +478,11 @@ def resolve_mcp_python_command() -> str:
 
 def managed_host_mcp_server_specs() -> dict[str, dict]:
     """Return repo-owned MCP sidecars generated from the shared host facade."""
+    from tech_connector.services.host_mcp_facade_service import MCP_HOSTS
+
     server = APP_ROOT / "bridges" / "host_mcp_server.py"
     python_command = resolve_mcp_python_command()
-    hosts = (
-        "maya", "blender", "houdini", "unity", "motionbuilder",
-        "3dsmax", "substance_painter", "photoshop", "gimp", "godot",
-    )
+    hosts = tuple(host for host in MCP_HOSTS if host != "unreal")
     return {
         host: {
             "type": "stdio",
@@ -520,10 +519,16 @@ def update_mcp_config(config_path=None) -> str:
 
     servers = data.setdefault("mcpServers", {})
     python_command = resolve_mcp_python_command()
+    from tech_connector.services.vendor_mcp_service import (
+        OFFICIAL_VENDOR_MCP_SERVER_NAMES,
+        official_vendor_mcp_server_specs,
+    )
+
+    from tech_connector.services.host_mcp_facade_service import MCP_HOSTS
+
     for managed_name in (
-        "knowledge", "maya", "blender", "houdini", "unity", "motionbuilder",
-        "3dsmax", "substance_painter", "photoshop", "gimp", "godot", "unreal", "unrealgenai",
-        "ludus-mcp",
+        "knowledge", *MCP_HOSTS, "unrealgenai", "ludus-mcp",
+        *sorted(OFFICIAL_VENDOR_MCP_SERVER_NAMES),
     ):
         servers.pop(managed_name, None)
 
@@ -533,6 +538,7 @@ def update_mcp_config(config_path=None) -> str:
         "args": [str(APP_ROOT / "knowledge" / "knowledge_mcp_server_v2.py")],
     }
     servers.update(managed_host_mcp_server_specs())
+    servers.update(official_vendor_mcp_server_specs(python_command=python_command))
     unreal_server = APP_ROOT / "bridges" / "unreal" / "unreal_mcp_server.py"
     if unreal_server.exists():
         servers["unreal"] = {

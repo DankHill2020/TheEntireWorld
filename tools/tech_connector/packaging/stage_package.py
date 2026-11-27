@@ -199,6 +199,20 @@ def validate_staged_package(
         raise RuntimeError(
             "Staged package is missing required release files: " + ", ".join(missing)
         )
+    if (package_root / "tech_connector").is_dir():
+        mcp_config = (
+            package_root / "tech_connector" / "knowledge"
+            / "mcp_unreal_maya_knowledge_config.json"
+        )
+        if not mcp_config.is_file():
+            raise RuntimeError(
+                "Staged Core package is missing its preinstalled MCP configuration."
+            )
+        from tech_connector.services.mcp_coverage_service import (
+            require_preinstalled_mcp_coverage,
+        )
+
+        require_preinstalled_mcp_coverage(mcp_config)
     forbidden = []
     sensitive = []
     sensitive_suffixes = {".key", ".p12", ".pfx"}

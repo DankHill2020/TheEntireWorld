@@ -34,10 +34,15 @@ from tech_connector.services.host_mcp_facade_service import (
     MUTATION_ENV,
     RAW_EXECUTION_ENV,
 )
+from tech_connector.models.constants import APP_ROOT
+from tech_connector.services.native_mcp_client_service import NativeMcpClientService
 
 mcp = FastMCP("UnrealMCP")
 _bridge = UnrealBridge()
 _facade = HostMcpFacade("unreal", bridge=_bridge)
+_epic_client = NativeMcpClientService(
+    APP_ROOT / "knowledge" / "mcp_unreal_maya_knowledge_config.json"
+)
 
 
 def _json(data: Any) -> str:
@@ -87,6 +92,249 @@ def unreal_execute_python(code: str, timeout: float = 30, approved: bool = False
 def unreal_operation_catalog() -> str:
     """List Tech Connector's typed Unreal operations and their required parameters."""
     return _json(operation_catalog())
+
+
+@mcp.tool()
+def unreal_operation_search(
+    query: str = "",
+    category: str = "",
+    mutates_project: bool | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> str:
+    """Search the full typed Unreal operation surface without loading all schemas."""
+    terms = [value for value in str(query or "").casefold().split() if value]
+    category_key = str(category or "").strip().casefold()
+    matches = []
+    for row in operation_catalog():
+        key = str(row.get("key") or "")
+        if category_key and not key.casefold().startswith(category_key.rstrip(".") + "."):
+            continue
+        if mutates_project is not None and bool(row.get("mutates_project")) != bool(mutates_project):
+            continue
+        haystack = " ".join((
+            key,
+            str(row.get("label") or ""),
+            str(row.get("description") or ""),
+            str(row.get("function") or ""),
+        )).casefold()
+        if terms and not all(term in haystack for term in terms):
+            continue
+        matches.append(row)
+    start = max(0, int(offset))
+    page_size = max(1, min(200, int(limit)))
+    return _json({
+        "schema": "tech_connector.unreal_operation_search.v1",
+        "ok": True,
+        "query": query,
+        "category": category,
+        "total": len(matches),
+        "offset": start,
+        "limit": page_size,
+        "operations": matches[start:start + page_size],
+    })
+
+
+@mcp.tool()
+def unreal_operation_schema(operation_key: str) -> str:
+    """Return the exact schema, mutability, callable, and prompt examples for one operation."""
+    requested = str(operation_key or "").strip()
+    row = next((item for item in operation_catalog() if item.get("key") == requested), None)
+    return _json({
+        "ok": row is not None,
+        "operation": row,
+        "error": "" if row is not None else f"Unknown Unreal operation: {requested}",
+    })
+
+
+@mcp.tool()
+def unreal_sessions() -> str:
+    """List verified Unreal Editor sessions and their ports."""
+    return _json(_facade.sessions())
+
+
+@mcp.tool()
+def unreal_select_session(port: int) -> str:
+    """Pin subsequent calls to one verified Unreal Editor instance."""
+    return _json(_facade.select_session(port))
+
+
+@mcp.tool()
+def unreal_capability_manifest() -> str:
+    """Report official references, typed operations, workflows, and qualification evidence."""
+    return _json(_facade.capability_manifest())
+
+
+@mcp.tool()
+def unreal_workflow_catalog() -> str:
+    """List versioned Unreal workflows and their verification state."""
+    return _json(_facade.workflow_catalog())
+
+
+@mcp.tool()
+def unreal_offline_api_qualification() -> str:
+    """Validate Unreal schemas, safety gates, official API references, and workflow contracts."""
+    return _json(_facade.offline_api_qualification())
+
+
+@mcp.tool()
+def unreal_validate_operation(operation_key: str, params: dict | None = None) -> str:
+    """Validate an Unreal operation and parameters without executing it."""
+    return _json(_facade.validate_operation(operation_key, params))
+
+
+@mcp.tool()
+def unreal_indexed_tool_catalog(query: str = "", limit: int = 50, offset: int = 0) -> str:
+    """Search project-indexed Unreal functions without loading every tool schema."""
+    return _json(_facade.indexed_tool_catalog(query, limit=limit, offset=offset))
+
+
+@mcp.tool()
+def unreal_indexed_tool_schema(entry_point: str) -> str:
+    """Inspect one project-indexed Unreal callable and its exact invocation contract."""
+    return _json(_facade.indexed_tool_schema(entry_point))
+
+
+@mcp.tool()
+def unreal_run_indexed_tool(
+    entry_point: str,
+    args: list | None = None,
+    kwargs: dict | None = None,
+    approved: bool = False,
+    timeout: float = 60,
+) -> str:
+    """Run a verified indexed Unreal function through the controlled execution gate."""
+    return _json(_facade.run_indexed_tool(
+        entry_point, args, kwargs, approved=approved, timeout=timeout,
+    ))
+
+
+@mcp.tool()
+def unreal_native_api_catalog(
+    namespace: str = "",
+    query: str = "",
+    limit: int = 100,
+    offset: int = 0,
+    timeout: float = 20,
+) -> str:
+    """Browse live callables under approved Unreal Python namespaces."""
+    return _json(_facade.native_api_catalog(
+        namespace, query, limit=limit, offset=offset, timeout=timeout,
+    ))
+
+
+@mcp.tool()
+def unreal_native_api_schema(path: str, timeout: float = 20) -> str:
+    """Return the live signature and documentation for one Unreal Python callable."""
+    return _json(_facade.native_api_schema(path, timeout=timeout))
+
+
+@mcp.tool()
+def unreal_run_native_api(
+    path: str,
+    args: list | None = None,
+    kwargs: dict | None = None,
+    approved: bool = False,
+    timeout: float = 60,
+) -> str:
+    """Invoke a validated Unreal Python path through the controlled native API gate."""
+    return _json(_facade.run_native_api(
+        path, args, kwargs, approved=approved, timeout=timeout,
+    ))
+
+
+def _read_operation(operation_key: str, params: dict | None = None, timeout: float = 30) -> dict[str, Any]:
+    result = _facade.run_operation(operation_key, params, approved=False, timeout=timeout)
+    return dict(result or {})
+
+
+@mcp.tool()
+def unreal_context_snapshot(
+    asset_paths: list[str] | None = None,
+    blueprint_paths: list[str] | None = None,
+    include_log_errors: bool = True,
+) -> str:
+    """Gather connected session, project, selection, assets, Blueprints, PIE, and log context."""
+    packet: dict[str, Any] = {
+        "schema": "tech_connector.unreal_context_snapshot.v1",
+        "status": _facade.status(),
+        "sessions": _facade.sessions(),
+        "project": _read_operation("project.snapshot"),
+        "selected_actors": _read_operation("level.get_selected_actors"),
+        "pie": _read_operation("runtime.pie_status"),
+        "assets": [],
+        "blueprints": [],
+    }
+    for path in list(asset_paths or [])[:20]:
+        packet["assets"].append(_read_operation("assets.inspect", {"asset_path": path}))
+    for path in list(blueprint_paths or [])[:20]:
+        packet["blueprints"].append(_read_operation("blueprint.scan", {
+            "asset_path": path, "include_graphs": True, "include_defaults": True,
+        }))
+    if include_log_errors:
+        packet["log_errors"] = _read_operation("diagnostics.read_log_errors")
+    packet["ok"] = bool(packet["status"].get("connected"))
+    return _json(packet)
+
+
+@mcp.tool()
+def unreal_debug_snapshot(
+    blueprint_paths: list[str] | None = None,
+    uproject_path: str = "",
+) -> str:
+    """Collect current PIE state, recent Unreal errors, latest log, and Blueprint compile errors."""
+    packet: dict[str, Any] = {
+        "schema": "tech_connector.unreal_debug_snapshot.v1",
+        "pie": _read_operation("runtime.pie_status"),
+        "log_errors": _read_operation("diagnostics.read_log_errors"),
+        "blueprints": [],
+    }
+    if str(uproject_path or "").strip():
+        packet["latest_log"] = _read_operation(
+            "diagnostics.latest_unreal_log", {"uproject_path": uproject_path},
+        )
+    for path in list(blueprint_paths or [])[:20]:
+        packet["blueprints"].append(_read_operation(
+            "blueprint.get_compile_errors", {"blueprint_path": path},
+        ))
+    packet["ok"] = True
+    return _json(packet)
+
+
+@mcp.tool()
+def unreal_epic_mcp_tools(query: str = "", limit: int = 100, timeout: float = 5) -> str:
+    """Discover tools exposed by Epic's Unreal 5.9 MCP Toolset Registry."""
+    result = _epic_client.list_tools("epic_unreal", timeout=timeout)
+    terms = [value for value in str(query or "").casefold().split() if value]
+    tools = list(result.get("tools") or [])
+    if terms:
+        tools = [tool for tool in tools if all(
+            term in (str(tool.get("name") or "") + " " + str(tool.get("description") or "")).casefold()
+            for term in terms
+        )]
+    result["tools"] = tools[:max(1, min(500, int(limit)))]
+    result["returned"] = len(result["tools"])
+    return _json(result)
+
+
+@mcp.tool()
+def unreal_epic_mcp_call(
+    tool: str,
+    arguments: dict | None = None,
+    approved: bool = False,
+    timeout: float = 60,
+) -> str:
+    """Call an Epic Unreal MCP tool; unapproved calls are restricted to declared read-only tools."""
+    if approved and not _policy_enabled(MUTATION_ENV):
+        return _approval_error()
+    _epic_client.list_tools("epic_unreal", timeout=min(timeout, 10.0))
+    return _json(_epic_client.call_tool(
+        "epic_unreal",
+        tool,
+        arguments or {},
+        timeout=timeout,
+        require_read_only=not approved,
+    ))
 
 
 @mcp.tool()
