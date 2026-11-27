@@ -4,9 +4,9 @@ Status: commercial strategy draft; not an offer or controlling legal terms
 
 Last reviewed: 2026-09-28
 
-This model keeps Community accessible, gives independent creators a predictable
-way to eliminate residuals, and charges professional organizations per actual
-user. All prices, eligibility rules, discounts, and residual terms belong in a
+This model keeps Community accessible, gives independent creators a voluntary
+way to support development without project residuals, and charges professional
+organizations per actual user. All prices, eligibility rules, discounts, and residual terms belong in a
 private versioned offer catalog. They must not be hardcoded into the client.
 
 ## Recommended launch model
@@ -38,24 +38,24 @@ to profit inside that bracket; crossing a boundary never reprices lower profit.
 
 ### Indie Named User
 
-- Annual: USD $200 per named user per year. An active annual license receives
-  all releases during its paid term.
-- Perpetual: USD $500 per named user for the purchased major version.
+- Name your own price, including USD $0. Donation is optional and separate from
+  enrollment; paying more does not change license rights or support priority.
+- Perpetual grant for the covered major version.
 - Perpetual minor and patch updates are free through the final release of that
   major version.
-- Upgrade to a new major version: USD $200 per named user. Upgrading is optional;
-  the licensed prior major version remains perpetual.
+- A future major version may have its own name-your-own-price offer. Enrolling is
+  optional; the licensed prior major version remains perpetual.
 - Two registered devices per named user, for that user only.
 - Recommended offline validity window: 60 days, capped by the signed entitlement.
-- No project residual for work created under the paid covered version.
-- Standard self-service support and updates during the paid term; perpetual
-  support and future major versions are separate purchases.
+- No project residual for work created under the covered version.
+- Standard self-service support for the current release; indefinite support and
+  future major versions are not promised by the grant.
 - Eligibility target: organizations of 25 or fewer people that are not doing
   major-corporate-IP work requiring an Enterprise agreement.
 
-Annual and perpetual are the two launch offers; no monthly SKU is needed at
-launch. Perpetual protects the promised no-residual path without committing
-future major versions or indefinite support.
+One perpetual Indie offer replaces annual and fixed-price SKUs. This protects
+the no-residual path without committing future major versions or indefinite
+support, and keeps voluntary donations independent of license activation.
 
 ### Product packaging
 
@@ -112,8 +112,8 @@ Current official reference points include:
   seat for applicable non-game commercial users, or a 5% game royalty above its
   stated lifetime gross-revenue threshold.
 
-Tech Connector's Indie annual price is intentionally below Houdini Indie and
-the Adobe individual collection. The Enterprise price is near
+Tech Connector's Indie path is intentionally accessible at any chosen price,
+including zero. The Enterprise price is near
 Adobe Teams and below Unity Pro, Maya, and Unreal's applicable professional
 seat pricing. The proposed Community residual is materially smaller than a 5%
 gross-revenue engine royalty because it applies only to Adjusted Project Profit
@@ -126,13 +126,12 @@ Suggested immutable offer identifiers:
 - `community-success-solo-2026a`;
 - `community-success-micro-2026a`;
 - `community-success-small-2026a`;
-- `indie-annual-2026a`;
-- `indie-perpetual-v6-2026a` for the current v6.7 launch candidate;
-- `indie-upgrade-v7-2026a` when a customer elects to buy the next major version;
+- `indie-name-your-price-v6-2026b` for the current v6.7 launch candidate;
+- `indie-name-your-price-v7-2027a` if a customer elects to enroll for the next major version;
 - `enterprise-annual-2026a`; and
 - negotiated custom offer IDs generated per agreement.
 
-Each offer record should specify currency, billing period, unit amount,
+Each offer record should specify currency and whether payment is optional,
 eligibility/classification version, grant model, market segment, included major
 versions, support, seat/device limits, product capabilities (including
 `official_tools_bundle` when applicable), and referenced project terms. A
@@ -141,14 +140,12 @@ even after the public catalog changes.
 
 ## Decisions required before publishing prices
 
-- Validate willingness-to-pay with at least 10 indie creators and 5 studios.
-- Confirm sales tax/VAT handling, refunds, renewals, regional pricing, and
-  currency policy with payment and tax providers.
+- Measure voluntary contribution conversion and support costs without making
+  license access depend on payment.
+- Confirm donation tax/refund handling and currency policy with payment and tax providers.
 - Have counsel approve studio-size aggregation, contractor treatment,
   anti-avoidance language, perpetual rights, and residual reporting.
 - Model support cost and payment fees at the proposed Enterprise floor.
-- Decide whether launch customers receive a time-limited founder discount;
-  preserve the list price and represent any discount in the backend offer.
 - Decide which launch offers include the complete Official Tools Bundle and the
   single add-on price, without introducing individual tool-pack SKUs.
 - Confirm the marketed launch major version before publishing perpetual offer

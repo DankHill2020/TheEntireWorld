@@ -7,16 +7,6 @@
 #include <stdexcept>
 
 namespace tc::runtime {
-namespace {
-
-double component(const SpatialPoint& point, int axis) {
-    if (axis == 0) return point.x;
-    if (axis == 1) return point.y;
-    return point.z;
-}
-
-}  // namespace
-
 BarnesHutMassTree::BarnesHutMassTree(std::vector<MassPoint> bodies) : bodies_(std::move(bodies)) {
     bodies_.erase(std::remove_if(bodies_.begin(), bodies_.end(), [](const MassPoint& body) {
         return !std::isfinite(body.position_meters.x) || !std::isfinite(body.position_meters.y) ||

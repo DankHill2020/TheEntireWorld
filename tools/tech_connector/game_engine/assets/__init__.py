@@ -31,7 +31,7 @@ _EXPORT_GROUPS: dict[str, tuple[str, ...]] = {
     "gameplay_class_service": ("GAMEPLAY_CLASS_KINDS", "REPLICATION_MODES", "GameplayClassService"),
     "procedural_graph_asset_service": ("ProceduralGraphAssetService",),
     "input_map_service": ("audit_input_map",),
-    "build_profile_service": ("SUPPORTED_BUILD_CONFIGURATIONS", "SUPPORTED_BUILD_PLATFORMS", "plan_build_profile"),
+    "build_profile_service": ("BUILD_PLATFORM_TARGETS", "SUPPORTED_BUILD_CONFIGURATIONS", "SUPPORTED_BUILD_PLATFORMS", "plan_build_profile", "supported_build_platforms"),
     "cloth_asset_service": ("FABRIC_PRESETS", "automatic_cloth_maps"),
     "physics_asset_service": ("RAGDOLL_PRESETS", "constraint_from_preset", "validate_constraint_properties", "validate_physics_asset_properties"),
     "character_asset_service": ("CHARACTER_PERFORMANCE_PROFILES", "generate_bone_lods", "recommended_mesh_lods", "validate_character_lods", "validate_skeleton_properties", "validate_skin_binding_properties"),

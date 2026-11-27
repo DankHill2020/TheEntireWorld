@@ -390,6 +390,23 @@ def apply_project_edit_generated_class_repair(
             [(path_text, original, corrected)]
         )
         corrected = corrected_records[0][2]
+        cross_file_records = list(updated)
+        cross_file_records[index] = (path_text, original, corrected)
+        try:
+            inferred_project_root = os.path.commonpath([
+                str(Path(record_path).resolve().parent)
+                for record_path, _record_original, _record_source in cross_file_records
+            ])
+        except ValueError:
+            inferred_project_root = ""
+        if inferred_project_root:
+            cross_file_records, _cross_file_fixes = (
+                resolve_project_edit_cross_file_symbols(
+                    cross_file_records,
+                    project_root=inferred_project_root,
+                )
+            )
+            corrected = cross_file_records[index][2]
         corrected_tree = ast.parse(corrected, filename=path_text)
         package_symbols: set[str] = set()
         for package_path, _package_original, package_source in generated_files:
@@ -919,6 +936,92 @@ def apply_project_edit_generated_symbol_repair(
                     approved_definition = approved_candidate
             except (IndexError, SyntaxError):
                 approved_definition = None
+
+        def positional_parameter_names(
+            definition: ast.FunctionDef | ast.AsyncFunctionDef,
+        ) -> list[str]:
+            return [
+                *[item.arg for item in definition.args.posonlyargs],
+                *[item.arg for item in definition.args.args],
+                *[item.arg for item in definition.args.kwonlyargs],
+                *([definition.args.vararg.arg] if definition.args.vararg else []),
+                *([definition.args.kwarg.arg] if definition.args.kwarg else []),
+            ]
+
+        if (
+            approved_definition is not None
+            and argument_shape(original_definition.args)
+            != argument_shape(approved_definition.args)
+        ):
+            repaired_names = positional_parameter_names(repaired_definition)
+            approved_names = positional_parameter_names(approved_definition)
+            if len(repaired_names) == len(approved_names):
+                repaired_parameters = [
+                    *repaired_definition.args.posonlyargs,
+                    *repaired_definition.args.args,
+                    *repaired_definition.args.kwonlyargs,
+                    *([repaired_definition.args.vararg] if repaired_definition.args.vararg else []),
+                    *([repaired_definition.args.kwarg] if repaired_definition.args.kwarg else []),
+                ]
+                approved_parameters = [
+                    *approved_definition.args.posonlyargs,
+                    *approved_definition.args.args,
+                    *approved_definition.args.kwonlyargs,
+                    *([approved_definition.args.vararg] if approved_definition.args.vararg else []),
+                    *([approved_definition.args.kwarg] if approved_definition.args.kwarg else []),
+                ]
+                rename_map = {
+                    source_name: target_name
+                    for source_name, target_name in zip(
+                        repaired_names,
+                        approved_names,
+                    )
+                    if source_name != target_name
+                }
+
+                class _ApprovedParameterRename(ast.NodeTransformer):
+                    def visit_Name(self, node: ast.Name) -> ast.AST:
+                        node.id = rename_map.get(node.id, node.id)
+                        return node
+
+                    def visit_arg(self, node: ast.arg) -> ast.AST:
+                        node.arg = rename_map.get(node.arg, node.arg)
+                        return self.generic_visit(node)
+
+                    def visit_keyword(self, node: ast.keyword) -> ast.AST:
+                        if node.arg:
+                            node.arg = rename_map.get(node.arg, node.arg)
+                        return self.generic_visit(node)
+
+                transformer = _ApprovedParameterRename()
+                repaired_definition.body = [
+                    transformer.visit(statement)
+                    for statement in repaired_definition.body
+                ]
+                if (
+                    repaired_definition.body
+                    and isinstance(repaired_definition.body[0], ast.Expr)
+                    and isinstance(repaired_definition.body[0].value, ast.Constant)
+                    and isinstance(repaired_definition.body[0].value.value, str)
+                ):
+                    docstring = repaired_definition.body[0].value.value
+                    for source_name, target_name in rename_map.items():
+                        docstring = docstring.replace(
+                            f":param {source_name}:",
+                            f":param {target_name}:",
+                        )
+                    repaired_definition.body[0].value.value = docstring
+                for repaired_parameter, approved_parameter in zip(
+                    repaired_parameters,
+                    approved_parameters,
+                ):
+                    approved_parameter.annotation = repaired_parameter.annotation
+                repaired_definition.args = approved_definition.args
+                approved_return = repaired_definition.returns
+                repaired_definition.returns = approved_return
+                ast.fix_missing_locations(repaired_tree)
+                replacement = ast.unparse(repaired_tree).rstrip() + "\n"
+                repaired_definition = repaired_tree.body[0]
         approved_signature_correction = bool(
             approved_definition is not None
             and argument_shape(original_definition.args)
@@ -1028,6 +1131,22 @@ def apply_project_edit_generated_symbol_repair(
             )
             if (
                 original_parameter.annotation is not None
+                and (
+                    repaired_parameter.annotation is None
+                    or any(
+                        isinstance(child, ast.Name) and child.id == "Any"
+                        for child in ast.walk(repaired_parameter.annotation)
+                    )
+                )
+                and preserve_existing_parameter_annotations
+            ):
+                repaired_parameter.annotation = ast.parse(
+                    original_annotation_text, mode="eval"
+                ).body
+                restored_parameter_annotations = True
+                continue
+            if (
+                original_parameter.annotation is not None
                 and original_annotation_text not in {"Any", "object"}
                 and not explicitly_invalid_annotation
                 and (
@@ -1091,6 +1210,26 @@ def apply_project_edit_generated_symbol_repair(
             and return_container_aliases.get(repaired_container, repaired_container)
             == original_container
         )
+        if (
+            original_return
+            and (
+                repaired_definition.returns is None
+                or any(
+                    isinstance(child, ast.Name) and child.id == "Any"
+                    for child in ast.walk(repaired_definition.returns)
+                )
+            )
+            and preserve_existing_return_annotation
+        ):
+            repaired_definition.returns = ast.parse(
+                original_return_text, mode="eval"
+            ).body
+            replacement = ast.unparse(repaired_definition)
+            repaired_return = ast.dump(
+                repaired_definition.returns,
+                include_attributes=False,
+            )
+            repaired_return_text = ast.unparse(repaired_definition.returns)
         if (
             original_return
             and original_return_text not in {"Any", "object"}
@@ -2069,7 +2208,13 @@ def _reconcile_existing_explicit_symbols(
         for name, kind in existing.items()
         if re.search(rf"(?<![.\w]){re.escape(name)}\b", requirement_text)
     }
-    if not mentioned_existing:
+    has_authoritative_existing_symbol = any(
+        isinstance(value, Mapping)
+        and bool(value.get("existing_declaration"))
+        and symbol_name(value) in existing
+        for value in public_symbols
+    )
+    if not mentioned_existing and not has_authoritative_existing_symbol:
         return public_symbols
     reconciled: list[Any] = []
     for value in public_symbols:
@@ -2130,6 +2275,69 @@ def _reconcile_existing_explicit_symbols(
             existing_symbol["existing_declaration"] = True
             node = existing_nodes[name]
             if isinstance(node, ast.ClassDef):
+                public_methods = [
+                    method
+                    for method in node.body
+                    if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and (
+                        not method.name.startswith("_")
+                        or method.name in {"__init__", "__len__"}
+                    )
+                ]
+                stop_terms = {
+                    "a", "an", "and", "app", "change", "do", "during",
+                    "fix", "for", "in", "issue", "likely", "modify", "of",
+                    "on", "or", "patch", "the", "this", "to", "troubleshoot",
+                    "why", "with",
+                }
+
+                def normalized_terms(value: str) -> set[str]:
+                    terms = set(re.findall(r"[a-z0-9]+", value.casefold().replace("_", " ")))
+                    normalized = {
+                        term[:-2] if term.endswith("es") and len(term) > 4
+                        else term[:-1] if term.endswith("s") and len(term) > 4
+                        else term
+                        for term in terms
+                    }
+                    return normalized - stop_terms
+
+                request_terms = normalized_terms(requirement_text)
+                explicitly_named_methods = [
+                    method
+                    for method in public_methods
+                    if re.search(
+                        rf"(?<![.\w]){re.escape(method.name)}\s*\(",
+                        requirement_text,
+                    )
+                ]
+                if explicitly_named_methods:
+                    selected_methods = explicitly_named_methods
+                else:
+                    ranked_methods: list[tuple[int, int, ast.AST]] = []
+                    concurrency_issue = bool(
+                        re.search(
+                            r"\b(?:background|freeze|freezes|main[- ]thread|threads?|workers?)\b",
+                            requirement_text,
+                            flags=re.IGNORECASE,
+                        )
+                    )
+                    for method_index, method in enumerate(public_methods):
+                        method_source = ast.unparse(method)
+                        name_overlap = request_terms & normalized_terms(method.name)
+                        source_overlap = request_terms & normalized_terms(method_source)
+                        score = (len(name_overlap) * 10) + len(source_overlap)
+                        if concurrency_issue and re.search(
+                            r"\b(?:background|QThread|ThreadPoolExecutor|threading\.Thread|workers?)\b",
+                            method_source,
+                            flags=re.IGNORECASE,
+                        ):
+                            score += 25
+                        if score:
+                            ranked_methods.append((score, -method_index, method))
+                    ranked_methods.sort(key=lambda row: (row[0], row[1]), reverse=True)
+                    selected_methods = [row[2] for row in ranked_methods[:3]]
+                    if not selected_methods:
+                        selected_methods = public_methods
                 existing_symbol["inferred_callable_signatures"] = [
                     (
                         f"{'async def' if isinstance(method, ast.AsyncFunctionDef) else 'def'} "
@@ -2140,12 +2348,7 @@ def _reconcile_existing_explicit_symbols(
                             else ""
                         )
                     )
-                    for method in node.body
-                    if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and (
-                        not method.name.startswith("_")
-                        or method.name in {"__init__", "__len__"}
-                    )
+                    for method in selected_methods
                 ]
             if isinstance(node, ast.ClassDef):
                 from tech_connector.services.class_plan_evidence_service import overlay_constructor_interface
@@ -2677,6 +2880,47 @@ def build_deterministic_project_edit_chunk_plan(
             or raw_requirement.get("resolved_owner")
             or ""
         ).strip()
+        if explicit_owner == "<module>":
+            # A local model will sometimes echo the manifest's module sentinel
+            # even when the requested behavior can only live on the one class
+            # already declared by that file.  Preserve explicit module ownership
+            # for entry points and package wiring, but do not let that weak guess
+            # discard a structurally proven UI/runtime owner.
+            existing_class_owners = [
+                item["owner"]
+                for item in file_declarations
+                if item["kind"] == "class"
+                or (
+                    item["kind"] in {"", "symbol"}
+                    and item["owner"].rsplit(".", 1)[-1][:1].isupper()
+                )
+            ]
+            class_behavior_requested = bool(
+                re.search(
+                    r"\b(?:class|constructor|method|event\s+handling|cleanup|"
+                    r"dialogs?|windows?|widgets?|buttons?|inputs?|labels?|"
+                    r"signals?|clicked|progress|mouse|keyboard|escape|threads?|"
+                    r"workers?|background|prompts?|main[- ]thread|event\s+loop|"
+                    r"freezes?)\b",
+                    text,
+                    flags=re.IGNORECASE,
+                )
+            )
+            module_behavior_requested = bool(
+                re.search(
+                    r"\b(?:module entry point|run as (?:a )?script|"
+                    r"runs?\s+standalone|standalone\s+entry\s+point|"
+                    r"executed as (?:a )?script|if\s+__name__|__main__)\b",
+                    text,
+                    flags=re.IGNORECASE,
+                )
+            )
+            if (
+                len(existing_class_owners) == 1
+                and class_behavior_requested
+                and not module_behavior_requested
+            ):
+                explicit_owner = existing_class_owners[0]
         owners: list[str] = []
         multi_owner_proven = False
         explicitly_introduced_callable_ids = [
@@ -2742,7 +2986,10 @@ def build_deterministic_project_edit_chunk_plan(
             for item in file_declarations
             if (
                 item["kind"] == "class"
-                or item["owner"].rsplit(".", 1)[-1][:1].isupper()
+                or (
+                    item["kind"] in {"", "symbol"}
+                    and item["owner"].rsplit(".", 1)[-1][:1].isupper()
+                )
             )
             and not item["owner"].rsplit(".", 1)[-1].endswith(
                 ("Error", "Exception")
@@ -3060,7 +3307,8 @@ def build_deterministic_project_edit_chunk_plan(
                 for declaration_id in active_declarations_by_path.get(path, [])
             ))
             continuation_is_explicit = bool(re.match(
-                r"^\s*(?:it|this|that|they|these|those)\b",
+                r"^\s*(?:(?:fix|repair|update|change)\s+)?"
+                r"(?:it|this|that|they|these|those)\b",
                 text,
                 flags=re.IGNORECASE,
             ))
@@ -3072,7 +3320,7 @@ def build_deterministic_project_edit_chunk_plan(
                 and re.search(
                     r"\b(?:accept|add|allow|apply|build|call|check|close|connect|"
                     r"convert|create|delete|dequeue|destroy|dispose|emit|enqueue|"
-                    r"export|find|get|generate|import|load|normalize|parse|raise|"
+                    r"export|find|get|generate|import|improve|load|make|normalize|parse|raise|"
                     r"read|reject|release|report|return|save|set|snapshot|spawn|"
                     r"update|use|validate|write)\w*\b",
                     text,
@@ -3255,7 +3503,10 @@ def build_deterministic_project_edit_chunk_plan(
                 item["declaration_id"]
                 for item in file_declarations
                 if item["kind"] == "class"
-                or item["owner"].rsplit(".", 1)[-1][:1].isupper()
+                or (
+                    item["kind"] in {"", "symbol"}
+                    and item["owner"].rsplit(".", 1)[-1][:1].isupper()
+                )
             ]
             if len(class_candidates) == 1:
                 owners = class_candidates
@@ -3269,20 +3520,62 @@ def build_deterministic_project_edit_chunk_plan(
             ]
             if len(existing_callable_candidates) == 1:
                 owners = existing_callable_candidates
+            elif len(existing_callable_candidates) > 1:
+                callable_rows = {
+                    item["owner"].rsplit(".", 1)[-1]: item["declaration_id"]
+                    for item in file_declarations
+                    if item["declaration_id"] in existing_callable_candidates
+                }
+                source_path = Path(file_declarations[0]["path"]) if file_declarations else Path()
+                try:
+                    source_tree = ast.parse(source_path.read_text(encoding="utf-8"))
+                except (OSError, SyntaxError, UnicodeDecodeError):
+                    source_tree = ast.Module(body=[], type_ignores=[])
+                request_terms = {
+                    term
+                    for term in re.findall(r"[a-z0-9]+", text.casefold())
+                    if len(term) > 2
+                    and term not in {"and", "find", "for", "make", "the", "with"}
+                }
+                ranked_callables: list[tuple[int, str]] = []
+                for node in source_tree.body:
+                    if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                        continue
+                    declaration_id = callable_rows.get(node.name)
+                    if not declaration_id:
+                        continue
+                    name_terms = set(node.name.casefold().split("_"))
+                    source_terms = set(re.findall(r"[a-z0-9]+", ast.unparse(node).casefold()))
+                    score = (len(request_terms & name_terms) * 10) + len(
+                        request_terms & source_terms
+                    )
+                    if score:
+                        ranked_callables.append((score, declaration_id))
+                ranked_callables.sort(reverse=True)
+                if ranked_callables and (
+                    len(ranked_callables) == 1
+                    or ranked_callables[0][0] > ranked_callables[1][0]
+                ):
+                    owners = [ranked_callables[0][1]]
 
         if not owners:
             class_candidates = [
                 item["declaration_id"]
                 for item in file_declarations
                 if item["kind"] == "class"
-                or item["owner"].rsplit(".", 1)[-1][:1].isupper()
+                or (
+                    item["kind"] in {"", "symbol"}
+                    and item["owner"].rsplit(".", 1)[-1][:1].isupper()
+                )
             ]
             class_owned_behavior = bool(
                 re.search(
                     r"\b[A-Za-z_][A-Za-z0-9_]*\s*\([^)]*\)"
                     r"|\.(?:clicked|triggered|toggled|accepted|rejected)\b"
                     r"|\b(?:dialogs?|windows?|widgets?|buttons?|inputs?|labels?|"
-                    r"spinboxes?|comboboxes?|event\s+filters?|mouse|keyboard|escape)\b",
+                    r"spinboxes?|comboboxes?|event\s+filters?|mouse|keyboard|escape|"
+                    r"threads?|workers?|background|prompts?|main[- ]thread|event\s+loop|"
+                    r"freezes?|indexing|progress|ready|running)\b",
                     text,
                     flags=re.IGNORECASE,
                 )
@@ -3296,7 +3589,34 @@ def build_deterministic_project_edit_chunk_plan(
                     flags=re.IGNORECASE,
                 )
             )
+            callable_class_candidates = []
+            for declaration in file_declarations:
+                if declaration["declaration_id"] not in class_candidates:
+                    continue
+                manifest_item = file_items.get(declaration["path"], {})
+                for raw_symbol in manifest_item.get("public_symbols") or []:
+                    if not isinstance(raw_symbol, Mapping):
+                        continue
+                    symbol_owner = str(
+                        raw_symbol.get("qualified_name")
+                        or raw_symbol.get("name")
+                        or raw_symbol.get("owner")
+                        or ""
+                    )
+                    if (
+                        symbol_owner == declaration["owner"]
+                        and raw_symbol.get("inferred_callable_signatures")
+                    ):
+                        callable_class_candidates.append(declaration["declaration_id"])
+                        break
+            callable_class_candidates = list(dict.fromkeys(callable_class_candidates))
             if (
+                len(callable_class_candidates) == 1
+                and class_owned_behavior
+                and not module_owned_behavior
+            ):
+                owners = callable_class_candidates
+            elif (
                 len(class_candidates) == 1
                 and class_owned_behavior
                 and not module_owned_behavior
@@ -3324,7 +3644,8 @@ def build_deterministic_project_edit_chunk_plan(
                 r"\b(?:class|constructor|method|event\s+handling|cleanup|"
                 r"dialogs?|windows?|widgets?|buttons?|inputs?|labels?|"
                 r"spinboxes?|comboboxes?|signals?|clicked|progress|mouse|"
-                r"keyboard|escape)\b"
+                r"keyboard|escape|threads?|workers?|background|prompts?|"
+                r"main[- ]thread|event\s+loop|freezes?)\b"
                 r"|\bQ[A-Z][A-Za-z0-9_]*(?:Widget|Button|Bar|Label|Box)\b",
                 text,
                 flags=re.IGNORECASE,
@@ -3334,7 +3655,10 @@ def build_deterministic_project_edit_chunk_plan(
             item["declaration_id"]
             for item in file_declarations
             if item["kind"] == "class"
-            or item["owner"].rsplit(".", 1)[-1][:1].isupper()
+            or (
+                item["kind"] in {"", "symbol"}
+                and item["owner"].rsplit(".", 1)[-1][:1].isupper()
+            )
         ]
         if module_owned_behavior and module_declarations:
             if class_owned_behavior and len(class_candidates) == 1:
@@ -3408,6 +3732,13 @@ def build_deterministic_project_edit_chunk_plan(
                 "depends_on": dependencies,
                 "reason": "deterministic structural ownership",
             })
+            if (
+                len(owners) == 1
+                and declaration_by_id[owners[0]]["owner"] != "<module>"
+                and resolved_role in {"behavior", "integration", "interaction"}
+            ):
+                for path in requirement_paths:
+                    active_declarations_by_path[path] = list(owners)
             if (
                 len(owners) == 1
                 and declaration_by_id[owners[0]]["kind"]

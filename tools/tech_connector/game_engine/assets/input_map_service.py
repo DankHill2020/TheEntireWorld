@@ -45,7 +45,7 @@ def audit_input_map(properties: Mapping[str, Any]) -> InputMapAudit:
     context_by_id = {str(item["id"]): item for item in contexts}
     if not contexts:
         diagnostics.append(InputMapDiagnostic("error", "missing_context", "Create at least one input context."))
-    occupied: dict[tuple[str, str, str, tuple[str, ...]], tuple[str, int, bool]] = {}
+    occupied: dict[tuple[int, str, str, str, tuple[str, ...]], tuple[str, int, bool]] = {}
     for action_name, action in actions.items():
         value_type = str(action.get("value_type") or "button")
         if value_type not in {"button", "axis1d", "axis2d", "axis3d"}:
@@ -53,13 +53,16 @@ def audit_input_map(properties: Mapping[str, Any]) -> InputMapAudit:
         bindings = list(action.get("bindings") or ())
         if not bindings:
             diagnostics.append(InputMapDiagnostic("warning", "unbound_action", f"{action_name} has no bindings.", action=action_name))
-        seen_for_action: set[tuple[str, str, str, tuple[str, ...]]] = set()
+        seen_for_action: set[tuple[int, str, str, str, tuple[str, ...]]] = set()
         for binding in bindings:
             context = str(binding.get("context") or "Gameplay")
             device = str(binding.get("device") or "keyboard_mouse").casefold()
             key = str(binding.get("key") or "").strip()
             modifiers = tuple(sorted(str(value).casefold() for value in binding.get("modifiers") or ()))
-            signature = (context, device, key.casefold(), modifiers)
+            player_slot = max(0, int(binding.get(
+                "player_slot", context_by_id.get(context, {}).get("player_slot", 0),
+            )))
+            signature = (player_slot, context, device, key.casefold(), modifiers)
             label = "+".join((*modifiers, key)) if modifiers else key
             if context not in context_by_id:
                 diagnostics.append(InputMapDiagnostic("error", "unknown_context", f"{action_name} uses missing context '{context}'.", context, action_name, label))
@@ -75,17 +78,18 @@ def audit_input_map(properties: Mapping[str, Any]) -> InputMapAudit:
             if previous and previous[0] != action_name:
                 diagnostics.append(InputMapDiagnostic(
                     "error", "binding_conflict",
-                    f"{label} triggers both {previous[0]} and {action_name} in {context} at priority {priority}.",
+                    f"{label} triggers both {previous[0]} and {action_name} in {context} "
+                    f"for player {player_slot + 1} at priority {priority}.",
                     context, action_name, label,
                 ))
             else:
                 occupied[signature] = (action_name, priority, consumes)
     # Same physical binding in different contexts is intentional when priorities differ; report shadowing.
-    physical: dict[tuple[str, str, tuple[str, ...]], list[tuple[str, str, int]]] = {}
+    physical: dict[tuple[int, str, str, tuple[str, ...]], list[tuple[str, str, int]]] = {}
     for signature, (action, priority, _consume) in occupied.items():
-        context, device, key, modifiers = signature
-        physical.setdefault((device, key, modifiers), []).append((context, action, priority))
-    for (_device, key, modifiers), uses in physical.items():
+        player_slot, context, device, key, modifiers = signature
+        physical.setdefault((player_slot, device, key, modifiers), []).append((context, action, priority))
+    for (_player_slot, _device, key, modifiers), uses in physical.items():
         priorities = {item[2] for item in uses}
         if len(uses) > 1 and len(priorities) > 1:
             ordered = sorted(uses, key=lambda item: item[2], reverse=True)
@@ -101,10 +105,14 @@ def _normalize_contexts(value: Any) -> list[dict[str, Any]]:
     result = []
     for index, item in enumerate(value or ()):
         if isinstance(item, str):
-            result.append({"id": item, "priority": 0, "enabled": True})
+            result.append({"id": item, "priority": 0, "enabled": True, "player_slot": 0})
         elif isinstance(item, Mapping):
             identifier = str(item.get("id") or item.get("name") or f"Context{index + 1}")
-            result.append({"id": identifier, "priority": int(item.get("priority", 0)), "enabled": bool(item.get("enabled", True))})
+            result.append({
+                "id": identifier, "priority": int(item.get("priority", 0)),
+                "enabled": bool(item.get("enabled", True)),
+                "player_slot": max(0, int(item.get("player_slot", 0))),
+            })
     return result
 
 
@@ -123,6 +131,7 @@ def _normalize_actions(value: Any) -> dict[str, dict[str, Any]]:
                 "modifiers": [str(item) for item in binding.get("modifiers") or ()],
                 "scale": float(binding.get("scale", 1.0)),
                 "consume": bool(binding.get("consume", True)),
+                "player_slot": max(0, int(binding.get("player_slot", 0))),
             })
         result[str(name)] = {"value_type": str(action.get("value_type") or "button"), "bindings": bindings}
     return result

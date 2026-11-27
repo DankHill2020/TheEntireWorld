@@ -32,7 +32,50 @@ def _reference_exists(reference):
     return bool(leaf and (cmds.ls(leaf, long=True, type="joint") or []))
 
 
-def build_quadruped_rig(plan=None):
+_MODULE_ATTR = "tcQuadrupedModuleId"
+
+
+def _tag_module_nodes(module_id, nodes):
+    """Persist module ownership so granular UI removal survives reloads."""
+    import maya.cmds as cmds
+
+    tagged = []
+    for node in nodes:
+        if not node or not cmds.objExists(node):
+            continue
+        try:
+            if not cmds.attributeQuery(_MODULE_ATTR, node=node, exists=True):
+                cmds.addAttr(node, longName=_MODULE_ATTR, dataType="string")
+            cmds.setAttr(
+                "{}.{}".format(node, _MODULE_ATTR), str(module_id), type="string"
+            )
+            tagged.append(node)
+        except Exception:
+            # Some host-managed dependency nodes cannot accept dynamic attrs.
+            # Their tagged constraints/parents still make teardown deterministic.
+            continue
+    return tagged
+
+
+def module_nodes(module_id):
+    """Return nodes owned by one generated quadruped module."""
+    import maya.cmds as cmds
+
+    matches = []
+    for plug in cmds.ls("*.{}".format(_MODULE_ATTR), long=True) or []:
+        try:
+            if cmds.getAttr(plug) == module_id:
+                matches.append(plug.rsplit(".", 1)[0])
+        except Exception:
+            continue
+    return list(dict.fromkeys(matches))
+
+
+def module_is_built(module_id):
+    return bool(module_nodes(module_id))
+
+
+def build_quadruped_rig(plan=None, module_ids=None):
     """Build all detected quadruped modules and return a validation report."""
     import maya.cmds as cmds
     from maya_tools.Rigging import create_rig
@@ -42,6 +85,7 @@ def build_quadruped_rig(plan=None):
     if plan.get("detection", {}).get("skeleton_type") != "quadruped":
         raise RuntimeError("The current scene was not detected as a quadruped.")
 
+    requested = {str(value) for value in (module_ids or []) if value}
     before = set(cmds.ls(long=True) or [])
     built = []
     skipped = []
@@ -61,6 +105,9 @@ def build_quadruped_rig(plan=None):
     try:
         for module in plan.get("modules") or []:
             module_id = module["id"]
+            if requested and module_id not in requested:
+                continue
+            module_before = set(cmds.ls(long=True) or [])
             joints = _existing(module.get("joints") or [])
             if not joints:
                 skipped.append({"module": module_id, "reason": "no existing joints"})
@@ -92,38 +139,155 @@ def build_quadruped_rig(plan=None):
                 switch_ctrl = (result or {}).get("switch_ctrl")
                 if switch_ctrl and cmds.objExists(switch_ctrl + ".ikFkBlend"):
                     cmds.setAttr(switch_ctrl + ".ikFkBlend", 0.0)
-            elif kind == "reverse_foot":
-                limb_id = module.get("parent_module")
-                limb_result = module_results.get(limb_id) or {}
-                ik_chain = list(limb_result.get("ik_chain") or [])
-                ik_ctrl = limb_result.get("ik_ctrl")
-                if not ik_ctrl or len(ik_chain) < 5 or len(joints) != 6:
-                    skipped.append({
-                        "module": module_id,
-                        "reason": "reverse foot requires a built five-joint limb and six RFL joints",
-                    })
-                    continue
-                create_rig.build_rfl_ik_and_constraints(
-                    str(module.get("side") or module_id),
-                    ik_ctrl,
-                    ik_chain[2:5],
-                    joints,
-                )
-                result = {
-                    "ik_ctrl": ik_ctrl,
-                    "ik_foot_chain": ik_chain[2:5],
-                    "rfl_joints": joints,
-                    "attributes": [
-                        "footRoll", "footBank", "toeSwivel", "showRFLCtrls"
-                    ],
-                }
+                # Reverse-foot helpers belong to the leg module. Build and tag
+                # them in the same transaction so the UI exposes one coherent
+                # front/hind limb rather than a misleading standalone module.
+                rfl_joints = _existing(module.get("rfl_joints") or [])
+                ik_chain = list((result or {}).get("ik_chain") or [])
+                ik_ctrl = (result or {}).get("ik_ctrl")
+                if rfl_joints:
+                    if not ik_ctrl or len(ik_chain) < 5 or len(rfl_joints) != 6:
+                        raise RuntimeError(
+                            "{} reverse foot requires a five-joint limb and six RFL joints".format(
+                                module_id
+                            )
+                        )
+                    create_rig.build_rfl_ik_and_constraints(
+                        str(module.get("rfl_side") or module_id),
+                        ik_ctrl,
+                        ik_chain[2:5],
+                        rfl_joints,
+                    )
+                    result["reverse_foot"] = {
+                        "ik_ctrl": ik_ctrl,
+                        "ik_foot_chain": ik_chain[2:5],
+                        "rfl_joints": rfl_joints,
+                        "attributes": [
+                            "footRoll", "footBank", "toeSwivel", "showRFLCtrls"
+                        ],
+                    }
+                toe_chains = [
+                    _existing(chain) for chain in module.get("toe_chains") or []
+                ]
+                toe_chains = [chain for chain in toe_chains if chain]
+                if toe_chains:
+                    # Follow the deforming paw, which already contains the
+                    # FK/IK blend and the reverse-foot result.  Keeping this
+                    # follower outside the bind hierarchy avoids a cycle while
+                    # making every digit inherit foot roll/bank/swivel.
+                    paw_joint = joints[-2] if len(joints) >= 2 else joints[-1]
+                    follow_name = "{}_toe_follow_grp".format(module_id)
+                    if cmds.objExists(follow_name):
+                        cmds.delete(follow_name)
+                    follow_group = cmds.createNode("transform", name=follow_name)
+                    follow_parent = parent_for(module.get("parent_role") or "root")
+                    if follow_parent:
+                        follow_group = cmds.parent(
+                            follow_group, follow_parent, absolute=True
+                        )[0]
+                    cmds.delete(cmds.parentConstraint(paw_joint, follow_group, mo=False))
+                    follow_constraint = cmds.parentConstraint(
+                        paw_joint, follow_group, mo=False
+                    )[0]
+                    toe_controls = []
+                    for toe_chain in toe_chains:
+                        rows = create_rig.create_joint_controls(
+                            toe_chain,
+                            control_shape="circle",
+                            root_parent=follow_group,
+                            sub_ctrls=False,
+                        ) or []
+                        for row in rows:
+                            create_rig.scale_ctrl_cvs_local(
+                                row["ctrl"], [0.35, 0.35, 0.35]
+                            )
+                        toe_controls.extend(rows)
+                    result["toe_controls"] = toe_controls
+                    result["toe_follow"] = {
+                        "group": follow_group,
+                        "constraint": follow_constraint,
+                        "paw_joint": paw_joint,
+                        "driven_by_reverse_foot": bool(rfl_joints),
+                    }
             elif module_id == "quadruped_head_features":
                 result = []
-                for joint in joints:
+                eye_joints = _existing(module.get("eye_joints") or [])
+                feature_joints = _existing(module.get("feature_joints") or [])
+                tongue_joints = _existing(module.get("tongue_joints") or [])
+                if not feature_joints:
+                    eye_names = {
+                        str(joint).rsplit("|", 1)[-1] for joint in eye_joints
+                    }
+                    tongue_names = {
+                        str(joint).rsplit("|", 1)[-1] for joint in tongue_joints
+                    }
+                    feature_joints = [
+                        joint for joint in joints
+                        if str(joint).rsplit("|", 1)[-1] not in eye_names | tongue_names
+                    ]
+                for joint in feature_joints:
                     result.extend(create_rig.create_joint_controls(
                         [joint], control_shape="sphere",
                         root_parent=parent_for("head"),
                     ) or [])
+                if tongue_joints:
+                    jaw_joint = next((
+                        joint for joint in feature_joints
+                        if "jaw" in str(joint).rsplit("|", 1)[-1].casefold()
+                    ), "")
+                    jaw_ctrl = _control_name(jaw_joint) if jaw_joint else ""
+                    tongue_parent = (
+                        jaw_ctrl if jaw_ctrl and cmds.objExists(jaw_ctrl)
+                        else parent_for("head")
+                    )
+                    try:
+                        from maya_tools.Rigging import quadruped_joint_placer
+                        tongue_placement = quadruped_joint_placer.place_quadruped_tongue_joints()
+                    except RuntimeError as exc:
+                        tongue_placement = {"warning": str(exc)}
+                    tongue_controls = create_rig.create_joint_controls(
+                        tongue_joints,
+                        control_shape="circle",
+                        root_parent=tongue_parent,
+                        keep_constraint=False,
+                    ) or []
+                    for row in tongue_controls:
+                        cmds.orientConstraint(
+                            row["ctrl"], row["joint"], maintainOffset=False
+                        )
+                    result.extend(tongue_controls)
+                    result.append({"tongue_placement": tongue_placement})
+                if len(eye_joints) == 2:
+                    # Use the exact biped eye system: individual eye driver
+                    # transforms, left/right aim controls, and one shared
+                    # center aim control parented beneath the head control.
+                    # The biped module wrapper also registers an independent
+                    # ``Eyes Aim`` owner, so use its shared low-level builder
+                    # directly and keep lifecycle ownership in this module.
+                    for eye_joint in eye_joints:
+                        eye_base = str(eye_joint).rsplit("|", 1)[-1]
+                        legacy_pad = "{}_ctrl_pad".format(eye_base)
+                        if cmds.objExists(legacy_pad):
+                            cmds.delete(legacy_pad)
+                    eye_system = create_rig.create_eye_aim_setup(
+                        eye_joints[0],
+                        eye_joints[1],
+                        head_ctrl=parent_for("head"),
+                    )
+                    result.append({
+                        "system": "biped_eye_aim",
+                        "joints": list(eye_joints),
+                        "nodes": eye_system,
+                        "controls": [
+                            "eye_aim_ctrl",
+                            "l_eye_aim_ctrl",
+                            "r_eye_aim_ctrl",
+                        ],
+                    })
+                elif eye_joints:
+                    raise RuntimeError(
+                        "Quadruped eye setup requires both left and right eye joints."
+                    )
             else:
                 result = create_rig.create_joint_controls(
                     joints,
@@ -137,6 +301,8 @@ def build_quadruped_rig(plan=None):
                     elif module_id == "quadruped_neck_head":
                         controls_by_role["head"] = last_control
             module_results[module_id] = result
+            module_after = set(cmds.ls(long=True) or [])
+            _tag_module_nodes(module_id, sorted(module_after - module_before))
             built.append(module_id)
 
         create_rig.delete_unused_scaffold_nodes()
@@ -164,4 +330,39 @@ def build_quadruped_rig(plan=None):
         "controls": controls,
         "missing_source_joints": missing_source_joints,
         "module_results": module_results,
+    }
+
+
+def remove_quadruped_modules(module_ids=None):
+    """Remove one or more tagged quadruped modules without touching source joints."""
+    import maya.cmds as cmds
+
+    requested = {str(value) for value in (module_ids or []) if value}
+    if not requested:
+        requested = {
+            cmds.getAttr(plug)
+            for plug in (cmds.ls("*.{}".format(_MODULE_ATTR), long=True) or [])
+            if cmds.getAttr(plug)
+        }
+    nodes_by_module = {
+        module_id: module_nodes(module_id) for module_id in sorted(requested)
+    }
+    # Delete the deepest DAG paths first. Maya safely ignores dependency nodes
+    # already removed with a parent hierarchy.
+    candidates = sorted(
+        {node for nodes in nodes_by_module.values() for node in nodes},
+        key=lambda node: node.count("|"),
+        reverse=True,
+    )
+    existing = [node for node in candidates if cmds.objExists(node)]
+    if existing:
+        cmds.delete(existing)
+    return {
+        "removed_modules": [
+            module_id for module_id, nodes in nodes_by_module.items() if nodes
+        ],
+        "deleted_count": len(existing),
+        "missing_modules": [
+            module_id for module_id, nodes in nodes_by_module.items() if not nodes
+        ],
     }

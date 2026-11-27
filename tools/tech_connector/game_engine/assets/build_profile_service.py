@@ -3,12 +3,46 @@
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
+import platform as host_platform
 from typing import Any, Mapping
+
+from tech_connector.game_engine.runtime.android_toolchain_service import android_toolchain_available
+from tech_connector.game_engine.runtime.emscripten_toolchain_service import discover_emscripten_toolchain
 
 from .asset_database_service import AssetDatabase
 
 
-SUPPORTED_BUILD_PLATFORMS = ("windows", "linux", "macos", "android", "ios", "web")
+BUILD_PLATFORM_TARGETS = (
+    "windows", "linux", "macos", "android", "ios", "web",
+    "xbox_series_xs", "ps5",
+)
+
+
+def supported_build_platforms(system: str | None = None) -> tuple[str, ...]:
+    """Return package targets actually buildable on this host.
+
+    Explicit ``system`` values remain deterministic for capability tests.  A
+    normal host query also includes the cross-compiled Android headless bundle
+    when a complete local SDK/NDK toolchain is installed.
+    """
+    host = str(system or host_platform.system()).strip().casefold()
+    targets: tuple[str, ...]
+    if host == "windows":
+        targets = ("windows",)
+    elif host == "linux":
+        targets = ("linux",)
+    elif host in {"darwin", "macos"}:
+        targets = ("macos",)
+    else:
+        targets = ()
+    if system is None and android_toolchain_available():
+        targets += ("android",)
+    if system is None and discover_emscripten_toolchain().get("available"):
+        targets += ("web",)
+    return targets
+
+
+SUPPORTED_BUILD_PLATFORMS = supported_build_platforms()
 SUPPORTED_BUILD_CONFIGURATIONS = ("development", "test", "shipping")
 
 
@@ -47,8 +81,24 @@ def plan_build_profile(database: AssetDatabase, properties: Mapping[str, Any]) -
     included = tuple(dict.fromkeys(str(item) for item in properties.get("included_levels") or () if str(item)))
     roots = tuple(dict.fromkeys((entry, *included))) if entry else included
     diagnostics: list[BuildProfileDiagnostic] = []
-    if platform not in SUPPORTED_BUILD_PLATFORMS:
+    if platform not in BUILD_PLATFORM_TARGETS:
         diagnostics.append(BuildProfileDiagnostic("error", "unsupported_platform", f"Unsupported build platform: {platform}."))
+    elif platform not in SUPPORTED_BUILD_PLATFORMS:
+        diagnostics.append(BuildProfileDiagnostic(
+            "error", "platform_toolchain_unavailable",
+            f"{platform} is a selectable target, but its native package builder and hardware qualification are not installed.",
+        ))
+    elif platform == "android":
+        diagnostics.append(BuildProfileDiagnostic(
+            "warning", "android_headless_bundle_only",
+            "Android currently builds an ARM64 headless runtime bundle for adb/device integration; "
+            "it is not yet an installable, signed, or device-qualified APK/AAB.",
+        ))
+    elif platform == "web":
+        diagnostics.append(BuildProfileDiagnostic(
+            "warning", "web_browser_qualification_required",
+            "WebAssembly/WebGL 2 packaging is available; qualify the resulting build in the target browser matrix.",
+        ))
     if configuration not in SUPPORTED_BUILD_CONFIGURATIONS:
         diagnostics.append(BuildProfileDiagnostic("error", "unsupported_configuration", f"Unsupported build configuration: {configuration}."))
     if not entry:
@@ -73,6 +123,6 @@ def plan_build_profile(database: AssetDatabase, properties: Mapping[str, Any]) -
 
 
 __all__ = [
-    "BuildProfileDiagnostic", "BuildProfilePlan", "SUPPORTED_BUILD_CONFIGURATIONS",
-    "SUPPORTED_BUILD_PLATFORMS", "plan_build_profile",
+    "BUILD_PLATFORM_TARGETS", "BuildProfileDiagnostic", "BuildProfilePlan", "SUPPORTED_BUILD_CONFIGURATIONS",
+    "SUPPORTED_BUILD_PLATFORMS", "plan_build_profile", "supported_build_platforms",
 ]

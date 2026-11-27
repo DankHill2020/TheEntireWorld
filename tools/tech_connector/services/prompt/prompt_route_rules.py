@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 from dataclasses import asdict, dataclass, field
+import json
 from pathlib import Path
 import re
 from typing import Any
@@ -15,6 +16,7 @@ from tech_connector.services.prompt.prompt_intent_service import (
 ENGINE_PROVIDERS = {"action_graph", "connection_status", "project_health", "target_discovery", "project_search", "import_coverage"}
 
 HOST_ALIASES = {
+    "tech_connector": ("tech connector engine", "tc engine", "our engine", "native engine"),
     "maya": ("maya", "mayya"),
     "unreal": ("unreal", "ue5", "ue4", "unrel"),
     "blender": ("blender",),
@@ -1568,7 +1570,11 @@ def _is_unreal_live_query(lower: str) -> bool:
         return False
     if re.search(r"\b(create|make|build|spawn|duplicate|delete|remove|set|modify|change|compile|save|write)\b", lower):
         return False
-    query_words = re.search(r"\b(what|which|show|list|get|inspect|scan|find|current|loaded|active|selected|where)\b", lower)
+    query_words = re.search(
+        r"\b(what|which|show|list|get|inspect|scan|find|assess|audit|review|analy[sz]e|"
+        r"identify|determine|explain|current|loaded|active|selected|where)\b",
+        lower,
+    )
     unreal_terms = re.search(
         r"\b(selection|selected|actor|actors|asset|assets|level|world|blueprint|blueprints|skeleton|skeletons|mesh|meshes|static mesh|"
         r"animation|animations|plugin|plugins|component|components|project|snapshot|reference|references|dependency|dependencies|"
@@ -1576,6 +1582,99 @@ def _is_unreal_live_query(lower: str) -> bool:
         lower,
     )
     return bool(query_words and unreal_terms)
+
+
+def _is_unreal_blueprint_read_query(lower: str) -> bool:
+    """Recognize Blueprint understanding requests before semantic op ranking.
+
+    Blueprint mutation operations contain many of the same nouns as inspection
+    prompts.  Read intent therefore has to be established before fuzzy
+    operation matching is allowed to rank graph-edit callables.
+    """
+    if not re.search(r"\b(?:blueprints?|bp_[a-z0-9_]+|character bp|anim(?:ation)? bp)\b", lower):
+        return False
+    if re.search(
+        r"\b(?:create|make|build|add|remove|delete|modify|change|edit|rewrite|replace|"
+        r"connect|disconnect|wire|rewire|compile|save|set)\b",
+        lower,
+    ):
+        return False
+    return bool(
+        re.search(
+            r"\b(?:what|which|show|list|get|inspect|scan|find|assess|audit|review|"
+            r"analy[sz]e|identify|determine|explain|understand|inventory)\b",
+            lower,
+        )
+    )
+
+
+_UNREAL_NATURAL_STOP_WORDS = {
+    "a", "an", "and", "can", "could", "current", "currently", "everything", "for", "from",
+    "here", "in", "into", "me", "my", "of", "on", "our", "please", "selected", "that",
+    "the", "these", "this", "those", "to", "unreal", "ue4", "ue5", "with", "you",
+}
+
+
+def _unreal_natural_tokens(text: str) -> set[str]:
+    lower = str(text or "").lower()
+    lower = re.sub(r"\bplay\s+in\s+(?:the\s+)?editor\b", " pie ", lower)
+    aliases = {
+        "add": "create", "adding": "create", "added": "create", "creates": "create", "creating": "create",
+        "build": "create", "building": "create", "built": "create", "make": "create", "making": "create",
+        "deleting": "delete", "deleted": "delete", "removing": "delete", "remove": "delete",
+        "renaming": "rename", "renamed": "rename", "opening": "open", "opened": "open",
+        "connecting": "connect", "connected": "connect", "wire": "connect", "wiring": "connect",
+        "linked": "connect", "link": "connect", "compiling": "compile", "compiled": "compile",
+        "saving": "save", "saved": "save", "starting": "begin", "start": "begin",
+        "stopping": "end", "stop": "end", "ending": "end", "refs": "reference",
+        "references": "reference", "errors": "error", "warnings": "warning",
+        "blueprints": "blueprint", "nodes": "node", "pins": "pin", "graphs": "graph",
+        "assets": "asset", "actors": "actor", "levels": "level", "variables": "variable",
+        "components": "component", "animations": "animation", "anim": "animation",
+        "notifies": "notify", "functions": "function", "actions": "action",
+    }
+    tokens = set()
+    for raw in re.findall(r"[a-z][a-z0-9_]*", lower):
+        token = aliases.get(raw, raw)
+        if token not in _UNREAL_NATURAL_STOP_WORDS:
+            tokens.add(token)
+    return tokens
+
+
+def _natural_unreal_catalog_operation_from_text(text: str, operations: dict[str, Any]) -> str:
+    """Select a uniquely strong catalog match for reordered natural commands."""
+    query = _unreal_natural_tokens(text)
+    if len(query) < 2:
+        return ""
+    action_terms = {
+        "create", "delete", "rename", "duplicate", "open", "connect", "disconnect",
+        "compile", "save", "begin", "end", "find", "get", "inspect", "scan", "validate",
+        "set", "apply", "attach", "spawn", "import", "export", "move", "focus", "select",
+        "rollback", "restore", "execute", "author", "read", "probe", "assess",
+        "preflight", "resolve", "render", "retry", "publish",
+    }
+    query_actions = query & action_terms
+    if not query_actions:
+        return ""
+    ranked: list[tuple[float, str]] = []
+    for key, operation in operations.items():
+        label = re.sub(r"^unreal\s+", "", str(getattr(operation, "label", "") or ""), flags=re.IGNORECASE)
+        signature = _unreal_natural_tokens(f"{key.replace('.', ' ')} {label}")
+        if not signature or not (query_actions & signature):
+            continue
+        shared = query & signature
+        query_coverage = len(shared) / len(query)
+        signature_coverage = len(shared) / len(signature)
+        score = (0.78 * query_coverage) + (0.22 * signature_coverage)
+        ranked.append((score, key))
+    if not ranked:
+        return ""
+    ranked.sort(reverse=True)
+    best_score, best_key = ranked[0]
+    second_score = ranked[1][0] if len(ranked) > 1 else 0.0
+    if best_score < 0.62 or best_score - second_score < 0.07:
+        return ""
+    return best_key
 
 
 def _known_unreal_operation_from_text(text: str) -> dict[str, Any]:
@@ -1596,6 +1695,27 @@ def _known_unreal_operation_from_text(text: str) -> dict[str, Any]:
         build_unreal_editable_character_fx_params = None
         unreal_navigation_operation_from_text = None
         unreal_prompt_to_operation = None
+    # Exact catalog references must win before heuristic intent inference.  A
+    # label such as "Add Blueprint Node" is already an unambiguous operation
+    # selection and must not be stolen by a generic prototype matcher.
+    exact_matches = _explicit_unreal_catalog_operations_from_text(text, UNREAL_OPERATIONS)
+    if exact_matches:
+        selected = max(exact_matches, key=lambda row: (int(row.get("match_length") or 0), len(str(row.get("operation_key") or ""))))
+        key = str(selected["operation_key"])
+        op = UNREAL_OPERATIONS[key]
+        keyword_args = _unreal_natural_operation_arguments(text, op)
+        keyword_args.update(_unreal_inline_operation_arguments(text, op))
+        return {
+            "operation_key": key,
+            "function": str(getattr(op, "function", "") or ""),
+            "mutates_project": bool(getattr(op, "mutates_project", False)),
+            "required": [
+                name for name in list(getattr(op, "required", ()) or ())
+                if keyword_args.get(name) in (None, "")
+            ],
+            "keyword_args": keyword_args,
+            "grounding": "exact_catalog_reference",
+        }
     navigation_context = bool(
         re.search(r"\b(unreal|ue5|ue4|blueprint|anim blueprint|control rig|asset|assets)\b", lower)
         or re.search(r"/game/", lower)
@@ -1615,19 +1735,71 @@ def _known_unreal_operation_from_text(text: str) -> dict[str, Any]:
                 ],
                 "keyword_args": dict(navigation_params or {}),
             }
-    inspect_blueprint_context = bool(
-        re.search(r"\b(inspect|scan|list|show|get)\b", lower)
-        and re.search(r"\b(blueprint|graphs?|variables?|components?|bp_[A-Za-z0-9_]+)\b", lower)
+    explicit_blueprint_variable_key = ""
+    if (
+        re.search(r"\b(?:add|create|make)\b", lower)
+        and re.search(r"\bvariables?\b", lower)
+        and re.search(r"\bblueprints?\b", lower)
+    ):
+        explicit_blueprint_variable_key = (
+            "blueprint.add_import_variables"
+            if re.search(r"\b(?:imported?|animation\s+curves?|curve\s+variables?)\b", lower)
+            else "blueprint.create_variable"
+        )
+    if explicit_blueprint_variable_key in UNREAL_OPERATIONS:
+        op = UNREAL_OPERATIONS[explicit_blueprint_variable_key]
+        keyword_args = _unreal_natural_operation_arguments(text, op)
+        keyword_args.update(_unreal_inline_operation_arguments(text, op))
+        return {
+            "operation_key": explicit_blueprint_variable_key,
+            "function": str(getattr(op, "function", "") or ""),
+            "mutates_project": bool(getattr(op, "mutates_project", False)),
+            "required": [
+                name for name in list(getattr(op, "required", ()) or ())
+                if keyword_args.get(name) in (None, "")
+            ],
+            "keyword_args": keyword_args,
+            "grounding": "explicit_blueprint_variable_intent",
+        }
+    explicit_sequence_interchange_key = ""
+    if re.search(r"\bpreflight\b", lower) and re.search(r"\b(?:sequence|cinematic|json|interchange)\b", lower):
+        explicit_sequence_interchange_key = "sequencer.preflight_import_json"
+    elif re.search(r"\b(?:create|import|build|make)\b", lower) and re.search(r"\b(?:cinematic|sequence)\b", lower) and re.search(r"\b(?:json|interchange)\b", lower):
+        explicit_sequence_interchange_key = "sequencer.create_cinematic_from_json"
+    if explicit_sequence_interchange_key in UNREAL_OPERATIONS:
+        op = UNREAL_OPERATIONS[explicit_sequence_interchange_key]
+        keyword_args = _unreal_natural_operation_arguments(text, op)
+        keyword_args.update(_unreal_inline_operation_arguments(text, op))
+        return {
+            "operation_key": explicit_sequence_interchange_key,
+            "function": str(getattr(op, "function", "") or ""),
+            "mutates_project": bool(getattr(op, "mutates_project", False)),
+            "required": [
+                name for name in list(getattr(op, "required", ()) or ())
+                if keyword_args.get(name) in (None, "")
+            ],
+            "keyword_args": keyword_args,
+            "grounding": "explicit_sequence_interchange_intent",
+        }
+    inspect_blueprint_context = _is_unreal_blueprint_read_query(lower)
+    natural_inferred_key = _natural_unreal_catalog_operation_from_text(text, UNREAL_OPERATIONS)
+    inferred_key = natural_inferred_key
+    if not inferred_key:
+        inferred_key = unreal_prompt_to_operation(text) if callable(unreal_prompt_to_operation) else ""
+    blueprint_feature_assessment = bool(
+        inspect_blueprint_context
+        and re.search(r"\b(?:abilit(?:y|ies)|feature|system|mechanic|behavior|behaviour)\b", lower)
     )
-    inferred_key = unreal_prompt_to_operation(text) if callable(unreal_prompt_to_operation) else ""
-    if inspect_blueprint_context and "blueprint.scan" in UNREAL_OPERATIONS:
+    if blueprint_feature_assessment and "blueprint.assess_features" in UNREAL_OPERATIONS:
+        inferred_key = "blueprint.assess_features"
+    elif inspect_blueprint_context and "blueprint.scan" in UNREAL_OPERATIONS:
         inferred_key = "blueprint.scan"
     if inferred_key and inferred_key in UNREAL_OPERATIONS:
         op = UNREAL_OPERATIONS[inferred_key]
-        keyword_args: dict[str, Any] = {}
+        keyword_args: dict[str, Any] = _unreal_natural_operation_arguments(text, op)
         if inferred_key == "niagara.attach_editable_character_fx" and callable(build_unreal_editable_character_fx_params):
             keyword_args.update(build_unreal_editable_character_fx_params(text))
-        if inferred_key in {"assets.inspect", "blueprint.scan", "navigation.open_asset"}:
+        if inferred_key in {"assets.inspect", "blueprint.scan", "blueprint.assess_features", "navigation.open_asset"}:
             asset_ref = ""
             if callable(extract_unreal_package_like_path):
                 asset_ref = str(extract_unreal_package_like_path(text) or "")
@@ -1635,15 +1807,33 @@ def _known_unreal_operation_from_text(text: str) -> dict[str, Any]:
                 asset_ref = str(extract_unreal_asset_name(text) or "")
             if asset_ref:
                 keyword_args["asset_path"] = asset_ref
+        required = [
+            name for name in list(getattr(op, "required", ()) or ())
+            if not keyword_args.get(name)
+        ]
+        contextual_blueprint_target = bool(
+            inferred_key in {"blueprint.scan", "blueprint.assess_features"}
+            and not keyword_args.get("asset_path")
+            and re.search(
+                r"\b(?:this|current|active|selected|our|the)\s+(?:character\s+)?blueprint\b|"
+                r"\bcharacter\s+blueprint\b",
+                lower,
+            )
+        )
+        if contextual_blueprint_target:
+            # The host-side Blueprint resolver safely checks the selected asset,
+            # selected actor class, and active level's configured character.
+            required = [name for name in required if name != "asset_path"]
+            keyword_args["asset_path"] = ""
+        if inferred_key == "blueprint.assess_features":
+            keyword_args["feature_query"] = text
         return {
             "operation_key": inferred_key,
             "function": str(getattr(op, "function", "") or ""),
             "mutates_project": bool(getattr(op, "mutates_project", False)),
-            "required": [
-                name for name in list(getattr(op, "required", ()) or ())
-                if not keyword_args.get(name)
-            ],
+            "required": required,
             "keyword_args": keyword_args,
+            "grounding": "natural_catalog_match" if natural_inferred_key == inferred_key else "heuristic_catalog_match",
         }
     for key, op in UNREAL_OPERATIONS.items():
         function = str(getattr(op, "function", "") or "")
@@ -1666,6 +1856,183 @@ def _known_unreal_operation_from_text(text: str) -> dict[str, Any]:
             "keyword_args": {},
         }
     return {}
+
+
+def _explicit_unreal_catalog_operations_from_text(
+    text: str,
+    operations: dict[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Return non-overlapping exact operation references in prompt order."""
+    if operations is None:
+        try:
+            from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS
+            operations = UNREAL_OPERATIONS
+        except Exception:
+            operations = {}
+    source = str(text or "")
+    source_lower = source.lower()
+    candidates: list[dict[str, Any]] = []
+    for key, operation in operations.items():
+        function = str(getattr(operation, "function", "") or "")
+        label = str(getattr(operation, "label", "") or "")
+        description = str(getattr(operation, "description", "") or "").strip().rstrip(".")
+        stripped_label = re.sub(r"^unreal\s+", "", label, flags=re.IGNORECASE).strip()
+        aliases = (key, key.replace(".", " "), function, label, stripped_label, description)
+        for alias in aliases:
+            if not alias:
+                continue
+            alias_lower = alias.lower()
+            start = source_lower.find(alias_lower)
+            while start >= 0:
+                end = start + len(alias_lower)
+                before_ok = start == 0 or not (source_lower[start - 1].isalnum() or source_lower[start - 1] == "_")
+                after_ok = end == len(source_lower) or not (source_lower[end].isalnum() or source_lower[end] == "_")
+                if before_ok and after_ok:
+                    matched_text = source[start:end]
+                    candidates.append({
+                        "operation_key": key,
+                        "start": start,
+                        "end": end,
+                        "match_length": end - start,
+                        "matched_text": matched_text,
+                    })
+                    break
+                start = source_lower.find(alias_lower, start + 1)
+    selected: list[dict[str, Any]] = []
+    for candidate in sorted(candidates, key=lambda row: (row["start"], -row["match_length"])):
+        if any(
+            candidate["operation_key"] == row["operation_key"]
+            or not (candidate["end"] <= row["start"] or candidate["start"] >= row["end"])
+            for row in selected
+        ):
+            continue
+        selected.append(candidate)
+    return sorted(selected, key=lambda row: row["start"])
+
+
+def _unreal_inline_operation_arguments(text: str, operation: Any) -> dict[str, Any]:
+    """Parse universal JSON or key=value arguments for any Unreal operation."""
+    source = str(text or "")
+    values: dict[str, Any] = {}
+    object_match = re.search(r"\{.*\}", source, re.DOTALL)
+    if object_match:
+        try:
+            parsed = json.loads(object_match.group(0))
+            if isinstance(parsed, dict):
+                values.update(parsed.get("kwargs") if isinstance(parsed.get("kwargs"), dict) else parsed)
+        except (TypeError, ValueError, json.JSONDecodeError):
+            pass
+    slot_names = [
+        *list(getattr(operation, "required", ()) or ()),
+        *list(dict(getattr(operation, "optional", {}) or {}).keys()),
+    ]
+    for name in slot_names:
+        pattern = rf"(?<![A-Za-z0-9_]){re.escape(name)}\s*=\s*(?P<value>\"[^\"]*\"|'[^']*'|[^,;\s]+)"
+        match = re.search(pattern, source, re.IGNORECASE)
+        if not match:
+            continue
+        raw = match.group("value").strip()
+        try:
+            values[name] = ast.literal_eval(raw)
+        except (SyntaxError, ValueError):
+            lowered = raw.lower()
+            values[name] = True if lowered == "true" else False if lowered == "false" else raw
+    return values
+
+
+def _unreal_natural_operation_arguments(text: str, operation: Any) -> dict[str, Any]:
+    """Extract only high-confidence values from ordinary operation phrasing."""
+    source = str(text or "")
+    lower = source.lower()
+    required = list(getattr(operation, "required", ()) or ())
+    optional = list(dict(getattr(operation, "optional", {}) or {}).keys())
+    slots = set(required + optional)
+    values: dict[str, Any] = {}
+    paths = list(dict.fromkeys(re.findall(r"/Game/[A-Za-z0-9_./-]+", source, re.IGNORECASE)))
+    path_slots = [
+        slot for slot in required
+        if slot.endswith("_path") or slot in {"asset_path", "target_asset", "source_asset"}
+    ]
+    if "asset_paths" in slots and paths:
+        values["asset_paths"] = paths
+    elif len(paths) == 1 and len(path_slots) == 1:
+        values[path_slots[0]] = paths[0]
+    elif len(paths) >= 2 and {"asset_path", "destination_path"}.issubset(slots):
+        values["asset_path"], values["destination_path"] = paths[0], paths[1]
+
+    rename = re.search(
+        r"\brename\b.+?\bto\s+(?:['\"](?P<quoted>[^'\"]+)['\"]|(?P<plain>[A-Za-z_][A-Za-z0-9_]*))",
+        source,
+        re.IGNORECASE,
+    )
+    if "new_name" in slots and rename:
+        values["new_name"] = str(rename.group("quoted") or rename.group("plain") or "")
+
+    key = re.search(r"\b(?:inject|press|release)\s+(?:the\s+)?(?:key\s+)?(?P<key>[A-Za-z0-9_+.-]+)", source, re.IGNORECASE)
+    if "key_name" in slots and key:
+        values["key_name"] = key.group("key")
+
+    seconds = re.search(r"\b(?P<seconds>\d+(?:\.\d+)?)\s*(?:seconds?|secs?|s)\b", lower)
+    if "wait_seconds" in slots and seconds:
+        values["wait_seconds"] = float(seconds.group("seconds"))
+
+    for slot in slots:
+        if not slot.endswith("_name") or slot in values or slot == "new_name":
+            continue
+        words = re.escape(slot.replace("_", " "))
+        match = re.search(
+            rf"\b{words}\s+(?:named|called|=|is)\s+(?:['\"](?P<quoted>[^'\"]+)['\"]|(?P<plain>[A-Za-z_][A-Za-z0-9_]*))",
+            source,
+            re.IGNORECASE,
+        )
+        if match:
+            values[slot] = str(match.group("quoted") or match.group("plain") or "")
+    return values
+
+
+def _unreal_scoped_operation_arguments(
+    text: str,
+    operation_key: str,
+    operation: Any,
+    *,
+    segment: str = "",
+) -> dict[str, Any]:
+    """Resolve arguments belonging to one operation in a compound prompt.
+
+    Natural-language clauses are parsed only inside the operation's own
+    segment. Structured workflows may instead use either an operation-keyed
+    object or an ``operations`` array containing ``operation`` and ``kwargs``.
+    """
+    slot_names = {
+        *list(getattr(operation, "required", ()) or ()),
+        *list(dict(getattr(operation, "optional", {}) or {}).keys()),
+    }
+    source = str(text or "")
+    object_match = re.search(r"\{.*\}", source, re.DOTALL)
+    parsed: Any = None
+    if object_match:
+        try:
+            parsed = json.loads(object_match.group(0))
+        except (TypeError, ValueError, json.JSONDecodeError):
+            parsed = None
+    candidates: list[dict[str, Any]] = []
+    if isinstance(parsed, dict):
+        direct = parsed.get(operation_key)
+        if isinstance(direct, dict):
+            candidates.append(direct.get("kwargs") if isinstance(direct.get("kwargs"), dict) else direct)
+        rows = parsed.get("operations")
+        if isinstance(rows, list):
+            for row in rows:
+                if not isinstance(row, dict) or str(row.get("operation") or row.get("operation_key") or "") != operation_key:
+                    continue
+                kwargs = row.get("kwargs") or row.get("arguments") or row.get("params")
+                if isinstance(kwargs, dict):
+                    candidates.append(kwargs)
+    values: dict[str, Any] = _unreal_natural_operation_arguments(segment or operation_key, operation)
+    for candidate in candidates:
+        values.update({key: value for key, value in candidate.items() if key in slot_names})
+    values.update(_unreal_inline_operation_arguments(segment or operation_key, operation))
+    return values
 
 
 def _has_no_execute_guard(lower: str) -> bool:
@@ -1748,11 +2115,14 @@ def _is_unreal_graph_operation_planning_request(lower: str) -> bool:
     text = lower or ""
     if "unreal" not in text and not re.search(r"\b(?:bp|abp|bpc|niagara|control rig|metasound|pcg)\b", text):
         return False
-    if not re.search(r"\b(graph|event\s*graph|eventgraph|anim\s*graph|animgraph|blueprint|node|nodes|pin|pins|operation|operations)\b", text):
+    if not re.search(r"\b(graph|graphs|event\s*graph|eventgraph|anim\s*graph|animgraph|blueprint|node|nodes|pin|pins|operation|operations)\b", text):
         return False
     if not re.search(r"\b(report|show|list|what|which|available|possible|plan|preview|inspect|explain)\b", text):
         return False
-    return bool(re.search(r"\b(add|adding|insert|connect|rewire|modify|edit|create|print string|reroute)\b", text))
+    # Read-only Blueprint inventories are graph capability requests too. They
+    # must not fall back to source-code search merely because no mutation verb
+    # is present (for example, "inspect BP_X and list graphs and variables").
+    return True
 
 
 def _maya_rigging_prerequisite_decision(
@@ -2138,6 +2508,20 @@ def _finalize_decision(decision: PromptRouteDecision, lower: str) -> PromptRoute
             "risk_level": "high",
             "requires_dcc_connection": True,
             "requires_fresh_index": True,
+        },
+        "native_engine_capability": {
+            "execution_route": "engine.native_capability",
+            "handler_id": "NativeEngineCapabilityHandler",
+            "operation_mode": "query",
+            "target_type": "native_gameplay_asset",
+            "execution_environment": "tech_connector",
+            "mutation_scope": "read_only",
+            "analysis_depth": "graph",
+            "context_resolvers": ["active_native_asset", "asset_database", "inheritance", "dependency_graph"],
+            "deterministic_steps": ["resolve_active_asset", "trace_inheritance", "trace_references", "inspect_graphs", "format_evidence"],
+            "model_capability": "none",
+            "risk_level": "low",
+            "can_execute_directly": True,
         },
         "dcc_prototype": {
             "execution_route": "dcc.prototype_pipeline",

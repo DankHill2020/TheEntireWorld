@@ -384,6 +384,8 @@ class ThreeDMeshPainterViewportMixin03:
         self.canvas.update()
 
     def schedule_paint_canvas_update(self, *, force: bool = False, interval_ms: int = 34) -> None:
+        if bool(getattr(self, "_viewport_rendering_suspended", False)):
+            return
         interval_ms = max(1, int(interval_ms))
         now = time.perf_counter()
         if force or now - float(getattr(self, "_last_paint_canvas_update_s", 0.0)) >= interval_ms / 1000.0:
@@ -403,9 +405,69 @@ class ThreeDMeshPainterViewportMixin03:
 
     def _flush_paint_canvas_update(self) -> None:
         self._paint_canvas_update_pending = False
+        if bool(getattr(self, "_viewport_rendering_suspended", False)):
+            return
         self._last_paint_canvas_update_s = time.perf_counter()
         if getattr(self, "canvas", None) is not None:
             self.canvas.update()
+
+    def set_viewport_rendering_suspended(self, suspended: bool) -> None:
+        """Quiesce expensive rendering and live polling while Garden is covered."""
+        suspended = bool(suspended)
+        if suspended == bool(getattr(self, "_viewport_rendering_suspended", False)):
+            return
+        self._viewport_rendering_suspended = suspended
+        periodic = ("live_refresh_timer", "simulation_timer", "camera_drive_lock_timer")
+        if suspended:
+            self._viewport_periodic_timers_to_resume = {
+                name for name in periodic
+                if getattr(self, name, None) is not None and getattr(self, name).isActive()
+            }
+            for name in periodic + (
+                "timeline_refresh_timer", "resolved_shaded_frame_timer", "camera_drive_timer",
+            ):
+                timer = getattr(self, name, None)
+                if timer is not None:
+                    timer.stop()
+            for name in (
+                "_suspend_async_dcc_camera_drive", "_suspend_async_dcc_scene_refresh",
+                "_suspend_async_full_dcc_scene_refresh", "stop_dcc_viewport_stream",
+            ):
+                operation = getattr(self, name, None)
+                if callable(operation):
+                    operation()
+        canvas = getattr(self, "canvas", None)
+        if canvas is not None:
+            canvas.setUpdatesEnabled(not suspended)
+        gpu = getattr(self, "gpu_viewport", None)
+        if gpu is not None:
+            gpu.setUpdatesEnabled(not suspended)
+        if suspended:
+            return
+        for name in set(getattr(self, "_viewport_periodic_timers_to_resume", set())):
+            timer = getattr(self, name, None)
+            if timer is not None:
+                timer.start()
+        self._viewport_periodic_timers_to_resume = set()
+        if (
+            getattr(self, "gpu_viewport_enabled", False)
+            and getattr(self, "gpu_viewport", None) is None
+            and not getattr(self, "_initial_gpu_install_scheduled", False)
+            and self.isVisible()
+        ):
+            self._initial_gpu_install_scheduled = True
+            QTimer.singleShot(0, self._finish_initial_gpu_viewport_install)
+        if (
+            bool(getattr(self, "live_dcc_refresh_btn", None) and self.live_dcc_refresh_btn.isChecked())
+            and getattr(self, "live_refresh_timer", None) is not None
+        ):
+            self.live_refresh_timer.start()
+        if str(getattr(self, "viewport_display_source", "") or "").casefold() == "dcc":
+            start_stream = getattr(self, "start_dcc_viewport_stream", None)
+            if callable(start_stream):
+                start_stream(getattr(self, "active_dcc_view_provider", ""))
+        if canvas is not None:
+            canvas.update()
 
     def load_custom_brush_alpha(self) -> None:
         path, _selected_filter = QFileDialog.getOpenFileName(

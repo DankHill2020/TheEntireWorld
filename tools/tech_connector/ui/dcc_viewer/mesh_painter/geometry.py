@@ -2190,6 +2190,9 @@ class ThreeDMeshCanvas(QWidget):
             return lights
 
         scene_lights = visible_scene_lights()
+        # Camera basis is constant for the entire paint. Computing it per face
+        # dominated the CPU fallback at otherwise modest scene sizes.
+        _paint_camera_forward, paint_camera_right, paint_camera_up = camera.view_axes()
 
         def lit_color(
             base: QColor,
@@ -2220,13 +2223,15 @@ class ThreeDMeshCanvas(QWidget):
             view_direction = _vec_normalize(_vec_sub(camera.eye, face_center), (0.0, 0.0, -1.0))
             if _vec_dot(normal, view_direction) < 0.0:
                 normal = tuple(-value for value in normal)
-            _forward, camera_right, camera_up = camera.view_axes()
             key_direction = _vec_normalize(
-                _vec_add(view_direction, _vec_add(_vec_scale(camera_up, 0.45), _vec_scale(camera_right, 0.3))),
+                _vec_add(
+                    view_direction,
+                    _vec_add(_vec_scale(paint_camera_up, 0.45), _vec_scale(paint_camera_right, 0.3)),
+                ),
                 view_direction,
             )
             fill_direction = _vec_normalize(
-                _vec_sub(view_direction, _vec_scale(camera_right, 0.55)), view_direction,
+                _vec_sub(view_direction, _vec_scale(paint_camera_right, 0.55)), view_direction,
             )
             key_response = max(0.0, _vec_dot(normal, key_direction))
             fill_response = max(0.0, _vec_dot(normal, fill_direction))

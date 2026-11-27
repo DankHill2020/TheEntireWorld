@@ -133,10 +133,16 @@ class CognitivePromptRouter:
             lower
         )) or bool(referenced_files or referenced_symbols or is_placement_query)
 
-        is_connection_status_query = bool(re.search(
-            r"\b(status|connected|connection|active|ping)\b",
-            lower
-        )) and bool(re.search(r"\b(check|report|show|find|list)\b", lower)) and not wants_mutation and not re.search(r"\b(compile|create|make|add|edit|modify|run|execute)\b", lower)
+        connection_subject = bool(re.search(r"\b(connected|connection|ping)\b", lower)) or (
+            bool(re.search(r"\b(status|active|online)\b", lower))
+            and bool(re.search(r"\b(dcc|host|application|maya|unreal|blender|houdini|unity|substance)\b", lower))
+        )
+        is_connection_status_query = (
+            connection_subject
+            and bool(re.search(r"\b(check|report|show|find|list|am|is|are)\b", lower))
+            and not wants_mutation
+            and not re.search(r"\b(compile|create|make|add|edit|modify|run|execute)\b", lower)
+        )
         
         # 3. Dynamic Host & Connection Resolution
         # Rather than static string checks, we map keywords to potential execution targets.
@@ -451,8 +457,15 @@ def _upgrade_route_decision_impl(prompt: str, baseline: PromptRouteDecision, **k
     project_feature_baseline = (
         baseline.route == "target_discovery"
         and baseline.provider == "target_discovery"
-        and baseline.intent_category
-        in {"gameplay_feature_implementation", "dcc_tool_code_edit", "code_modification", "project_code_edit"}
+        and (
+            baseline.intent_category
+            in {
+                "gameplay_feature_implementation", "dcc_tool_code_edit",
+                "code_modification", "project_code_edit", "read_only_code_planning",
+                "documentation_code_edit", "failure_repair",
+            }
+            or baseline.operation_mode in {"plan", "plan_or_edit"}
+        )
     )
     explicit_live_execution = bool(
         re.search(r"\b(run|execute|call)\b", lower)
@@ -460,6 +473,16 @@ def _upgrade_route_decision_impl(prompt: str, baseline: PromptRouteDecision, **k
         or re.search(r"\bexport\b.*\bimport\b", lower)
     )
     if project_feature_baseline and analysis.route in {"action_graph", "dcc_execute"} and not explicit_live_execution:
+        analysis.route = baseline.route
+        analysis.intent_category = baseline.intent_category
+        analysis.requires_plan = baseline.requires_plan
+        analysis.requires_confirmation = baseline.requires_confirmation
+        analysis.confidence = min(analysis.confidence, baseline.confidence)
+        analysis.reasons = []
+    elif project_feature_baseline and analysis.route in {"chat", "connection_status", "project_search"}:
+        # A generic explanation/status classifier must not erase a grounded
+        # code-target discovery decision for requests such as "propose the
+        # code path and tests" or "plan this project UI change."
         analysis.route = baseline.route
         analysis.intent_category = baseline.intent_category
         analysis.requires_plan = baseline.requires_plan

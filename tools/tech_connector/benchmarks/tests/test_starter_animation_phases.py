@@ -72,10 +72,55 @@ class StarterAnimationProjectTests(unittest.TestCase):
             document,_=load_federated_scene(scene)
             controller=json.loads(api.database.asset(receipt['locomotion_controller_asset_id']).source_path.read_text())['properties']
             self.assertTrue(set(controller['animation_slots'].values()) <= set(document.rig_graph.animation))
+            self.assertEqual(7.4, controller['movement']['sprint_speed'])
+            self.assertEqual('tc_sprint', controller['animation_slots']['sprint_forward'])
+            self.assertEqual('tc_melee', controller['animation_slots']['melee'])
+            runtime=document.metadata['runtime_world']
+            self.assertEqual('john', runtime['default_character_id'])
+            self.assertTrue(document.metadata['default_character']['ready_for_runtime'])
+            self.assertEqual(241, document.metadata['default_character']['joint_count'])
+            motion_library=document.metadata['default_character']['motion_library']
+            self.assertIn('CC0-1.0', motion_library['license'])
+            self.assertIn('CC BY 3.0', motion_library['license'])
+            self.assertIn('kinemiq.app/sources', motion_library['source_url'])
+            credited_roles={role for row in motion_library['attributions'] for role in row['roles']}
+            self.assertTrue({'idle','walk','run','sprint','crouch_idle','crouch_walk',
+                             'crawl_idle','crawl','jump_start','jump_loop','land','melee'} <= credited_roles)
+            motion_sources={row['source_url'] for row in document.metadata['default_character']['motion_library']['sources']}
+            self.assertTrue(any('quaternius.com' in value for value in motion_sources))
+            self.assertTrue(any('accad.osu.edu' in value for value in motion_sources))
+            player=next(row for row in runtime['entities'] if row['name']=='Player')
+            self.assertEqual('john', player['render']['presentation_variant'])
+            self.assertEqual('john::Armature::combined', player['render']['skin_binding'])
+            self.assertTrue(player['collider']['world_up'])
+            self.assertEqual(['john::Armature::combined'], list(document.rig_graph.skins))
+            self.assertTrue(all(
+                curve['node_id'].startswith('john::native_fbx::Armature::')
+                for take in document.rig_graph.animation.values()
+                for layer in take['layers'].values()
+                for curve in layer['curves'].values()
+            ))
+            self.assertEqual({'CTRL','SHIFT','F'}, {runtime['input_bindings'][key] for key in ('walk','sprint','melee')})
+            motion_clips={row['clip_id'] for row in runtime['motion_database']['frames']}
+            self.assertTrue({'tc_walk','tc_run','tc_sprint','tc_crouch_walk','tc_crawl_walk',
+                             'tc_jump_start','tc_jump_loop','tc_land'} <= motion_clips)
             args=next(row['arguments'] for row in document.metadata['runtime_world']['tick'] if row['operation']=='animation.locomotion')
             self.assertEqual('tc_jump_loop',args[11])
             self.assertEqual(['tc_jump_start','tc_fall'],args[20:22])
+            self.assertEqual(['tc_sprint',6.25,'tc_melee'],args[29:32])
+            self.assertEqual(0.22,args[15])
             build=compile_tcscene_for_runtime(scene,Path(directory)/'Build/main.tcruntime')
             self.assertTrue(build.runtime_manifest.is_file())
+            manifest=build.runtime_manifest.read_text(encoding='utf-8')
+            self.assertIn('INPUTBIND\tsprint\t16',manifest)
+            self.assertIn('INPUTBIND\twalk\t17',manifest)
+            self.assertIn('INPUTBIND\tmelee\t70',manifest)
+            self.assertIn('ROLE\tPlayer\tplayer',manifest)
+            self.assertIn('ROLE\tKillVolume\treset_volume',manifest)
+            self.assertIn('MOTIONFRAME\ttc_sprint\t',manifest)
+            self.assertIn('SKELETON\tjohn.skeleton\t241',manifest)
+            self.assertIn('SKIN\tjohn::Armature::combined\tjohn::combined\tjohn.skeleton\t',manifest)
+            self.assertIn('ANIMPOSE\ttc_walk\t',manifest)
+            self.assertIn('ANIMPOSE\ttc_crawl_walk\t',manifest)
 
 if __name__=='__main__':unittest.main()

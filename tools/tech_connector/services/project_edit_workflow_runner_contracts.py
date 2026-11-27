@@ -81,7 +81,7 @@ class _ProjectEditContractPhase:
                 self.requires_capability = bool(
                     self.extracted_queries
                     or _deps.re.search(
-                        "\\b(?:API|adapter|bridge|service|transport|worker|thread|callback|signal|import|export|load|save|create|execute|query|read|write|connect)\\b",
+                        "\\b(?:API|adapter|bridge|service|transport|worker|thread|callback|signal|import|export|load|save|build|create|execute|find|query|read|write|connect)\\b|\\bexisting\\b[^.!?\\n]{0,80}\\b(?:function|method|callable|api|tool|service)\\b",
                         self.requirement_text,
                         flags=_deps.re.IGNORECASE,
                     )
@@ -343,6 +343,16 @@ class _ProjectEditContractPhase:
                     .casefold()
                     .startswith(self.direct_host_prefixes)
                 ]
+            if self.status_callback:
+                self.discovery_packet_rows = [
+                    item
+                    for item in self.evidence_packet.get("evidence") or []
+                    if str(item.get("provider") or "") == "project_target_discovery"
+                ]
+                if self.discovery_packet_rows:
+                    self.status_callback(
+                        f"Contract received {len(self.discovery_packet_rows)} source-verified target-discovery callables."
+                    )
             self.evidence_terms = {
                 token.casefold()
                 for query in self.evidence_packet.get("queries") or []
@@ -544,6 +554,40 @@ class _ProjectEditContractPhase:
                     ):
                         self.strong_evidence.append(self.selected_base_record)
             self.capability_candidates = list(self.strong_evidence)
+            self.preselected_exact_evidence = [
+                {
+                    **item,
+                    "selected_for_generation": True,
+                    "usage_role": str(item.get("usage_role") or "invoke"),
+                    "requirement_ids": list(dict.fromkeys([
+                        *list(item.get("requirement_ids") or []),
+                        *[
+                            str(requirement.get("id") or "")
+                            for requirement in self.requirement_rows
+                            if str(requirement.get("id") or "")
+                            and self._requires_callable_evidence(
+                                str(requirement.get("text") or "")
+                            )
+                        ],
+                    ])),
+                }
+                for item in self.strong_evidence
+                if bool(item.get("selected_for_generation"))
+                and str(item.get("strength") or "")
+                in {"authoritative_signature", "exact_indexed_definition"}
+            ]
+            if self.preselected_exact_evidence:
+                self.strong_evidence = self.preselected_exact_evidence
+                self.capability_candidates = []
+                if self.status_callback:
+                    self.status_callback(
+                        "Reused source-verified callable selected during target discovery for "
+                        f"{self.plan_chunk.get('owner')}: "
+                        + ", ".join(
+                            str(item.get("name") or "")
+                            for item in self.preselected_exact_evidence
+                        )
+                    )
 
             def _normalized_capability_terms(value: str) -> set[str]:
                 expanded = _deps.re.sub(
@@ -2267,6 +2311,17 @@ class _ProjectEditContractPhase:
                 if method_name.casefold()
                 not in {"callable", "sequence", "tuple", "dict", "list", "set"}
                 and method_name not in self.existing_callable_names
+                and not (
+                    _deps.re.search(
+                        f"\.[ \t]*{_deps.re.escape(method_name)}\s*\(",
+                        self.method_requirement_text,
+                    )
+                    and not _deps.re.search(
+                        f"\b{_deps.re.escape(self.owner_name)}\s*\.\s*"
+                        f"{_deps.re.escape(method_name)}\s*\(",
+                        self.method_requirement_text,
+                    )
+                )
                 and (
                     not (
                         method_name.casefold().endswith("_callback")

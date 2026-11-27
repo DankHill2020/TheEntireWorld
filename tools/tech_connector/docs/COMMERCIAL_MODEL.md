@@ -97,7 +97,9 @@ public application. Reclassification affects a future offer or negotiated
 renewal; it must not silently rewrite immutable terms already accepted for a
 registered project.
 
-Paid Indie licenses are assigned per named human user, not shared per studio.
+Indie licenses are assigned per named human user, not shared per studio. The
+user may name any price, including $0; a voluntary donation is separate from
+the entitlement and does not change its rights.
 Each user signs in with a verified account and receives their own seat
 assignment and reasonable device allowance. Enterprise licenses follow the same
 named-user rule, with organization administrators managing the purchased pool.

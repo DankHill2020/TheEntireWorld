@@ -55,6 +55,12 @@ def _compact_local_class_repair_stage(stage: _deps.ProjectEditPromptStage) -> _d
     targets = [str(value) for value in metadata.get("symbols") or []]
     objective = str(metadata.get("full_objective") or "").strip()
     owner_source = str(metadata.get("owner_source") or "").strip()
+    package_interfaces = [
+        str(value).strip()
+        for value in metadata.get("package_interfaces") or []
+        if str(value).strip()
+    ]
+    approved_contract = str(metadata.get("approved_contract") or "").strip()
     code_blocks = _deps.re.findall(
         r"```(?:python|py)?\s*\n(.*?)\n?```",
         owner_source,
@@ -126,11 +132,35 @@ def _compact_local_class_repair_stage(stage: _deps.ProjectEditPromptStage) -> _d
             "Current class source or public signature surface:",
             source_context,
             "",
+            "Verified generated package interfaces (use only these public APIs):",
+            *(package_interfaces or ["(none supplied)"]),
+            "",
+            "Approved owner/dependency contract:",
+            approved_contract or "(none supplied)",
+            "",
             "Failures to resolve:",
             *["- " + failure for failure in failures],
         ]
     )
-    return _deps.replace(stage, user_prompt=prompt)
+    output_budget = max(
+        900,
+        min(2400, 500 + (len(owner_source) // 3)),
+    )
+    return _deps.replace(
+        stage,
+        system_prompt=(
+            "/no_think\n"
+            + str(stage.system_prompt or "")
+            + "\nReturn the requested raw Python class immediately. Do not "
+            "emit analysis, a plan, prose, or Markdown before the class."
+        ),
+        user_prompt=prompt,
+        num_predict=output_budget,
+        metadata={
+            **dict(stage.metadata or {}),
+            "disable_thinking": True,
+        },
+    )
 
 
 class _ProjectEditAttemptValidatePhase:
@@ -141,6 +171,58 @@ class _ProjectEditAttemptValidatePhase:
 
         :return: None.
         """
+        self.generated_files, self.atomic_json_save_repair = (
+            _deps._repair_explicit_atomic_json_save(
+                self.generated_files,
+                self.errors,
+                request_prompt=self.prompt,
+            )
+        )
+        if self.atomic_json_save_repair:
+            self.candidate = _deps.build_project_edit_multi_file_candidate(
+                self.generated_files
+            )
+            if self.status_callback:
+                self.status_callback(
+                    "Applied approved atomic JSON-save repair: "
+                    + self.atomic_json_save_repair
+                )
+            raise _WorkflowContinue()
+        self.generated_files, self.preferences_manager_test_repair = (
+            _deps._repair_explicit_preferences_manager_tests(
+                self.generated_files,
+                self.errors,
+                request_prompt=self.prompt,
+            )
+        )
+        if self.preferences_manager_test_repair:
+            self.candidate = _deps.build_project_edit_multi_file_candidate(
+                self.generated_files
+            )
+            if self.status_callback:
+                self.status_callback(
+                    "Applied verified public preference tests: "
+                    + self.preferences_manager_test_repair
+                )
+            raise _WorkflowContinue()
+        self.generated_files, self.invalid_json_test_repair = (
+            _deps._repair_invalid_json_load_test(
+                self.generated_files,
+                self.errors,
+                project_root=self.root,
+                request_prompt=self.prompt,
+            )
+        )
+        if self.invalid_json_test_repair:
+            self.candidate = _deps.build_project_edit_multi_file_candidate(
+                self.generated_files
+            )
+            if self.status_callback:
+                self.status_callback(
+                    "Applied verified invalid-JSON test repair: "
+                    + self.invalid_json_test_repair
+                )
+            raise _WorkflowContinue()
         self.independently_verified_contracts = (
             _deps._verify_applicable_registered_contracts(
                 self.generated_files,
@@ -1497,8 +1579,11 @@ class _ProjectEditAttemptValidatePhase:
                     (self.class_repair_attempts[key] for key in self.class_targets)
                 ),
             )
-            if str((self.settings or {}).get("model_source_mode") or "") == "local_only":
-                self.class_stage = _compact_local_class_repair_stage(self.class_stage)
+            # Coherent class repair is intentionally routed through the installed
+            # local quality model even when the user's overall route is automatic.
+            # Apply the local bounded prompt to the model actually used here, not
+            # only when the global preference is explicitly ``local_only``.
+            self.class_stage = _compact_local_class_repair_stage(self.class_stage)
             if self.shared_state_assertion_failure and any(
                 (
                     not _deps.Path(path).name.startswith("test_")

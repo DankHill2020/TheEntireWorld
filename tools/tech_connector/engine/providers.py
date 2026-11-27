@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import re
 import time
 from pathlib import Path
-from typing import Callable, Protocol
+from typing import Any, Callable, Protocol
 
 from reasoning_runtime.engine.progress_events import ActivityEvent, EngineResult, ProgressEvent
 from reasoning_runtime.engine.request_context import RequestContext
@@ -2173,6 +2174,33 @@ class TargetDiscoveryEditProvider:
             ),
             roots[0],
         )
+        discovery: dict[str, Any] = {}
+        explicit_target = str(
+            route_decision.get("resolved_target_file")
+            or route_decision.get("target_file")
+            or route_decision.get("target_identifier")
+            or ""
+        ).strip()
+        prompt_locks_active_file = bool(re.search(
+            r"\b(?:this|current|active|open|selected)\s+(?:file|script|module|buffer)\b|"
+            r"\bin\s+(?:this|the current|the active)\s+file\b",
+            context.text or "",
+            re.IGNORECASE,
+        ))
+        if not explicit_target and not prompt_locks_active_file:
+            from tech_connector.services.project_service import discover_edit_targets
+
+            discovery = discover_edit_targets(
+                context.text,
+                active_path=active_path or None,
+                limit=8,
+            )
+            best_target = str(dict(discovery.get("best_target") or {}).get("path") or "")
+            if best_target and str(discovery.get("confidence") or "") in {"high", "medium"}:
+                candidate = Path(best_target).expanduser().resolve()
+                if candidate.is_file() and (project_root == candidate or project_root in candidate.parents):
+                    active_path = str(candidate)
+                    active_candidate = candidate
         read_only_guidance = route_decision.get("mutation_scope") == "read_only"
         if extras.get("dispatch_preview_only") or read_only_guidance:
             from tech_connector.services.project_service import (
@@ -2229,6 +2257,18 @@ class TargetDiscoveryEditProvider:
             )
 
         report("Starting shared project-edit workflow")
+        grounding_evidence = []
+        if discovery:
+            from tech_connector.services.project_service import (
+                build_edit_discovery_evidence,
+            )
+
+            grounding_evidence = build_edit_discovery_evidence(
+                context.text,
+                discovery,
+                selected_target=active_path,
+                limit=8,
+            )
         workflow_started=time.monotonic()
         workflow = run_multi_file_project_edit_workflow(
             context.text,
@@ -2247,6 +2287,7 @@ class TargetDiscoveryEditProvider:
             status_callback=report,
             approved_plan_id=approved_plan_id,
             original_prompt=context.text,
+            grounding_evidence=grounding_evidence,
         )
         readiness = workflow.readiness_snapshot()
         from tech_connector.services.prompt.project_edit_result_context_service import render_project_edit_result_context
@@ -2254,7 +2295,11 @@ class TargetDiscoveryEditProvider:
         base_metadata = {
             "engine_path": self.name,
             "selected_target": active_path,
-            "discovery": {"selected_path": active_path} if active_path else {},
+            "discovery": (
+                {**discovery, "selected_path": active_path}
+                if discovery
+                else ({"selected_path": active_path} if active_path else {})
+            ),
             "workflow_status": workflow.status,
             "approval_id": workflow.approval_id,
             "implementation_plan": workflow.implementation_plan,
@@ -2449,7 +2494,7 @@ class ProjectSearchProvider:
         project_context = _project_search_service.gather_project_search_context(
             query_text,
             active_path=effective_active_path,
-            limit=120,
+            limit=60,
             scope=_route_scope(context),
         )
         _emit(emit, "project_search", "Project evidence gathered", 1, 1)

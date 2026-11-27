@@ -44,8 +44,11 @@ class SavedTerrainStarterTests(unittest.TestCase):
         clips={row[1]:row for line in receipt.runtime_manifest.read_text().splitlines() if (row:=line.split('\t'))[0]=='ANIMATION'}
         self.assertAlmostEqual(.54,float(clips['tc_walk'][10]))
         self.assertAlmostEqual(.28,float(clips['tc_run'][10]))
-        self.assertAlmostEqual(1.6,float(clips['tc_walk'][8]))
-        self.assertAlmostEqual(.95,(float(clips['tc_walk'][5])-float(clips['tc_walk'][4]))/float(clips['tc_walk'][6]))
+        self.assertAlmostEqual(1.356/1.333,float(clips['tc_walk'][8]))
+        # The production John caches replace the procedural preview timings at
+        # compile time with straight-travel UAL cycles sampled at 30 Hz.
+        self.assertAlmostEqual(32/30,(float(clips['tc_walk'][5])-float(clips['tc_walk'][4]))/float(clips['tc_walk'][6]))
+        self.assertAlmostEqual(22/30,(float(clips['tc_run'][5])-float(clips['tc_run'][4]))/float(clips['tc_run'][6]))
 
 class GeneratedSoleTests(unittest.TestCase):
     @classmethod

@@ -227,10 +227,10 @@ def validate_legal_surface(source_root: Path) -> list[str]:
             indie_terms_path,
             "Indie license terms",
             {
-                "$200 per named user": "annual price",
-                "$500 per named user": "perpetual price",
+                "price chosen by the user, including usd $0": "name-your-own-price policy",
+                "donation is optional": "optional donation boundary",
                 "major version 6": "covered launch major version",
-                "no residual or profit share": "paid no-residual grant",
+                "no residual or profit share": "no-residual grant",
                 "two registered devices": "device allowance",
                 "official_tools_bundle": "optional Tools capability boundary",
             },

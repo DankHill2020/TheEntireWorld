@@ -6,6 +6,7 @@ import base64
 import array
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field, replace
+from functools import lru_cache
 import hashlib
 import inspect
 import json
@@ -198,6 +199,22 @@ from tech_connector.ui.dcc_viewer.mesh_painter.geometry import (
     scene_proxy_draws_filled_surface,
 )
 
+
+class _FederatedSceneLoadUiBridge(QObject):
+    """Give worker callbacks an explicit main-thread QObject receiver."""
+
+    def __init__(self, owner: object) -> None:
+        super().__init__(owner)
+        self.owner = owner
+
+    @Slot(int, str)
+    def progress(self, value: int, label: str) -> None:
+        self.owner._update_federated_scene_load_progress(value, label)
+
+    @Slot(bool, object, str, float)
+    def finished(self, ok: bool, payload: object, error: str, elapsed_ms: float) -> None:
+        self.owner._capture_federated_scene_load_result(ok, payload, error, elapsed_ms)
+
 from tech_connector.ui.dcc_viewer.mesh_painter.support import (
     AnimatedFBXClipContainer,
     DCCProceduralPrimitiveFactory,
@@ -216,6 +233,37 @@ from tech_connector.ui.dcc_viewer.mesh_painter.support import (
     extract_materials_from_fbx,
     push_updated_textures_to_dcc_asset_files,
 )
+
+
+@lru_cache(maxsize=1)
+def _runtime_character_preview_model() -> FBXMeshModel:
+    """Return a small editor LOD while Play mode keeps the full skinned character."""
+    parts: list[FBXMeshModel] = []
+
+    def cylinder(
+        radius: float, height: float, position: tuple[float, float, float],
+        *, rotation_z: float = 0.0,
+    ) -> None:
+        model = DCCProceduralPrimitiveFactory.create_cylinder_primitive(
+            radius=radius, height=height, sectors=8,
+        )
+        angle = math.radians(rotation_z)
+        cosine, sine = math.cos(angle), math.sin(angle)
+        for vertex in model.vertices:
+            x, y = vertex.x * cosine - vertex.y * sine, vertex.x * sine + vertex.y * cosine
+            vertex.x, vertex.y, vertex.z = (
+                x + position[0], y + position[1], vertex.z + position[2],
+            )
+        model.update_default_pose()
+        parts.append(model)
+
+    cylinder(0.32, 0.78, (0.0, 1.18, 0.0))
+    cylinder(0.22, 0.38, (0.0, 1.79, 0.0))
+    cylinder(0.13, 0.88, (-0.18, 0.46, 0.0))
+    cylinder(0.13, 0.88, (0.18, 0.46, 0.0))
+    cylinder(0.10, 0.78, (-0.56, 1.25, 0.0), rotation_z=-72.0)
+    cylinder(0.10, 0.78, (0.56, 1.25, 0.0), rotation_z=72.0)
+    return FBXMeshModel.combine_scene_models(parts, name="Runtime Character Editor LOD")
 
 
 class ThreeDMeshPainterViewportMixin05:
@@ -802,13 +850,28 @@ class ThreeDMeshPainterViewportMixin05:
     def transform_selected_level_actors(self, *, translation: tuple[float, float, float] = (0.0, 0.0, 0.0), rotation: tuple[float, float, float] = (0.0, 0.0, 0.0), scale_multiplier: tuple[float, float, float] = (1.0, 1.0, 1.0)) -> int:
         proxies = self._editable_selected_level_actor_proxies()
         if not proxies: return 0
+        settings = dict(getattr(self, "_transform_snap_settings", {}) or {})
+        snapping = bool(settings.get("enabled", False))
+        move_step = float(settings.get("translation", 0.0) or 0.0) if snapping else 0.0
+        rotate_step = float(settings.get("rotation", 0.0) or 0.0) if snapping else 0.0
+        scale_step = float(settings.get("scale", 0.0) or 0.0) if snapping else 0.0
+        snap_target = str(settings.get("target") or "increment")
+        snap_value = lambda value, step: round(round(float(value) / step) * step, 10) if step > 0.0 else float(value)
+        move = tuple(snap_value(value, move_step) for value in translation) if move_step and snap_target != "grid" else tuple(float(value) for value in translation)
         self._push_level_actor_undo("Transform actor group")
         for proxy in proxies:
             entity = self._runtime_entity_for_proxy(proxy); transform = entity.setdefault("transform", {}) if entity else None
             if transform is None: continue
             position = list(transform.get("position") or (0.0, 0.0, 0.0)); angles = list(transform.get("rotation") or (0.0, 0.0, 0.0)); scale = list(transform.get("scale") or (1.0, 1.0, 1.0))
-            new_position = [float(position[i]) + float(translation[i]) for i in range(3)]; transform["position"] = new_position; transform["rotation"] = [float(angles[i]) + float(rotation[i]) for i in range(3)]; transform["scale"] = [float(scale[i]) * float(scale_multiplier[i]) for i in range(3)]
-            self._offset_proxy_preview(proxy, tuple(float(value) for value in translation)); local = dict(proxy.get("local_transform") or {}); local.update({"translation": new_position, "rotation": transform["rotation"], "scale": transform["scale"]}); proxy["local_transform"] = local
+            raw_position = [float(position[i]) + move[i] for i in range(3)]
+            new_position = [snap_value(value, move_step) for value in raw_position] if move_step and snap_target == "grid" else raw_position
+            new_rotation = [float(angles[i]) + float(rotation[i]) for i in range(3)]
+            if rotate_step: new_rotation = [snap_value(value, rotate_step) for value in new_rotation]
+            new_scale = [float(scale[i]) * float(scale_multiplier[i]) for i in range(3)]
+            if scale_step: new_scale = [max(0.001, snap_value(value, scale_step)) for value in new_scale]
+            transform["position"] = new_position; transform["rotation"] = new_rotation; transform["scale"] = new_scale
+            applied_delta = tuple(float(new_position[i]) - float(position[i]) for i in range(3))
+            self._offset_proxy_preview(proxy, applied_delta); local = dict(proxy.get("local_transform") or {}); local.update({"translation": new_position, "rotation": transform["rotation"], "scale": transform["scale"]}); proxy["local_transform"] = local
         self._finish_level_actor_edit(f"Transformed {len(proxies)} actor(s)"); return len(proxies)
 
     def duplicate_selected_level_actors(self) -> int:
@@ -1106,7 +1169,7 @@ class ThreeDMeshPainterViewportMixin05:
                 preview = FBXMeshModel.from_obj(str(source_path))
             except (OSError, ValueError, IndexError) as exc:
                 preview_error = str(exc)
-        placeholder = preview or DCCProceduralPrimitiveFactory.create_cube_primitive(size=1.5)
+        placeholder = preview or DCCProceduralPrimitiveFactory.create_cube_primitive(size=1.0)
         topology_state = "asset_preview" if preview is not None else "asset_placeholder"
         asset["preview_state"] = "native" if preview is not None else "fallback"
         if preview_error:
@@ -1115,9 +1178,30 @@ class ThreeDMeshPainterViewportMixin05:
         vertex_start = len(self.mesh.vertices)
         face_start = len(self.mesh.faces)
         quad_start = len(self.mesh.quad_faces)
+        transform = dict(entity.get("transform") or {})
+        raw_rotation = list(transform.get("rotation") or (0.0, 0.0, 0.0))
+        raw_scale = list(transform.get("scale") or (1.0, 1.0, 1.0))
+        rotation = tuple(float(raw_rotation[index] if index < len(raw_rotation) else 0.0) for index in range(3))
+        scale = tuple(float(raw_scale[index] if index < len(raw_scale) else 1.0) for index in range(3))
+        if bool(asset.get("preview_normalizes_source_units")):
+            scale = tuple(1.0 if abs(value) <= 0.02 else value for value in scale)
+        if bool(asset.get("preview_uses_editor_axes")):
+            # The lightweight character LOD is authored directly in Garden's
+            # Y-up coordinates.  Source-mesh import rotations (for example the
+            # -90/90 OBJ conversion used by the playable fighter) must not be
+            # applied to this already-normalized preview.
+            rotation = (0.0, 0.0, 0.0)
+        rx, ry, rz = (math.radians(value) for value in rotation)
+        cx, sx = math.cos(rx), math.sin(rx)
+        cy, sy = math.cos(ry), math.sin(ry)
+        cz, sz = math.cos(rz), math.sin(rz)
         for vertex in placeholder.vertices:
+            x, y, z = vertex.x * scale[0], vertex.y * scale[1], vertex.z * scale[2]
+            y, z = y * cx - z * sx, y * sx + z * cx
+            x, z = x * cy + z * sy, -x * sy + z * cy
+            x, y = x * cz - y * sz, x * sz + y * cz
             self.mesh.vertices.append(
-                MeshVertex3D(vertex.x + position[0], vertex.y + position[1], vertex.z + position[2], vertex.u, vertex.v)
+                MeshVertex3D(x + position[0], y + position[1], z + position[2], vertex.u, vertex.v)
             )
         self.mesh.faces.extend((a + vertex_start, b + vertex_start, c + vertex_start) for a, b, c in placeholder.faces)
         self.mesh.quad_faces.extend(
@@ -1129,7 +1213,11 @@ class ThreeDMeshPainterViewportMixin05:
             "tc.audio_clip": QColor("#ff83b7"), "tc.behavior": QColor("#6fb8ff"),
             "tc.gameplay_graph": QColor("#719cff"), "tc.prefab": QColor("#6ed6c2"),
         }
-        color = colors.get(type_id, QColor("#7dc4ff"))
+        raw_color = list(dict(entity.get("render") or {}).get("base_color") or ())
+        color = (
+            QColor.fromRgbF(*(max(0.0, min(1.0, float(value))) for value in raw_color[:3]))
+            if len(raw_color) >= 3 else colors.get(type_id, QColor("#7dc4ff"))
+        )
         source_face_colors = list(getattr(placeholder, "face_colors", ()) or ())
         source_quad_colors = list(getattr(placeholder, "quad_face_colors", ()) or ())
         self.mesh.face_colors.extend(
@@ -1155,7 +1243,7 @@ class ThreeDMeshPainterViewportMixin05:
             provider_id="tech_connector",
             native_id=entity_id,
             name=str(entity["name"]),
-            object_type=type_id.removeprefix("tc."),
+            object_type=str(entity.get("role") or type_id.removeprefix("tc.")),
             representation="mesh",
             center=position,
             source_bbox=(min_x, min_y, min_z, max_x, max_y, max_z),
@@ -1167,8 +1255,8 @@ class ThreeDMeshPainterViewportMixin05:
                 source_vertex_indices=list(range(len(placeholder.vertices))), topology_state=topology_state,
             ),
             material_color=QColor(color), fill_color=QColor(color),
-            source_transform={"translation": list(position), "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
-            local_transform={"translation": list(position), "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+            source_transform={"translation": list(position), "rotation": list(rotation), "scale": list(scale)},
+            local_transform={"translation": list(position), "rotation": list(rotation), "scale": list(scale)},
             source_signature=json.dumps(asset, sort_keys=True),
             source_key=f"entity:{entity_id}",
             visible=bool(entity.get("visible", True)),
@@ -1186,6 +1274,61 @@ class ThreeDMeshPainterViewportMixin05:
         ):
             self._queue_native_asset_preview(entity, position, proxy)
         return proxy
+
+    def _restore_runtime_world_proxies(self) -> int:
+        """Materialize ordinary Level actors instead of leaving the demo sphere visible."""
+        renderable = [
+            entity for entity in self._runtime_world_state.get("entities") or ()
+            if isinstance(entity, dict) and isinstance(entity.get("render"), dict)
+            and entity.get("render", {}).get("mesh")
+        ]
+        # A game template's runtime world is the authoritative Level view.  The
+        # scene can also contain an embedded starter rig (or the viewport's
+        # default primitive), but showing that object instead makes a complete
+        # fighting/platforming/etc. template look like an empty mesh scene.
+        # Preserve existing proxies for ordinary DCC scenes; replace them only
+        # when the document carries the explicit template contract.
+        is_game_template = isinstance(self._runtime_world_state.get("template_contract"), dict)
+        if not renderable or (
+            getattr(self.mesh, "scene_proxy_objects", None) and not is_game_template
+        ):
+            return 0
+        self.mesh = FBXMeshModel("Runtime Level")
+        for name in (
+            "vertices", "faces", "quad_faces", "face_colors", "quad_face_colors",
+            "face_proxy_indices", "quad_proxy_indices", "scene_proxy_objects",
+        ):
+            setattr(self.mesh, name, [])
+        restored = 0
+        preview_models: dict[str, FBXMeshModel] = {}
+        for entity in renderable:
+            render = dict(entity.get("render") or {})
+            source = str(render.get("mesh") or "")
+            preview_entity = entity
+            preview_entity["asset_instance"] = {
+                "type_id": "tc.skeletal_mesh" if render.get("skin_binding") else "tc.static_mesh",
+                "source": source,
+                "preview_normalizes_source_units": Path(source).suffix.casefold() == ".obj",
+                "preview_uses_editor_axes": bool(render.get("skin_binding")),
+            }
+            transform = dict(entity.get("transform") or {})
+            raw_position = list(transform.get("position") or (0.0, 0.0, 0.0))
+            position = tuple(
+                float(raw_position[index] if index < len(raw_position) else 0.0)
+                for index in range(3)
+            )
+            preview_model = _runtime_character_preview_model() if render.get("skin_binding") else None
+            if preview_model is None and Path(source).suffix.casefold() == ".obj" and Path(source).is_file():
+                preview_model = preview_models.get(source)
+                if preview_model is None:
+                    preview_model = FBXMeshModel.from_obj(source)
+                    preview_models[source] = preview_model
+            self._append_asset_placeholder_proxy(
+                preview_entity, position, preview_model=preview_model, queue_native=False,
+            )
+            restored += 1
+        self.mesh.update_default_pose()
+        return restored
 
     def _queue_native_asset_preview(
         self, entity: dict[str, Any], position: tuple[float, float, float], placeholder_proxy: SceneProxyInstance,
@@ -2273,6 +2416,19 @@ class ThreeDMeshPainterViewportMixin05:
         self.refresh_shot_take_combo()
         try:
             camera = document.viewport.get("camera") or {}
+            if not camera:
+                runtime_camera = next((
+                    entity for entity in self._runtime_world_state.get("entities") or ()
+                    if isinstance(entity, dict) and dict(entity.get("camera") or {}).get("active")
+                ), None)
+                if runtime_camera is not None:
+                    camera_values = dict(runtime_camera.get("camera") or {})
+                    camera = {
+                        "eye": list(dict(runtime_camera.get("transform") or {}).get("position") or (0.0, 3.0, -12.0)),
+                        "target": list(camera_values.get("look_at") or (0.0, 1.0, 0.0)),
+                        "up": [0.0, 1.0, 0.0],
+                        "fov_degrees": float(camera_values.get("field_of_view", 58.0)),
+                    }
             self.viewport_camera = MayaViewportCamera(
                 eye=tuple(float(value) for value in camera.get("eye", self.viewport_camera.eye)),
                 target=tuple(float(value) for value in camera.get("target", self.viewport_camera.target)),
@@ -2349,8 +2505,10 @@ class ThreeDMeshPainterViewportMixin05:
         cached_snapshots = self._cached_dcc_snapshots_from_scene(document, blobs)
         if cached_snapshots:
             self._install_restored_dcc_snapshots(cached_snapshots, replace_existing=False)
+        restored_runtime = self._restore_runtime_world_proxies()
         restored_placements = self._restore_asset_placement_proxies()
-        if restored_placements:
+        if restored_runtime or restored_placements:
+            self.sync_gpu_viewport(full=True)
             self.refresh_scene_outliner()
         self._apply_saved_mesh_default_pose(self.mesh)
         restoration_started = self._start_dcc_scene_restore(document.sources, interactive=interactive)
@@ -2397,12 +2555,24 @@ class ThreeDMeshPainterViewportMixin05:
 
         thread = QThread(self)
         worker = FederatedSceneLoadWorker(str(path))
+        bridge = getattr(self, "_federated_scene_load_ui_bridge", None)
+        if bridge is None:
+            bridge = _FederatedSceneLoadUiBridge(self)
+            self._federated_scene_load_ui_bridge = bridge
         worker.moveToThread(thread)
         thread.started.connect(worker.run)
-        worker.progress.connect(self._update_federated_scene_load_progress)
+        worker.progress.connect(
+            bridge.progress,
+            Qt.ConnectionType.QueuedConnection,
+        )
+        self._pending_federated_scene_load_path = str(path)
+        # Connect to a QObject-bound slot so Qt queues the apply phase onto the
+        # UI thread. A lambda has no receiver affinity and previously applied
+        # QAction/widget state inside the worker, causing stalls and access
+        # violations during real project loads.
         worker.finished.connect(
-            lambda ok, payload, error, elapsed, requested=str(path):
-                self._capture_federated_scene_load(requested, ok, payload, error, elapsed)
+            bridge.finished,
+            Qt.ConnectionType.QueuedConnection,
         )
         worker.finished.connect(thread.quit)
         thread.finished.connect(worker.deleteLater)
@@ -2413,6 +2583,16 @@ class ThreeDMeshPainterViewportMixin05:
         self._update_federated_scene_load_progress(0, f"Opening {Path(path).name}")
         thread.start()
         return True
+
+    @Slot(bool, object, str, float)
+    def _capture_federated_scene_load_result(
+        self, ok: bool, payload: object, error: str, elapsed_ms: float,
+    ) -> None:
+        path = str(getattr(self, "_pending_federated_scene_load_path", "") or "")
+        self._capture_federated_scene_load(
+            path, bool(ok), dict(payload or {}) if isinstance(payload, dict) else {},
+            str(error or ""), float(elapsed_ms),
+        )
 
     @Slot(int, str)
     def _update_federated_scene_load_progress(self, value: int, label: str) -> None:
@@ -2461,6 +2641,7 @@ class ThreeDMeshPainterViewportMixin05:
     def _finish_federated_scene_load(self) -> None:
         self._federated_scene_load_thread = None
         self._federated_scene_load_worker = None
+        self._pending_federated_scene_load_path = ""
         progress = getattr(self, "scene_load_progress", None)
         if progress is not None:
             QTimer.singleShot(900, progress.hide)

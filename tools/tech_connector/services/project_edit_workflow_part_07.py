@@ -3970,6 +3970,15 @@ def _focused_repair_quality_errors(
             ),
         ),
         (
+            "production_contract",
+            (
+                "requested renamed identifiers remain",
+                "requested removed identifiers remain",
+                "executable implementation is unchanged",
+                "approved behavior requirements",
+            ),
+        ),
+        (
             "behavioral_coverage",
             (
                 "behavioral proof",

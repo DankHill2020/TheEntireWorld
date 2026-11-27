@@ -15,7 +15,7 @@ from typing import Any
 import uuid
 
 from tech_connector.game_engine.assets import (
-    AssetDatabase, PrefabService, SUPPORTED_BUILD_CONFIGURATIONS, SUPPORTED_BUILD_PLATFORMS,
+    AssetDatabase, BUILD_PLATFORM_TARGETS, PrefabService, SUPPORTED_BUILD_CONFIGURATIONS,
     FABRIC_PRESETS, RAGDOLL_PRESETS, automatic_cloth_maps, audit_input_map,
     CHARACTER_PERFORMANCE_PROFILES, generate_bone_lods, recommended_mesh_lods,
     constraint_from_preset, plan_build_profile, validate_constraint_properties,
@@ -1307,6 +1307,7 @@ class AssetNodeGraphWidget(QWidget):
         database: AssetDatabase | None = None, asset_id: str = "",
     ) -> None:
         super().__init__(parent)
+        self.setAccessibleName(f"{str(graph_kind).replace('_', ' ').title()} node graph editor")
         self.graph_kind = str(graph_kind)
         self.project_root = Path(project_root).expanduser().resolve() if project_root is not None else None
         self.database = database
@@ -1318,9 +1319,11 @@ class AssetNodeGraphWidget(QWidget):
         root = QVBoxLayout(self)
         toolbar = QHBoxLayout()
         self.node_search = QLineEdit(self)
+        self.node_search.setAccessibleName("Search graph nodes")
         self.node_search.setPlaceholderText("Search nodes…")
         self.node_search.setClearButtonEnabled(True)
         self.node_palette = QComboBox(self)
+        self.node_palette.setAccessibleName("Graph node palette")
         self.node_palette.setMinimumWidth(170)
         add = QPushButton("+ Add Node")
         connect = QPushButton("Connect Selected")
@@ -1345,6 +1348,8 @@ class AssetNodeGraphWidget(QWidget):
         root.addLayout(toolbar)
         self.scene = QGraphicsScene(self)
         self.view = GraphView(self.scene, self)
+        self.view.setAccessibleName("Interactive node graph canvas")
+        self.view.setAccessibleDescription("Select, move, connect, copy, paste, and delete graph nodes.")
         self.view.setDragMode(QGraphicsView.RubberBandDrag)
         self.view.setRenderHint(QPainter.Antialiasing, True)
         self.view.setStyleSheet("background:#071018; border:1px solid #1b3040;")
@@ -1358,6 +1363,7 @@ class AssetNodeGraphWidget(QWidget):
         parameter_header.addWidget(add_parameter); parameter_header.addWidget(remove_parameter); parameter_header.addStretch(1)
         root.addLayout(parameter_header)
         self.parameter_table = QTableWidget(0, 3, self)
+        self.parameter_table.setAccessibleName("Selected graph node parameters")
         self.parameter_table.setHorizontalHeaderLabels(["Name", "Value", "Type"])
         self.parameter_table.setMaximumHeight(150)
         root.addWidget(self.parameter_table)
@@ -3411,7 +3417,7 @@ class BuildProfileEditorWidget(QWidget):
         root = QVBoxLayout(self)
         form = QFormLayout()
         self.platform = QComboBox(self)
-        self.platform.addItems(list(SUPPORTED_BUILD_PLATFORMS))
+        self.platform.addItems(list(BUILD_PLATFORM_TARGETS))
         self.configuration = QComboBox(self)
         self.configuration.addItems(list(SUPPORTED_BUILD_CONFIGURATIONS))
         self.quality = QComboBox(self)
@@ -4760,6 +4766,7 @@ class EmitterStackEditorWidget(QWidget):
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
+        self.setAccessibleName("Effect emitter stack editor")
         self._loading = False
         root = QVBoxLayout(self)
         heading = QLabel("Emitter Stack")
@@ -4770,6 +4777,7 @@ class EmitterStackEditorWidget(QWidget):
         root.addWidget(guidance)
         content = QHBoxLayout()
         self.stack = QListWidget(self)
+        self.stack.setAccessibleName("Effect emitters")
         self.stack.setDragDropMode(QAbstractItemView.InternalMove)
         content.addWidget(self.stack, 1)
         right = QVBoxLayout()
@@ -4788,6 +4796,7 @@ class EmitterStackEditorWidget(QWidget):
         right.addWidget(QLabel("Renderer Stack"))
         renderer_row = QHBoxLayout()
         self.renderers = QListWidget(self); self.renderers.setMinimumHeight(90)
+        self.renderers.setAccessibleName("Selected emitter renderers")
         renderer_row.addWidget(self.renderers, 1)
         renderer_buttons = QVBoxLayout()
         add_renderer = QPushButton("+ Renderer", self); remove_renderer = QPushButton("Remove", self)
@@ -4805,6 +4814,7 @@ class EmitterStackEditorWidget(QWidget):
         renderer_details.addRow("", self.renderer_enabled)
         right.addLayout(renderer_details)
         self.modules = QListWidget(self); self.modules.setDragDropMode(QAbstractItemView.InternalMove)
+        self.modules.setAccessibleName("Selected emitter module stack")
         right.addWidget(QLabel("Modules execute top to bottom within their phase."))
         right.addWidget(self.modules, 1)
         module_controls = QHBoxLayout()
@@ -4822,6 +4832,7 @@ class EmitterStackEditorWidget(QWidget):
         parameter_heading.setToolTip("Values accept numbers, true/false, strings, arrays, and objects.")
         right.addWidget(parameter_heading)
         self.module_parameters = QTableWidget(0, 2, self)
+        self.module_parameters.setAccessibleName("Selected effect module parameters")
         self.module_parameters.setHorizontalHeaderLabels(["Parameter", "Value"])
         self.module_parameters.setToolTip(
             "Edit the selected module without leaving the emitter stack. "
@@ -5535,14 +5546,14 @@ class AnimationStateMachineEditorWidget(QWidget):
     changed = Signal()
 
     def __init__(self, project_root: str | Path, database: AssetDatabase, parent=None) -> None:
-        super().__init__(parent); self.project_root = Path(project_root).resolve(); self.database = database
+        super().__init__(parent); self.setAccessibleName("Animation state machine editor"); self.project_root = Path(project_root).resolve(); self.database = database
         self._layers: list[dict[str, Any]] = []; self._current_layer = -1; self._loading = False
         root = QVBoxLayout(self)
         root.addWidget(QLabel("Animation Layers"))
-        self.layers_table = QTableWidget(0, 5, self); self.layers_table.setHorizontalHeaderLabels(["ID", "Name", "Weight", "Blend", "Mask Asset"]); self.layers_table.setMaximumHeight(145); self.layers_table.setSelectionBehavior(QAbstractItemView.SelectRows); root.addWidget(self.layers_table)
+        self.layers_table = QTableWidget(0, 5, self); self.layers_table.setAccessibleName("Animation layers"); self.layers_table.setHorizontalHeaderLabels(["ID", "Name", "Weight", "Blend", "Mask Asset"]); self.layers_table.setMaximumHeight(145); self.layers_table.setSelectionBehavior(QAbstractItemView.SelectRows); root.addWidget(self.layers_table)
         layer_actions = QHBoxLayout(); add_layer = QPushButton("+ Layer"); remove_layer = QPushButton("Delete Layer"); layer_actions.addWidget(add_layer); layer_actions.addWidget(remove_layer); layer_actions.addStretch(1); root.addLayout(layer_actions)
-        entry_row = QHBoxLayout(); self.entry_state = QComboBox(self); entry_row.addWidget(QLabel("Entry State")); entry_row.addWidget(self.entry_state); entry_row.addStretch(1); root.addLayout(entry_row)
-        self.states = QTableWidget(0, 7, self); self.states.setHorizontalHeaderLabels(["ID", "Name", "Motion Type", "Motion Asset", "Speed", "Loop", "Blend Parameters"]); self.states.setSelectionBehavior(QAbstractItemView.SelectRows); root.addWidget(self.states, 1)
+        entry_row = QHBoxLayout(); self.entry_state = QComboBox(self); self.entry_state.setAccessibleName("Animation entry state"); entry_row.addWidget(QLabel("Entry State")); entry_row.addWidget(self.entry_state); entry_row.addStretch(1); root.addLayout(entry_row)
+        self.states = QTableWidget(0, 7, self); self.states.setAccessibleName("Animation states"); self.states.setHorizontalHeaderLabels(["ID", "Name", "Motion Type", "Motion Asset", "Speed", "Loop", "Blend Parameters"]); self.states.setSelectionBehavior(QAbstractItemView.SelectRows); root.addWidget(self.states, 1)
         state_actions = QHBoxLayout(); add_state = QPushButton("+ State"); remove_state = QPushButton("Delete State"); choose_motion = QPushButton("Choose Motion..."); state_actions.addWidget(add_state); state_actions.addWidget(remove_state); state_actions.addWidget(choose_motion); state_actions.addStretch(1); root.addLayout(state_actions)
         self.summary = QLabel("", self); root.addWidget(self.summary)
         add_layer.clicked.connect(self._add_layer); remove_layer.clicked.connect(self._remove_layer); add_state.clicked.connect(self._add_state); remove_state.clicked.connect(self._remove_state); choose_motion.clicked.connect(self._choose_motion)
@@ -5807,7 +5818,7 @@ class EffectTimelineEditorWidget(QWidget):
     playbackRequested = Signal(str, dict)
 
     def __init__(self, parent=None) -> None:
-        super().__init__(parent); root = QVBoxLayout(self)
+        super().__init__(parent); self.setAccessibleName("Effect timeline editor"); root = QVBoxLayout(self)
         transport = QHBoxLayout()
         self.play_button = QPushButton("Play in Garden", self)
         self.pause_button = QPushButton("Pause", self)
@@ -5840,7 +5851,7 @@ class EffectTimelineEditorWidget(QWidget):
         self.warmup = QDoubleSpinBox(self); self.warmup.setRange(0.0, 3600.0); self.warmup.setDecimals(3)
         self.fixed_step = QDoubleSpinBox(self); self.fixed_step.setRange(0.0001, 1.0); self.fixed_step.setDecimals(6)
         form.addRow("Duration", self.duration); form.addRow("Playback", self.loop); form.addRow("Warmup Seconds", self.warmup); form.addRow("Warmup Step", self.fixed_step); root.addLayout(form)
-        self.emitters = QTableWidget(0, 4, self); self.emitters.setHorizontalHeaderLabels(["Emitter", "Enabled", "Spawn Rate", "Lifetime"]); root.addWidget(self.emitters, 1)
+        self.emitters = QTableWidget(0, 4, self); self.emitters.setAccessibleName("Effect timeline emitters"); self.emitters.setHorizontalHeaderLabels(["Emitter", "Enabled", "Spawn Rate", "Lifetime"]); root.addWidget(self.emitters, 1)
         self._values: dict[str, Any] = {}; self._loading = False
         for widget in (self.duration, self.warmup, self.fixed_step): widget.valueChanged.connect(self._edited)
         self.loop.toggled.connect(self._edited); self.emitters.itemChanged.connect(self._edited)

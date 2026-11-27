@@ -351,7 +351,19 @@ def gather_prompt_context_candidates(
         }
 
     application_selection = dict(facts.get("application_selection") or {})
+    application_selection_reference = False
     if application_selection:
+        application_selection_reference = bool(re.search(
+            r"\b(?:this|the|current|active|selected)\s+"
+            r"(?:objects?|assets?|actors?|controls?|rig|mesh|material|blueprint|"
+            r"nodes?|node\s+graph|scene|collection|network|sop|texture\s+set|take|"
+            r"character|gameobject|level)\b|"
+            r"\bthese\s+(?:selected\s+)?(?:objects?|assets?|actors?|controls?|nodes?)\b|"
+            r"\b(?:modify|fix|repair|inspect|explain|debug)\s+(?:the\s+)?selected\s+"
+            r"(?:objects?|assets?|actors?|controls?|nodes?)\b",
+            prompt,
+            re.IGNORECASE,
+        ))
         _add_context_candidate(
             candidates,
             kind="application_selection",
@@ -479,6 +491,7 @@ def gather_prompt_context_candidates(
             and not diagnostic_reference
             and not runtime_reference
             and not imports_reference
+            and not application_selection_reference
         )
         if selection_text and (selection_reference or generic_selection_reference):
             resolved["editor_selection"] = {
@@ -1506,7 +1519,7 @@ def _is_deterministic_complex_implementation_request(
     lower = str(prompt or "").lower()
     if confidence < 0.80:
         return False
-    if route not in {"target_discovery", "unreal_capability", "pipeline_graph", "action_graph", "dcc_execute"}:
+    if route not in {"target_discovery", "unreal_capability", "native_engine_capability", "pipeline_graph", "action_graph", "dcc_execute"}:
         return False
     if not bool(understanding.get("mutation_requested") or understanding.get("live_host_execution_requested")):
         return False
@@ -1523,6 +1536,20 @@ def _is_deterministic_complex_implementation_request(
 
             operation = unreal_prompt_to_operation(prompt)
             if operation and operation in UNREAL_OPERATIONS:
+                return True
+        except Exception:
+            pass
+    if (
+        str(understanding.get("host") or "").lower() == "tech_connector"
+        and re.search(r"\bnative\.[a-z_][a-z0-9_]*\b", lower)
+    ):
+        try:
+            from tech_connector.game_engine.integration.native_editor_operation_service import (
+                native_editor_operation_catalog,
+            )
+
+            reference = re.search(r"\bnative\.[a-z_][a-z0-9_]*\b", lower)
+            if reference and reference.group(0) in native_editor_operation_catalog():
                 return True
         except Exception:
             pass

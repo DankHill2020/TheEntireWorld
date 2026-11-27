@@ -74,17 +74,46 @@ def resolve_single_class_plan(manifest: list[dict[str,Any]], ledger: list[dict[s
         except (OSError,UnicodeError,SyntaxError):
             continue
         classes=[node for node in tree.body if isinstance(node,ast.ClassDef)]
-        if len(classes)!=1 or any(not isinstance(node,(ast.ClassDef,ast.Import,ast.ImportFrom))
-                and not (isinstance(node,ast.Expr) and isinstance(node.value,ast.Constant) and isinstance(node.value.value,str)) for node in tree.body):
+        constant_names={
+            target.id
+            for node in tree.body
+            if isinstance(node,(ast.Assign,ast.AnnAssign))
+            for target in (node.targets if isinstance(node,ast.Assign) else [node.target])
+            if isinstance(target,ast.Name) and re.fullmatch(r'[A-Z][A-Z0-9_]*',target.id)
+        }
+        allowed_top_level=(ast.ClassDef,ast.Import,ast.ImportFrom)
+        if len(classes)!=1 or any(
+                not isinstance(node,allowed_top_level)
+                and not (isinstance(node,ast.Expr) and isinstance(node.value,ast.Constant) and isinstance(node.value.value,str))
+                and not (isinstance(node,(ast.Assign,ast.AnnAssign)) and all(
+                    isinstance(target,ast.Name) and target.id in constant_names
+                    for target in (node.targets if isinstance(node,ast.Assign) else [node.target])
+                ))
+                for node in tree.body):
             continue
         name=classes[0].name
         owned=[d for d in declarations if Path(d['path']).absolute().resolve()==path and d['kind']!='module']
+        owner_or_file_named=(
+            bool(re.search(r'\b'+re.escape(name)+r'\b',text))
+            or path.name.casefold() in text.casefold()
+        )
+        existing_methods={
+            child.name
+            for child in classes[0].body
+            if isinstance(child,(ast.FunctionDef,ast.AsyncFunctionDef))
+            and child.name != '__init__'
+        }
+        explicit_existing_method=any(
+            re.search(r'(?<![.\w])'+re.escape(method)+r'(?!\w)',text)
+            for method in existing_methods
+        )
         if (len(owned)!=1 or owned[0]['kind']!='class' or owned[0]['owner']!=name
-                or not owned[0].get('existing_declaration') or not re.search(r'\b'+re.escape(name)+r'\b',text)
-                or not has_explicit_class_callable(source,name,text)):
+                or not owned[0].get('existing_declaration') or not owner_or_file_named
+                or not (has_explicit_class_callable(source,name,text)
+                        or explicit_existing_method)):
             continue
         module=next(d for d in declarations if d['kind']=='module' and Path(d['path']).absolute().resolve()==path)
-        candidates.append((item,path,owned[0],module))
+        candidates.append((item,path,owned[0],module,constant_names))
     assignments=[];remaining=[]
     for row in unresolved:
         rid=str(row.get('id') or row.get('requirement_id') or '')
@@ -95,7 +124,7 @@ def resolve_single_class_plan(manifest: list[dict[str,Any]], ledger: list[dict[s
         clause=str(row.get('text') or '')
         if len(possible)!=1 or re.search(r'\b(?:module[- ]level|top[- ]level|standalone|entry\s+point|__main__|on\s+import|module\s+constant)\b',clause,re.I):
             remaining.append(row);continue
-        item,path,owner,module=possible[0]
+        item,path,owner,module,constant_names=possible[0]
         normalized=re.sub(r'\s+and\s+(?:modify|edit|change|touch)\s+only\s+(?:this|that|the\s+same)\s+file\s*[.]?\s*$', '',clause,flags=re.I)
         plain_scope=is_file_scope_requirement(normalized.rstrip('.'))
         labels={str(item.get('path') or '').replace('\\','/'),str(path).replace('\\','/'),path.name}
@@ -103,8 +132,11 @@ def resolve_single_class_plan(manifest: list[dict[str,Any]], ledger: list[dict[s
         plain_scope=plain_scope or any(re.fullmatch(r'\s*(?:repair|fix|update|edit|refactor)\s+(?:only\s+)?[`\"\']?'
             +re.escape(label)+r'[`\"\']?\s*[.]?\s*',normalized.replace('\\','/'),re.I) for label in labels if label)
         role=str(row.get('semantic_role') or 'behavior')
-        declaration=module if plain_scope else owner
+        explicit_constant=next((name for name in sorted(constant_names)
+                                if re.search(r'(?<![A-Z0-9_])'+re.escape(name)+r'(?![A-Z0-9_])',clause)),None)
+        declaration=module if plain_scope or explicit_constant else owner
         if plain_scope: role='structure'
+        elif explicit_constant: role='constant'
         elif re.search(r'without\s+changing\s+(?:its|the)\s+public\s+class\s+name',clause,re.I): role='export'
         elif role not in {'behavior','quality','export'}:
             remaining.append(row);continue

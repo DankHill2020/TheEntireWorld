@@ -1090,8 +1090,14 @@ def _explicit_path_requested_file_manifest(
         return []
 
     source_declarations_by_path: dict[Path, tuple[str, ...]] = {}
+    source_declaration_kinds_by_path: dict[Path, dict[str, str]] = {}
+    source_callable_signatures_by_path: dict[Path, dict[str, list[str]]] = {}
+    source_class_attributes_by_path: dict[Path, dict[str, list[str]]] = {}
     for path in requested_paths:
         declarations: list[str] = []
+        declaration_kinds: dict[str, str] = {}
+        callable_signatures: dict[str, list[str]] = {}
+        class_attributes: dict[str, list[str]] = {}
         try:
             source_tree = ast.parse(
                 path.read_text(encoding="utf-8"),
@@ -1103,14 +1109,60 @@ def _explicit_path_requested_file_manifest(
             if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                 if not node.name.startswith("_"):
                     declarations.append(node.name)
+                    declaration_kinds[node.name] = (
+                        "class" if isinstance(node, ast.ClassDef) else "function"
+                    )
+                    callable_nodes = (
+                        [
+                            child
+                            for child in node.body
+                            if isinstance(
+                                child, (ast.FunctionDef, ast.AsyncFunctionDef)
+                            )
+                            and (
+                                not child.name.startswith("_")
+                                or child.name == "__init__"
+                            )
+                        ]
+                        if isinstance(node, ast.ClassDef)
+                        else [node]
+                    )
+                    callable_signatures[node.name] = [
+                        (
+                            ("async " if isinstance(child, ast.AsyncFunctionDef) else "")
+                            + f"def {child.name}({ast.unparse(child.args)})"
+                            + (
+                                f" -> {ast.unparse(child.returns)}"
+                                if child.returns is not None
+                                else ""
+                            )
+                        )
+                        for child in callable_nodes
+                    ]
+                    if isinstance(node, ast.ClassDef):
+                        class_attributes[node.name] = list(dict.fromkeys(
+                            child.attr
+                            for method in node.body
+                            if isinstance(
+                                method, (ast.FunctionDef, ast.AsyncFunctionDef)
+                            )
+                            for child in ast.walk(method)
+                            if isinstance(child, ast.Attribute)
+                            and isinstance(child.value, ast.Name)
+                            and child.value.id == "self"
+                            and isinstance(child.ctx, ast.Store)
+                            and not child.attr.startswith("_")
+                        ))
             elif isinstance(node, (ast.Assign, ast.AnnAssign)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-                declarations.extend(
-                    target.id
-                    for target in targets
-                    if isinstance(target, ast.Name) and not target.id.startswith("_")
-                )
+                for target in targets:
+                    if isinstance(target, ast.Name) and not target.id.startswith("_"):
+                        declarations.append(target.id)
+                        declaration_kinds[target.id] = "constant"
         source_declarations_by_path[path] = tuple(dict.fromkeys(declarations))
+        source_declaration_kinds_by_path[path] = declaration_kinds
+        source_callable_signatures_by_path[path] = callable_signatures
+        source_class_attributes_by_path[path] = class_attributes
 
     requirement_rows_by_path: dict[Path, list[dict[str, str]]] = {
         path: [] for path in requested_paths
@@ -1543,28 +1595,61 @@ def _explicit_path_requested_file_manifest(
             if not hasattr(builtins, symbol.rsplit(".", 1)[-1])
         ]
         is_test = path.name.startswith("test_")
-        if (
-            not is_test
-            and len(requested_paths) == 1
-            and not public_symbols
-        ):
-            import keyword
+        if not public_symbols:
+            existing_declarations = list(source_declarations_by_path.get(path) or ())
+            if existing_declarations:
+                # An active existing file is authoritative evidence. Preserve
+                # its actual public declarations so the implementation planner
+                # can inspect and select an owner instead of inventing a
+                # filename-derived function and later rejecting its own plan.
+                public_symbols = [
+                    {
+                        "name": declaration,
+                        "kind": source_declaration_kinds_by_path[path].get(
+                            declaration, "symbol"
+                        ),
+                        "existing_declaration": True,
+                        "verified_callable_signatures": list(
+                            source_callable_signatures_by_path[path].get(
+                                declaration, []
+                            )
+                        ),
+                        **(
+                            {
+                                "verified_attributes": list(
+                                    source_class_attributes_by_path[path].get(
+                                        declaration, []
+                                    )
+                                )
+                            }
+                            if source_class_attributes_by_path[path].get(
+                                declaration, []
+                            )
+                            else {}
+                        ),
+                    }
+                    for declaration in existing_declarations
+                    if source_declaration_kinds_by_path[path].get(declaration)
+                    in {"class", "function", "async_function"}
+                ]
+            elif not is_test:
+                import keyword
 
-            provisional_function = re.sub(
-                r"[^A-Za-z0-9_]+",
-                "_",
-                path.stem,
-            ).strip("_").casefold()
-            if (
-                not provisional_function
-                or not re.fullmatch(
-                    r"[a-z_][a-z0-9_]*",
-                    provisional_function,
-                )
-                or keyword.iskeyword(provisional_function)
-            ):
-                provisional_function = "run_generated_tool"
-            public_symbols = [provisional_function]
+                provisional_function = re.sub(
+                    r"[^A-Za-z0-9_]+",
+                    "_",
+                    path.stem,
+                ).strip("_").casefold()
+                if (
+                    not provisional_function
+                    or not re.fullmatch(
+                        r"[a-z_][a-z0-9_]*",
+                        provisional_function,
+                    )
+                    or keyword.iskeyword(provisional_function)
+                ):
+                    provisional_function = "run_generated_tool"
+                public_symbols = [provisional_function]
         records.append({
             "path": str(path.relative_to(root)).replace("\\", "/"),
             "absolute_path": str(path),
@@ -1581,7 +1666,7 @@ def _explicit_path_requested_file_manifest(
                 for item in owned_rows
                 if str(item.get("id") or "")
             ],
-            "public_symbols": [] if is_test else public_symbols,
+            "public_symbols": public_symbols,
             "contracts": [
                 "Preserve every explicit signature, state transition, rejection, "
                 "callback, round trip, and immutability requirement owned by this file."
@@ -1677,7 +1762,15 @@ def _explicit_path_requested_file_manifest(
     unique_symbol_owner: dict[str, str] = {}
     duplicate_symbols: set[str] = set()
     for record in records:
-        for symbol in record["public_symbols"]:
+        for raw_symbol in record["public_symbols"]:
+            symbol = str(
+                raw_symbol.get("qualified_name")
+                or raw_symbol.get("name")
+                or raw_symbol.get("owner")
+                or ""
+            ) if isinstance(raw_symbol, Mapping) else str(raw_symbol)
+            if not symbol:
+                continue
             if symbol in unique_symbol_owner:
                 duplicate_symbols.add(symbol)
             else:
@@ -1759,13 +1852,24 @@ def _fallback_requested_file_manifest(
     *,
     project_root: str,
     requirement_ledger: list[dict[str, str]],
+    active_path: str = "",
 ) -> list[dict[str, Any]]:
     """Build a safe minimal work manifest from explicitly requested Python files."""
 
     import builtins
 
+    manifest_prompt = str(prompt or "")
+    if active_path:
+        candidate = Path(active_path).expanduser().resolve()
+        root = Path(project_root).expanduser().resolve()
+        if (
+            candidate.suffix.casefold() == ".py"
+            and candidate.is_file()
+            and (candidate == root or root in candidate.parents)
+        ):
+            manifest_prompt += f"\n- Production file: {candidate}"
     explicit_manifest = _explicit_path_requested_file_manifest(
-        prompt,
+        manifest_prompt,
         project_root=project_root,
         requirement_ledger=requirement_ledger,
     )

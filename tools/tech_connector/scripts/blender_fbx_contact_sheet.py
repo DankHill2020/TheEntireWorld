@@ -1,4 +1,4 @@
-"""Render major-bone poses from an Unreal-exported animation FBX."""
+"""Render major-bone poses from an animation FBX or glTF/GLB."""
 
 from pathlib import Path
 import math
@@ -10,12 +10,19 @@ from mathutils import Vector
 
 values = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
 if len(values) != 2:
-    raise ValueError("Expected -- INPUT.fbx OUTPUT.png")
+    raise ValueError("Expected -- INPUT.(fbx|gltf|glb) OUTPUT.png")
 source, destination = map(lambda value: Path(value).resolve(), values)
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.import_scene.fbx(filepath=str(source), use_anim=True)
+if source.suffix.lower() == ".fbx":
+    bpy.ops.import_scene.fbx(filepath=str(source), use_anim=True)
+elif source.suffix.lower() in {".gltf", ".glb"}:
+    bpy.ops.import_scene.gltf(filepath=str(source))
+else:
+    raise ValueError(f"Unsupported animation format: {source.suffix}")
 armature = next(obj for obj in bpy.context.scene.objects if obj.type == "ARMATURE")
-action = next(iter(bpy.data.actions))
+action = armature.animation_data.action if armature.animation_data else None
+if action is None:
+    action = next(iter(bpy.data.actions))
 imported_objects = list(bpy.context.scene.objects)
 frame_start, frame_end = (int(value) for value in action.frame_range)
 fps = bpy.context.scene.render.fps
@@ -37,11 +44,26 @@ materials = {
 
 def material_for(name):
     base_name = name.split(":")[-1]
-    if base_name.endswith("_l"):
+    if base_name.endswith("_l") or base_name.startswith("l_"):
         return materials["left"]
-    if base_name.endswith("_r"):
+    if base_name.endswith("_r") or base_name.startswith("r_"):
         return materials["right"]
     return materials["center"]
+
+
+def canonical_bone_name(name):
+    base = name.split(":")[-1]
+    john = {
+        "spine1": "spine_01", "spine3": "spine_03", "spine5": "spine_05",
+        "neck1": "neck_01", "neck2": "neck_02", "head1": "head",
+        "l_clavicle": "clavicle_l", "l_upperarm": "upperarm_l",
+        "l_lowerarm": "lowerarm_l", "l_hand": "hand_l",
+        "r_clavicle": "clavicle_r", "r_upperarm": "upperarm_r",
+        "r_lowerarm": "lowerarm_r", "r_hand": "hand_r",
+        "l_thigh": "thigh_l", "l_knee": "calf_l", "l_ankle": "foot_l", "l_toe": "ball_l",
+        "r_thigh": "thigh_r", "r_knee": "calf_r", "r_ankle": "foot_r", "r_toe": "ball_r",
+    }
+    return john.get(base, base)
 
 
 major = {
@@ -85,7 +107,7 @@ for index, frame in enumerate(frames):
     origin = (armature.matrix_world @ pelvis.matrix).translation
     column, row = index % columns, index // columns
     offset = Vector((column * cell_width, 0.0, (rows - 1 - row) * cell_height)) - Vector((origin.x, 0.0, origin.z))
-    bones = {bone.name.split(":")[-1]: bone for bone in armature.pose.bones}
+    bones = {canonical_bone_name(bone.name): bone for bone in armature.pose.bones}
     for parent_name, child_name in links:
         parent = bones.get(parent_name)
         child = bones.get(child_name)

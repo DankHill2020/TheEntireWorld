@@ -113,6 +113,515 @@ class PassthroughRouteHandler:
 
 
 @dataclass
+class NativeEngineCapabilityRouteHandler:
+    handler_id: str = "NativeEngineCapabilityHandler"
+    requires: set[str] = field(default_factory=lambda: {CAP_ACTIVE_PROJECT})
+
+    def execute(
+        self,
+        decision: dict,
+        context: RequestContext,
+        emit: ProgressCallback,
+        activity: ActivityCallback | None = None,
+    ) -> EngineResult:
+        from tech_connector.game_engine.assets.asset_database_service import AssetDatabase
+        from tech_connector.game_engine.integration.gameplay_feature_assessment_service import (
+            assess_native_gameplay_features,
+            format_native_feature_assessment,
+        )
+
+        extras = dict(context.extras or {})
+        asset_id = str(
+            (decision.get("keyword_args") or {}).get("asset_id")
+            or extras.get("active_native_asset_id")
+            or extras.get("selected_native_asset_id")
+            or extras.get("active_gameplay_asset_id")
+            or ""
+        )
+        project_root = str((context.project_roots or ("",))[0] or "")
+        if not project_root:
+            return EngineResult(
+                action="clarify",
+                label="Native Engine Assessment",
+                text="Open a Tech Connector engine project, then retry the assessment.",
+                metadata={"result_type": "missing_native_project", "route_decision": decision},
+            )
+        database = extras.get("asset_database")
+        if not isinstance(database, AssetDatabase):
+            database = AssetDatabase(Path(project_root) / ".tech_connector" / "assets.sqlite3")
+        target_identifier = str(decision.get("target_identifier") or "")
+        if target_identifier.startswith("native."):
+            from tech_connector.game_engine.integration.native_editor_operation_service import (
+                execute_native_editor_operation,
+                native_editor_operation_catalog,
+            )
+
+            operation = native_editor_operation_catalog().get(target_identifier)
+            if operation is None:
+                return EngineResult(
+                    action="error", label="Native Editor Operation",
+                    text=f"Unknown native editor operation: `{target_identifier}`.",
+                    metadata={"result_type": "unknown_native_operation", "route_decision": decision},
+                )
+            params = dict(decision.get("keyword_args") or {})
+            if "asset_id" in operation.required and asset_id:
+                params.setdefault("asset_id", asset_id)
+            missing = [name for name in operation.required if params.get(name) in (None, "")]
+            if missing:
+                return EngineResult(
+                    action="clarify", label="Native Editor Operation",
+                    text="Provide values for: " + ", ".join(missing),
+                    metadata={
+                        "result_type": "missing_native_operation_arguments",
+                        "operation": target_identifier,
+                        "missing": missing,
+                        "signature": operation.signature,
+                        "route_decision": decision,
+                    },
+                )
+            if decision.get("operation_mode") == "preview":
+                return EngineResult(
+                    action="answer", label="Native Editor Operation Preview",
+                    text=(
+                        f"Preview: `{target_identifier}{operation.signature}`\n"
+                        f"Arguments: `{json.dumps(params, sort_keys=True, default=str)}`\n"
+                        f"Project changes: {'yes' if operation.mutates_project else 'no'}\n"
+                        "Nothing has been executed."
+                    ),
+                    metadata={
+                        "result_type": "native_operation_preview",
+                        "operation": operation.to_dict(),
+                        "arguments": params,
+                        "executed": False,
+                        "route_decision": decision,
+                    },
+                )
+            if operation.mutates_project and not bool(decision.get("approved") or decision.get("confirmation_accepted")):
+                locked_decision = dict(decision)
+                locked_decision["keyword_args"] = dict(params)
+                locked_decision["locked_native_asset_id"] = str(
+                    params.get("asset_id") or ""
+                )
+                return EngineResult(
+                    action="clarify", label="Native Editor Operation Confirmation",
+                    text=(
+                        f"Ready to run `{target_identifier}` with locked arguments "
+                        f"`{json.dumps(params, sort_keys=True, default=str)}`. Confirm to continue."
+                    ),
+                    metadata={
+                        "result_type": "native_confirmation_required",
+                        "operation": operation.to_dict(),
+                        "arguments": params,
+                        "locked_native_asset_id": str(
+                            params.get("asset_id") or ""
+                        ),
+                        "route_decision": locked_decision,
+                    },
+                )
+            try:
+                result = execute_native_editor_operation(project_root, database, target_identifier, params)
+            except Exception as exc:
+                return EngineResult(
+                    action="error", label="Native Editor Operation",
+                    text=f"Native editor operation failed: {exc}",
+                    metadata={
+                        "result_type": "native_operation_failed",
+                        "operation": target_identifier,
+                        "arguments": params,
+                        "error": str(exc),
+                        "route_decision": decision,
+                    },
+                )
+            return EngineResult(
+                action="answer" if result["verified"] else "error",
+                label="Native Editor Operation",
+                text=(
+                    f"Completed `{target_identifier}`.\n"
+                    f"Verified: {bool(result['verified'])}\n"
+                    f"Affected asset: `{result.get('affected_asset_id') or 'none'}`"
+                ),
+                metadata={
+                    "engine_path": "prompt_dispatch",
+                    "result_type": "native_editor_operation",
+                    "operation_result": result,
+                    "route_decision": decision,
+                },
+            )
+        if not asset_id:
+            return EngineResult(
+                action="clarify",
+                label="Native Engine Assessment",
+                text="Select the native character or gameplay class you want assessed, then retry.",
+                metadata={"result_type": "missing_native_asset", "route_decision": decision},
+            )
+        if target_identifier in {"gameplay.add_variable", "gameplay.add_function", "gameplay.add_node", "gameplay.connect_nodes"}:
+            from tech_connector.game_engine.integration.native_asset_prompt_service import (
+                edit_native_gameplay_class,
+                format_native_gameplay_class_edit,
+            )
+
+            params = dict(decision.get("keyword_args") or {})
+            if target_identifier == "gameplay.connect_nodes":
+                def context_ids(*keys):
+                    value = next((extras.get(key) for key in keys if extras.get(key) is not None), [])
+                    rows = value if isinstance(value, (list, tuple)) else [value]
+                    resolved = []
+                    for row in rows:
+                        if isinstance(row, dict):
+                            item = next((row.get(key) for key in ("node_id", "pin_id", "id", "name") if row.get(key)), "")
+                        else:
+                            item = row
+                        if str(item or ""):
+                            resolved.append(str(item))
+                    return list(dict.fromkeys(resolved))
+
+                nodes = context_ids("selected_native_graph_nodes", "selected_graph_nodes")
+                pins = context_ids("selected_native_graph_pins", "selected_graph_pins")
+                if len(nodes) == 2:
+                    params.setdefault("source_node", nodes[0]); params.setdefault("target_node", nodes[1])
+                if len(pins) == 2:
+                    params.setdefault("source_pin", pins[0]); params.setdefault("target_pin", pins[1])
+            missing = [
+                slot for slot in list(decision.get("missing_info") or [])
+                if params.get(slot) in (None, "")
+            ]
+            if missing:
+                return EngineResult(
+                    action="clarify",
+                    label="Native Gameplay Edit",
+                    text="Provide values for: " + ", ".join(missing),
+                    metadata={"result_type": "missing_native_gameplay_arguments", "missing": missing, "route_decision": decision},
+                )
+            if not bool(decision.get("approved") or decision.get("confirmation_accepted")):
+                return EngineResult(
+                    action="clarify",
+                    label="Native Gameplay Edit Confirmation",
+                    text=(
+                        f"Ready to {str(params.get('operation') or '').replace('_', ' ')} "
+                        f"`{params.get('name')}` on locked asset `{asset_id}`. "
+                        "A rollback snapshot will be captured and validation must pass. Confirm to continue."
+                    ),
+                    metadata={
+                        "engine_path": "prompt_dispatch",
+                        "result_type": "native_confirmation_required",
+                        "operation": target_identifier,
+                        "asset_id": asset_id,
+                        "arguments": params,
+                        "route_decision": decision,
+                    },
+                )
+            result = edit_native_gameplay_class(project_root, database, asset_id, **params)
+            return EngineResult(
+                action="answer",
+                label="Native Gameplay Edit",
+                text=format_native_gameplay_class_edit(result),
+                metadata={
+                    "engine_path": "prompt_dispatch",
+                    "result_type": "native_gameplay_class_edit",
+                    "edit": result,
+                    "route_decision": decision,
+                },
+            )
+        if target_identifier in {"asset.rename", "asset.duplicate", "asset.delete"}:
+            from tech_connector.game_engine.integration.native_asset_prompt_service import (
+                format_native_asset_mutation,
+                mutate_native_asset,
+            )
+
+            params = dict(decision.get("keyword_args") or {})
+            missing = list(decision.get("missing_info") or [])
+            if missing:
+                return EngineResult(
+                    action="clarify",
+                    label="Native Asset Operation",
+                    text="Provide values for: " + ", ".join(missing),
+                    metadata={"result_type": "missing_native_asset_arguments", "missing": missing, "route_decision": decision},
+                )
+            if not bool(decision.get("approved") or decision.get("confirmation_accepted")):
+                return EngineResult(
+                    action="clarify",
+                    label="Native Asset Operation Confirmation",
+                    text=(
+                        f"Ready to {params.get('operation')} native asset `{asset_id}`. "
+                        "The target is locked and a recoverable receipt will be retained. Confirm to continue."
+                    ),
+                    metadata={
+                        "engine_path": "prompt_dispatch",
+                        "result_type": "native_confirmation_required",
+                        "operation": target_identifier,
+                        "asset_id": asset_id,
+                        "arguments": params,
+                        "route_decision": decision,
+                    },
+                )
+            result = mutate_native_asset(project_root, database, asset_id, **params)
+            return EngineResult(
+                action="answer" if result["verified"] else "error",
+                label="Native Asset Operation",
+                text=format_native_asset_mutation(result),
+                metadata={
+                    "engine_path": "prompt_dispatch",
+                    "result_type": "native_asset_mutation",
+                    "mutation": result,
+                    "route_decision": decision,
+                },
+            )
+        if str(decision.get("target_identifier") or "") == "asset.compile":
+            from tech_connector.game_engine.integration.native_asset_prompt_service import (
+                compile_native_asset,
+                format_native_asset_compile,
+            )
+
+            if not bool(decision.get("approved") or decision.get("confirmation_accepted")):
+                return EngineResult(
+                    action="clarify",
+                    label="Native Asset Compile Confirmation",
+                    text=(
+                        f"Ready to compile native asset `{asset_id}` to derived runtime data. "
+                        "The authored source will not be modified. Confirm to continue."
+                    ),
+                    metadata={
+                        "engine_path": "prompt_dispatch",
+                        "result_type": "native_confirmation_required",
+                        "operation": "asset.compile",
+                        "asset_id": asset_id,
+                        "source_modified": False,
+                        "route_decision": decision,
+                    },
+                )
+            result = compile_native_asset(
+                project_root,
+                database,
+                asset_id,
+                target=str((decision.get("keyword_args") or {}).get("target") or "runtime"),
+            )
+            return EngineResult(
+                action="answer" if result["succeeded"] else "error",
+                label="Native Asset Compile",
+                text=format_native_asset_compile(result),
+                metadata={
+                    "engine_path": "prompt_dispatch",
+                    "result_type": "native_asset_compile",
+                    "compile": result,
+                    "route_decision": decision,
+                },
+            )
+        if str(decision.get("target_identifier") or "") == "asset.validate":
+            from tech_connector.game_engine.integration.native_asset_prompt_service import (
+                format_native_asset_validation,
+                validate_native_asset,
+            )
+
+            result = validate_native_asset(project_root, database, asset_id)
+            return EngineResult(
+                action="answer",
+                label="Native Asset Validation",
+                text=format_native_asset_validation(result),
+                metadata={
+                    "engine_path": "prompt_dispatch",
+                    "result_type": "native_asset_validation",
+                    "validation": result,
+                    "route_decision": decision,
+                },
+            )
+        result = assess_native_gameplay_features(
+            project_root,
+            database,
+            asset_id,
+            feature_query=context.text,
+        )
+        return EngineResult(
+            action="answer",
+            label="Native Engine Assessment",
+            text=format_native_feature_assessment(result),
+            metadata={
+                "engine_path": "prompt_dispatch",
+                "result_type": "native_gameplay_feature_assessment",
+                "assessment": result,
+                "route_decision": decision,
+            },
+        )
+
+
+@dataclass
+class NativeOperationSequenceRouteHandler:
+    handler_id: str = "NativeOperationSequenceHandler"
+    requires: set[str] = field(default_factory=lambda: {CAP_ACTIVE_PROJECT})
+
+    def execute(
+        self,
+        decision: dict,
+        context: RequestContext,
+        emit: ProgressCallback,
+        activity: ActivityCallback | None = None,
+    ) -> EngineResult:
+        from tech_connector.game_engine.assets.asset_database_service import AssetDatabase
+        from tech_connector.game_engine.assets.asset_operations_service import AssetOperationsService
+        from tech_connector.game_engine.integration.native_editor_operation_service import (
+            _restore_asset_checkpoint,
+            execute_native_editor_operation,
+            native_editor_operation_catalog,
+        )
+        from tech_connector.game_engine.integration.native_editor_undo_service import (
+            NativeEditorUndoJournal,
+        )
+
+        project_root = str((context.project_roots or ("",))[0] or "")
+        extras = dict(context.extras or {})
+        database = extras.get("asset_database")
+        if not isinstance(database, AssetDatabase):
+            database = AssetDatabase(Path(project_root) / ".tech_connector" / "assets.sqlite3")
+        active_asset = str(
+            extras.get("active_native_asset_id")
+            or extras.get("selected_native_asset_id")
+            or ""
+        )
+        catalog = native_editor_operation_catalog()
+        operations = [dict(row or {}) for row in decision.get("operations") or []]
+        prepared = []
+        available_asset = active_asset
+        prior_produces_asset = False
+        for row in operations:
+            key = str(row.get("operation") or "")
+            operation = catalog.get(key)
+            if operation is None:
+                return EngineResult(
+                    action="error", label="Native Operation Sequence",
+                    text=f"Unknown native operation: `{key}`.",
+                    metadata={"result_type": "native_sequence_invalid", "route_decision": decision},
+                )
+            params = dict(row.get("keyword_args") or {})
+            if "asset_id" in operation.required and available_asset:
+                params.setdefault("asset_id", available_asset)
+            missing = [name for name in operation.required if params.get(name) in (None, "")]
+            unresolved = [name for name in missing if not (name == "asset_id" and prior_produces_asset)]
+            if unresolved:
+                return EngineResult(
+                    action="clarify", label="Native Operation Sequence",
+                    text=f"`{key}` still needs: {', '.join(unresolved)}.",
+                    metadata={
+                        "result_type": "native_sequence_missing_arguments",
+                        "operation": key,
+                        "missing": unresolved,
+                        "route_decision": decision,
+                    },
+                )
+            prepared.append({"operation": operation, "arguments": params})
+            prior_produces_asset = prior_produces_asset or operation.method.startswith("create_")
+
+        if decision.get("operation_mode") == "preview":
+            return EngineResult(
+                action="answer", label="Native Operation Sequence Preview",
+                text="Native sequence preview\n" + "\n".join(
+                    f"{index}. {item['operation'].key} {json.dumps(item['arguments'], sort_keys=True, default=str)}"
+                    for index, item in enumerate(prepared, 1)
+                ) + "\nNothing has been executed.",
+                metadata={
+                    "result_type": "native_sequence_preview",
+                    "operations": [
+                        {"operation": item["operation"].to_dict(), "arguments": item["arguments"]}
+                        for item in prepared
+                    ],
+                    "executed": False,
+                    "route_decision": decision,
+                },
+            )
+        approved = bool(decision.get("approved") or decision.get("confirmation_accepted"))
+        if decision.get("requires_confirmation") and not approved:
+            return EngineResult(
+                action="clarify", label="Native Operation Sequence Confirmation",
+                text="Ready to run this ordered native sequence: " + ", ".join(
+                    item["operation"].key for item in prepared
+                ) + ". Confirm once to continue.",
+                metadata={
+                    "result_type": "native_sequence_confirmation_required",
+                    "operations": [item["operation"].key for item in prepared],
+                    "route_decision": decision,
+                },
+            )
+
+        completed = []
+        checkpoints = []
+        created_assets = []
+        current_asset = active_asset
+        sequence_journal = NativeEditorUndoJournal(project_root, database)
+        sequence_undo_token = ""
+        if any(item["operation"].mutates_project for item in prepared):
+            sequence_undo_token = sequence_journal.begin(
+                "native.operation_sequence",
+                {
+                    "asset_id": active_asset,
+                    "operations": [
+                        item["operation"].key for item in prepared
+                    ],
+                },
+            )
+        try:
+            for item in prepared:
+                operation = item["operation"]
+                params = dict(item["arguments"])
+                if "asset_id" in operation.required and not params.get("asset_id") and current_asset:
+                    params["asset_id"] = current_asset
+                record = database.asset(str(params.get("asset_id") or "")) if params.get("asset_id") else None
+                if record and record.source_path.is_file():
+                    checkpoints.append((record, record.source_path.read_bytes(), database.dependency_edges(record.asset_id)))
+                result = execute_native_editor_operation(
+                    project_root,
+                    database,
+                    operation.key,
+                    params,
+                    record_undo=False,
+                )
+                next_asset = str(result.get("affected_asset_id") or "")
+                if next_asset and database.asset(next_asset) is not None:
+                    if record is None and next_asset != active_asset:
+                        created_assets.append(next_asset)
+                    current_asset = next_asset
+                completed.append(result)
+        except Exception as exc:
+            for record, payload, edges in reversed(checkpoints):
+                _restore_asset_checkpoint(database, record, payload, edges)
+            for asset_id in reversed(list(dict.fromkeys(created_assets))):
+                if database.asset(asset_id) is not None:
+                    try:
+                        AssetOperationsService(project_root, database).delete_asset(asset_id)
+                    except Exception:
+                        pass
+            if sequence_undo_token:
+                sequence_journal.discard(sequence_undo_token)
+            return EngineResult(
+                action="error", label="Native Operation Sequence",
+                text=f"Native sequence failed and completed changes were rolled back: {exc}",
+                metadata={
+                    "result_type": "native_sequence_rolled_back",
+                    "completed_steps": completed,
+                    "error": str(exc),
+                    "rolled_back": True,
+                    "route_decision": decision,
+                },
+            )
+        sequence_undo = (
+            sequence_journal.commit(sequence_undo_token)
+            if sequence_undo_token
+            else None
+        )
+        return EngineResult(
+            action="answer", label="Native Operation Sequence",
+            text="Completed native sequence: " + ", ".join(item["operation"] for item in completed),
+            metadata={
+                "result_type": "native_sequence_completed",
+                "completed_steps": completed,
+                "affected_asset_id": current_asset,
+                "undo_token": str((sequence_undo or {}).get("token") or ""),
+                "undo_available": bool(
+                    sequence_undo and sequence_undo.get("recoverable")
+                ),
+                "route_decision": decision,
+            },
+        )
+
+
+@dataclass
 class DccExecutionRouteHandler:
     handler_id: str = "DCCExecutionHandler"
     requires: set[str] = field(default_factory=lambda: {CAP_DCC_CONNECTION})
@@ -306,7 +815,6 @@ class DccExecutionRouteHandler:
                 **clarification_metadata,
             },
         )
-
     def _execute_supervised(self, decision: dict, context: RequestContext) -> dict[str, Any] | None:
         from tech_connector.services.action_execution_engine import ActionExecutionEngine, ExecutionContext
 
@@ -395,6 +903,93 @@ class DccExecutionRouteHandler:
                     + (f" - {failure.get('required_user_action')}" if failure.get("required_user_action") else "")
                 )
         return "\n".join(lines)
+
+
+@dataclass
+class DccOperationSequenceRouteHandler:
+    """Execute an explicitly grounded, dependency-ordered DCC operation list."""
+
+    handler_id: str = "DCCOperationSequenceHandler"
+    requires: set[str] = field(default_factory=lambda: {CAP_DCC_CONNECTION})
+
+    def execute(
+        self,
+        decision: dict,
+        context: RequestContext,
+        emit: ProgressCallback,
+        activity: ActivityCallback | None = None,
+    ) -> EngineResult:
+        operations = [dict(row or {}) for row in decision.get("operations") or []]
+        approved = bool(decision.get("approved") or decision.get("confirmation_accepted"))
+        if decision.get("requires_confirmation") and not approved:
+            labels = ", ".join(str(row.get("operation") or row.get("id") or "operation") for row in operations)
+            return EngineResult(
+                action="clarify",
+                label="DCC Sequence Confirmation",
+                text=f"Ready to run this ordered Unreal sequence: {labels}. Confirm to continue.",
+                metadata={
+                    "engine_path": "prompt_dispatch",
+                    "result_type": "dcc_sequence_confirmation_required",
+                    "operations": operations,
+                    "route_decision": decision,
+                },
+            )
+
+        completed: list[dict[str, Any]] = []
+        texts: list[str] = []
+        single_handler = DccExecutionRouteHandler("DCCSequenceStepHandler")
+        for index, row in enumerate(operations, 1):
+            child = {
+                "route": "unreal_capability",
+                "execution_route": "unreal.capability_pipeline",
+                "host": str(row.get("host") or decision.get("host") or "unreal"),
+                "execution_environment": str(row.get("host") or decision.get("host") or "unreal"),
+                "operation_mode": "execute" if row.get("mutates_project") else "query",
+                "target_type": "dcc_callable",
+                "target_identifier": str(row.get("operation") or ""),
+                "callable_name": str(row.get("callable") or ""),
+                "keyword_args": dict(row.get("keyword_args") or {}),
+                "missing_info": list(row.get("missing_slots") or []),
+                "mutation_scope": "dcc_scene_mutation" if row.get("mutates_project") else "read_only",
+                "risk_level": "high" if row.get("mutates_project") else "low",
+                "requires_confirmation": bool(row.get("mutates_project")),
+                "approved": approved,
+                "requires_dcc_connection": True,
+            }
+            result = single_handler.execute(child, context, emit, activity)
+            step = {
+                "id": row.get("id") or f"operation_{index}",
+                "operation": row.get("operation"),
+                "action": result.action,
+                "result_type": result.metadata.get("result_type"),
+                "text": result.text,
+            }
+            completed.append(step)
+            texts.append(f"{index}. {row.get('operation')}: {result.text}")
+            if result.action in {"error", "clarify"}:
+                return EngineResult(
+                    action=result.action,
+                    label="DCC Operation Sequence",
+                    text="\n\n".join(texts),
+                    metadata={
+                        "engine_path": "prompt_dispatch",
+                        "result_type": "dcc_sequence_incomplete",
+                        "completed_steps": completed,
+                        "failed_step": step,
+                        "route_decision": decision,
+                    },
+                )
+        return EngineResult(
+            action="answer",
+            label="DCC Operation Sequence",
+            text="\n\n".join(texts) or "No operations were supplied.",
+            metadata={
+                "engine_path": "prompt_dispatch",
+                "result_type": "dcc_sequence_completed",
+                "completed_steps": completed,
+                "route_decision": decision,
+            },
+        )
 
 
 
@@ -576,6 +1171,8 @@ def default_route_handlers() -> dict[str, PromptRouteHandler]:
     )
 
     return {
+        "engine.native_capability": NativeEngineCapabilityRouteHandler(),
+        "native.operation_sequence": NativeOperationSequenceRouteHandler(),
         "engine.import_coverage": ImportCoverageRouteHandler(),
         "engine.project_health": ProviderRouteHandler(
             "ProjectHealthHandler",
@@ -612,6 +1209,7 @@ def default_route_handlers() -> dict[str, PromptRouteHandler]:
             {CAP_LLM},
         ),
         "dcc.execution_pipeline": DccExecutionRouteHandler(),
+        "dcc.operation_sequence": DccOperationSequenceRouteHandler(),
         "dcc.scene_query": DccSceneQueryRouteHandler(),
         "dcc.prototype_pipeline": DccExecutionRouteHandler("DCCPrototypeHandler"),
         "unreal.capability_pipeline": DccExecutionRouteHandler("UnrealExecutionHandler"),

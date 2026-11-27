@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import struct
@@ -173,6 +174,23 @@ class AudioAssetService:
     def validate(self, asset_id: str) -> list[AudioIssue]:
         record = self._require(asset_id, AUDIO_ASSET_TYPES); return validate_audio_asset(record.asset_type, self.properties(asset_id))
 
+    def preview_mix(self, asset_id: str, input_levels: Mapping[str, float], *, snapshot_id: str = "default") -> dict[str, Any]:
+        self._require(asset_id, {"tc.audio_mixer"})
+        return evaluate_audio_mix(self.properties(asset_id), input_levels, snapshot_id=snapshot_id)
+
+    def preview_spatial(
+        self, asset_id: str, *, source_position: Sequence[float],
+        listener_position: Sequence[float] = (0.0, 0.0, 0.0),
+        listener_forward: Sequence[float] = (0.0, 1.0, 0.0),
+        occluded: bool = False,
+    ) -> dict[str, Any]:
+        self._require(asset_id, {"tc.audio_attenuation"})
+        return evaluate_spatial_audio(
+            self.properties(asset_id), source_position=source_position,
+            listener_position=listener_position, listener_forward=listener_forward,
+            occluded=occluded,
+        )
+
     def cook(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         record = self._require(asset_id, AUDIO_ASSET_TYPES); values = self.properties(asset_id)
         errors = [item.message for item in validate_audio_asset(record.asset_type, values) if item.severity == "error"]
@@ -280,6 +298,146 @@ def compile_audio_payload(type_id: str, values: Mapping[str, Any], *, platform: 
     return json.dumps(runtime, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
+def evaluate_audio_mix(
+    values: Mapping[str, Any], input_levels: Mapping[str, float], *,
+    snapshot_id: str = "default",
+) -> dict[str, Any]:
+    """Evaluate mixer routing, snapshots, mute/solo, and the master limiter.
+
+    Levels are linear amplitudes keyed by mixer group ID.  The deterministic
+    result is useful to the native player, editor meters, prompts, and tests.
+    """
+    normalized = _normalize_audio("tc.audio_mixer", values)
+    errors = [item.message for item in validate_audio_asset("tc.audio_mixer", normalized) if item.severity == "error"]
+    if errors:
+        raise ValueError("Invalid audio mixer: " + " ".join(errors))
+    groups = {str(row["id"]): dict(row) for row in normalized.get("groups") or ()}
+    unknown = sorted(set(map(str, input_levels)) - set(groups))
+    if unknown:
+        raise ValueError(f"Unknown mixer group: {unknown[0]}")
+    snapshots = {str(row.get("id")): dict(row) for row in normalized.get("snapshots") or ()}
+    if snapshot_id not in snapshots:
+        raise KeyError(f"Unknown mixer snapshot: {snapshot_id}")
+    overrides = dict(snapshots[snapshot_id].get("group_overrides") or {})
+    soloed = {identifier for identifier, row in groups.items() if bool(row.get("solo"))}
+
+    def ancestors(identifier: str) -> list[str]:
+        result: list[str] = []
+        cursor = identifier
+        while cursor:
+            result.append(cursor)
+            cursor = str(groups[cursor].get("parent_id") or "")
+        return result
+
+    rows: dict[str, dict[str, Any]] = {}
+    master_sum = 0.0
+    for identifier in groups:
+        route = ancestors(identifier)
+        audible = not any(bool(groups[item].get("mute")) for item in route)
+        if soloed:
+            audible = audible and any(solo in route or identifier in ancestors(solo) for solo in soloed)
+        gain_db = 0.0
+        for item in route:
+            override = dict(overrides.get(item) or {})
+            gain_db += float(override.get("volume_db", groups[item].get("volume_db", 0.0)))
+            if bool(override.get("mute", False)):
+                audible = False
+        gain = 0.0 if not audible else 10.0 ** (gain_db / 20.0)
+        source = float(input_levels.get(identifier, 0.0))
+        if not math.isfinite(source) or source < 0:
+            raise ValueError(f"Mixer input for {identifier} must be a finite nonnegative level.")
+        output = source * gain
+        master_sum += output
+        rows[identifier] = {
+            "input_linear": source, "gain_db": gain_db, "gain_linear": gain,
+            "output_linear": output, "audible": audible, "route": route,
+        }
+    ceiling_db = 0.0
+    for effect in groups["master"].get("effects") or ():
+        effect = dict(effect)
+        if effect.get("type") == "limiter" and effect.get("enabled", True):
+            ceiling_db = min(ceiling_db, float(dict(effect.get("parameters") or {}).get("ceiling_db", 0.0)))
+    ceiling = 10.0 ** (ceiling_db / 20.0)
+    return {
+        "schema": "tech_connector.runtime.audio_mix_evaluation.v1",
+        "snapshot_id": snapshot_id, "groups": rows,
+        "master_pre_limiter_linear": master_sum,
+        "master_output_linear": min(master_sum, ceiling),
+        "limiter_ceiling_db": ceiling_db,
+    }
+
+
+def evaluate_spatial_audio(
+    values: Mapping[str, Any], *, source_position: Sequence[float],
+    listener_position: Sequence[float] = (0.0, 0.0, 0.0),
+    listener_forward: Sequence[float] = (0.0, 1.0, 0.0),
+    occluded: bool = False,
+) -> dict[str, Any]:
+    """Evaluate distance attenuation, equal-power stereo panning, and sends."""
+    normalized = _normalize_audio("tc.audio_attenuation", values)
+    errors = [item.message for item in validate_audio_asset("tc.audio_attenuation", normalized) if item.severity == "error"]
+    if errors:
+        raise ValueError("Invalid audio attenuation: " + " ".join(errors))
+
+    def vector(value: Sequence[float], label: str) -> tuple[float, float, float]:
+        if len(value) != 3:
+            raise ValueError(f"{label} must have three components.")
+        result = tuple(float(part) for part in value)
+        if not all(math.isfinite(part) for part in result):
+            raise ValueError(f"{label} must be finite.")
+        return result  # type: ignore[return-value]
+
+    source = vector(source_position, "source_position")
+    listener = vector(listener_position, "listener_position")
+    forward = vector(listener_forward, "listener_forward")
+    delta = tuple(source[index] - listener[index] for index in range(3))
+    distance = math.sqrt(sum(part * part for part in delta))
+    direction = tuple(part / distance for part in delta) if distance > 1e-9 else (0.0, 1.0, 0.0)
+    forward_length = math.sqrt(sum(part * part for part in forward))
+    if forward_length <= 1e-9:
+        raise ValueError("listener_forward must not be zero.")
+    forward = tuple(part / forward_length for part in forward)
+    right = (forward[1], -forward[0], 0.0)
+    right_length = math.sqrt(sum(part * part for part in right)) or 1.0
+    right = tuple(part / right_length for part in right)
+    spatial_blend = float(normalized.get("spatial_blend", 1.0))
+    pan = max(-1.0, min(1.0, sum(direction[index] * right[index] for index in range(3)))) * spatial_blend
+
+    curve = sorted((float(row["distance"]), float(row["value"])) for row in normalized.get("volume_curve") or ())
+    if curve:
+        if distance <= curve[0][0]:
+            distance_gain = curve[0][1]
+        elif distance >= curve[-1][0]:
+            distance_gain = curve[-1][1]
+        else:
+            distance_gain = 0.0
+            for (left_d, left_v), (right_d, right_v) in zip(curve, curve[1:]):
+                if left_d <= distance <= right_d:
+                    alpha = (distance - left_d) / (right_d - left_d)
+                    distance_gain = left_v + (right_v - left_v) * alpha
+                    break
+    else:
+        minimum = float(normalized["minimum_distance"]); maximum = float(normalized["maximum_distance"])
+        alpha = max(0.0, min(1.0, (distance - minimum) / (maximum - minimum)))
+        model = str(normalized.get("distance_model") or "inverse")
+        distance_gain = (1.0 - alpha) if model == "linear" else 1.0 / (1.0 + 9.0 * alpha)
+    distance_gain = max(0.0, min(1.0, distance_gain))
+    occlusion = dict(normalized.get("occlusion") or {})
+    occlusion_gain = 10.0 ** (float(occlusion.get("volume_db", 0.0)) / 20.0) if occluded and occlusion.get("enabled") else 1.0
+    gain = distance_gain * occlusion_gain
+    angle = (pan + 1.0) * math.pi / 4.0
+    reverb = dict(normalized.get("reverb_send") or {})
+    reverb_alpha = max(0.0, min(1.0, (distance - float(reverb.get("minimum_distance", 0.0))) /
+                                     max(1e-9, float(reverb.get("maximum_distance", 1.0)) - float(reverb.get("minimum_distance", 0.0)))))
+    reverb_send = 0.0 if not reverb.get("enabled") else float(reverb.get("minimum", 0.0)) + reverb_alpha * (float(reverb.get("maximum", 1.0)) - float(reverb.get("minimum", 0.0)))
+    return {
+        "schema": "tech_connector.runtime.spatial_audio_evaluation.v1",
+        "distance": distance, "distance_gain": distance_gain, "occlusion_gain": occlusion_gain,
+        "gain": gain, "pan": pan, "left_gain": gain * math.cos(angle),
+        "right_gain": gain * math.sin(angle), "reverb_send": reverb_send,
+    }
+
+
 def _normalize_audio(type_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
     authored = deepcopy(dict(values or {})); defaults = {"tc.sound_cue": sound_cue_defaults, "tc.audio_mixer": audio_mixer_defaults, "tc.audio_attenuation": attenuation_defaults, "tc.audio_reverb": reverb_defaults}[type_id](); defaults.update(authored); defaults["audio_version"] = 1; return defaults
 
@@ -345,4 +503,4 @@ def _safe_name(value: str) -> str:
     cleaned = "_".join(part for part in "".join(char if char.isalnum() or char in "_.-" else " " for char in value).split() if part).strip("._"); return cleaned or "AudioAsset"
 
 
-__all__ = ["AUDIO_RUNTIME_SCHEMA", "SOUND_CUE_SCHEMA", "AUDIO_MIXER_SCHEMA", "ATTENUATION_SCHEMA", "REVERB_SCHEMA", "AUDIO_ASSET_TYPES", "CUE_NODE_TYPES", "DSP_EFFECTS", "VOICE_RESOLUTIONS", "AudioIssue", "AudioConversionReceipt", "AudioAssetService", "audio_clip_defaults", "sound_cue_defaults", "audio_mixer_defaults", "attenuation_defaults", "reverb_defaults", "validate_audio_asset", "compile_audio_clip_payload", "compile_audio_payload"]
+__all__ = ["AUDIO_RUNTIME_SCHEMA", "SOUND_CUE_SCHEMA", "AUDIO_MIXER_SCHEMA", "ATTENUATION_SCHEMA", "REVERB_SCHEMA", "AUDIO_ASSET_TYPES", "CUE_NODE_TYPES", "DSP_EFFECTS", "VOICE_RESOLUTIONS", "AudioIssue", "AudioConversionReceipt", "AudioAssetService", "audio_clip_defaults", "sound_cue_defaults", "audio_mixer_defaults", "attenuation_defaults", "reverb_defaults", "validate_audio_asset", "compile_audio_clip_payload", "compile_audio_payload", "evaluate_audio_mix", "evaluate_spatial_audio"]

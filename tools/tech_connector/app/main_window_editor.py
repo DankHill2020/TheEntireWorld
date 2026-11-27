@@ -3671,6 +3671,48 @@ class MainWindowEditorMixin:
             return False
         return bool(handler(target_context))
 
+    def debug_current_editor_context(self, target_context=None) -> bool:
+        """Send a grounded debugging request for the captured editor target."""
+
+        context = (
+            dict(target_context)
+            if isinstance(target_context, dict)
+            else self._capture_editor_action_target()
+        )
+        if not context:
+            QMessageBox.information(self, "No file", "Open a code file before debugging.")
+            return False
+        if not hasattr(self, "input"):
+            return False
+        context["explicitly_attached"] = True
+        self._pending_editor_prompt_context = context
+        selected = str(context.get("selection_text") or "").strip()
+        if selected:
+            request = (
+                "Debug this highlighted code. Diagnose the root cause, inspect relevant "
+                "callers and diagnostics, and propose the smallest safe fix. Show the diff "
+                "and validation before applying changes."
+            )
+            scope = "highlighted code"
+        else:
+            request = (
+                "Debug this file. Diagnose the root cause, inspect relevant dependencies, "
+                "callers, diagnostics, and runtime output, then propose the smallest safe "
+                "fix. Show the diff and validation before applying changes."
+            )
+            scope = Path(str(context.get("path") or "")).name or "current file"
+        self.input.setText(request)
+        updater = getattr(self, "update_unified_prompt_context_label", None)
+        if callable(updater):
+            updater()
+        self.set_live_process(f"Debug context attached: {scope}")
+        sender = getattr(self, "send_message", None)
+        if callable(sender):
+            sender()
+        else:
+            self.input.setFocus()
+        return True
+
     def _install_editor_prompt_context_menu(self, editor) -> None:
         if editor is None or getattr(editor, "_tech_connector_prompt_menu", False):
             return
@@ -3702,8 +3744,11 @@ class MainWindowEditorMixin:
         if hasattr(self, "input"):
             self.input.setPlaceholderText(f"Ask Tech Connector about {detail}")
             self.input.setFocus()
-        if hasattr(self, "update_prompt_context_label"):
-            self.update_prompt_context_label()
+        updater = getattr(self, "update_unified_prompt_context_label", None)
+        if not callable(updater):
+            updater = getattr(self, "update_prompt_context_label", None)
+        if callable(updater):
+            updater()
         self.set_live_process(f"Attached editor context: {detail}")
 
     def analyze_current_editor_file(self, target_context=None) -> bool:

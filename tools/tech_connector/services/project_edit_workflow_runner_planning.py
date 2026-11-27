@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import os
 import re
+import sys
 from typing import Any
 
 from tech_connector.services import project_edit_workflow_runner_dependencies as _deps
@@ -118,6 +119,60 @@ def _is_local_code_cleanup_request(prompt: str) -> bool:
     )
 
 
+def _is_local_documentation_request(prompt: str) -> bool:
+    """Documentation-only source edits need declarations, not host API acquisition."""
+
+    return bool(
+        re.search(
+            r"\b(?:add|fix|update|complete|improve)\b[^.!?\n]{0,100}"
+            r"\b(?:docstrings?|parameter docs?|param entries|comments?|type hints?)\b|"
+            r"\bmissing\b[^.!?\n]{0,80}\b(?:docstrings?|params?|parameter docs?)\b",
+            prompt or "",
+            re.IGNORECASE,
+        )
+        and not re.search(
+            r"\b(?:use|call|invoke|integrate|wire|wrap)\b[^.!?\n]{0,120}"
+            r"\b(?:API|SDK|adapter|bridge|function|method|callable|service|tool)\b",
+            prompt or "",
+            re.IGNORECASE,
+        )
+    )
+
+
+def _is_self_contained_standard_library_request(prompt: str) -> bool:
+    """Recognize explicit local edits whose qualified calls are all stdlib APIs."""
+
+    qualified_roots = {
+        match.group(1)
+        for match in re.finditer(
+            r"\b([A-Za-z_]\w*)(?:\.[A-Za-z_]\w*){1,}\s*\(",
+            prompt or "",
+        )
+    }
+    if not qualified_roots:
+        return False
+    standard_library = set(getattr(sys, "stdlib_module_names", ())) or {
+        "argparse", "ast", "asyncio", "collections", "concurrent",
+        "contextlib", "copy", "csv", "dataclasses", "datetime", "enum",
+        "functools", "hashlib", "heapq", "importlib", "inspect", "io",
+        "itertools", "json", "logging", "math", "os", "pathlib", "queue",
+        "random", "re", "shutil", "sqlite3", "statistics", "subprocess",
+        "tempfile", "threading", "time", "traceback", "typing", "unittest",
+        "uuid", "xml", "zipfile",
+    }
+    if not qualified_roots.issubset(standard_library):
+        return False
+    return bool(
+        re.search(r"\b[\w./\\-]+\.py\b", prompt or "", re.IGNORECASE)
+        and not re.search(
+            r"\b(?:PySide|PyQt|Qt|maya|unreal|blender|motionbuilder|bpy|"
+            r"pyfbsdk|third[- ]party|installed\s+(?:API|SDK|plugin))\b",
+            prompt or "",
+            re.IGNORECASE,
+        )
+    )
+
+
 def _is_file_scope_requirement(text: str) -> bool:
     """Identify exact file-only directives through the shared plan contract policy."""
     from tech_connector.services.file_scope_requirement_service import is_file_scope_requirement
@@ -130,6 +185,10 @@ def _is_module_constant_requirement(text: str) -> bool:
     return bool(re.match(
         r"\s*[A-Z][A-Z0-9_]*(?:\[['\"][^'\"]+['\"]\])?\s+"
         r"(?:must|should)\b",
+        text,
+    ) or re.search(
+        r"\b(?i:replace|update|set|change|remove|delete)\s+"
+        r"[A-Z][A-Z0-9_]*(?:\[['\"][^'\"]+['\"]\])?\b",
         text,
     ) or re.search(
         r"\b(?:duplicate|stale|missing)\b[^\n]{0,120}"
@@ -642,6 +701,7 @@ class _ProjectEditPlanningPhase:
                 self.workflow_prompt,
                 project_root=self.root,
                 requirement_ledger=self.requirement_ledger,
+                active_path=self.active_path or "",
             )
             if self.status_callback:
                 self.status_callback("Using deterministic requested-file manifest.")
@@ -707,6 +767,7 @@ class _ProjectEditPlanningPhase:
                 self.workflow_prompt,
                 project_root=self.root,
                 requirement_ledger=self.requirement_ledger,
+                active_path=self.active_path or "",
             )
             if self.status_callback and self.manifest:
                 self.status_callback(
@@ -753,6 +814,16 @@ class _ProjectEditPlanningPhase:
         self.extract_symbol_evidence_queries = extract_symbol_evidence_queries
         self.preplan_grounding: dict[str, _deps.Any] = {}
         if not self.early_cached_approval:
+            self.supplied_exact_grounding = [
+                dict(item)
+                for item in (getattr(self, "grounding_evidence", None) or [])
+                if isinstance(item, _deps.Mapping)
+                and bool(item.get("authoritative_signature"))
+                and bool(item.get("selected_for_generation"))
+                and str(item.get("qualified_name") or "")
+                and str(item.get("signature") or "")
+                and str(item.get("path") or "")
+            ]
             self.requires_external_grounding = bool(
                 _deps.re.search(
                     "\\b(?:API|adapter|bridge|transport|plugin|PySide|PyQt|Qt|maya|unreal|blender|motionbuilder|bpy|pyfbsdk|import|export|execute)\\b|\\b(?:existing|internal|official|installed|third[- ]party)\\b[^.!?\\n]{0,100}\\b(?:class|function|method|callable|module)\\b|\\b[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z_][A-Za-z0-9_]*){2,}\\s*\\(",
@@ -764,8 +835,35 @@ class _ProjectEditPlanningPhase:
                 or _is_self_contained_traceback_fix(self.user_prompt)
                 or _is_local_registry_cleanup_request(self.user_prompt)
                 or _is_local_code_cleanup_request(self.user_prompt)
+                or _is_local_documentation_request(self.user_prompt)
+                or _is_self_contained_standard_library_request(self.user_prompt)
             )
-            if self.requires_external_grounding:
+            if self.requires_external_grounding and self.supplied_exact_grounding:
+                self.preplan_grounding = {
+                    "schema": "tech_connector.symbol_evidence.v2",
+                    "project_root": self.root,
+                    "snapshot_id": "target-discovery-current-source",
+                    "queries": [],
+                    "capability_intents": [],
+                    "evidence": self.supplied_exact_grounding,
+                    "provider_errors": [],
+                    "unresolved_host_api_queries": [],
+                    "unresolved_capability_intents": [],
+                    "capability_acquisition_requests": [],
+                    "local_capability_resolution_complete": True,
+                    "online_capability_search_performed": False,
+                    "cache_hit": True,
+                    "lookup_decisions": [{
+                        "decision": "target_discovery_exact_source",
+                        "executed": True,
+                        "reason": (
+                            "an exact selected callable signature was already verified "
+                            "from the current ranked project source"
+                        ),
+                    }],
+                    "evidence_total_ms": 0.0,
+                }
+            elif self.requires_external_grounding:
                 self.preplan_grounding = self.build_symbol_evidence_packet(
                     self.user_prompt,
                     project_root=self.root,
@@ -798,6 +896,39 @@ class _ProjectEditPlanningPhase:
                     ],
                     "evidence_total_ms": 0.0,
                 }
+            self.discovered_grounding = [
+                dict(item)
+                for item in (getattr(self, "grounding_evidence", None) or [])
+                if isinstance(item, _deps.Mapping)
+                and str(item.get("qualified_name") or "")
+                and str(item.get("signature") or "")
+                and str(item.get("path") or "")
+            ]
+            if self.discovered_grounding:
+                self.existing_grounding = [
+                    dict(item)
+                    for item in self.preplan_grounding.get("evidence") or []
+                    if isinstance(item, _deps.Mapping)
+                ]
+                self.grounding_by_name = {
+                    str(item.get("qualified_name") or "").casefold(): item
+                    for item in [
+                        *self.existing_grounding,
+                        *self.discovered_grounding,
+                    ]
+                    if str(item.get("qualified_name") or "")
+                }
+                self.preplan_grounding["evidence"] = list(
+                    self.grounding_by_name.values()
+                )
+                self.preplan_grounding.setdefault("lookup_decisions", []).append({
+                    "decision": "target_discovery_evidence_handoff",
+                    "executed": True,
+                    "reason": (
+                        f"reused {len(self.discovered_grounding)} exact callable declarations "
+                        "verified from current ranked source files"
+                    ),
+                })
             if self.status_callback:
                 self.status_callback(
                     f"Pre-plan capability grounding: {len(self.preplan_grounding.get('capability_intents') or [])} intents, {len(self.preplan_grounding.get('evidence') or [])} evidence records, {self.preplan_grounding.get('evidence_total_ms', 0)}ms, cache={('hit' if self.preplan_grounding.get('cache_hit') else 'miss')}, online={('yes' if self.preplan_grounding.get('online_capability_search_performed') else 'no')}"
@@ -2317,6 +2448,41 @@ class _ProjectEditPlanningPhase:
                 if self.status_callback:
                     self.status_callback(f"Resolved name-preservation requirement {self.requirement_id} from exact approved declarations")
                 continue
+            self.named_test_owners = [
+                row
+                for row in self.allowed_declarations
+                if bool(row.get("is_test"))
+                and str(row.get("owner") or "") != "<module>"
+                and _deps.Path(str(row.get("path") or "")).name.casefold()
+                in str(self.unresolved_requirement.get("text") or "").casefold()
+            ]
+            if (
+                len(self.named_test_owners) == 1
+                and (
+                    str(self.unresolved_requirement.get("semantic_role") or "").casefold()
+                    == "verification"
+                    or _deps.re.search(
+                        r"\b(?:add|write|create|update)\b[^.!?\n]{0,80}"
+                        r"\b(?:tests?|unittest|coverage)\b",
+                        str(self.unresolved_requirement.get("text") or ""),
+                        flags=_deps.re.IGNORECASE,
+                    )
+                )
+            ):
+                self.chunk_plan.append({
+                    "requirement_id": self.requirement_id,
+                    "declaration_ids": [
+                        str(self.named_test_owners[0]["declaration_id"])
+                    ],
+                    "semantic_role": "verification",
+                    "reason": "Named test file has one approved test declaration",
+                })
+                if self.status_callback:
+                    self.status_callback(
+                        f"Resolved verification requirement {self.requirement_id} "
+                        "to the named test declaration without model inference"
+                    )
+                continue
             self.registry_lookup_owner = _registry_lookup_owner(
                 str(self.unresolved_requirement.get("text") or ""),
                 self.allowed_declarations,
@@ -2542,7 +2708,7 @@ class _ProjectEditPlanningPhase:
                 self.user_prompt,
                 flags=_deps.re.IGNORECASE,
             )
-        )
+        ) and not _is_local_documentation_request(self.user_prompt)
         self.evidence_project_root = (
             _deps.Path(__file__).resolve().parents[2]
             if self.internal_adapter_evidence_required
@@ -2584,6 +2750,8 @@ class _ProjectEditPlanningPhase:
         def _requires_callable_evidence(text: str) -> bool:
             lowered_text = text.casefold()
             if self.explicit_delegation_spec is not None:
+                return False
+            if _is_local_documentation_request(text):
                 return False
             if _is_local_dcc_owner_clause(
                 text,

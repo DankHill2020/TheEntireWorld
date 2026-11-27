@@ -154,6 +154,21 @@ CAPABILITY_EVIDENCE: dict[str, CapabilityEvidence] = {
         recovery_tests=("tick-level mismatch reporting",),
         notes=("Qualification is scene-, profile-, and backend-specific rather than a global determinism claim.",),
     ),
+    "engine.qualify_networked_runtime": CapabilityEvidence(
+        "engine.qualify_networked_runtime",
+        local_executor=True,
+        deterministic_tests=("test_network_runtime_qualification.py",),
+        user_entry_points=("python_api", "editor_python_api", "natural_language_prompt"),
+        persistence_tests=("test_network_qualification_is_exposed_and_writes_a_receipt",),
+        transfer_readback_tests=("versioned adverse-network qualification receipt",),
+        native_backend="TC deterministic bounded network impairment and reconciliation lab",
+        performance_baselines=("240-frame latency/loss/reorder qualification with bounded queue telemetry",),
+        recovery_tests=("reliable bounded retries, stale rejection, replay, and terminal convergence",),
+        stress_tests=("loss, latency, jitter, duplication, reordering, and queue-bound exercise",),
+        notes=(
+            "Deterministic impairment qualification is live; real multi-machine transport, security, and soak qualification remain separate.",
+        ),
+    ),
     "engine.build_simulation_render_stream": CapabilityEvidence(
         "engine.build_simulation_render_stream",
         local_executor=True,

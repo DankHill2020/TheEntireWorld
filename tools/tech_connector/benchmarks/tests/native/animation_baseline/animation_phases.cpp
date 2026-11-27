@@ -19,7 +19,7 @@ int run_checks(int argc, char** argv){
                 std::cout<<joint.name<<" localY="<<joint.local[13]<<" world="<<joint.world[12]<<","<<joint.world[13]<<","<<joint.world[14]<<"\n";
         const auto player=probe.world().find_entity("Player");
         check(std::abs(probe.world().colliders.at(player).center_offset.y-0.9)<1e-6,"authored feet origin must survive serialization");
-        check(probe.world().animation_clips.size()==30U,"all starter clips must load");
+        check(probe.world().animation_clips.size()==46U,"all starter clips must load");
         const auto& skeleton=probe.world().skeletons.at(clip.skeleton_id);
         for(const auto& joint:skeleton.joints)
             if(joint.name=="tc_l_ankle"||joint.name=="tc_r_ankle")check(std::abs(joint.world[13]-0.07)<0.002,"native planted ankle height");
@@ -44,6 +44,13 @@ int run_checks(int argc, char** argv){
         probe.world().tick={{"move","character.move",{"Player","5.5","30","38","0.35","free_3d"}}};
         probe.set_stance_pressed(true,false);probe.tick(0.016F);
         check(std::abs(probe.world().colliders.at(player).center_offset.y-probe.world().colliders.at(player).half_extents.y)<1e-6,"stance change must keep capsule feet planted");
+        // Crouch is a persistent stance in the player. Moving after entering it
+        // must stay in the crouch family instead of falling back to stand/walk.
+        probe.world().tick={{"move","character.move",{"Player","5.5","30","38","0.35","free_3d"}},original_locomotion};
+        probe.set_input_axis(0.0F,1.0F);
+        for(int i=0;i<12;++i)probe.tick(1.0F/60.0F);
+        check(probe.active_animation_id()=="tc_crouch_walk","forward movement must remain crouch-walk while crouched");
+        probe.set_input_axis(0.0F,0.0F);
         probe.set_stance_pressed(false,false);probe.tick(1.0F/60.0F);
         probe.world().tick={original_locomotion};
         probe.world().transforms.at(player).position={0.0,0.0,0.0};
@@ -52,26 +59,29 @@ int run_checks(int argc, char** argv){
         probe.world().rigid_bodies.at(player).velocity={};
         for(int i=0;i<30;++i)probe.tick(1.0F/60.0F);
         const auto& hips=skeleton.joints.at(skeleton.joint_indices.at("tc_starter::tc_hips"));
-        check(std::abs(std::atan2(hips.world[8],hips.world[10])-3.14159265358979323846/2)<1e-5,"stopping must preserve facing");
-        // Continuous travel heading must not be quantized to the nearest 45-degree clip.
-        for(const double degrees:{22.5,67.5,-112.5}){
+        check(std::abs(std::atan2(hips.world[8],hips.world[10]))<1e-5,"strafing must preserve camera-facing body heading");
+        // Off-axis travel selects a directional clip without rotating the
+        // camera-facing body toward the movement vector.
+        for(const auto [degrees,expected_blend]:std::vector<std::pair<double,double>>{{22.5,.25},{45.0,.5},{67.5,.75},{-112.5,.75}}){
             const double angle=degrees*3.14159265358979323846/180.0;
             probe.world().rigid_bodies.at(player).velocity={2.0*std::sin(angle),0.0,2.0*std::cos(angle)};
             for(int i=0;i<30;++i)probe.tick(1.0F/60.0F);
-            check(std::abs(std::remainder(probe.locomotion_heading_degrees()-degrees,360.0))<1e-5,"off-axis travel must retain continuous heading");
+            check(std::abs(std::remainder(probe.locomotion_heading_degrees(),360.0))<1e-5,"off-axis travel must preserve camera-facing heading");
+            check(!probe.directional_blend_animation_id().empty(),"diagonal travel must use a neighboring cardinal pose");
+            check(std::abs(probe.directional_blend_weight()-expected_blend)<1e-5,"diagonal cardinal blend weight");
         }
         probe.world().rigid_bodies.at(player).velocity={};
         for(int i=0;i<30;++i)probe.tick(1.0F/60.0F);
         probe.world().transforms.at(player).rotation.y=45.0;
         for(int i=0;i<30;++i)probe.tick(1.0F/60.0F);
-        check(std::abs(std::remainder(std::atan2(hips.world[8],hips.world[10])*180.0/3.14159265358979323846+45.0-(-112.5),360.0))<1e-4,"idle actor rotation must not drag planted body heading");
+        check(std::abs(std::remainder(std::atan2(hips.world[8],hips.world[10])*180.0/3.14159265358979323846+45.0,360.0))<1e-4,"idle actor rotation must not drag planted body heading");
         probe.world().transforms.at(player).rotation.y=0.0;
         probe.world().rigid_bodies.at(player).velocity={0.0,0.0,2.0};
         for(int i=0;i<20;++i)probe.tick(1.0F/60.0F);
         probe.world().rigid_bodies.at(player).velocity={0.0,0.0,-2.0};
         probe.tick(0.05F);
         check(probe.animation_blend_alpha()<0.25,"reversal needs a longer blend than a small direction change");
-        std::cout<<"PASS: all 30 native clip poses, serialized feet origin, stance origin and contact events\n";
+        std::cout<<"PASS: all 46 native clip poses, serialized feet origin, stance origin and contact events\n";
         return 0;
     }
 

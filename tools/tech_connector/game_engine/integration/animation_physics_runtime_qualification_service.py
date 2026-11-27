@@ -35,6 +35,9 @@ from tech_connector.game_engine.runtime.tc_root_motion_network_service import (
     RootMotionPredictionSession,
     root_motion_packet,
 )
+from tech_connector.game_engine.integration.network_runtime_qualification_service import (
+    qualify_networked_runtime,
+)
 from tech_connector.game_engine.scene.offline_scene_conversion_service import (
     find_mayapy_executable,
     find_unreal_command_executable,
@@ -301,8 +304,10 @@ def _network_root_motion_check() -> dict[str, Any]:
         "stale_rejected": not stale["accepted"] and stale["reason"] == "stale",
         "packet_p95_under_1ms": timing["p95_ms"] < 1.0,
     }
+    adverse = qualify_networked_runtime(frames=180)
+    checks["adverse_network_qualification"] = bool(adverse["qualified"])
     return {"status": "passed" if all(checks.values()) else "failed", "checks": checks,
-            "timing": timing, "correction": correction}
+            "timing": timing, "correction": correction, "adverse_network": adverse}
 
 
 def _write_unreal_project(path: Path, *, include_bridge: bool = False) -> None:

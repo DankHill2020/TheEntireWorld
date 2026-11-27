@@ -36,8 +36,20 @@ def main() -> None:
     roots = [joint for joint in joints if not cmds.listRelatives(joint, parent=True, type="joint")]
     if len(joints) < 17 or len(roots) != 1:
         raise RuntimeError(f"Expected one complete skeleton: {len(joints)} joints, {len(roots)} roots")
-    if cmds.ls(type="mesh", noIntermediate=True):
-        raise RuntimeError("Source FBX is not skeleton-only")
+    # Production animation FBXs frequently include a preview mesh.  The carrier
+    # fixture owns its geometry and weights, so remove only imported mesh shape
+    # nodes from this disposable Maya scene while preserving joints, hierarchy,
+    # animation curves, and the untouched source file on disk.  Deleting parent
+    # transforms is unsafe because some DCC exports parent geometry and skeleton
+    # under the same root.
+    imported_mesh_shapes = cmds.ls(type="mesh", noIntermediate=True, long=True) or []
+    if imported_mesh_shapes:
+        cmds.delete(imported_mesh_shapes)
+    remaining_mesh_shapes = cmds.ls(type="mesh", noIntermediate=True, long=True) or []
+    if remaining_mesh_shapes:
+        raise RuntimeError(
+            f"Unable to isolate animation skeleton; {len(remaining_mesh_shapes)} mesh shapes remain"
+        )
     keyed_times = cmds.keyframe(joints, query=True, timeChange=True) or []
     start_frame = float(min(keyed_times)) if keyed_times else float(cmds.playbackOptions(query=True, minTime=True))
     end_frame = float(max(keyed_times)) if keyed_times else float(cmds.playbackOptions(query=True, maxTime=True))
@@ -113,6 +125,7 @@ def main() -> None:
         "mesh": mesh,
         "carrier_piece_count": len(pieces),
         "carrier_joint_count": len(joints),
+        "source_mesh_shapes_removed": len(imported_mesh_shapes),
         "joint_names": [short_names[joint] for joint in joints],
         "animation": {
             "start_frame": start_frame, "end_frame": end_frame, "fps": fps,

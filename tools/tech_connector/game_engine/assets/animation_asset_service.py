@@ -165,6 +165,193 @@ class AnimationAssetService:
         self._save(asset_id, authored)
         return self.properties(asset_id)
 
+    def state_machine(self, asset_id: str, *, layer_id: str = "base") -> dict[str, Any]:
+        """Return one controller layer and its state machine by stable layer ID."""
+        _record, values = self._load(asset_id)
+        layer = _controller_layer(values, layer_id)
+        return deepcopy(dict(layer.get("state_machine") or {}))
+
+    def add_state_machine(self, asset_id: str, name: str, *, layer_id: str = "") -> dict[str, Any]:
+        """Add an independently weighted animation-controller layer/state machine."""
+        _record, values = self._load(asset_id)
+        layers = list(values.get("layers") or ())
+        stable_id = _unique_id(layer_id or name, {str(dict(row).get("id") or "") for row in layers}, "layer")
+        layers.append({
+            "id": stable_id, "name": str(name), "weight": 1.0, "blend_mode": "override",
+            "mask_asset_id": "", "state_machine": {
+                "entry_state": "entry", "states": [{
+                    "id": "entry", "name": "Entry", "motion": None, "speed": 1.0, "loop": True,
+                }], "transitions": [],
+            },
+        })
+        values["layers"] = layers
+        return self._save_valid_controller(asset_id, values, result={"layer_id": stable_id})
+
+    def add_state(
+        self, asset_id: str, state_name: str, *, layer_id: str = "base", state_id: str = "",
+        motion_asset_id: str = "", speed: float = 1.0, loop: bool = True,
+    ) -> dict[str, Any]:
+        """Add a named state to a native animation-controller state machine."""
+        _record, values = self._load(asset_id)
+        layer = _controller_layer(values, layer_id)
+        machine = dict(layer.get("state_machine") or {})
+        states = [dict(row) for row in machine.get("states") or ()]
+        stable_id = _unique_id(state_id or state_name, {str(row.get("id") or "") for row in states}, "state")
+        states.append({
+            "id": stable_id, "name": str(state_name), "motion": self._motion_reference(motion_asset_id),
+            "speed": float(speed), "loop": bool(loop),
+        })
+        machine["states"] = states
+        layer["state_machine"] = machine
+        return self._save_valid_controller(asset_id, values, result={"layer_id": str(layer.get("id")), "state_id": stable_id})
+
+    def rename_state(self, asset_id: str, state_id: str, new_name: str, *, layer_id: str = "base") -> dict[str, Any]:
+        """Rename a state while preserving its stable ID and transition references."""
+        _record, values = self._load(asset_id)
+        layer = _controller_layer(values, layer_id)
+        state = _controller_state(layer, state_id)
+        state["name"] = str(new_name)
+        return self._save_valid_controller(asset_id, values, result={"layer_id": str(layer.get("id")), "state_id": str(state.get("id"))})
+
+    def delete_state(self, asset_id: str, state_id: str, *, layer_id: str = "base") -> dict[str, Any]:
+        """Delete a non-entry state and every transition that references it."""
+        _record, values = self._load(asset_id)
+        layer = _controller_layer(values, layer_id)
+        machine = dict(layer.get("state_machine") or {})
+        target = _controller_state(layer, state_id)
+        stable_id = str(target.get("id") or "")
+        if stable_id == str(machine.get("entry_state") or ""):
+            raise ValueError("The entry state cannot be deleted until another entry state is selected.")
+        machine["states"] = [dict(row) for row in machine.get("states") or () if str(dict(row).get("id") or "") != stable_id]
+        machine["transitions"] = [
+            dict(row) for row in machine.get("transitions") or ()
+            if stable_id not in {str(dict(row).get("from") or ""), str(dict(row).get("to") or "")}
+        ]
+        layer["state_machine"] = machine
+        return self._save_valid_controller(asset_id, values, result={"deleted_state_id": stable_id})
+
+    def add_transition(
+        self, asset_id: str, from_state: str, to_state: str, *, layer_id: str = "base",
+        transition_id: str = "", conditions: Sequence[Mapping[str, Any]] = (), duration: float = 0.2,
+        exit_time: float | None = None,
+    ) -> dict[str, Any]:
+        """Add a validated transition between existing controller states."""
+        _record, values = self._load(asset_id)
+        layer = _controller_layer(values, layer_id)
+        source = str(_controller_state(layer, from_state).get("id") or "") if from_state not in {"any", "*"} else from_state
+        target = str(_controller_state(layer, to_state).get("id") or "")
+        machine = dict(layer.get("state_machine") or {})
+        transitions = [dict(row) for row in machine.get("transitions") or ()]
+        stable_id = _unique_id(transition_id or f"{source}_to_{target}", {str(row.get("id") or "") for row in transitions}, "transition")
+        transitions.append({
+            "id": stable_id, "from": source, "to": target,
+            "conditions": [deepcopy(dict(row)) for row in conditions], "duration": float(duration),
+            "exit_time": exit_time, "blend_mode": "crossfade", "interruption": "source_then_target",
+        })
+        machine["transitions"] = transitions
+        layer["state_machine"] = machine
+        return self._save_valid_controller(asset_id, values, result={"transition_id": stable_id})
+
+    def set_transition(
+        self, asset_id: str, transition_id: str, values_to_set: Mapping[str, Any], *, layer_id: str = "base",
+    ) -> dict[str, Any]:
+        """Update transition conditions or timing and validate every referenced state/parameter."""
+        _record, values = self._load(asset_id)
+        layer = _controller_layer(values, layer_id)
+        transition = _controller_transition(layer, transition_id)
+        immutable = {"id", "from", "to"}
+        transition.update({key: deepcopy(value) for key, value in dict(values_to_set).items() if key not in immutable})
+        return self._save_valid_controller(asset_id, values, result={"transition_id": str(transition.get("id"))})
+
+    def delete_transition(self, asset_id: str, transition_id: str, *, layer_id: str = "base") -> dict[str, Any]:
+        """Delete one transition by stable ID."""
+        _record, values = self._load(asset_id)
+        layer = _controller_layer(values, layer_id)
+        transition = _controller_transition(layer, transition_id)
+        stable_id = str(transition.get("id") or "")
+        machine = dict(layer.get("state_machine") or {})
+        machine["transitions"] = [dict(row) for row in machine.get("transitions") or () if str(dict(row).get("id") or "") != stable_id]
+        layer["state_machine"] = machine
+        return self._save_valid_controller(asset_id, values, result={"deleted_transition_id": stable_id})
+
+    def set_state_motion(
+        self, asset_id: str, state_id: str, motion_asset_id: str, *, layer_id: str = "base",
+    ) -> dict[str, Any]:
+        """Assign an animation clip or Blend Space to an existing state."""
+        _record, values = self._load(asset_id)
+        layer = _controller_layer(values, layer_id)
+        state = _controller_state(layer, state_id)
+        state["motion"] = self._motion_reference(motion_asset_id)
+        return self._save_valid_controller(asset_id, values, result={"state_id": str(state.get("id")), "motion_asset_id": str(motion_asset_id)})
+
+    def add_event(
+        self, asset_id: str, event_name: str, *, time_seconds: float | None = None,
+        timeline_ratio: float | None = None, payload: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Add a named animation event/notify at an absolute time or normalized ratio."""
+        record, values = self._load(asset_id)
+        if record.asset_type != "tc.animation_clip":
+            raise ValueError(f"Animation events require a clip: {asset_id}")
+        duration = float(values.get("duration_seconds") or 0.0)
+        if time_seconds is None:
+            ratio = 0.0 if timeline_ratio is None else float(timeline_ratio)
+            if not 0.0 <= ratio <= 1.0:
+                raise ValueError("Animation event timeline ratio must be between zero and one.")
+            time_seconds = duration * ratio
+        event = {"name": str(event_name), "time": float(time_seconds), "payload": deepcopy(dict(payload or {}))}
+        events = [deepcopy(dict(row)) for row in values.get("events") or ()]
+        events.append(event); events.sort(key=lambda row: (float(row.get("time") or 0.0), str(row.get("name") or "")))
+        values["events"] = events
+        errors = [item.message for item in validate_animation_clip(values) if item.severity == "error"]
+        if errors: raise ValueError("Invalid animation event: " + "; ".join(errors))
+        self._save(asset_id, values)
+        return {"asset_id": asset_id, **event}
+
+    def set_slot_animation(self, asset_id: str, slot_name: str, animation_asset_id: str) -> dict[str, Any]:
+        """Assign a clip or Blend Space to a named native Animation Controller slot."""
+        _record, values = self._load(asset_id)
+        motion = self._motion_reference(animation_asset_id)
+        slots = [deepcopy(dict(row)) for row in values.get("slots") or ()]
+        slot = next((row for row in slots if str(row.get("name") or "") == str(slot_name)), None)
+        if slot is None:
+            slot = {"name": str(slot_name)}; slots.append(slot)
+        slot["motion"] = motion; values["slots"] = slots
+        return self._save_valid_controller(asset_id, values, result={
+            "slot_name": str(slot_name), "animation_asset_id": str(animation_asset_id),
+        })
+
+    def compatible_assets(self, skeleton_id: str) -> tuple[dict[str, Any], ...]:
+        """Find editable animation assets owned by the requested Skeleton."""
+        matches = []
+        for record in self.database.list_assets(status="ready"):
+            if record.asset_type not in self._TYPES:
+                continue
+            try: values = self.properties(record.asset_id)
+            except (KeyError, ValueError): continue
+            if str(values.get("skeleton_id") or "") == str(skeleton_id):
+                matches.append({"asset_id": record.asset_id, "asset_type": record.asset_type,
+                                "source_path": str(record.source_path), "revision": record.revision})
+        return tuple(sorted(matches, key=lambda row: (row["asset_type"], row["source_path"])))
+
+    def _save_valid_controller(self, asset_id: str, values: Mapping[str, Any], *, result: Mapping[str, Any]) -> dict[str, Any]:
+        issues = validate_animation_controller(values)
+        errors = [item for item in issues if item.severity == "error"]
+        if errors:
+            raise ValueError("Invalid animation controller edit: " + "; ".join(item.message for item in errors))
+        self._save(asset_id, values)
+        return {**dict(result), "asset_id": asset_id, "validation": [item.to_dict() for item in issues]}
+
+    def _motion_reference(self, motion_asset_id: str) -> dict[str, str] | None:
+        if not motion_asset_id:
+            return None
+        record = self.database.asset(str(motion_asset_id))
+        if record is None or record.asset_type not in {"tc.animation_clip", "tc.blend_space"}:
+            raise ValueError(f"Animation state motion must be a clip or Blend Space: {motion_asset_id}")
+        return {
+            "type": "blend_space" if record.asset_type == "tc.blend_space" else "clip",
+            "asset_id": record.asset_id,
+        }
+
     def validate(self, asset_id: str) -> list[AnimationIssue]:
         record, values = self._load(asset_id)
         if record.asset_type == "tc.animation_clip": return validate_animation_clip(values)
@@ -288,6 +475,55 @@ class AnimationAssetService:
         _atomic_json_write(record.source_path, payload)
         edges = [(reference, kind) for reference, kind in _asset_references(record.asset_type, values) if self.database.asset(reference) is not None and reference != asset_id]
         self.database.register_asset(record.source_path, record.asset_type, asset_id=record.asset_id, metadata=record.metadata, dependencies=edges)
+
+
+def _controller_layer(values: Mapping[str, Any], layer_id: str) -> dict[str, Any]:
+    layers = values.get("layers")
+    if not isinstance(layers, list):
+        raise ValueError("Animation Controller layers are not editable.")
+    requested = str(layer_id or "base").casefold()
+    for raw in layers:
+        if not isinstance(raw, dict):
+            continue
+        if requested in {str(raw.get("id") or "").casefold(), str(raw.get("name") or "").casefold()}:
+            return raw
+    raise KeyError(f"Unknown animation-controller layer: {layer_id}")
+
+
+def _controller_state(layer: Mapping[str, Any], state_id: str) -> dict[str, Any]:
+    machine = layer.get("state_machine")
+    states = machine.get("states") if isinstance(machine, dict) else None
+    if not isinstance(states, list):
+        raise ValueError("Animation Controller states are not editable.")
+    requested = str(state_id).casefold()
+    for raw in states:
+        if not isinstance(raw, dict):
+            continue
+        if requested in {str(raw.get("id") or "").casefold(), str(raw.get("name") or "").casefold()}:
+            return raw
+    raise KeyError(f"Unknown animation-controller state: {state_id}")
+
+
+def _controller_transition(layer: Mapping[str, Any], transition_id: str) -> dict[str, Any]:
+    machine = layer.get("state_machine")
+    transitions = machine.get("transitions") if isinstance(machine, dict) else None
+    if not isinstance(transitions, list):
+        raise ValueError("Animation Controller transitions are not editable.")
+    requested = str(transition_id).casefold()
+    for raw in transitions:
+        if isinstance(raw, dict) and requested == str(raw.get("id") or "").casefold():
+            return raw
+    raise KeyError(f"Unknown animation-controller transition: {transition_id}")
+
+
+def _unique_id(value: str, existing: set[str], fallback: str) -> str:
+    base = re.sub(r"[^a-z0-9]+", "_", str(value or fallback).strip().casefold()).strip("_") or fallback
+    candidate = base
+    suffix = 2
+    while candidate in existing:
+        candidate = f"{base}_{suffix}"
+        suffix += 1
+    return candidate
 
 
 def validate_animation_clip(values: Mapping[str, Any]) -> list[AnimationIssue]:
@@ -674,6 +910,9 @@ def _asset_references(type_id: str, values: Mapping[str, Any]) -> set[tuple[str,
             for state in dict(dict(layer).get("state_machine") or {}).get("states") or []:
                 motion = dict(dict(state).get("motion") or {}); reference = str(motion.get("asset_id") or "")
                 if reference: references.add((reference, str(motion.get("type") or "motion")))
+        for slot in values.get("slots") or []:
+            motion = dict(dict(slot).get("motion") or {}); reference = str(motion.get("asset_id") or "")
+            if reference: references.add((reference, "animation_slot"))
     return references
 
 

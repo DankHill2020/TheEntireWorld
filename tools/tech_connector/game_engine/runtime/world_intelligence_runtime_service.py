@@ -335,12 +335,34 @@ def find_navigation_path(
 
 def solve_crowd_steering(intents: Iterable[CrowdAgentIntent], *, neighbor_distance: float = 2.0) -> tuple[CrowdSteeringReceipt, ...]:
     rows = sorted(intents, key=lambda item: item.character_id)
+    if not rows:
+        return ()
+    # A uniform spatial grid keeps local avoidance proportional to nearby
+    # agents instead of comparing every agent with the entire crowd.  The cell
+    # width covers the largest possible pair threshold, so the 27 adjacent
+    # cells contain every agent that can influence the result.
+    cell_width = max(
+        0.01, float(neighbor_distance),
+        2.0 * max(max(0.0, float(item.radius)) for item in rows),
+    )
+    grid: dict[tuple[int, int, int], list[CrowdAgentIntent]] = {}
+    for item in rows:
+        key = tuple(math.floor(component / cell_width) for component in item.position)
+        grid.setdefault(key, []).append(item)
     receipts = []
     for item in rows:
         desired = _scale(_normalized(_subtract(item.goal, item.position)), max(0.0, item.preferred_speed))
         avoidance = (0.0, 0.0, 0.0)
         avoided: list[str] = []
-        for other in rows:
+        origin = tuple(math.floor(component / cell_width) for component in item.position)
+        nearby = sorted((
+            other
+            for x_offset in (-1, 0, 1)
+            for y_offset in (-1, 0, 1)
+            for z_offset in (-1, 0, 1)
+            for other in grid.get((origin[0] + x_offset, origin[1] + y_offset, origin[2] + z_offset), ())
+        ), key=lambda other: other.character_id)
+        for other in nearby:
             if other.character_id == item.character_id:
                 continue
             offset = _subtract(item.position, other.position)

@@ -248,6 +248,7 @@ def _target_from_host_state_query(lower: str) -> str:
 
 def _detect_prompt_host(lower: str) -> str:
     aliases = {
+        "tech_connector": r"\b(?:tech connector engine|tc engine|our engine|native engine)\b",
         "maya": r"\bmaya\b",
         "unreal": r"\b(?:unreal|ue[45](?:\.\d+)?)\b",
         "blender": r"\bblender\b",

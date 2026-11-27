@@ -3074,6 +3074,7 @@ def resolve_project_edit_cross_file_symbols(
     root = Path(project_root).resolve()
     module_by_path: dict[str, str] = {}
     owners: dict[str, list[str]] = {}
+    modules_by_binding: dict[str, list[str]] = {}
     trees: dict[str, ast.Module] = {}
     for path_text, _original, generated in generated_files:
         try:
@@ -3082,6 +3083,7 @@ def resolve_project_edit_cross_file_symbols(
         except (ValueError, SyntaxError):
             continue
         module_by_path[path_text] = module
+        modules_by_binding.setdefault(module.rsplit(".", 1)[-1], []).append(module)
         trees[path_text] = tree
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
@@ -3113,7 +3115,15 @@ def resolve_project_edit_cross_file_symbols(
             for name, modules in owners.items()
             if name in unresolved and len(modules) == 1 and modules[0] != module
         }
-        if not uniquely_owned:
+        uniquely_owned_modules = {
+            name: modules[0]
+            for name, modules in modules_by_binding.items()
+            if name in unresolved
+            and len(modules) == 1
+            and modules[0] != module
+            and name not in uniquely_owned
+        }
+        if not uniquely_owned and not uniquely_owned_modules:
             continue
         lines = source.splitlines(keepends=True)
         edits: list[tuple[int, str]] = []
@@ -3121,6 +3131,75 @@ def resolve_project_edit_cross_file_symbols(
             node for node in ast.walk(tree)
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         ]
+        definition_time_module_aliases: set[str] = set()
+        for function in callables:
+            definition_expressions: list[ast.AST] = [
+                *function.decorator_list,
+                *function.args.defaults,
+                *[
+                    value
+                    for value in function.args.kw_defaults
+                    if value is not None
+                ],
+                *[
+                    argument.annotation
+                    for argument in [
+                        *function.args.posonlyargs,
+                        *function.args.args,
+                        *function.args.kwonlyargs,
+                        *([function.args.vararg] if function.args.vararg else []),
+                        *([function.args.kwarg] if function.args.kwarg else []),
+                    ]
+                    if argument.annotation is not None
+                ],
+                *([function.returns] if function.returns is not None else []),
+            ]
+            definition_time_module_aliases.update(
+                child.id
+                for expression in definition_expressions
+                for child in ast.walk(expression)
+                if isinstance(child, ast.Name)
+                and child.id in uniquely_owned_modules
+            )
+        for class_node in (
+            node for node in ast.walk(tree) if isinstance(node, ast.ClassDef)
+        ):
+            definition_time_module_aliases.update(
+                child.id
+                for expression in [
+                    *class_node.bases,
+                    *class_node.decorator_list,
+                    *[keyword.value for keyword in class_node.keywords],
+                ]
+                for child in ast.walk(expression)
+                if isinstance(child, ast.Name)
+                and child.id in uniquely_owned_modules
+            )
+        if definition_time_module_aliases:
+            insertion_line = 0
+            for statement in tree.body:
+                if (
+                    isinstance(statement, ast.Expr)
+                    and isinstance(statement.value, ast.Constant)
+                    and isinstance(statement.value.value, str)
+                    and statement is tree.body[0]
+                ) or isinstance(statement, (ast.Import, ast.ImportFrom)):
+                    insertion_line = max(
+                        insertion_line,
+                        int(statement.end_lineno or statement.lineno),
+                    )
+                    continue
+                break
+            imports = "".join(
+                f"import {uniquely_owned_modules[name]} as {name}\n"
+                for name in sorted(definition_time_module_aliases)
+            )
+            edits.append((insertion_line, imports))
+            fixes.extend(
+                f"{Path(path_text).name}:<module> -> "
+                f"{uniquely_owned_modules[name]} as {name}"
+                for name in sorted(definition_time_module_aliases)
+            )
         for function in callables:
             used = sorted({
                 node.id
@@ -3129,7 +3208,15 @@ def resolve_project_edit_cross_file_symbols(
                 and isinstance(node.ctx, ast.Load)
                 and node.id in uniquely_owned
             })
-            if not used:
+            used_modules = sorted({
+                node.id
+                for node in ast.walk(function)
+                if isinstance(node, ast.Name)
+                and isinstance(node.ctx, ast.Load)
+                and node.id in uniquely_owned_modules
+                and node.id not in definition_time_module_aliases
+            })
+            if not used and not used_modules:
                 continue
             insertion_line = function.lineno
             if function.body:
@@ -3146,10 +3233,18 @@ def resolve_project_edit_cross_file_symbols(
                 f"{indent}from {uniquely_owned[name]} import {name}\n"
                 for name in used
             )
+            imports += "".join(
+                f"{indent}import {uniquely_owned_modules[name]} as {name}\n"
+                for name in used_modules
+            )
             edits.append((insertion_line, imports))
             fixes.extend(
                 f"{Path(path_text).name}:{function.name} -> {uniquely_owned[name]}.{name}"
                 for name in used
+            )
+            fixes.extend(
+                f"{Path(path_text).name}:{function.name} -> {uniquely_owned_modules[name]} as {name}"
+                for name in used_modules
             )
         for insertion_line, import_text in sorted(edits, reverse=True):
             lines[insertion_line:insertion_line] = [import_text]
@@ -3176,7 +3271,8 @@ def _requested_identifier_contracts(request_prompt: str) -> tuple[set[str], list
     removed.update(re.findall(r"\bremove\s+(?:the\s+)?(?:obsolete|unused|dead|legacy)\s+(_[A-Za-z_]\w*)\b", prompt, flags=re.IGNORECASE))
     renames: list[tuple[str, str]] = []
     for source_group, target_group in re.findall(
-        r"\brename\s+([A-Za-z_]\w*(?:/[A-Za-z_]\w*)*)\s+to\s+"
+        r"(?:\brename\b|,|\band\b)\s*"
+        r"([A-Za-z_]\w*(?:/[A-Za-z_]\w*)*)\s+to\s+"
         r"([A-Za-z_]\w*(?:/[A-Za-z_]\w*)*)",
         prompt,
         flags=re.IGNORECASE,
@@ -3895,6 +3991,7 @@ def resolve_project_edit_standard_library_symbols(
             for alias in node.names
             if alias.name != "*"
         }
+        unresolved.difference_update(module_bindings)
         imports = [
             symbol_imports[name]
             for name in sorted(unresolved & symbol_imports.keys())

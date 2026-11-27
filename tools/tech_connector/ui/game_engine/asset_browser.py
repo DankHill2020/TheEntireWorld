@@ -864,9 +864,52 @@ class AssetBrowserWidget(QWidget):
         discovered: dict[str, tuple[Path, str, str, str]] = {}
         folders: set[str] = set()
         if self.project_root.is_dir():
-            for root, directory_names, file_names in os.walk(self.project_root):
-                directory_names[:] = [name for name in directory_names if name != ".tech_connector"]
-                root_path = Path(root)
+            ignored = {
+                ".git", ".hg", ".svn", ".tech_connector", ".pytest_cache", ".mypy_cache",
+                ".ruff_cache", "__pycache__", "node_modules", ".venv", "venv", "dist",
+                "build", "deriveddatacache", "intermediate", "saved", "binaries",
+            }
+            scan_roots = {
+                candidate.resolve()
+                for candidate in (
+                    self.project_root / "Assets", self.project_root / "TCGame" / "Assets",
+                    self.project_root / "Content", self.project_root / "Scenes",
+                    self.project_root / "Levels",
+                )
+                if candidate.is_dir()
+            }
+            for record in records.values():
+                try:
+                    parent = Path(record.source_path).resolve().parent
+                    parent.relative_to(self.project_root)
+                except (OSError, ValueError):
+                    continue
+                if parent.is_dir():
+                    scan_roots.add(parent)
+            roots: list[Path] = []
+            for candidate in sorted(scan_roots, key=lambda value: (len(value.parts), str(value).casefold())):
+                if not any(candidate == parent or parent in candidate.parents for parent in roots):
+                    roots.append(candidate)
+
+            inventory: list[tuple[Path, list[str], list[str]]] = []
+            try:
+                immediate_files = [item.name for item in self.project_root.iterdir() if item.is_file()]
+            except OSError:
+                immediate_files = []
+            inventory.append((self.project_root, [], immediate_files))
+            for scan_root in roots:
+                for current, directory_names, file_names in os.walk(scan_root, followlinks=False):
+                    root_path = Path(current)
+                    depth = len(root_path.relative_to(scan_root).parts)
+                    directory_names[:] = [
+                        name for name in directory_names
+                        if depth < 10
+                        and name.casefold() not in ignored
+                        and not (root_path / name).is_symlink()
+                    ]
+                    inventory.append((root_path, directory_names, file_names))
+
+            for root_path, directory_names, file_names in inventory:
                 for directory_name in directory_names:
                     directory = root_path / directory_name
                     try: folders.add(directory.relative_to(self.project_root).as_posix())
@@ -878,7 +921,7 @@ class AssetBrowserWidget(QWidget):
                     descriptor = self.registry.infer(path)
                     if descriptor is None:
                         continue
-                    resolved_path = path.resolve()
+                    resolved_path = path.absolute()
                     key = str(resolved_path).casefold()
                     record = records.get(key)
                     discovered[key] = (

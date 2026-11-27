@@ -2377,6 +2377,15 @@ class MainWindowCoreMixin:
             "router_reason": getattr(route, "reason", ""),
             "timestamp": datetime.now().isoformat(timespec="seconds"),
         }
+        voice_metadata = getattr(self, "_last_voice_prompt_metadata", None)
+        if isinstance(voice_metadata, dict) and voice_metadata.get("backend"):
+            metadata["voice_input"] = {
+                "transcribed": True,
+                "backend": str(voice_metadata.get("backend") or ""),
+                "model": str(voice_metadata.get("model") or ""),
+                "duration_seconds": voice_metadata.get("duration_seconds"),
+                "audio_retained": False,
+            }
         try:
             prompt_route_decision = getattr(self, "_last_prompt_route_decision", None) or {}
             if isinstance(prompt_route_decision, dict):

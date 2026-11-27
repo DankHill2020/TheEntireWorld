@@ -1567,6 +1567,24 @@ class _ProjectEditAttemptFinalizePhase:
                     attempt=self.attempt + 1,
                     repair_plan=self.repair_plan,
                 )
+                if self.approved_signature:
+                    self.repair_stage = _deps.replace(
+                        self.repair_stage,
+                        system_prompt=(
+                            str(self.repair_stage.system_prompt or "")
+                            + "\nThe approved callable signature below is authoritative "
+                            "and supersedes the current source signature. Return it "
+                            "verbatim as the replacement header; do not retain old "
+                            "parameter names, defaults, or ordering:\n"
+                            + self.approved_signature.rstrip().rstrip(":")
+                        ),
+                        user_prompt=(
+                            str(self.repair_stage.user_prompt or "")
+                            + "\n\nAUTHORITATIVE APPROVED SIGNATURE (use verbatim):\n"
+                            + self.approved_signature.rstrip().rstrip(":")
+                            + "\n"
+                        ),
+                    )
                 if self.target_annotation_only:
                     self.repair_stage = _deps.replace(
                         self.repair_stage,
@@ -1796,6 +1814,34 @@ class _ProjectEditAttemptFinalizePhase:
                         self.repair_stage,
                         system_prompt=str(self.repair_stage.system_prompt or "")
                         + "\nThe approved owner contract requires a returned value. Every successful control-flow path must end in an explicit return of that value; never emit a conditional-only return that can fall through to None.\n",
+                    )
+                if (
+                    _deps.Path(str(self.target.get("path") or "")).name.startswith(
+                        "test_"
+                    )
+                    and _deps.re.match(
+                        r"^(?:ollama:)?(?:qwen|deepseek|codellama|llama|mistral|"
+                        r"phi|gemma|starcoder)",
+                        str(self.selected_model or ""),
+                        flags=_deps.re.IGNORECASE,
+                    )
+                ):
+                    self.repair_stage = _deps.replace(
+                        self.repair_stage,
+                        system_prompt=(
+                            "/no_think\n"
+                            + str(self.repair_stage.system_prompt or "")
+                            + "\nReturn the complete raw Python test callable "
+                            "immediately, with no analysis or Markdown."
+                        ),
+                        num_predict=min(
+                            int(self.repair_stage.num_predict or 1200),
+                            1200,
+                        ),
+                        metadata={
+                            **dict(self.repair_stage.metadata or {}),
+                            "disable_thinking": True,
+                        },
                     )
                 if self.status_callback:
                     self.status_callback(

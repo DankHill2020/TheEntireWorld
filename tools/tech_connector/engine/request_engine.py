@@ -280,9 +280,11 @@ class RequestEngine:
         ):
             return None
         try:
-            from tech_connector.services.prompt.prompt_intent_service import understand_prompt_request
+            from tech_connector.services.prompt.prompt_intent_service import (
+                understand_prompt_request_deterministic,
+            )
 
-            understanding = understand_prompt_request(
+            understanding = understand_prompt_request_deterministic(
                 context.text,
                 host=str((context.extras or {}).get("host_hint") or ""),
             )
@@ -711,6 +713,54 @@ class RequestEngine:
         current_function = str(editor.get("current_function") or "")
         current_class = str(editor.get("current_class") or "")
         imports = list(editor.get("imports") or [])[:80]
+        if re.search(
+            r"\b(?:what|which|list|show)\b[^.!?\n]{0,50}\bfunctions?\b"
+            r"[^.!?\n]{0,40}\b(?:this|current|active|open)\s+file\b|"
+            r"\bfunctions?\b[^.!?\n]{0,40}\b(?:this|current|active|open)\s+file\b",
+            lower,
+        ):
+            try:
+                tree = ast.parse(buffer_text, filename=path or "<active editor>")
+            except SyntaxError:
+                tree = None
+            if tree is not None:
+                functions = [
+                    node
+                    for node in tree.body
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                ]
+                classes = [node for node in tree.body if isinstance(node, ast.ClassDef)]
+                lines = [f"Functions in `{path or '[unsaved buffer]'}`:"]
+                if functions:
+                    lines.extend(
+                        f"- `{node.name}` (line {node.lineno})" for node in functions
+                    )
+                else:
+                    lines.append("- No module-level functions are defined.")
+                if classes:
+                    lines.append("")
+                    lines.append("Classes containing methods:")
+                    for owner in classes:
+                        methods = [
+                            node.name
+                            for node in owner.body
+                            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        ]
+                        if methods:
+                            lines.append(
+                                f"- `{owner.name}`: "
+                                + ", ".join(f"`{name}`" for name in methods)
+                            )
+                return EngineResult(
+                    action="answer",
+                    label="Active File Functions",
+                    text="\n".join(lines),
+                    metadata={
+                        "engine_path": "active_editor_context",
+                        "result_type": "active_file_symbols_direct",
+                        "selected_file": path,
+                    },
+                )
         references_selection = bool(re.search(
             r"\b(?:this|the|current|active)\s+selection\b|"
             r"\b(?:highlighted|selected)\s+(?:code|text|lines?|block)\b|"
@@ -2219,9 +2269,21 @@ class RequestEngine:
                 project_roots=list(context.project_roots or []),
                 active_path=context.current_file_path,
             ).to_dict()
-            if (
+            direct_read_only = (
                 live_query_route.get("model_tier") == "none_deterministic"
-                and live_query_route.get("route") in {"dcc_query", "connection_status"}
+                and live_query_route.get("route") in {
+                    "project_search", "dcc_query", "connection_status",
+                }
+            )
+            direct_target_edit = (
+                live_query_route.get("route") == "target_discovery"
+                and str(live_query_route.get("mutation_scope") or "").lower()
+                in {"file_mutation", "file_modification"}
+                and str(live_query_route.get("operation_mode") or "").lower()
+                in {"generate", "edit", "write"}
+            )
+            if (
+                (direct_read_only or direct_target_edit)
                 and not live_query_route.get("capability_gaps")
             ):
                 routed_context = replace(

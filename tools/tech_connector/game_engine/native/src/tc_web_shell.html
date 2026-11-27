@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Tech Connector Web Runtime</title>
+  <style>
+    html,body{margin:0;width:100%;height:100%;background:#05091e;color:#dcecff;font:14px system-ui,sans-serif}
+    body{display:grid;place-items:center;overflow:hidden}
+    main{display:grid;gap:12px;justify-items:center}
+    canvas{width:min(960px,100vw);height:auto;aspect-ratio:16/9;outline:1px solid #24415d;background:#05091e}
+    #status{max-width:min(960px,95vw);overflow-wrap:anywhere;color:#7fd7ff}
+  </style>
+</head>
+<body data-tc-status="loading">
+  <main>
+    <canvas id="canvas" tabindex="0" aria-label="Tech Connector Web runtime"></canvas>
+    <div id="status" role="status">Loading Tech Connector Web runtime…</div>
+  </main>
+  <script>
+    window.techConnectorBrowserServices = {
+      activation_count: 0,
+      audio_callbacks: 0,
+      audio_state: 'not_started',
+      indexeddb_roundtrip: false,
+      local_storage_roundtrip: false,
+      error: ''
+    };
+    window.techConnectorActivateBrowserServices = function() {
+      var state = window.techConnectorBrowserServices;
+      if (state.activation_promise) return state.activation_promise;
+      state.activation_count += 1;
+      state.activation_promise = (async function() {
+        try {
+          var storageKey = 'tech-connector-runtime-qualification';
+          var storageValue = 'tc-' + Date.now();
+          localStorage.setItem(storageKey, storageValue);
+          state.local_storage_roundtrip = localStorage.getItem(storageKey) === storageValue;
+          localStorage.removeItem(storageKey);
+
+          await new Promise(function(resolve, reject) {
+            var request = indexedDB.open('tech-connector-runtime', 1);
+            request.onupgradeneeded = function() {
+              var database = request.result;
+              if (!database.objectStoreNames.contains('qualification')) {
+                database.createObjectStore('qualification');
+              }
+            };
+            request.onerror = function() { reject(request.error || new Error('IndexedDB open failed.')); };
+            request.onsuccess = function() {
+              var database = request.result;
+              var transaction = database.transaction('qualification', 'readwrite');
+              var store = transaction.objectStore('qualification');
+              store.put(storageValue, storageKey);
+              var read = store.get(storageKey);
+              read.onsuccess = function() {
+                state.indexeddb_roundtrip = read.result === storageValue;
+                store.delete(storageKey);
+              };
+              transaction.oncomplete = function() { database.close(); resolve(); };
+              transaction.onerror = function() { database.close(); reject(transaction.error || new Error('IndexedDB transaction failed.')); };
+            };
+          });
+
+          var AudioContextClass = window.AudioContext || window.webkitAudioContext;
+          if (!AudioContextClass) throw new Error('Web Audio is unavailable.');
+          var audioContext = new AudioContextClass({latencyHint: 'interactive'});
+          var oscillator = audioContext.createOscillator();
+          var gain = audioContext.createGain();
+          var processor = audioContext.createScriptProcessor(256, 1, 1);
+          gain.gain.value = 0.00001;
+          processor.onaudioprocess = function() {
+            state.audio_callbacks += 1;
+            state.audio_state = audioContext.state;
+          };
+          oscillator.connect(gain);
+          gain.connect(processor);
+          processor.connect(audioContext.destination);
+          oscillator.start();
+          await audioContext.resume();
+          state.audio_state = audioContext.state;
+          state.audio_context = audioContext;
+          state.audio_nodes = [oscillator, gain, processor];
+        } catch (error) {
+          state.error = String(error && error.message ? error.message : error);
+        }
+        return state;
+      })();
+      return state.activation_promise;
+    };
+    var Module = {
+      canvas: document.getElementById('canvas'),
+      printErr: function(text) { console.error(text); }
+    };
+  </script>
+  {{{ SCRIPT }}}
+</body>
+</html>

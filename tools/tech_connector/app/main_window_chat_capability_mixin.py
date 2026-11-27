@@ -1921,6 +1921,14 @@ class MainWindowChatCapabilityMixin:
             text = str(prepared_resume.get("text") or "").strip()
         else:
             text = self.input.text().strip()
+        voice_metadata = getattr(self, "_pending_voice_prompt_metadata", None)
+        if text and isinstance(voice_metadata, dict):
+            self._last_voice_prompt_metadata = dict(voice_metadata)
+            self._pending_voice_prompt_metadata = None
+            try:
+                self.update_unified_prompt_context_label()
+            except Exception:
+                pass
         self._log_ui_diagnostic(
             "send_message_started",
             prompt_chars=len(text or ""),

@@ -3,6 +3,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 from tech_connector.engine.request_context import snapshot_from_window
+from tech_connector.services.app_context_service import application_selection_context_label
 from tech_connector.services.code_prompt_profile_service import CodePromptProfile
 from tech_connector.services.editor_action_context_service import (
     capture_editor_action_context,
@@ -326,3 +327,13 @@ def test_snapshot_infers_active_creative_app_and_cached_selection(tmp_path):
     assert context.extras["application_context"]["id"] == "maya"
     assert context.extras["application_selection"]["selection_count"] == 1
     assert context.extras["application_selection"]["selected_objects"][0]["name"] == "root_ctrl"
+
+
+def test_application_selection_context_label_is_specific_and_bounded():
+    assert application_selection_context_label({}) == ""
+    assert application_selection_context_label({
+        "selected_objects": [{"name": "root_ctrl", "object_type": "control"}],
+    }) == "Selected root_ctrl"
+    assert application_selection_context_label({
+        "selected_objects": [{"name": "root_ctrl"}, {"name": "hand_ctrl"}],
+    }) == "Selected objects 2"

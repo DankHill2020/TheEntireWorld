@@ -3433,6 +3433,16 @@ def rig_arm_module(side, body_joint_map, parent_ctrl=None):
     side_prefix_title = "Left" if side == "l" else "Right"
     clav_ctrl = parent_ctrl or f"{side}_clavicle_ctrl"
 
+    # A cancelled or older teardown can leave controls after the duplicate
+    # chains are gone. Building over that partial module creates duplicate DAG
+    # leaf names and can also feed stale constraints into the new solve.
+    if _has_limb_build_artifacts((
+        f"{side}_upperarm_fk", f"{side}_upperarm_fk_ctrl",
+        f"{side}_hand_ik_ctrl", f"{side}_lowerarm_pv_ctrl",
+        f"{side}_hand_switch_ctrl",
+    )):
+        remove_arm_module(side, body_joint_map)
+
     # Clavicle Setup
     clav_jnt = body_joint_map.get(f"{side_prefix_title}Shoulder", {}).get("joint") if body_joint_map else None
     if not clav_jnt or not cmds.objExists(clav_jnt):
@@ -3807,6 +3817,21 @@ def _unique_existing_nodes(nodes, include_missing=False):
     return result
 
 
+def _has_limb_build_artifacts(node_names):
+    """Return whether any exact leaf name from a previous limb build remains.
+
+    Checking leaf names avoids Maya's ambiguous short-name lookup when a
+    failed rebuild has already produced duplicate DAG nodes.
+    """
+    requested = {_short_node_name(node) for node in (node_names or []) if node}
+    if not requested:
+        return False
+    return any(
+        _short_node_name(node) in requested
+        for node in (cmds.ls(long=True) or [])
+    )
+
+
 def _pad_for_ctrl(ctrl):
     """
         Pad for ctrl.
@@ -3831,6 +3856,64 @@ def _safe_delete_nodes(nodes):
             cmds.delete(node)
             deleted += 1
     return deleted
+
+
+_LIMB_TEARDOWN_CHANNELS = tuple(
+    f"{group}{axis}"
+    for group in ("translate", "rotate", "scale", "jointOrient", "preferredAngle", "inverseScale")
+    for axis in "XYZ"
+) + ("segmentScaleCompensate",)
+
+
+def _capture_limb_joint_state(joints):
+    """Capture evaluated joint channels before module constraints are removed.
+
+    Maya leaves the last constraint result on a driven channel when the
+    constraint is deleted.  Keeping an explicit snapshot lets module removal
+    preserve the skeleton pose instead of depending on that side effect.
+    """
+    records = []
+    for joint in _unique_existing_nodes(joints):
+        if cmds.nodeType(joint) != "joint":
+            continue
+        channels = {}
+        for attribute in _LIMB_TEARDOWN_CHANNELS:
+            plug = f"{joint}.{attribute}"
+            if not cmds.objExists(plug):
+                continue
+            try:
+                channels[attribute] = cmds.getAttr(plug)
+            except (RuntimeError, TypeError, ValueError):
+                continue
+        records.append({
+            "joint": _node_reference(joint),
+            "channels": channels,
+        })
+    return records
+
+
+def _restore_limb_joint_state(records):
+    """Restore a limb snapshot after all module-owned drivers are gone."""
+    restored = []
+    for record in records or []:
+        joint = _resolve_node_reference(record.get("joint"))
+        if not joint or not cmds.objExists(joint):
+            continue
+        for attribute, value in (record.get("channels") or {}).items():
+            plug = f"{joint}.{attribute}"
+            if not cmds.objExists(plug):
+                continue
+            # A surviving external connection owns this channel and must not
+            # be replaced by a teardown-time value. Module-owned connections
+            # have already disappeared with the deleted rig nodes.
+            if cmds.listConnections(plug, source=True, destination=False, plugs=True):
+                continue
+            try:
+                cmds.setAttr(plug, value)
+            except (RuntimeError, TypeError, ValueError):
+                continue
+        restored.append(joint)
+    return restored
 
 
 def _controls_from_joint_controls(joints):
@@ -4681,7 +4764,18 @@ def remove_arm_module(side, body_joint_map):
             nodes_to_delete.append(f"{side}_{f}_0{i}_driver_pad")
 
     side_label = "Left Arm" if side == "l" else "Right Arm"
-    return _delete_module_from_metadata(side_label, nodes_to_delete, arm_ctrls)
+    metadata = load_module_metadata(side_label)
+    affected_joints = _metadata_joint_nodes(metadata)
+    if not affected_joints:
+        prefix = "Left" if side == "l" else "Right"
+        affected_joints = [
+            body_joint_map.get(slot, {}).get("joint")
+            for slot in (f"{prefix}Arm", f"{prefix}ForeArm", f"{prefix}Hand")
+        ] if body_joint_map else []
+    joint_state = _capture_limb_joint_state(affected_joints)
+    deleted = _delete_module_from_metadata(side_label, nodes_to_delete, arm_ctrls)
+    _restore_limb_joint_state(joint_state)
+    return deleted
 
 
 def resolve_rfl_joints(side):
@@ -4844,6 +4938,17 @@ def rig_leg_module(
         if not leg_chain[4] or not cmds.objExists(leg_chain[4]):
             leg_chain[4] = f"{side}_toeTip"
     leg_chain = [l for l in leg_chain if l and cmds.objExists(l)]
+
+    # Make Create/Rebuild idempotent. In particular, clean partial modules
+    # where controls survived but an earlier build removed or failed before
+    # recreating the FK/IK/driver chains. Otherwise Maya permits duplicate DAG
+    # leaf names and the next color/constraint query becomes ambiguous.
+    if _has_limb_build_artifacts((
+        f"{side}_thigh_fk", f"{side}_thigh_fk_ctrl",
+        f"{side}_ankle_ik_ctrl", f"{side}_knee_pv_ctrl",
+        f"{side}_ankle_switch_ctrl",
+    )):
+        remove_leg_module(side, body_joint_map)
 
     hip_ctrl = parent_ctrl
     if not hip_ctrl:
@@ -5142,9 +5247,22 @@ def remove_leg_module(side, body_joint_map):
     :return: int
     """
 
+    leg_label = "Left Leg" if side == "l" else "Right Leg"
+    metadata = load_module_metadata(leg_label)
+    affected_joints = _metadata_joint_nodes(metadata)
+    if not affected_joints:
+        prefix = "Left" if side == "l" else "Right"
+        affected_joints = [
+            body_joint_map.get(slot, {}).get("joint")
+            for slot in (
+                f"{prefix}UpLeg", f"{prefix}Leg",
+                f"{prefix}Foot", f"{prefix}ToeBase",
+            )
+        ] if body_joint_map else []
+    joint_state = _capture_limb_joint_state(affected_joints)
+
     preserve_rfl_pivot_joints(side)
 
-    leg_label = "Left Leg" if side == "l" else "Right Leg"
     leg_ctrls = [
         f"{side}_thigh_fk_ctrl", f"{side}_knee_pv_ctrl",
         f"{side}_ankle_ik_ctrl", f"{side}_ankle_switch_ctrl",
@@ -5177,7 +5295,9 @@ def remove_leg_module(side, body_joint_map):
         if jnt:
             nodes_to_delete.append(f"{jnt}_ctrl_pad")
 
-    return _delete_module_from_metadata(leg_label, nodes_to_delete, leg_ctrls)
+    deleted = _delete_module_from_metadata(leg_label, nodes_to_delete, leg_ctrls)
+    _restore_limb_joint_state(joint_state)
+    return deleted
 
 
 def rig_root_module(body_joint_map):

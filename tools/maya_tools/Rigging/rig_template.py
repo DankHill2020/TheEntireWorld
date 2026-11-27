@@ -334,6 +334,8 @@ def load_quadruped_rig_template(
         for role in required_roles
         if not role_rows.get("{0}_{1}".format(side, role))
     ]
+    if len(role_rows.get("tongue", [])) < 4:
+        missing.append("tongue_chain")
     required_rfl_roles = (
         "heel_RFL", "outerBank_RFL", "innerBank_RFL",
         "toeTip_RFL", "toe_RFL", "ankle_RFL",

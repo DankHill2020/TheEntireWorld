@@ -415,6 +415,36 @@ class RegisteredUnrealOperationProvider:
         return _result(self.provider_id, choices, refresh_policy=self.refresh_policy)
 
 
+class RegisteredNativeEditorOperationProvider:
+    provider_id = "native.operations"
+    refresh_policy = "manual"
+
+    def choices(self, request: ChoiceProviderRequest) -> ChoiceProviderResult:
+        from tech_connector.game_engine.integration.native_editor_operation_service import (
+            native_editor_operation_catalog,
+        )
+
+        query = str(request.query or "").lower()
+        choices = []
+        for key, operation in sorted(native_editor_operation_catalog().items()):
+            if query and query not in key.lower() and query not in operation.description.lower():
+                continue
+            choices.append(ChoiceItem(
+                value=key,
+                label=key.removeprefix("native.").replace("_", " ").title(),
+                detail=f"{operation.signature} — {operation.description}",
+                group="Tech Connector native editor operations",
+                metadata={
+                    "operation_key": key,
+                    "mutates_project": operation.mutates_project,
+                    "required": list(operation.required),
+                    "optional": list(operation.optional),
+                    "prompt_example": f"In our engine, run {key}",
+                },
+            ))
+        return _result(self.provider_id, choices, refresh_policy=self.refresh_policy)
+
+
 def default_choice_providers() -> dict[str, ChoiceProvider]:
     return {
         "static": StaticChoiceProvider(),
@@ -423,6 +453,7 @@ def default_choice_providers() -> dict[str, ChoiceProvider]:
         "project.symbol_search": ProjectSymbolChoiceProvider(),
         "project.callables": ProjectSymbolChoiceProvider(),
         "unreal.assets": UnrealAssetChoiceProvider(),
+        "native.operations": RegisteredNativeEditorOperationProvider(),
         "unreal.blueprints": UnrealAssetChoiceProvider(
             "unreal.blueprints", ("Blueprint",), "Unreal Blueprints"
         ),

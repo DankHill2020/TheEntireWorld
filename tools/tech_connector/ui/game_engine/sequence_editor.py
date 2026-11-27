@@ -165,6 +165,7 @@ class SequenceEditorWidget(QWidget):
 
     def __init__(self, database=None, parent=None) -> None:
         super().__init__(parent)
+        self.setAccessibleName("Level sequence editor")
         self.database = database
         self._values = sequence_defaults()
         self._loading = False
@@ -195,7 +196,9 @@ class SequenceEditorWidget(QWidget):
         self.previous = QPushButton("◀", self)
         self.next = QPushButton("▶", self)
         self.frame = QSpinBox(self); self.frame.setRange(-1_000_000, 1_000_000); self.frame.setPrefix("Frame ")
+        self.frame.setAccessibleName("Sequence playhead frame")
         self.fps = QSpinBox(self); self.fps.setRange(1, 240); self.fps.setSuffix(" fps")
+        self.fps.setAccessibleName("Sequence frame rate")
         self.playback_mode = QComboBox(self); self.playback_mode.addItems(["loop", "once", "ping_pong"])
         self.snap = QSpinBox(self); self.snap.setRange(1, 1000); self.snap.setValue(1); self.snap.setPrefix("Snap ")
         self.zoom = QSlider(Qt.Horizontal, self); self.zoom.setRange(5, 160); self.zoom.setValue(40); self.zoom.setFixedWidth(110)
@@ -207,6 +210,7 @@ class SequenceEditorWidget(QWidget):
 
         authoring = QHBoxLayout()
         self.search = QLineEdit(self); self.search.setPlaceholderText("Filter tracks and bindings…")
+        self.search.setAccessibleName("Filter sequence tracks and bindings")
         self.add_folder_button = QPushButton("+ Folder", self)
         self.add_binding_button = QPushButton("+ Binding", self)
         self.track_type = QComboBox(self)
@@ -229,12 +233,15 @@ class SequenceEditorWidget(QWidget):
 
         splitter = QSplitter(Qt.Horizontal, self)
         self.outliner = QTreeWidget(self)
+        self.outliner.setAccessibleName("Sequence bindings and tracks")
         self.outliner.setHeaderLabels(["Track / Binding", "Type", "M", "S", "L"])
         self.outliner.setSelectionMode(QAbstractItemView.SingleSelection)
         self.outliner.setAlternatingRowColors(True)
         self.outliner.header().setSectionResizeMode(0, QHeaderView.Stretch)
         for column in (2, 3, 4): self.outliner.header().resizeSection(column, 28)
         self.canvas = SequenceTimelineCanvas(self)
+        self.canvas.setAccessibleName("Sequence timeline canvas")
+        self.canvas.setAccessibleDescription("Select, move, trim, split, and arrange timeline sections.")
         self.canvas_scroll = QScrollArea(self)
         self.canvas_scroll.setWidgetResizable(True)
         self.canvas_scroll.setMinimumSize(0, 0)

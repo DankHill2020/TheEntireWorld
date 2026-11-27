@@ -372,6 +372,69 @@ def _separate_face_centers(
     return result
 
 
+def _tongue_mesh_centerline(
+    forward: Vector3,
+    sample_count: int = 4,
+) -> Tuple[Sequence[Vector3], str]:
+    """Sample an interior centerline from separately modeled tongue geometry."""
+    candidates = []
+    for transform in cmds.ls(type="transform", long=True) or []:
+        leaf = transform.rsplit("|", 1)[-1].casefold()
+        if "tongue" not in leaf:
+            continue
+        shapes = cmds.listRelatives(
+            transform, shapes=True, noIntermediate=True, fullPath=True
+        ) or []
+        mesh_shapes = [shape for shape in shapes if cmds.nodeType(shape) == "mesh"]
+        if not mesh_shapes:
+            continue
+        candidates.append((0 if leaf == "tongue" else 1, transform.count("|"), transform, mesh_shapes[0]))
+    if not candidates:
+        return [], ""
+    _, _, transform, shape = sorted(candidates)[0]
+    vertex_count = int(cmds.polyEvaluate(shape, vertex=True) or 0)
+    points = [
+        tuple(float(value) for value in cmds.pointPosition(
+            "{}.vtx[{}]".format(shape, index), world=True
+        ))
+        for index in range(vertex_count)
+    ]
+    direction = _normalize(forward)
+    if not points or sum(value * value for value in direction) <= 1.0e-8:
+        return [], transform
+    projections = [sum(point[axis] * direction[axis] for axis in range(3)) for point in points]
+    low, high = min(projections), max(projections)
+    span = high - low
+    if span <= 1.0e-6:
+        return [], transform
+    fractions = (0.12, 0.38, 0.64, 0.88)
+    if sample_count != 4:
+        fractions = tuple((index + 1.0) / (sample_count + 1.0) for index in range(sample_count))
+    band = max(span * 0.06, 1.0e-4)
+    centerline = []
+    for fraction in fractions:
+        target = low + span * fraction
+        section = [
+            point for point, projection in zip(points, projections)
+            if abs(projection - target) <= band
+        ]
+        if not section:
+            section = [
+                row[1] for row in sorted(
+                    (abs(projection - target), point)
+                    for point, projection in zip(points, projections)
+                )[:20]
+            ]
+        # The surface can be concave around the tongue's mid bend. A bounding
+        # box midpoint may fall into that shallow exterior pocket; the sampled
+        # cross-section centroid remains inside the modeled volume.
+        centerline.append(tuple(
+            sum(point[axis] for point in section) / float(len(section))
+            for axis in range(3)
+        ))
+    return centerline, transform
+
+
 def _face_targets(
     role_joints: Dict[str, Optional[str]],
     points: Dict[str, Vector3],
@@ -471,6 +534,19 @@ def preview_quadruped_joint_placement(
         if role not in supplied:
             proposed[role] = point
 
+    tongue_roles = sorted(
+        role for role in role_joints
+        if role == "tongue" or role.startswith("tongue_")
+    )
+    _, tongue_forward, _ = _face_axes(role_joints, proposed)
+    tongue_centerline, tongue_mesh = _tongue_mesh_centerline(
+        tongue_forward, len(tongue_roles)
+    )
+    if len(tongue_centerline) == len(tongue_roles):
+        for role, point in zip(tongue_roles, tongue_centerline):
+            if role not in supplied:
+                proposed[role] = point
+
     role_to_joint = {role: node for role, node in role_joints.items()}
     required_landmarks = (
         "L_front_shoulder", "L_front_elbow", "L_front_carpus", "L_front_paw",
@@ -492,6 +568,10 @@ def preview_quadruped_joint_placement(
         "requires_review": requires_review,
         "method": "quadruped_landmarks_plus_template_bounds" if supplied else "quadruped_template_bounds",
         "face_placement_methods": face_methods,
+        "tongue_placement_method": (
+            "separate_tongue_mesh_centerline" if tongue_centerline else "template_bounds"
+        ),
+        "tongue_mesh": tongue_mesh,
         "message": (
             "Landmark fit prepared; inspect the result before rigging."
             if not requires_review else
@@ -503,6 +583,61 @@ def preview_quadruped_joint_placement(
             role: {"node": role_to_joint[role], "position": proposed[role]}
             for role in sorted(role_to_joint)
         },
+    }
+
+
+def place_quadruped_tongue_joints(root: Optional[str] = None) -> dict:
+    """Move only the detected tongue chain onto separate tongue-mesh centers."""
+    from maya_tools.Rigging import skeleton_detection
+
+    rows = skeleton_detection.scene_joint_rows()
+    tongue_rows = sorted([
+        row for row in rows
+        if skeleton_detection._effective_role_side(row)[0] == "tongue"
+    ], key=lambda row: (
+        str(row.get("path") or row.get("name") or "").count("|"),
+        str(row.get("path") or row.get("name") or ""),
+    ))
+    if not tongue_rows:
+        raise RuntimeError("The quadruped skeleton contains no tagged tongue joints.")
+    tongue_joints = [
+        str(row.get("path") or row.get("name") or "") for row in tongue_rows
+    ]
+    jaw = next((
+        str(row.get("path") or row.get("name") or "")
+        for row in rows
+        if skeleton_detection._effective_role_side(row)[0] == "jaw"
+    ), "")
+    if not jaw or not cmds.objExists(jaw):
+        raise RuntimeError("The quadruped jaw joint could not be resolved.")
+    jaw_matrix = cmds.xform(jaw, query=True, worldSpace=True, matrix=True)
+    forward = _normalize(jaw_matrix[0:3])
+    centerline, tongue_mesh = _tongue_mesh_centerline(forward, len(tongue_joints))
+    if len(centerline) != len(tongue_joints):
+        raise RuntimeError("A separate tongue mesh could not be resolved for placement.")
+    rows = []
+    cmds.undoInfo(openChunk=True, chunkName="Place Quadruped Tongue Joints")
+    try:
+        for index, (joint, position) in enumerate(zip(tongue_joints, centerline), 1):
+            before = _world_position(joint)
+            placement_node = joint
+            cmds.xform(joint, worldSpace=True, translation=position)
+            rows.append({
+                "role": "tongue_{:02d}".format(index),
+                "joint": joint,
+                "placement_node": placement_node,
+                "before": before,
+                "position": _world_position(joint),
+            })
+    finally:
+        cmds.undoInfo(closeChunk=True)
+    return {
+        "ok": True,
+        "root": str(root or ""),
+        "tongue_mesh": tongue_mesh,
+        "method": "separate_tongue_mesh_centerline",
+        "joint_count": len(rows),
+        "joints": rows,
     }
 
 
@@ -564,3 +699,146 @@ def place_quadruped_joints_on_selected_mesh(
 ) -> dict:
     """Selected-mesh convenience entry point for the quadruped UI action."""
     return place_quadruped_joints(landmarks=landmarks, preview=preview)
+
+
+def set_quadruped_neutral_pose(mapping=None, preview=False) -> dict:
+    """Zero mapped quadruped pose rotations while preserving placed anatomy.
+
+    Quadruped placement bakes the clean limb planes into ``jointOrient`` and
+    retains the anatomical bends in joint translations. The neutral/T-pose is
+    therefore the role-mapped deformation hierarchy at zero rotate channels,
+    not a humanoid arms-horizontal solve. Reverse-foot helpers are mapped with
+    the limb but remain placement pivots and are not rotated here.
+    """
+    if mapping is None:
+        from maya_tools.Rigging import skeleton_detection
+        mapping = skeleton_detection.quadruped_mapping()
+    if str((mapping or {}).get("skeleton_type") or "") != "quadruped":
+        raise RuntimeError("A detected quadruped mapping is required.")
+
+    joints = []
+    for candidate in (mapping or {}).get("deformation_joints") or []:
+        if not candidate or not cmds.objExists(candidate):
+            continue
+        resolved = (cmds.ls(candidate, long=True, type="joint") or [])
+        if resolved and resolved[0] not in joints:
+            joints.append(resolved[0])
+    if not joints:
+        raise RuntimeError("The quadruped mapping contains no existing deformation joints.")
+
+    blockers = []
+    pending = []
+    before_channels = {}
+    for joint in joints:
+        before_channels[joint] = {
+            "translate": tuple(cmds.getAttr(joint + ".translate")[0]),
+            "jointOrient": tuple(cmds.getAttr(joint + ".jointOrient")[0]),
+            "rotateAxis": tuple(cmds.getAttr(joint + ".rotateAxis")[0]),
+            "rotate": tuple(cmds.getAttr(joint + ".rotate")[0]),
+        }
+        for axis in "XYZ":
+            plug = "{}.rotate{}".format(joint, axis)
+            source = cmds.connectionInfo(plug, sourceFromDestination=True) or ""
+            if source:
+                blockers.append({"plug": plug, "reason": "connected", "source": source})
+            elif cmds.getAttr(plug, lock=True):
+                blockers.append({"plug": plug, "reason": "locked", "source": ""})
+        if any(abs(value) > 1.0e-8 for value in before_channels[joint]["rotate"]):
+            pending.append(joint)
+
+    report = {
+        "skeleton_type": "quadruped",
+        "mapped_joint_count": len(joints),
+        "pending_joint_count": len(pending),
+        "pending_joints": [_leaf(joint) for joint in pending],
+        "rfl_helper_count": len((mapping or {}).get("rfl_helpers") or []),
+        "blockers": blockers,
+        "preview": bool(preview),
+    }
+    if blockers:
+        details = [
+            "{} <- {}".format(row["plug"], row["source"])
+            if row["source"] else "{} ({})".format(row["plug"], row["reason"])
+            for row in blockers
+        ]
+        raise RuntimeError(
+            "Set Quadruped T-Pose requires undriven, unlocked rotation channels. "
+            "Remove generated rig modules first.\n\nBlocked channels:\n  - {}".format(
+                "\n  - ".join(details)
+            )
+        )
+    if preview:
+        return report
+
+    for joint in pending:
+        cmds.setAttr(joint + ".rotate", 0.0, 0.0, 0.0)
+
+    changed_authored_channels = []
+    for joint, channels in before_channels.items():
+        for attribute in ("translate", "jointOrient", "rotateAxis"):
+            current = tuple(cmds.getAttr("{}.{}".format(joint, attribute))[0])
+            if any(abs(current[index] - channels[attribute][index]) > 1.0e-8 for index in range(3)):
+                changed_authored_channels.append("{}.{}".format(joint, attribute))
+    if changed_authored_channels:
+        raise RuntimeError(
+            "Quadruped T-pose changed placement-owned channels: {}".format(
+                ", ".join(changed_authored_channels)
+            )
+        )
+    report.update({
+        "applied": True,
+        "rotated_joints": [_leaf(joint) for joint in pending],
+        "placement_channels_preserved": True,
+        "rfl_helpers_preserved": True,
+    })
+    return report
+
+
+def set_quadruped_hik_t_pose(mapping=None, preview=False) -> dict:
+    """Explicitly pose a quadruped for HumanIK characterization.
+
+    This is intentionally separate from quadruped rig construction.  Front
+    limbs are routed through HIK arm slots and hind limbs through leg slots,
+    allowing the established axis solver to flatten wings/forelegs and stand
+    the hind chains without ever applying this pose during a Maya rig build.
+    """
+    if mapping is None:
+        from maya_tools.Rigging import skeleton_detection
+        mapping = skeleton_detection.quadruped_mapping()
+    if str((mapping or {}).get("skeleton_type") or "") != "quadruped":
+        raise RuntimeError("A detected quadruped mapping is required.")
+    hik_slots = dict((mapping or {}).get("hik_slots") or {})
+    required = (
+        "LeftArm", "LeftForeArm", "LeftHand",
+        "RightArm", "RightForeArm", "RightHand",
+        "LeftUpLeg", "LeftLeg", "LeftFoot",
+        "RightUpLeg", "RightLeg", "RightFoot",
+    )
+    missing = [slot for slot in required if not hik_slots.get(slot)]
+    if missing:
+        raise RuntimeError(
+            "Quadruped HIK T-pose is missing mapped limb slots: " + ", ".join(missing)
+        )
+    report = {
+        "skeleton_type": "quadruped",
+        "purpose": "humanik_characterization",
+        "front_limb_mode": "hik_arm_horizontal",
+        "hind_limb_mode": "hik_leg_vertical",
+        "rfl_helpers_preserved": True,
+        "preview": bool(preview),
+        "mapped_slot_count": len(hik_slots),
+    }
+    if preview:
+        return report
+    from maya_tools.Rigging.mocap import setup_hik
+    body_map = {
+        slot: {"joint": joint}
+        for slot, joint in hik_slots.items() if joint
+    }
+    result = setup_hik.set_t_pose(
+        joint_map=body_map,
+        snap_rfl=False,
+        shoe_meshes=None,
+    )
+    report.update({"applied": True, "pose_result": result})
+    return report

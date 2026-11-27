@@ -33,7 +33,68 @@ def _token(node):
 
 
 def _attrs(row):
-    return dict(row.get("attrs") or {})
+    # Maya scene rows historically used ``attrs`` while the federated TC scene
+    # graph uses ``attributes``.  Accept both so the pure classifier is the
+    # single cross-DCC quadruped contract.
+    return dict(row.get("attrs") or row.get("attributes") or {})
+
+
+def _effective_role_side(row):
+    """Repair stale mirrored template metadata from authoritative joint names.
+
+    Early quadruped templates duplicated left-side string attributes onto the
+    right hierarchy and mislabeled the hock as a second stifle. The generated
+    joint names remain unambiguous, so normalize only those known limb/RFL
+    tokens while preserving custom role metadata everywhere else.
+    """
+    attrs = _attrs(row)
+    role = str(attrs.get("tcQuadrupedRole") or "").strip().casefold()
+    side = str(attrs.get("tcQuadrupedSide") or "").strip().casefold()
+    leaf = _leaf(row.get("name") or row.get("path")).casefold()
+    match = re.match(r"^(front|hind)_([lr])_(.+?)(?:_jnt)?$", leaf)
+    if not match:
+        # The current quadruped template intentionally shortens front-limb
+        # names to ``l_shoulder`` / ``r_shoulder`` (and the matching RFL
+        # helpers).  Hind limbs retain their region prefix.  Treat the absent
+        # region as ``front`` only for known front-chain/RFL suffixes so a
+        # generic side-prefixed studio joint cannot be reclassified by name.
+        short_match = re.match(r"^([lr])_(.+?)(?:_jnt)?$", leaf)
+        short_suffixes = {
+            "shoulder", "elbow", "carpus", "paw",
+            "heel_rfl", "outerbank_rfl", "innerbank_rfl",
+            "toetip_rfl", "toe_rfl", "ankle_rfl",
+        }
+        if short_match and short_match.group(2) in short_suffixes:
+            match = ("front", short_match.group(1), short_match.group(2))
+    if not match:
+        return role, side
+    if isinstance(match, tuple):
+        region, name_side, suffix = match
+    else:
+        region, name_side, suffix = match.groups()
+    primary_roles = {
+        "front": {
+            "shoulder": "front_shoulder",
+            "elbow": "front_elbow",
+            "carpus": "front_carpus",
+            "paw": "front_paw",
+        },
+        "hind": {
+            "hip": "hind_hip",
+            "stifle": "hind_stifle",
+            "hock": "hind_hock",
+            "paw": "hind_paw",
+        },
+    }
+    if suffix in primary_roles[region]:
+        return primary_roles[region][suffix], name_side
+    rfl_roles = {
+        "heel_rfl", "outerbank_rfl", "innerbank_rfl",
+        "toetip_rfl", "toe_rfl", "ankle_rfl",
+    }
+    if suffix in rfl_roles:
+        return role or suffix, "{}_{}".format(region, name_side)
+    return role, side
 
 
 def classify_joint_rows(rows):
@@ -45,10 +106,9 @@ def classify_joint_rows(rows):
     tokens = set()
     for row in rows:
         attrs = _attrs(row)
-        role = str(attrs.get("tcQuadrupedRole") or "").strip()
-        side = str(attrs.get("tcQuadrupedSide") or "").strip()
+        role, side = _effective_role_side(row)
         if role:
-            roles[(side.casefold(), role.casefold())].append(str(row.get("path") or row.get("name") or ""))
+            roles[(side, role)].append(str(row.get("path") or row.get("name") or ""))
         if attrs.get("tcRigTemplateSchema") == QUADRUPED_SCHEMA:
             schema_hits.append(str(row.get("path") or row.get("name") or ""))
         if str(attrs.get("tcRigTemplateType") or "").casefold() == "quadruped":
@@ -72,8 +132,10 @@ def classify_joint_rows(rows):
     biped_hits = len(_BIPED_TOKENS & tokens)
     quadruped_score = min(
         1.0,
-        (0.55 if schema_hits or template_type_hits else 0.0)
-        + (quadruped_pairs / 16.0) * 0.4
+        # Complete four-limb role topology must remain sufficient when a DCC
+        # or interchange format does not preserve Maya custom attributes.
+        (0.35 if schema_hits or template_type_hits else 0.0)
+        + (quadruped_pairs / 16.0) * 0.6
         + min(0.05, name_quadruped_hits * 0.0125),
     )
     biped_score = min(1.0, biped_hits / 8.0)
@@ -135,9 +197,7 @@ def detect_scene_skeleton():
 def _role_index(rows):
     index = defaultdict(list)
     for row in rows:
-        attrs = _attrs(row)
-        role = str(attrs.get("tcQuadrupedRole") or "").strip().casefold()
-        side = str(attrs.get("tcQuadrupedSide") or "").strip().casefold()
+        role, side = _effective_role_side(row)
         if role:
             index[(side, role)].append(str(row.get("path") or row.get("name") or ""))
     return index
@@ -209,39 +269,168 @@ def quadruped_module_plan(rows=None):
     for region, chain_roles in _QUADRUPED_LIMB_ROLES.items():
         for side in ("l", "r"):
             limb_id = "{}_{}_limb".format(region, side)
-            terminal = paths_by_leaf.get(
-                "{}_{}_toetip".format(region, side).casefold()
-            )
+            terminal_names = ["{}_{}_toetip".format(region, side)]
+            if region == "front":
+                terminal_names.append("{}_toetip".format(side))
+            terminal = next((
+                paths_by_leaf.get(name.casefold())
+                for name in terminal_names
+                if paths_by_leaf.get(name.casefold())
+            ), None)
             limb_chain = _ordered_chain(index, side, chain_roles)
             if terminal:
                 limb_chain.append(terminal)
+            rfl_side = "{}_{}".format(region, side)
+            rfl_chain = _ordered_chain(index, rfl_side, rfl_roles)
+            limb_options = {}
+            if len(rfl_chain) == len(rfl_roles):
+                limb_options.update({
+                    "rfl_joints": rfl_chain,
+                    "rfl_side": "{}_{}".format(region, side.upper()),
+                })
+            toe_prefix = side if region == "front" else "hind_{}".format(side)
+            toe_bases = ["{}_toe_{:02d}".format(toe_prefix, index) for index in range(1, 5)]
+            if region == "front":
+                toe_bases.insert(0, "{}_dewclaw".format(side))
+            toe_chains = []
+            for toe_base in toe_bases:
+                chain = [
+                    paths_by_leaf.get(toe_base.casefold()),
+                    paths_by_leaf.get((toe_base + "_tip").casefold()),
+                ]
+                chain = [joint for joint in chain if joint]
+                if chain:
+                    toe_chains.append(chain)
+            if toe_chains:
+                limb_options["toe_chains"] = toe_chains
             add(
                 limb_id,
                 "{} {} Leg".format("Left" if side == "l" else "Right", region.title()),
                 "ik_fk_limb",
                 limb_chain,
                 "spine" if region == "front" else "root",
+                **limb_options
             )
-            rfl_side = "{}_{}".format(region, side)
-            rfl_chain = _ordered_chain(index, rfl_side, rfl_roles)
-            if len(rfl_chain) == len(rfl_roles) and len(limb_chain) >= 5:
-                add(
-                    "{}_{}_rfl".format(region, side),
-                    "{} {} Reverse Foot".format(
-                        "Left" if side == "l" else "Right", region.title()
-                    ),
-                    "reverse_foot",
-                    rfl_chain,
-                    parent_module=limb_id,
-                    side="{}_{}".format(region, side.upper()),
-                )
 
-    add("quadruped_head_features", "Head Features", "controls",
+    eye_joints = (
+        _ordered_chain(index, "l", ("eye",))
+        + _ordered_chain(index, "r", ("eye",))
+    )
+    other_head_features = (
         _ordered_chain(index, "", ("jaw",))
-        + _ordered_chain(index, "l", ("eye", "ear"))
-        + _ordered_chain(index, "r", ("eye", "ear")), "head")
+        + _ordered_chain(index, "l", ("ear",))
+        + _ordered_chain(index, "r", ("ear",))
+    )
+    tongue_joints = sorted([
+        str(row.get("path") or row.get("name") or "")
+        for row in rows
+        if str(_attrs(row).get("tcQuadrupedRole") or "").casefold() == "tongue"
+    ], key=lambda node: (node.count("|"), node))
+    add(
+        "quadruped_head_features",
+        "Head Features",
+        "controls",
+        other_head_features + tongue_joints + eye_joints,
+        "head",
+        eye_joints=eye_joints,
+        feature_joints=other_head_features,
+        tongue_joints=tongue_joints,
+    )
 
     return {"detection": detection, "modules": modules}
+
+
+def quadruped_mapping(rows=None):
+    """Return the auto-detected quadruped mapping used by UI pose/build steps."""
+    rows = scene_joint_rows() if rows is None else list(rows)
+    plan = quadruped_module_plan(rows)
+    role_index = _role_index(rows)
+    roles = {
+        "{}_{}".format(side, role).strip("_"): list(nodes)
+        for (side, role), nodes in sorted(role_index.items())
+    }
+    deformation_joints = []
+    rfl_helpers = []
+    for module in plan.get("modules") or []:
+        for joint in module.get("joints") or []:
+            if joint not in deformation_joints:
+                deformation_joints.append(joint)
+        for joint in module.get("rfl_joints") or []:
+            if joint not in rfl_helpers:
+                rfl_helpers.append(joint)
+        for chain in module.get("toe_chains") or []:
+            for joint in chain:
+                if joint not in deformation_joints:
+                    deformation_joints.append(joint)
+
+    modules_by_id = {
+        module.get("id"): module for module in plan.get("modules") or []
+    }
+    paths_by_leaf = {
+        _leaf(row.get("path") or row.get("name")).casefold():
+        str(row.get("path") or row.get("name") or "")
+        for row in rows
+    }
+
+    def named(leaf):
+        return paths_by_leaf.get(str(leaf or "").casefold(), "")
+
+    hik_slots = {}
+
+    def assign(slot, joint):
+        if joint:
+            hik_slots[slot] = joint
+
+    assign("Reference", named("origin"))
+    assign("Hips", named("pelvis"))
+    for slot, joint in zip(
+        ("Spine", "Spine1", "Spine2", "Spine3"),
+        (modules_by_id.get("quadruped_spine") or {}).get("joints") or [],
+    ):
+        assign(slot, joint)
+    neck_head = list(
+        (modules_by_id.get("quadruped_neck_head") or {}).get("joints") or []
+    )
+    for slot, joint in zip(("Neck", "Neck1"), neck_head[:-1]):
+        assign(slot, joint)
+    if neck_head:
+        assign("Head", neck_head[-1])
+
+    digit_names = ("Index", "Middle", "Ring", "Pinky")
+    for side, hik_side in (("l", "Left"), ("r", "Right")):
+        front = list(
+            (modules_by_id.get("front_{}_limb".format(side)) or {}).get("joints") or []
+        )
+        assign(hik_side + "Shoulder", named("{}_clavicle".format(side)))
+        for slot, joint in zip(("Arm", "ForeArm", "Hand"), front):
+            assign(hik_side + slot, joint)
+
+        # A quadruped paw is an uncharacterized metacarpal parent.  Its four
+        # toe branches map cleanly to HIK fingers; the dewclaw maps to Thumb.
+        for digit_index, digit_name in enumerate(digit_names, 1):
+            base = named("{}_toe_{:02d}".format(side, digit_index))
+            tip = named("{}_toe_{:02d}_tip".format(side, digit_index))
+            assign("{}Hand{}1".format(hik_side, digit_name), base)
+            assign("{}Hand{}2".format(hik_side, digit_name), tip)
+        assign(hik_side + "HandThumb1", named("{}_dewclaw".format(side)))
+        assign(hik_side + "HandThumb2", named("{}_dewclaw_tip".format(side)))
+
+        hind = list(
+            (modules_by_id.get("hind_{}_limb".format(side)) or {}).get("joints") or []
+        )
+        for slot, joint in zip(("UpLeg", "Leg", "Foot", "ToeBase"), hind):
+            assign(hik_side + slot, joint)
+
+    return {
+        "skeleton_type": "quadruped",
+        "detection": plan.get("detection") or {},
+        "roles": roles,
+        "modules": list(plan.get("modules") or []),
+        "deformation_joints": deformation_joints,
+        "rfl_helpers": rfl_helpers,
+        "hik_slots": hik_slots,
+        "root": next(iter(roles.get("origin") or roles.get("root") or []), ""),
+    }
 
 
 def automatic_module_plan(rows=None):

@@ -589,10 +589,15 @@ class SequenceAssetService:
                 elif record.asset_type != "tc.skeleton": issues.append(SequenceIssue("error", "wrong_skeleton_asset_type", f"Bone binding requires tc.skeleton, not {record.asset_type}.", f"bindings[{binding_index}]"))
         for track_index, track in enumerate(values.get("tracks") or ()):
             allowed = tuple(TRACK_DEFINITIONS.get(str(track.get("type") or ""), {}).get("asset_types") or ())
+            binding_ids = {str(item.get("id") or "") for item in values.get("bindings") or () if isinstance(item, Mapping)}
             for section_index, section in enumerate(track.get("sections") or ()):
                 reference = str(section.get("asset_id") or "")
                 if not reference: continue
                 path = f"tracks[{track_index}].sections[{section_index}]"
+                if track.get("type") == "camera_cut":
+                    if reference not in binding_ids:
+                        issues.append(SequenceIssue("error", "missing_camera_binding", f"Camera cut references missing binding '{reference}'.", path))
+                    continue
                 if reference == asset_id and track.get("type") == "sub_sequence":
                     issues.append(SequenceIssue("error", "recursive_sub_sequence", "A sequence cannot contain itself as a sub-sequence.", path)); continue
                 record = self.database.asset(reference)
@@ -757,8 +762,9 @@ def _asset_references(values: Mapping[str, Any]) -> tuple[str, ...]:
     for track in values.get("tracks") or ():
         if not isinstance(track, Mapping):
             continue
+        kind = str(track.get("type") or "")
         for section in track.get("sections") or ():
-            if isinstance(section, Mapping) and section.get("asset_id"):
+            if kind != "camera_cut" and isinstance(section, Mapping) and section.get("asset_id"):
                 references.add(str(section["asset_id"]))
     render = dict(values.get("render_settings") or {})
     if render.get("render_queue_preset_asset_id"):

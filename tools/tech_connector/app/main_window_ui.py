@@ -115,9 +115,235 @@ class NavigableOutputEdit(QPlainTextEdit):
             self.sourceLocationActivated.emit(*location)
 
 
+class VoicePromptTranscriptionThread(QThread):
+    """Run local or cloud speech recognition without blocking the UI."""
+
+    completed = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, source_path: str, settings: dict, parent=None):
+        super().__init__(parent)
+        self.source_path = str(source_path)
+        self.settings = dict(settings or {})
+
+    def run(self):
+        try:
+            from tech_connector.services.voice_prompt_service import transcribe_voice_prompt
+
+            self.completed.emit(transcribe_voice_prompt(self.source_path, settings=self.settings).to_dict())
+        except Exception as exc:
+            self.failed.emit(str(exc))
+
+
 
 
 class MainWindowUiMixin:
+    def toggle_voice_prompt_recording(self):
+        recorder = getattr(self, "_voice_prompt_recorder", None)
+        try:
+            if recorder is not None and recorder.recording:
+                source = recorder.stop()
+                self._voice_prompt_recorded_path = str(source)
+                self._set_voice_prompt_recording_ui(False)
+                self._begin_voice_prompt_transcription(source)
+                return
+            from tech_connector.ui.voice_prompt_recorder import VoicePromptRecorder
+
+            recorder = VoicePromptRecorder(self)
+            recorder.start()
+            self._voice_prompt_recorder = recorder
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self.toggle_voice_prompt_recording)
+            timer.start(15 * 60 * 1000)
+            self._voice_prompt_recording_limit_timer = timer
+            self._set_voice_prompt_recording_ui(True)
+            if hasattr(self, "set_live_process"):
+                self.set_live_process("Recording voice prompt — click Stop when finished")
+        except Exception as exc:
+            self._set_voice_prompt_recording_ui(False)
+            QMessageBox.warning(self, "Voice input unavailable", str(exc))
+
+    def _set_voice_prompt_recording_ui(self, recording: bool):
+        if not recording:
+            timer = getattr(self, "_voice_prompt_recording_limit_timer", None)
+            if timer is not None:
+                timer.stop()
+                timer.deleteLater()
+                self._voice_prompt_recording_limit_timer = None
+        button = getattr(self, "voice_prompt_btn", None)
+        if button is None:
+            return
+        button.setText("Stop" if recording else "Voice")
+        button.setToolTip(
+            "Stop recording and create an editable transcript"
+            if recording else "Record a voice prompt; the transcript is previewed before sending"
+        )
+        button.setProperty("recording", bool(recording))
+        button.style().unpolish(button)
+        button.style().polish(button)
+
+    def cancel_voice_prompt_recording(self):
+        recorder = getattr(self, "_voice_prompt_recorder", None)
+        if recorder is not None:
+            recorder.cancel()
+        self._set_voice_prompt_recording_ui(False)
+        if hasattr(self, "set_live_process"):
+            self.set_live_process("Voice recording cancelled")
+
+    def transcribe_voice_prompt_file(self):
+        from tech_connector.services.voice_prompt_service import SUPPORTED_AUDIO_EXTENSIONS
+
+        patterns = " ".join(f"*{suffix}" for suffix in sorted(SUPPORTED_AUDIO_EXTENSIONS))
+        source, _selected = QFileDialog.getOpenFileName(
+            self, "Transcribe voice prompt", "", f"Audio files ({patterns});;All files (*)",
+        )
+        if source:
+            self._voice_prompt_recorded_path = ""
+            self._begin_voice_prompt_transcription(source)
+
+    def _begin_voice_prompt_transcription(self, source_path):
+        active = getattr(self, "_voice_prompt_transcription_thread", None)
+        if active is not None and active.isRunning():
+            QMessageBox.information(self, "Voice input", "A voice recording is already being transcribed.")
+            return
+        button = getattr(self, "voice_prompt_btn", None)
+        if button is not None:
+            button.setEnabled(False)
+            button.setText("Listening…")
+        if hasattr(self, "set_live_process"):
+            self.set_live_process("Transcribing voice prompt")
+        worker = VoicePromptTranscriptionThread(str(source_path), dict(getattr(self, "settings", {}) or {}), self)
+        worker.completed.connect(self._voice_prompt_transcription_completed)
+        worker.failed.connect(self._voice_prompt_transcription_failed)
+        worker.finished.connect(lambda: self._finish_voice_prompt_transcription_worker(worker))
+        self._voice_prompt_transcription_thread = worker
+        worker.start()
+
+    def _voice_prompt_transcription_completed(self, result):
+        text = str(dict(result or {}).get("text") or "").strip()
+        current = self.input.text() if hasattr(self, "input") else ""
+        if text:
+            separator = "" if not current or current[-1:].isspace() else " "
+            self.input.setText(current + separator + text)
+        self._pending_voice_prompt_metadata = {
+            "backend": str(dict(result or {}).get("backend") or ""),
+            "model": str(dict(result or {}).get("model") or ""),
+            "duration_seconds": dict(result or {}).get("duration_seconds"),
+        }
+        self._set_voice_prompt_recording_ui(False)
+        if hasattr(self, "set_live_process"):
+            self.set_live_process("Voice transcript ready to review")
+        self.update_unified_prompt_context_label()
+        if hasattr(self, "input"):
+            self.input.setFocus()
+
+    def _voice_prompt_transcription_failed(self, message: str):
+        self._set_voice_prompt_recording_ui(False)
+        if hasattr(self, "set_live_process"):
+            self.set_live_process("Voice transcription failed")
+        QMessageBox.warning(self, "Could not transcribe voice", str(message or "Unknown transcription error"))
+
+    def _finish_voice_prompt_transcription_worker(self, worker):
+        button = getattr(self, "voice_prompt_btn", None)
+        if button is not None:
+            button.setEnabled(True)
+            if button.text() == "Listening…":
+                button.setText("Voice")
+        recorded = str(getattr(self, "_voice_prompt_recorded_path", "") or "")
+        if recorded:
+            try:
+                Path(recorded).unlink(missing_ok=True)
+            except OSError:
+                pass
+            self._voice_prompt_recorded_path = ""
+        worker.deleteLater()
+        if getattr(self, "_voice_prompt_transcription_thread", None) is worker:
+            self._voice_prompt_transcription_thread = None
+
+    def _user_tool_local_context(self):
+        context = {}
+        try:
+            from tech_connector.services.editor_action_context_service import (
+                capture_editor_action_context,
+            )
+
+            editor_context = capture_editor_action_context(self)
+            if editor_context:
+                context.update(editor_context)
+                if editor_context.get("path"):
+                    context["current_file_path"] = str(editor_context["path"])
+        except Exception:
+            pass
+        current_file = str(getattr(self, "current_file_path", "") or "")
+        if not current_file:
+            active_editor = getattr(self, "code_editor", None)
+            current_file = str(getattr(active_editor, "file_path", "") or "")
+        if current_file and not context.get("current_file_path"):
+            context["current_file_path"] = current_file
+        browser = getattr(self, "asset_browser", None)
+        selected_ids = []
+        if browser is not None and hasattr(browser, "_selected_asset_ids"):
+            selected_ids = list(browser._selected_asset_ids())
+        if selected_ids:
+            context["native_asset_ids"] = selected_ids
+        return context
+
+    def _user_tool_remote_context(self):
+        selected = self.command_router.unreal_scanner.build_selected_context(
+            "user tools current selection"
+        )
+        context = {
+            "unreal_asset_paths": list(selected.get("selected_assets") or []),
+            "selected_actor_ids": list(selected.get("selected_actors") or []),
+        }
+        selection_context = selected.get("selection_context")
+        if isinstance(selection_context, dict):
+            for name in (
+                "active_graph_name", "graph_name", "ordered_selected_nodes",
+                "selected_node_ids", "ordered_selected_pins", "selected_pin_ids",
+            ):
+                if selection_context.get(name) not in (None, "", []):
+                    context[name] = selection_context[name]
+        return context
+
+    def _execute_unreal_user_tool(self, operation_key, arguments):
+        return self.command_router.execute_unreal_operation(operation_key, dict(arguments))
+
+    def _execute_native_user_tool(self, operation_key, arguments):
+        from tech_connector.game_engine.assets.asset_database_service import AssetDatabase
+        from tech_connector.game_engine.integration.native_editor_operation_service import (
+            execute_native_editor_operation,
+        )
+
+        project_root = str(self.settings.get("active_project") or "").strip()
+        if not project_root:
+            roots = list(self.project_roots())
+            project_root = str(roots[0]) if roots else ""
+        if not project_root:
+            raise ValueError("Set an active project before running a native editor tool.")
+        database = AssetDatabase(Path(project_root) / ".tech_connector" / "assets.sqlite3")
+        return execute_native_editor_operation(
+            project_root,
+            database,
+            operation_key,
+            dict(arguments),
+        )
+
+    def open_user_tools_workspace_tab(self):
+        if hasattr(self, "workspace_tabs") and hasattr(self.workspace_tabs, "set_tab_visible"):
+            self.workspace_tabs.set_tab_visible("User Tools", True)
+        for container in (
+            getattr(self, "workspace_tabs", None),
+            getattr(self, "workspace_anchor_tabs", None),
+        ):
+            if container is None:
+                continue
+            for index in range(container.count()):
+                if container.tabText(index) == "User Tools":
+                    container.setCurrentIndex(index)
+                    return
+
     def toggle_project_setup_section(self):
         setup = getattr(self, "project_setup_widget", None)
         button = getattr(self, "project_setup_toggle_btn", None)
@@ -1079,6 +1305,17 @@ class MainWindowUiMixin:
         self.editor_fix_btn.clicked.connect(self.fix_current_editor_quality_issues)
         editor_tools.addWidget(self.editor_fix_btn)
 
+        self.editor_debug_btn = QPushButton("Debug")
+        configure_button(
+            self.editor_debug_btn,
+            "bug",
+            text="Debug",
+            tooltip="Attach the current file or selection and start a context-aware debugging request",
+            role="secondary",
+        )
+        self.editor_debug_btn.clicked.connect(self.debug_current_editor_context)
+        editor_tools.addWidget(self.editor_debug_btn)
+
         self.editor_build_configuration = QComboBox()
         self.editor_build_configuration.addItems(["Debug", "Release", "RelWithDebInfo"])
         self.editor_build_configuration.setToolTip("CMake build configuration")
@@ -1130,6 +1367,7 @@ class MainWindowUiMixin:
             self.editor_analyze_btn,
             self.editor_reformat_btn,
             self.editor_fix_btn,
+            self.editor_debug_btn,
             self.editor_build_configuration,
             self.editor_build_btn,
             self.comment_btn,
@@ -1943,6 +2181,19 @@ class MainWindowUiMixin:
         self._assets_workspace_tab = self._build_assets_workspace_tab()
         self.workspace_tabs.addTab(self._assets_workspace_tab, "Assets")
 
+        # Catalog loading is deferred until this tab is opened, keeping the
+        # normal startup path independent of the number of registered tools.
+        from tech_connector.ui.operation_runner_panel import OperationRunnerPanel
+
+        self.operation_runner_panel = OperationRunnerPanel(
+            self._execute_unreal_user_tool,
+            self._execute_native_user_tool,
+            self,
+            local_context_provider=self._user_tool_local_context,
+            remote_context_provider=self._user_tool_remote_context,
+        )
+        self.workspace_tabs.addTab(self.operation_runner_panel, "User Tools")
+
         self.workspace_area_splitter = QSplitter(Qt.Horizontal)
         self.workspace_area_splitter.setChildrenCollapsible(False)
         self.workspace_area_splitter.setHandleWidth(8)
@@ -2281,6 +2532,21 @@ class MainWindowUiMixin:
         configure_button(send_btn, "send", text="Send", tooltip="Send request", role="primary")
         send_btn.clicked.connect(self.send_message)
         input_row.addWidget(send_btn)
+
+        self.voice_prompt_btn = QToolButton(self.code_agent_composer_widget)
+        configure_button(
+            self.voice_prompt_btn, "microphone", text="Voice",
+            tooltip="Record a voice prompt; the editable transcript is inserted without sending",
+            role="secondary",
+        )
+        self.voice_prompt_btn.setPopupMode(QToolButton.MenuButtonPopup)
+        self.voice_prompt_btn.clicked.connect(self.toggle_voice_prompt_recording)
+        voice_menu = QMenu(self.voice_prompt_btn)
+        voice_menu.addAction("Record / stop microphone", self.toggle_voice_prompt_recording)
+        voice_menu.addAction("Transcribe audio file…", self.transcribe_voice_prompt_file)
+        voice_menu.addAction("Cancel recording", self.cancel_voice_prompt_recording)
+        self.voice_prompt_btn.setMenu(voice_menu)
+        input_row.addWidget(self.voice_prompt_btn)
 
         self.prioritize_open_file_context_checkbox = QCheckBox("Prioritize open files")
         self.prioritize_open_file_context_checkbox.setChecked(
@@ -4144,6 +4410,10 @@ class MainWindowUiMixin:
         except Exception:
             pass
 
+        voice = getattr(self, "_pending_voice_prompt_metadata", None)
+        if isinstance(voice, dict) and voice.get("backend"):
+            parts.append("Voice transcript")
+
         try:
             if getattr(self, "_last_index_sync_status", None):
                 sync = self._last_index_sync_status
@@ -4164,12 +4434,20 @@ class MainWindowUiMixin:
             parts.append("Model")
 
         try:
-            from tech_connector.services.app_context_service import window_app_context
+            from tech_connector.services.app_context_service import (
+                application_selection_context_label,
+                window_app_context,
+                window_application_selection,
+            )
 
             text = self.input.text() if hasattr(self, "input") else ""
             app_context = window_app_context(self, text)
             if app_context:
                 parts.append(app_context.slash_token())
+            selection = window_application_selection(self, app_context)
+            selection_label = application_selection_context_label(selection)
+            if selection_label:
+                parts.append(selection_label)
         except Exception:
             pass
 

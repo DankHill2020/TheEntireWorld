@@ -26,6 +26,9 @@ class StreamingCellState:
     requested: bool = False
     last_required_frame: int = -1
     hlod_asset_id: str = ""
+    data_layers: tuple[str, ...] = ()
+    active: bool = False
+    layers_loaded: bool = True
 
     @property
     def center(self) -> tuple[float, float]:
@@ -43,6 +46,10 @@ class StreamingFrameReceipt:
     budget_memory_mb: float
     budget_cells: int
     dropped_requests: int
+    activated: tuple[str, ...] = ()
+    deactivated: tuple[str, ...] = ()
+    active: tuple[str, ...] = ()
+    hlod_visible: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -53,6 +60,7 @@ class WorldStreamingRuntime:
         self, cells: Sequence[StreamingCellState], *, maximum_loaded_cells: int = 256,
         memory_mb: float = 2048.0, maximum_requests: int = 16, unload_hysteresis_frames: int = 8,
         preload_seconds: float = 0.35,
+        data_layers: Mapping[str, str] | None = None,
     ) -> None:
         self.cells = {cell.cell_id: cell for cell in cells}
         self.maximum_loaded_cells = max(1, int(maximum_loaded_cells))
@@ -60,6 +68,7 @@ class WorldStreamingRuntime:
         self.maximum_requests = max(1, int(maximum_requests))
         self.unload_hysteresis_frames = max(0, int(unload_hysteresis_frames))
         self.preload_seconds = max(0.0, float(preload_seconds))
+        self.data_layers = {str(key): _data_layer_state(value) for key, value in dict(data_layers or {}).items()}
         self.frame = 0
 
     @classmethod
@@ -68,18 +77,37 @@ class WorldStreamingRuntime:
         for row in manifest.get("cells") or ():
             source = dict(row); bounds = tuple(float(value) for value in source.get("bounds") or (0, 0, 0, 0))
             members = tuple(str(item.get("asset_id") or "") for item in source.get("members") or () if str(item.get("asset_id") or ""))
-            cells.append(StreamingCellState(str(source.get("id") or ""), bounds[:4],
-                                            float(source.get("memory_mb", max(1.0, len(members) * 4.0))), members,
-                                            hlod_asset_id=str(source.get("hlod_asset_id") or "")))
+            cells.append(StreamingCellState(
+                str(source.get("id") or ""), bounds[:4],
+                float(source.get("memory_mb", max(1.0, len(members) * 4.0))), members,
+                hlod_asset_id=str(source.get("hlod_asset_id") or source.get("hlod_entity") or ""),
+                data_layers=tuple(str(value) for value in source.get("data_layers") or ()),
+            ))
         budgets = dict(manifest.get("budgets") or {})
+        layers = {
+            str(row.get("id") or ""): str(row.get("state") or "activated")
+            for row in manifest.get("data_layers") or () if isinstance(row, Mapping) and str(row.get("id") or "")
+        }
         return cls(cells, maximum_loaded_cells=int(budgets.get("maximum_loaded_cells", 256)),
                    memory_mb=float(budgets.get("memory_mb", 2048)),
-                   maximum_requests=int(budgets.get("maximum_requests", 16)))
+                   maximum_requests=int(budgets.get("maximum_requests", 16)),
+                   unload_hysteresis_frames=int(budgets.get("unload_hysteresis_frames", 8)),
+                   preload_seconds=float(budgets.get("preload_seconds", 0.35)), data_layers=layers)
+
+    def set_data_layer_state(self, layer_id: str, state: str) -> None:
+        key = str(layer_id)
+        if key not in self.data_layers:
+            raise KeyError(f"Unknown streaming data layer: {key}")
+        self.data_layers[key] = _data_layer_state(state)
 
     def tick(self, sources: Sequence[StreamingSource], *, delta_seconds: float = 1 / 60) -> StreamingFrameReceipt:
         self.frame += 1
         ranked: list[tuple[int, float, str]] = []
         for cell in self.cells.values():
+            cell.layers_loaded = all(self.data_layers.get(layer) in {"loaded", "activated"} for layer in cell.data_layers)
+            if not cell.layers_loaded:
+                cell.requested = False
+                continue
             best: tuple[int, float] | None = None
             for source in sources:
                 predicted = (source.position[0] + source.velocity[0] * self.preload_seconds,
@@ -109,23 +137,44 @@ class WorldStreamingRuntime:
         for cell in self.cells.values():
             if cell.resident and cell.cell_id not in selected_set and self.frame - cell.last_required_frame > self.unload_hysteresis_frames:
                 cell.resident = False; unloaded.append(cell.cell_id)
+        activated: list[str] = []; deactivated: list[str] = []
+        for cell in self.cells.values():
+            next_active = cell.resident and all(self.data_layers.get(layer) == "activated" for layer in cell.data_layers)
+            if next_active and not cell.active: activated.append(cell.cell_id)
+            if cell.active and not next_active: deactivated.append(cell.cell_id)
+            cell.active = next_active
         resident = tuple(sorted(cell.cell_id for cell in self.cells.values() if cell.resident))
+        active = tuple(sorted(cell.cell_id for cell in self.cells.values() if cell.active))
+        hlod_visible = tuple(sorted(cell.cell_id for cell in self.cells.values()
+                                    if cell.hlod_asset_id and cell.layers_loaded and not cell.resident))
         queued = tuple(cell_id for cell_id in selected if not self.cells[cell_id].resident)
         memory = sum(cell.memory_mb for cell in self.cells.values() if cell.resident)
         return StreamingFrameReceipt(self.frame, tuple(loaded), tuple(unloaded), resident, queued,
-                                     memory, self.memory_budget_mb, self.maximum_loaded_cells, dropped)
+                                     memory, self.memory_budget_mb, self.maximum_loaded_cells, dropped,
+                                     tuple(sorted(activated)), tuple(sorted(deactivated)), active, hlod_visible)
 
     def diagnostics(self) -> dict[str, Any]:
         resident = [cell for cell in self.cells.values() if cell.resident]
         return {"frame": self.frame, "cell_count": len(self.cells), "resident_cells": len(resident),
                 "resident_memory_mb": sum(cell.memory_mb for cell in resident),
                 "memory_budget_mb": self.memory_budget_mb, "cell_budget": self.maximum_loaded_cells,
-                "requested_cells": sum(cell.requested for cell in self.cells.values())}
+                "requested_cells": sum(cell.requested for cell in self.cells.values()),
+                "active_cells": sum(cell.active for cell in self.cells.values()),
+                "visible_hlod_cells": sum(bool(cell.hlod_asset_id and cell.layers_loaded and not cell.resident)
+                                           for cell in self.cells.values()),
+                "data_layers": dict(sorted(self.data_layers.items()))}
 
 
 def _distance_to_bounds(position: tuple[float, float], bounds: tuple[float, float, float, float]) -> float:
     x = max(bounds[0], min(bounds[2], position[0])); z = max(bounds[1], min(bounds[3], position[1]))
     return math.hypot(position[0] - x, position[1] - z)
+
+
+def _data_layer_state(value: Any) -> str:
+    state = str(value or "").strip().lower()
+    if state not in {"unloaded", "loaded", "activated"}:
+        raise ValueError(f"Invalid streaming data-layer state: {value!r}")
+    return state
 
 
 __all__ = ["StreamingCellState", "StreamingFrameReceipt", "StreamingSource", "WorldStreamingRuntime"]

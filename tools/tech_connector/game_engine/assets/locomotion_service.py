@@ -61,16 +61,16 @@ def locomotion_preset(preset: str = "third_person", *, movement_mode: str = "") 
         {"id": "crawl_move", "clip_slot": "crawl", "loop": True},
     ]
     transitions = [
-        {"from": "idle", "to": "walk_run", "condition": "speed > 0.1", "blend_seconds": 0.16},
-        {"from": "walk_run", "to": "idle", "condition": "speed <= 0.1", "blend_seconds": 0.18},
-        {"from": "idle", "to": "jump_start", "condition": "jump_triggered", "blend_seconds": 0.05},
-        {"from": "walk_run", "to": "jump_start", "condition": "jump_triggered", "blend_seconds": 0.05},
-        {"from": "jump_start", "to": "airborne", "condition": "vertical_speed <= 0 or state_time >= 0.18", "blend_seconds": 0.08},
-        {"from": "airborne", "to": "fall", "condition": "not is_grounded and vertical_speed < 0", "blend_seconds": 0.08},
-        {"from": "fall", "to": "land", "condition": "is_grounded", "blend_seconds": 0.08},
-        {"from": "idle", "to": "fall", "condition": "not is_grounded and not jump_triggered", "blend_seconds": 0.08},
-        {"from": "walk_run", "to": "fall", "condition": "not is_grounded and not jump_triggered", "blend_seconds": 0.08},
-        {"from": "airborne", "to": "land", "condition": "is_grounded", "blend_seconds": 0.08},
+        {"from": "idle", "to": "walk_run", "condition": "speed > 0.15", "blend_seconds": 0.22},
+        {"from": "walk_run", "to": "idle", "condition": "speed < 0.08", "blend_seconds": 0.24},
+        {"from": "idle", "to": "jump_start", "condition": "jump_triggered", "blend_seconds": 0.10},
+        {"from": "walk_run", "to": "jump_start", "condition": "jump_triggered", "blend_seconds": 0.10},
+        {"from": "jump_start", "to": "airborne", "condition": "vertical_speed <= 0 or state_time >= 0.18", "blend_seconds": 0.10},
+        {"from": "airborne", "to": "fall", "condition": "not is_grounded and vertical_speed < 0", "blend_seconds": 0.12},
+        {"from": "fall", "to": "land", "condition": "is_grounded", "blend_seconds": 0.12},
+        {"from": "idle", "to": "fall", "condition": "not is_grounded and not jump_triggered", "blend_seconds": 0.12},
+        {"from": "walk_run", "to": "fall", "condition": "not is_grounded and not jump_triggered", "blend_seconds": 0.12},
+        {"from": "airborne", "to": "land", "condition": "is_grounded", "blend_seconds": 0.12},
         {"from": "land", "to": "idle", "condition": "speed <= 0.1 and state_time >= 0.12", "blend_seconds": 0.1},
         {"from": "land", "to": "walk_run", "condition": "speed > 0.1 and state_time >= 0.08", "blend_seconds": 0.1},
         {"from": "idle", "to": "crouch_idle", "condition": "is_crouched and not is_crawling", "blend_seconds": 0.14},
@@ -94,8 +94,9 @@ def locomotion_preset(preset: str = "third_person", *, movement_mode: str = "") 
         "schema": LOCOMOTION_CONTROLLER_SCHEMA,
         "preset": key,
         "movement": {
-            "mode": selected["movement_mode"], "maximum_speed": 5.5,
-            "walk_speed": 2.2, "run_speed": 5.5, "acceleration": 30.0,
+            "mode": selected["movement_mode"], "maximum_speed": 7.4,
+            "walk_speed": 2.2, "jog_speed": 4.1, "run_speed": 5.5,
+            "sprint_speed": 7.4, "acceleration": 30.0,
             "deceleration": 38.0, "air_control": 0.35, "jump_impulse": 6.5,
             "gravity_scale": 1.0, "step_height": 0.35, "slope_limit_degrees": 48.0,
             "coyote_time_seconds": 0.1, "jump_buffer_seconds": 0.12,
@@ -110,8 +111,10 @@ def locomotion_preset(preset: str = "third_person", *, movement_mode: str = "") 
             "is_grounded": {"type": "bool", "default": True},
             "jump_triggered": {"type": "trigger"},
             "is_sprinting": {"type": "bool", "default": False},
+            "is_walking": {"type": "bool", "default": False},
             "is_crouched": {"type": "bool", "default": False},
-            "is_crawling": {"type": "bool", "default": False},
+            "is_crawling": {"type": "bool", "default": False, "display_name": "Is Prone"},
+            "melee_triggered": {"type": "trigger"},
             "turn_delta": {"type": "float", "default": 0.0},
         },
         "animation_slots": {
@@ -125,6 +128,8 @@ def locomotion_preset(preset: str = "third_person", *, movement_mode: str = "") 
             "strafe_left": "builtin://locomotion/humanoid/strafe_left",
             "strafe_right": "builtin://locomotion/humanoid/strafe_right",
             "run_forward": "builtin://locomotion/humanoid/run_forward",
+            "sprint_forward": "builtin://locomotion/humanoid/sprint_forward",
+            "melee": "builtin://actions/humanoid/melee",
             "jump_start": "builtin://locomotion/humanoid/jump_start",
             "jump_loop": "builtin://locomotion/humanoid/jump_loop",
             "land": "builtin://locomotion/humanoid/land",
@@ -140,7 +145,7 @@ def locomotion_preset(preset: str = "third_person", *, movement_mode: str = "") 
         },
         "blend_spaces": [{
             "id": "grounded_speed_direction", "axes": [
-                {"parameter": "speed", "minimum": 0.0, "maximum": 5.5},
+                {"parameter": "speed", "minimum": 0.0, "maximum": 7.4},
                 {"parameter": "direction", "minimum": -180.0, "maximum": 180.0},
             ],
             "samples": [
@@ -154,6 +159,7 @@ def locomotion_preset(preset: str = "third_person", *, movement_mode: str = "") 
                 {"slot": "walk_backward_left", "speed": 2.2, "direction": -135.0},
                 {"slot": "walk_backward_right", "speed": 2.2, "direction": 135.0},
                 {"slot": "run_forward", "speed": 5.5, "direction": 0.0},
+                {"slot": "sprint_forward", "speed": 7.4, "direction": 0.0},
             ],
         }],
         "state_machine": {"entry_state": "idle", "states": states, "transitions": transitions},
@@ -208,7 +214,7 @@ def validate_locomotion_controller(properties: Mapping[str, Any]) -> list[Locomo
     required_slots = {
         "idle", "walk_forward", "walk_forward_left", "walk_forward_right", "walk_backward",
         "walk_backward_left", "walk_backward_right", "strafe_left", "strafe_right",
-        "run_forward", "jump_start", "jump_loop", "land",
+        "run_forward", "sprint_forward", "melee", "jump_start", "jump_loop", "land",
     }
     missing_slots = sorted(key for key in required_slots if not str(slots.get(key) or ""))
     if missing_slots:

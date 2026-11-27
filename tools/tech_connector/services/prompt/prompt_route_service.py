@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import json
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 import re
@@ -12,6 +13,7 @@ from typing import Any
 ENGINE_PROVIDERS = {"action_graph", "connection_status", "project_health", "target_discovery", "project_search", "import_coverage"}
 
 HOST_ALIASES = {
+    "tech_connector": ("tech connector engine", "tc engine", "our engine", "native engine"),
     "maya": ("maya", "mayya"),
     "unreal": ("unreal", "ue5", "ue4", "unrel"),
     "blender": ("blender",),
@@ -66,6 +68,8 @@ from tech_connector.services.prompt.prompt_route_rules import (
     _simple_project_fact_progress,
     _is_unreal_live_query,
     _known_unreal_operation_from_text,
+    _explicit_unreal_catalog_operations_from_text,
+    _unreal_scoped_operation_arguments,
     _has_no_execute_guard,
     _is_scoped_project_guidance_request,
     _detect_compound_kind,
@@ -104,6 +108,93 @@ def classify_prompt_route(
     host = _detect_host(text)
     hosts = _detect_hosts(text)
     no_execute = _has_no_execute_guard(lower)
+
+    if (
+        re.search(r"\b[A-Za-z_][A-Za-z0-9_]*_ctrl\b", text, re.IGNORECASE)
+        and re.search(r"\b(?:rig|skeleton)\b", lower)
+        and re.search(r"\b(?:prerequisite|approval|approve|missing|may not exist|does not exist)\b", lower)
+        and re.search(r"\b(?:explain|plan|flow|should follow|what should)\b", lower)
+    ):
+        return _finalize_decision(PromptRouteDecision(
+            route="action_graph",
+            provider="action_graph",
+            intent_category="maya_rigging_prerequisite_plan",
+            host="maya",
+            confidence=0.96,
+            target_identifier="rigging.prerequisite_approval_flow",
+            operation_mode="plan",
+            target_type="maya_rig_control",
+            execution_environment="maya_scene",
+            mutation_scope="read_only",
+            risk_level="low",
+            requires_confirmation=False,
+            requires_dcc_connection=False,
+            requires_plan=True,
+            required_context=["scene_context", "skeleton_state", "rig_state", "approval_policy"],
+            deterministic_steps=[
+                "inspect_skeleton_and_rig_state",
+                "identify_missing_control_prerequisites",
+                "present_prerequisite_plan_for_approval",
+                "resume_requested_control_operation_after_approval",
+            ],
+            model_tier="none_deterministic",
+            reasons=[
+                "Prompt asks for the conditional Maya rig prerequisite and approval sequence, not a source-code lookup.",
+            ],
+            rejected_routes=["project_search", "target_discovery", "dcc_execute"],
+        ), lower)
+
+    # User Tools labels are also first-class prompt phrases. This keeps the
+    # visible and conversational surfaces on one typed operation contract and
+    # resolves the full label deterministically before broader intent rules.
+    if host == "tech_connector" and not re.search(r"\bnative\.", lower):
+        from tech_connector.game_engine.integration.native_editor_operation_service import (
+            native_editor_operation_catalog,
+            native_editor_operation_from_explicit_label,
+        )
+
+        label_key = native_editor_operation_from_explicit_label(text)
+        label_operation = native_editor_operation_catalog().get(label_key)
+        if label_operation is not None:
+            params: dict[str, Any] = {}
+            object_match = re.search(r"\{.*\}", text, re.DOTALL)
+            if object_match:
+                try:
+                    parsed = json.loads(object_match.group(0))
+                    if isinstance(parsed, dict):
+                        params.update(parsed.get("kwargs") if isinstance(parsed.get("kwargs"), dict) else parsed)
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    pass
+            if "name" in label_operation.required and not params.get("name"):
+                name_match = re.search(
+                    r"\b(?:named|called|as)\s+(?:['\"]([^'\"]+)['\"]|([A-Za-z_][A-Za-z0-9_]*))",
+                    text,
+                    re.IGNORECASE,
+                )
+                if name_match:
+                    params["name"] = str(name_match.group(1) or name_match.group(2) or "")
+            missing = [name for name in label_operation.required if params.get(name) in (None, "")]
+            read_only = not label_operation.mutates_project or no_execute
+            return _finalize_decision(PromptRouteDecision(
+                route="native_engine_capability",
+                provider="tech_connector",
+                intent_category="native_editor_operation",
+                host="tech_connector",
+                callable_name=f"TCEditorAPI.{label_operation.method}",
+                target_identifier=label_operation.key,
+                keyword_args=params,
+                missing_info=missing,
+                operation_mode="query" if not label_operation.mutates_project else ("preview" if no_execute else "execute"),
+                target_type="native_editor_operation",
+                mutation_scope="read_only" if read_only else "asset_mutation",
+                risk_level="low" if read_only else "medium",
+                confidence=0.99,
+                requires_confirmation=label_operation.mutates_project and not no_execute,
+                required_context=["active_native_asset", "asset_database", "native_operation_catalog", "argument_validation"],
+                model_tier="none_deterministic",
+                reasons=[f"Prompt uses the visible User Tools label for {label_operation.key}."],
+                rejected_routes=["target_discovery", "project_search", "dcc_execute"],
+            ), lower)
 
     # A multi-step Painter request must not collapse to one registered DCC
     # operation (or to code discovery). Its material step is delegated, so the
@@ -150,6 +241,372 @@ def classify_prompt_route(
             reasons=["Ordered Painter operations require pipeline planning and delegation checks."],
             rejected_routes=["dcc_execute", "target_discovery", "project_search"],
         ), lower)
+
+    # Native asset lifecycle commands are editor operations, not requests to
+    # edit Tech Connector's source code. Resolve them before broad code-edit
+    # heuristics can reinterpret words such as "rename" or "delete".
+    if host == "tech_connector" and re.search(r"\b(?:asset|character|class|graph|material|effect|animation)\b", lower):
+        native_asset_mutation = (
+            "rename" if re.search(r"\brename\b", lower)
+            else "duplicate" if re.search(r"\b(?:duplicate|copy)\b", lower)
+            else "delete" if re.search(r"\b(?:delete|remove)\b", lower)
+            else ""
+        )
+        if native_asset_mutation:
+            keyword_args: dict[str, Any] = {"operation": native_asset_mutation}
+            if native_asset_mutation == "rename":
+                match = re.search(r"\brename\b.+?\bto\s+(?:['\"]([^'\"]+)['\"]|([A-Za-z_][A-Za-z0-9_]*))", text, re.IGNORECASE)
+                if match:
+                    keyword_args["new_name"] = str(match.group(1) or match.group(2) or "")
+            elif native_asset_mutation == "duplicate":
+                match = re.search(r"\b(?:to|as)\s+(?:['\"]([^'\"]+)['\"]|([^,;]+))\s*$", text, re.IGNORECASE)
+                if match:
+                    keyword_args["destination"] = str(match.group(1) or match.group(2) or "").strip()
+            missing = ["new_name"] if native_asset_mutation == "rename" and not keyword_args.get("new_name") else []
+            return _finalize_decision(PromptRouteDecision(
+                route="native_engine_capability",
+                provider="tech_connector",
+                intent_category=f"native_asset_{native_asset_mutation}",
+                host="tech_connector",
+                callable_name=(
+                    "tech_connector.game_engine.integration.native_asset_prompt_service."
+                    "mutate_native_asset"
+                ),
+                target_identifier=f"asset.{native_asset_mutation}",
+                keyword_args=keyword_args,
+                missing_info=missing,
+                operation_mode="execute",
+                target_type="native_asset",
+                mutation_scope="asset_mutation",
+                risk_level="high" if native_asset_mutation == "delete" else "medium",
+                confidence=0.97,
+                requires_confirmation=True,
+                required_context=["active_native_asset", "asset_database", "dependency_graph", "checkpoint"],
+                model_tier="none_deterministic",
+                reasons=[f"Prompt requests a recoverable native asset {native_asset_mutation} operation."],
+                rejected_routes=["unreal_capability", "dcc_execute", "project_search"],
+            ), lower)
+
+    if host == "tech_connector" and re.search(r"\b(?:character|class|gameplay|asset)\b", lower):
+        gameplay_edit = ""
+        edit_name = ""
+        value_type = "float"
+        variable = re.search(
+            r"\b(?:add|create)\s+(?:a\s+)?(?:(bool|int|float|string|name|vector2|vector3|color|asset_ref)\s+)?variable\s+(?:named\s+)?([A-Za-z_][A-Za-z0-9_]*)",
+            text,
+            re.IGNORECASE,
+        )
+        function = re.search(
+            r"\b(?:add|create)\s+(?:a\s+)?function\s+(?:named\s+)?([A-Za-z_][A-Za-z0-9_]*)",
+            text,
+            re.IGNORECASE,
+        )
+        if variable:
+            gameplay_edit = "add_variable"
+            value_type = str(variable.group(1) or "float").lower()
+            edit_name = str(variable.group(2) or "")
+            trailing_type = re.search(r"\btype\s+(bool|int|float|string|name|vector2|vector3|color|asset_ref)\b", text, re.IGNORECASE)
+            if trailing_type:
+                value_type = trailing_type.group(1).lower()
+        elif function:
+            gameplay_edit = "add_function"
+            edit_name = str(function.group(1) or "")
+        if gameplay_edit:
+            return _finalize_decision(PromptRouteDecision(
+                route="native_engine_capability",
+                provider="tech_connector",
+                intent_category=f"native_gameplay_{gameplay_edit}",
+                host="tech_connector",
+                callable_name=(
+                    "tech_connector.game_engine.integration.native_asset_prompt_service."
+                    "edit_native_gameplay_class"
+                ),
+                target_identifier=f"gameplay.{gameplay_edit}",
+                keyword_args={
+                    "operation": gameplay_edit,
+                    "name": edit_name,
+                    **({"value_type": value_type} if gameplay_edit == "add_variable" else {}),
+                },
+                operation_mode="execute",
+                target_type="native_gameplay_asset",
+                mutation_scope="asset_mutation",
+                risk_level="medium",
+                confidence=0.97,
+                requires_confirmation=True,
+                required_context=["active_native_asset", "asset_database", "gameplay_schema", "checkpoint"],
+                model_tier="none_deterministic",
+                reasons=[f"Prompt requests a validated native gameplay class {gameplay_edit} edit."],
+                rejected_routes=["target_discovery", "unreal_capability", "dcc_execute"],
+            ), lower)
+
+    if host == "tech_connector" and re.search(r"\bgameplay\.(?:add_node|connect_nodes)\b", lower):
+        operation_key = "connect_nodes" if "gameplay.connect_nodes" in lower else "add_node"
+        params: dict[str, Any] = {"operation": operation_key}
+        object_match = re.search(r"\{.*\}", text, re.DOTALL)
+        if object_match:
+            try:
+                parsed = json.loads(object_match.group(0))
+                if isinstance(parsed, dict):
+                    params.update(parsed.get("kwargs") if isinstance(parsed.get("kwargs"), dict) else parsed)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                pass
+        required = ["node_id", "node_operation"] if operation_key == "add_node" else ["source_node", "target_node"]
+        missing = [slot for slot in required if not params.get(slot)]
+        return _finalize_decision(PromptRouteDecision(
+            route="native_engine_capability",
+            provider="tech_connector",
+            intent_category=f"native_gameplay_{operation_key}",
+            host="tech_connector",
+            callable_name="tech_connector.game_engine.integration.native_asset_prompt_service.edit_native_gameplay_class",
+            target_identifier=f"gameplay.{operation_key}",
+            keyword_args=params,
+            missing_info=missing,
+            operation_mode="execute",
+            target_type="native_gameplay_asset",
+            mutation_scope="asset_mutation",
+            risk_level="medium",
+            confidence=0.99,
+            requires_confirmation=True,
+            required_context=["active_native_asset", "asset_database", "event_graph", "checkpoint"],
+            model_tier="none_deterministic",
+            reasons=[f"Prompt explicitly selects native gameplay graph operation: {operation_key}."],
+            rejected_routes=["target_discovery", "pipeline_graph", "dcc_execute"],
+        ), lower)
+
+    native_references = list(re.finditer(r"\bnative\.([a-z_][a-z0-9_]*)\b", lower))
+    if host == "tech_connector" and len(native_references) > 1:
+        from tech_connector.game_engine.integration.native_editor_operation_service import (
+            native_editor_operation_catalog,
+        )
+
+        catalog = native_editor_operation_catalog()
+        structured: dict[str, Any] = {}
+        object_match = re.search(r"\{.*\}", text, re.DOTALL)
+        if object_match:
+            try:
+                parsed = json.loads(object_match.group(0))
+                structured = parsed if isinstance(parsed, dict) else {}
+            except (TypeError, ValueError, json.JSONDecodeError):
+                structured = {}
+        structured_rows = list(structured.get("operations") or []) if isinstance(structured.get("operations"), list) else []
+        rows = []
+        mutates = False
+        for index, match in enumerate(native_references, 1):
+            key = match.group(0)
+            operation = catalog.get(key)
+            if operation is None or any(row.get("operation") == key for row in rows):
+                continue
+            params: dict[str, Any] = {}
+            for structured_row in structured_rows:
+                if not isinstance(structured_row, dict) or str(structured_row.get("operation") or "") != key:
+                    continue
+                candidate = structured_row.get("kwargs") or structured_row.get("arguments") or structured_row.get("params")
+                if isinstance(candidate, dict):
+                    params.update(candidate)
+                    break
+            mutates = mutates or operation.mutates_project
+            rows.append({
+                "id": f"native_{index}",
+                "operation": key,
+                "method": operation.method,
+                "keyword_args": params,
+                "missing_slots": [name for name in operation.required if params.get(name) in (None, "")],
+                "mutates_project": operation.mutates_project,
+                "depends_on": [f"native_{index - 1}"] if index > 1 else [],
+            })
+        if len(rows) > 1:
+            return _finalize_decision(PromptRouteDecision(
+                route="pipeline_graph",
+                provider="tech_connector",
+                execution_route="native.operation_sequence",
+                handler_id="NativeOperationSequenceHandler",
+                intent_category="native_editor_operation_sequence",
+                host="tech_connector",
+                operation_mode="preview" if no_execute else "compose_pipeline",
+                target_type="native_operation_sequence",
+                execution_environment="tech_connector",
+                mutation_scope="read_only" if no_execute or not mutates else "asset_mutation",
+                risk_level="low" if no_execute or not mutates else "medium",
+                confidence=0.99,
+                requires_confirmation=mutates and not no_execute,
+                operations=rows,
+                required_context=["active_native_asset", "asset_database", "native_operation_catalog", "workflow_graph"],
+                model_tier="none_deterministic",
+                reasons=["Prompt explicitly names an ordered sequence of registered native editor operations."],
+                rejected_routes=["target_discovery", "project_search", "dcc_execute"],
+            ), lower)
+
+    native_reference = native_references[0] if native_references else None
+    if host == "tech_connector" and native_reference:
+        from tech_connector.game_engine.integration.native_editor_operation_service import (
+            native_editor_operation_catalog,
+        )
+
+        operation_key = f"native.{native_reference.group(1)}"
+        operation = native_editor_operation_catalog().get(operation_key)
+        if operation is not None:
+            params: dict[str, Any] = {}
+            object_match = re.search(r"\{.*\}", text, re.DOTALL)
+            if object_match:
+                try:
+                    parsed = json.loads(object_match.group(0))
+                    if isinstance(parsed, dict):
+                        params.update(parsed.get("kwargs") if isinstance(parsed.get("kwargs"), dict) else parsed)
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    pass
+            missing = [name for name in operation.required if params.get(name) in (None, "")]
+            read_only = not operation.mutates_project or no_execute
+            return _finalize_decision(PromptRouteDecision(
+                route="native_engine_capability",
+                provider="tech_connector",
+                intent_category="native_editor_operation",
+                host="tech_connector",
+                callable_name=f"TCEditorAPI.{operation.method}",
+                target_identifier=operation.key,
+                keyword_args=params,
+                missing_info=missing,
+                operation_mode="query" if not operation.mutates_project else ("preview" if no_execute else "execute"),
+                target_type="native_editor_operation",
+                mutation_scope="read_only" if read_only else "asset_mutation",
+                risk_level="low" if read_only else "medium",
+                confidence=0.99,
+                requires_confirmation=operation.mutates_project and not no_execute,
+                required_context=["active_native_asset", "asset_database", "native_operation_catalog", "argument_validation"],
+                model_tier="none_deterministic",
+                reasons=[f"Prompt explicitly selects registered native editor operation: {operation.key}."],
+                rejected_routes=["target_discovery", "project_search", "dcc_execute"],
+            ), lower)
+
+    bespoke_native_compile = bool(
+        re.search(r"\b(?:compile|build|cook)\b", lower)
+        and re.search(r"\b(?:asset|class|graph|character|material|effect|animation)\b", lower)
+    )
+    if host == "tech_connector" and not bespoke_native_compile:
+        from tech_connector.game_engine.integration.native_editor_operation_service import (
+            native_editor_operation_catalog,
+            native_editor_operation_from_text,
+        )
+
+        natural_native_key = native_editor_operation_from_text(text)
+        natural_native_operation = native_editor_operation_catalog().get(natural_native_key)
+        if natural_native_operation is not None:
+            params: dict[str, Any] = {}
+            if "name" in natural_native_operation.required:
+                name_match = re.search(
+                    r"\b(?:named|called|as)\s+(?:['\"]([^'\"]+)['\"]|([A-Za-z_][A-Za-z0-9_]*))",
+                    text,
+                    re.IGNORECASE,
+                )
+                if name_match:
+                    params["name"] = str(name_match.group(1) or name_match.group(2) or "")
+            missing = [name for name in natural_native_operation.required if params.get(name) in (None, "")]
+            read_only = not natural_native_operation.mutates_project or no_execute
+            return _finalize_decision(PromptRouteDecision(
+                route="native_engine_capability",
+                provider="tech_connector",
+                intent_category="native_editor_operation",
+                host="tech_connector",
+                callable_name=f"TCEditorAPI.{natural_native_operation.method}",
+                target_identifier=natural_native_operation.key,
+                keyword_args=params,
+                missing_info=missing,
+                operation_mode="query" if not natural_native_operation.mutates_project else ("preview" if no_execute else "execute"),
+                target_type="native_editor_operation",
+                mutation_scope="read_only" if read_only else "asset_mutation",
+                risk_level="low" if read_only else "medium",
+                confidence=0.92,
+                requires_confirmation=natural_native_operation.mutates_project and not no_execute,
+                required_context=["active_native_asset", "asset_database", "native_operation_catalog", "argument_validation"],
+                model_tier="none_deterministic",
+                reasons=[f"Natural-language prompt uniquely matches native editor operation: {natural_native_operation.key}."],
+                rejected_routes=["target_discovery", "project_search", "dcc_execute"],
+            ), lower)
+
+    # An exact Unreal operation key, function, or catalog label is already a
+    # complete intent selection. Route it before broad feature, debug, search,
+    # and pipeline heuristics can reinterpret individual words in the label.
+    if host == "unreal":
+        explicit_operation_refs = _explicit_unreal_catalog_operations_from_text(text)
+        if len(explicit_operation_refs) > 1:
+            from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS
+
+            operation_rows = []
+            mutates = False
+            for index, reference in enumerate(explicit_operation_refs, 1):
+                key = str(reference.get("operation_key") or "")
+                operation = UNREAL_OPERATIONS[key]
+                next_start = (
+                    int(explicit_operation_refs[index].get("start") or len(text))
+                    if index < len(explicit_operation_refs) else len(text)
+                )
+                segment = text[int(reference.get("start") or 0):next_start]
+                keyword_args = _unreal_scoped_operation_arguments(
+                    text, key, operation, segment=segment
+                )
+                mutates = mutates or bool(operation.mutates_project)
+                operation_rows.append({
+                    "id": f"unreal_{index}",
+                    "host": "unreal",
+                    "operation": key,
+                    "callable": operation.function,
+                    "keyword_args": keyword_args,
+                    "missing_slots": [
+                        name for name in operation.required
+                        if keyword_args.get(name) in (None, "")
+                    ],
+                    "mutates_project": bool(operation.mutates_project),
+                    "depends_on": [f"unreal_{index - 1}"] if index > 1 else [],
+                })
+            return _finalize_decision(PromptRouteDecision(
+                route="pipeline_graph",
+                provider="action_graph",
+                execution_route="dcc.operation_sequence",
+                handler_id="DCCOperationSequenceHandler",
+                intent_category="unreal_operation_sequence",
+                host="unreal",
+                operation_mode="compose_pipeline",
+                target_type="pipeline_graph",
+                execution_environment="unreal",
+                mutation_scope="dcc_scene_mutation" if mutates and not no_execute else "read_only",
+                risk_level="high" if mutates and not no_execute else "low",
+                confidence=0.99,
+                requires_confirmation=mutates and not no_execute,
+                requires_dcc_connection=not no_execute,
+                operations=operation_rows,
+                required_context=["unreal_capability_index", "argument_validation", "workflow_graph"],
+                model_tier="none_deterministic",
+                reasons=["Prompt explicitly names an ordered sequence of registered Unreal operations."],
+                rejected_routes=["project_search", "target_discovery", "dcc_prototype"],
+            ), lower)
+        explicit_unreal_operation = _known_unreal_operation_from_text(text)
+        if explicit_unreal_operation.get("grounding") in {
+            "exact_catalog_reference", "natural_catalog_match", "explicit_blueprint_variable_intent",
+            "explicit_sequence_interchange_intent",
+        }:
+            operation_key = str(explicit_unreal_operation.get("operation_key") or "")
+            mutates = bool(explicit_unreal_operation.get("mutates_project"))
+            read_only = not mutates or no_execute
+            return _finalize_decision(PromptRouteDecision(
+                route="unreal_capability",
+                provider="unreal",
+                intent_category="dcc_unreal_capability",
+                host="unreal",
+                callable_name=str(explicit_unreal_operation.get("function") or ""),
+                target_identifier=operation_key,
+                keyword_args=dict(explicit_unreal_operation.get("keyword_args") or {}),
+                operation_mode="query" if not mutates else ("preview" if no_execute else "execute"),
+                target_type="dcc_callable",
+                mutation_scope="read_only" if read_only else "dcc_scene_mutation",
+                risk_level="low" if read_only else "high",
+                confidence=0.99,
+                requires_confirmation=mutates and not no_execute,
+                requires_dcc_connection=not (mutates and no_execute),
+                required_context=["unreal_capability_index", "argument_validation"],
+                missing_info=list(explicit_unreal_operation.get("required") or []),
+                model_tier="none_deterministic",
+                reasons=[f"Prompt explicitly selects registered Unreal operation: {operation_key}."],
+                rejected_routes=["project_search", "target_discovery", "dcc_prototype", "pipeline_graph"],
+            ), lower)
 
     # This is one validated Maya operation despite its internal HIK, bake and
     # save stages. Route only when every input/output role is explicit; an
@@ -1126,6 +1583,30 @@ def classify_prompt_route(
                     return _finalize_with_context(early_prerequisite, lower)
         except Exception:
             pass
+
+    if (
+        not host
+        and re.search(r"\b(?:propose|plan|identify|find|show)\b", lower)
+        and re.search(r"\b(?:code path|implementation path|owning files?|services?|modules?)\b", lower)
+        and re.search(r"\b(?:test|tests|validation|verify|rollback|error reporting|documentation)\b", lower)
+    ):
+        return _finalize_with_context(PromptRouteDecision(
+            route="target_discovery",
+            provider="target_discovery",
+            intent_category="read_only_code_planning",
+            confidence=0.94,
+            operation_mode="plan",
+            mutation_scope="read_only",
+            requires_confirmation=False,
+            requires_dcc_connection=False,
+            requires_plan=True,
+            required_context=["target_discovery", "symbol_index", "code_chunks", "test_index"],
+            model_tier="local_code",
+            reasons=[
+                "Prompt asks for an evidence-backed project code path and tests; discover owning files before explaining the plan.",
+            ],
+            rejected_routes=["chat", "connection_status", "dcc_execute"],
+        ), lower)
 
     if (
         request_understanding
@@ -2119,6 +2600,88 @@ def classify_prompt_route(
             reasons=["Prompt is classified as a multi-DCC or pipeline request."],
         ))
 
+    if (
+        host == "tech_connector"
+        and re.search(r"\b(?:compile|build|cook)\b", lower)
+        and re.search(r"\b(?:asset|class|graph|character|material|effect|animation)\b", lower)
+    ):
+        return _finalize_with_context(PromptRouteDecision(
+            route="native_engine_capability",
+            provider="tech_connector",
+            intent_category="native_asset_compile",
+            host="tech_connector",
+            callable_name=(
+                "tech_connector.game_engine.integration.native_asset_prompt_service."
+                "compile_native_asset"
+            ),
+            target_identifier="asset.compile",
+            operation_mode="execute",
+            target_type="native_asset",
+            mutation_scope="derived_data",
+            risk_level="medium",
+            confidence=0.96,
+            requires_confirmation=True,
+            required_context=["active_native_asset", "asset_database", "compile_target"],
+            model_tier="none_deterministic",
+            reasons=["Prompt requests a validated native asset compile to derived data."],
+            rejected_routes=["unreal_capability", "dcc_execute", "project_search"],
+        ))
+
+    if (
+        host == "tech_connector"
+        and re.search(r"\b(?:validate|check|diagnose|find|inspect|scan)\b", lower)
+        and re.search(r"\b(?:asset|dependency|dependencies|reference|references|broken|missing)\b", lower)
+        and not re.search(r"\b(?:fix|repair|replace|delete|remove|modify|change|edit|rewrite)\b", lower)
+    ):
+        return _finalize_with_context(PromptRouteDecision(
+            route="native_engine_capability",
+            provider="tech_connector",
+            intent_category="native_asset_validation",
+            host="tech_connector",
+            callable_name=(
+                "tech_connector.game_engine.integration.native_asset_prompt_service."
+                "validate_native_asset"
+            ),
+            target_identifier="asset.validate",
+            operation_mode="query",
+            target_type="native_asset",
+            mutation_scope="read_only",
+            confidence=0.96,
+            requires_confirmation=False,
+            required_context=["active_native_asset", "asset_database", "dependency_graph"],
+            model_tier="none_deterministic",
+            reasons=["Prompt requests read-only native asset and dependency validation."],
+            rejected_routes=["unreal_capability", "dcc_query", "project_search"],
+        ))
+
+    if (
+        host == "tech_connector"
+        and re.search(r"\b(?:assess|inspect|scan|review|inventory|explain|what|which|show|list)\b", lower)
+        and re.search(r"\b(?:abilit(?:y|ies)|features?|systems?|mechanics?|behavio(?:u)?rs?)\b", lower)
+        and re.search(r"\b(?:character|gameplay|class|asset|graph)\b", lower)
+        and not re.search(r"\b(?:create|add|remove|delete|modify|change|edit|rewrite|connect|compile|save)\b", lower)
+    ):
+        return _finalize_with_context(PromptRouteDecision(
+            route="native_engine_capability",
+            provider="tech_connector",
+            intent_category="native_gameplay_feature_assessment",
+            host="tech_connector",
+            callable_name=(
+                "tech_connector.game_engine.integration.gameplay_feature_assessment_service."
+                "assess_native_gameplay_features"
+            ),
+            target_identifier="gameplay.assess_features",
+            operation_mode="query",
+            target_type="native_gameplay_asset",
+            mutation_scope="read_only",
+            confidence=0.94,
+            requires_confirmation=False,
+            required_context=["active_native_asset", "asset_database", "inheritance", "dependency_graph"],
+            model_tier="none_deterministic",
+            reasons=["Prompt requests a read-only feature assessment in the Tech Connector native engine."],
+            rejected_routes=["unreal_capability", "dcc_query", "project_search"],
+        ))
+
     file_ref = _has_file_ref(text) or bool(active_path and re.search(r"\b(this|current|active|selected)\s+(?:file|script)\b", lower))
     symbol_ref = bool(re.search(r"\b[A-Za-z_][A-Za-z0-9_]*_[A-Za-z0-9_]+\b", text or ""))
     execution_callable = _callable_after_execution_verb(text)
@@ -2161,7 +2724,7 @@ def classify_prompt_route(
 
     if phrase_intent and phrase_intent.kind in {"asset_navigation", "graph_read_or_navigation"} and host == "unreal" and known_unreal_operation:
         operation_key = str(known_unreal_operation.get("operation_key") or "")
-        if operation_key.startswith("navigation.") or operation_key in {"blueprint.scan", "assets.inspect"}:
+        if operation_key.startswith("navigation.") or operation_key in {"blueprint.scan", "blueprint.assess_features", "assets.inspect"}:
             return _finalize_with_context(PromptRouteDecision(
                 route="unreal_capability",
                 provider="unreal",
@@ -2224,7 +2787,7 @@ def classify_prompt_route(
                 reasons=["Prompt asks only for current Unreal editor state, so skip the full project snapshot."],
                 rejected_routes=["project.snapshot", "unreal_capability", "project_search"],
             ))
-        if early_unreal_operation_key in {"project.snapshot", "blueprint.scan", "assets.inspect"}:
+        if early_unreal_operation_key in {"project.snapshot", "blueprint.scan", "blueprint.assess_features", "assets.inspect"}:
             return _finalize_with_context(PromptRouteDecision(
                 route="unreal_capability",
                 provider="unreal",
@@ -2233,6 +2796,8 @@ def classify_prompt_route(
                 callable_name=str(known_unreal_operation.get("function") or execution_callable),
                 target_identifier=early_unreal_operation_key,
                 keyword_args=dict(known_unreal_operation.get("keyword_args") or {}),
+                operation_mode="query",
+                target_type="dcc_callable",
                 mutation_scope="read_only",
                 risk_level="low",
                 confidence=0.92,
@@ -2327,7 +2892,11 @@ def classify_prompt_route(
         )
         and not re.search(r"\b(then|after that|and then|go ahead|do it|apply|execute|run|actually add|actually create|make the change)\b", lower)
     )
-    if early_project_fact_query and not re.search(r"\b(create|build|add|implement|write|modify|update|fix|patch|wire|connect)\b.*\b(ui|tool|feature|code|file|class|function|method)\b", lower):
+    if (
+        early_project_fact_query
+        and not (host == "unreal" and _is_unreal_graph_operation_planning_request(lower))
+        and not re.search(r"\b(create|build|add|implement|write|modify|update|fix|patch|wire|connect)\b.*\b(ui|tool|feature|code|file|class|function|method)\b", lower)
+    ):
         return _finalize_with_context(PromptRouteDecision(
             route="project_search",
             provider="project_search",
@@ -2710,10 +3279,10 @@ def classify_prompt_route(
             callable_name=str(known_unreal_operation.get("function") or execution_callable),
             target_identifier=str(operation_key or known_unreal_operation.get("function") or execution_callable),
             keyword_args=dict(known_unreal_operation.get("keyword_args") or {}),
-            operation_mode="navigate" if is_navigation else "",
+            operation_mode="navigate" if is_navigation else ("execute" if mutates else "query"),
             target_type="dcc_navigation" if is_navigation else "",
-            mutation_scope="read_only" if is_navigation else "",
-            risk_level="low" if is_navigation else "",
+            mutation_scope="read_only" if (is_navigation or not mutates) else "dcc_scene_mutation",
+            risk_level="low" if (is_navigation or not mutates) else "high",
             can_execute_directly=is_navigation,
             confidence=0.92,
             requires_confirmation=mutates and not no_execute,

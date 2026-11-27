@@ -20,6 +20,9 @@ from tech_connector.game_engine.authoring.tc_rig_template_service import (
     DEFAULT_TC_BIPED_TEMPLATE,
     instantiate_tc_rig_template,
 )
+from tech_connector.game_engine.authoring.quadruped_leg_rig_service import (
+    create_quadruped_leg_rig,
+)
 
 
 _TWIST_LEAF_SLOTS = tuple(
@@ -129,6 +132,19 @@ def _ctx() -> TCHikHostContext:
 
 def _node_name(value: str) -> str:
     return str(value or "").split(".", 1)[0]
+
+
+def _quadruped_rows() -> list[dict[str, Any]]:
+    """Return the portable row contract consumed by skeleton detection."""
+    rows = []
+    for source in _ctx().adapter.scene_joints():
+        row = copy.deepcopy(source)
+        node_id = str(row.get("native_id") or row.get("id") or row.get("name") or "")
+        row.setdefault("path", node_id)
+        row.setdefault("name", node_id.rsplit("|", 1)[-1])
+        row["attrs"] = copy.deepcopy(row.get("attrs") or row.get("attributes") or {})
+        rows.append(row)
+    return rows
 
 
 class TCCmdsFacade:
@@ -295,6 +311,18 @@ class TCSetupHikFacade:
     DEFAULT_FACE_JOINT_MAP = _face_map()
     DEFAULT_FACE_MAP = DEFAULT_FACE_JOINT_MAP
 
+    def detect_scene_skeleton(self):
+        from maya_tools.Rigging import skeleton_detection
+        return skeleton_detection.classify_joint_rows(_quadruped_rows())
+
+    def quadruped_module_plan(self):
+        from maya_tools.Rigging import skeleton_detection
+        return skeleton_detection.quadruped_module_plan(_quadruped_rows())
+
+    def quadruped_mapping(self):
+        from maya_tools.Rigging import skeleton_detection
+        return skeleton_detection.quadruped_mapping(_quadruped_rows())
+
     def populate_default_face_map_from_scene(self, value=None):
         return copy.deepcopy(value or self.DEFAULT_FACE_JOINT_MAP)
 
@@ -319,6 +347,42 @@ class TCSetupHikFacade:
         result = _ctx().adapter._op_rig_set_t_pose({"definition": definition})
         if not result.ok:
             raise RuntimeError(result.message)
+        _ctx().changed()
+        return result.to_dict()
+
+    def set_quadruped_t_pose(self, mapping=None):
+        """Apply the explicit HIK characterization pose, never a rig-build pose."""
+        mapping = copy.deepcopy(mapping or self.quadruped_mapping())
+        if str(mapping.get("skeleton_type") or "") != "quadruped":
+            raise RuntimeError("A detected quadruped mapping is required.")
+        definition = CharacterDefinition(
+            "Quadruped",
+            slots={
+                str(slot): str(joint)
+                for slot, joint in dict(mapping.get("hik_slots") or {}).items()
+                if joint
+            },
+            metadata={"character_type": "quadruped", "pose_purpose": "humanik_characterization"},
+        )
+        _ctx().checkpoint("Set Quadruped HIK T-Pose")
+        # The portable solver already treats HIK arm slots as world-X chains
+        # and leg slots as world-Y chains.  Feeding the quadruped-specific map
+        # provides the custom front/hind hierarchy route without changing the
+        # established biped mapping or its default build behavior.
+        result = _ctx().adapter._op_rig_set_t_pose({
+            "definition": definition,
+            "ground": False,
+            "pose_matrices": {},
+        })
+        if not result.ok:
+            raise RuntimeError(result.message)
+        result.data.update({
+            "skeleton_type": "quadruped",
+            "purpose": "humanik_characterization",
+            "front_limb_mode": "hik_arm_horizontal",
+            "hind_limb_mode": "hik_leg_vertical",
+            "applied_during_rig_build": False,
+        })
         _ctx().changed()
         return result.to_dict()
 
@@ -358,6 +422,112 @@ _MODULE_KEYS = {
 
 
 class TCCreateRigFacade:
+    def quadruped_module_is_built(self, module_id):
+        module_id = str(module_id or "")
+        return any(
+            str((row.get("attributes") or {}).get("rig_module") or "") == module_id
+            for row in _ctx().graph.nodes.values()
+        ) or any(
+            str((row.get("settings") or {}).get("rig_module") or "") == module_id
+            for row in _ctx().graph.constraints.values()
+        )
+
+    def build_quadruped_module(self, module, *, replace_existing=True):
+        """Build one role-planned quadruped module on the portable TC graph."""
+        spec = copy.deepcopy(module or {})
+        module_id = str(spec.get("id") or "").strip()
+        if not module_id:
+            raise ValueError("Quadruped module id is required.")
+        joints = [str(value) for value in spec.get("joints") or [] if value]
+        missing = [joint for joint in joints if joint not in _ctx().graph.joints]
+        if missing:
+            raise ValueError(f"Unknown quadruped joints for {module_id}: {', '.join(missing)}")
+        if replace_existing:
+            _ctx().adapter._remove_module(module_id)
+        created = []
+        kind = str(spec.get("kind") or "controls")
+        if kind == "ik_fk_limb":
+            if len(joints) < 4:
+                raise ValueError(f"{module_id} requires shoulder/hip, knee, hock/carpus, and paw joints.")
+            result = create_quadruped_leg_rig(
+                _ctx().graph,
+                joint_chain=joints[:4],
+                module=module_id,
+                pole_distance=float(spec.get("pole_distance", 5.0) or 5.0),
+            )
+            created.extend([result.foot_control, result.pole_control, result.hock_target, *result.solver_ids])
+            # Paw digits remain deformation branches of the limb, but each
+            # receives its own animator control as in the Maya quadruped rig.
+            for chain in spec.get("toe_chains") or []:
+                parent = result.foot_control
+                for joint in chain:
+                    control_id = f"{module_id}_{str(joint).rsplit('|', 1)[-1]}_ctrl"
+                    control = _ctx().adapter._op_rig_create_control({
+                        "target": str(joint), "control_id": control_id,
+                        "name": control_id, "parent": parent,
+                        "shape": "circle", "module": module_id,
+                    })
+                    if not control.ok:
+                        raise RuntimeError(control.message)
+                    created.extend(control.created_ids)
+                    parent = control_id
+        else:
+            parent = ""
+            for joint in joints:
+                control_id = f"{module_id}_{joint.rsplit('|', 1)[-1]}_ctrl"
+                result = _ctx().adapter._op_rig_create_control({
+                    "target": joint, "control_id": control_id, "name": control_id,
+                    "parent": parent, "shape": "circle", "module": module_id,
+                })
+                if not result.ok:
+                    raise RuntimeError(result.message)
+                created.extend(result.created_ids)
+                parent = control_id
+        _ctx().metadata[module_id] = {
+            "built": True, "kind": kind, "joints": joints,
+            "rfl_joints": list(spec.get("rfl_joints") or []),
+            "toe_chains": copy.deepcopy(spec.get("toe_chains") or []),
+        }
+        _ctx().changed()
+        return {"ok": True, "module": module_id, "created_ids": created}
+
+    def build_quadruped_rig(self, plan=None, module_ids=None):
+        plan = copy.deepcopy(plan or setup_hik.quadruped_module_plan())
+        detection = dict(plan.get("detection") or {})
+        if detection.get("skeleton_type") != "quadruped":
+            raise RuntimeError("The active DCC scene does not contain a complete role-tagged quadruped skeleton.")
+        requested = {str(value) for value in (module_ids or []) if value}
+        modules = [
+            row for row in plan.get("modules") or []
+            if not requested or str(row.get("id") or "") in requested
+        ]
+        built = []
+        created = []
+        for module in modules:
+            result = self.build_quadruped_module(module)
+            built.append(str(module.get("id") or ""))
+            created.extend(result.get("created_ids") or [])
+        mapping = setup_hik.quadruped_mapping()
+        hik = _ctx().graph.metadata.setdefault("hik_ui", {})
+        hik["quadruped_mapping"] = copy.deepcopy(mapping)
+        hik["character_type"] = "quadruped"
+        return {
+            "ok": True, "skeleton_type": "quadruped", "built_modules": built,
+            "created_ids": created,
+            "control_count": sum(
+                1 for node_id in created
+                if str((_ctx().graph.nodes.get(node_id) or {}).get("contract_node_type") or "") == "dag.control"
+            ),
+        }
+
+    def remove_quadruped_modules(self, module_ids):
+        removed = []
+        for module_id in module_ids or []:
+            removed.extend(_ctx().adapter._remove_module(str(module_id)))
+            _ctx().metadata.pop(str(module_id), None)
+        _ctx().changed()
+        return {"ok": True, "deleted_count": len(removed), "removed_ids": removed}
+
     def create_rig_from_mapping(self, body_joint_map, face_joint_map):
         """Build a native TC rig from the Maya-compatible mapping contract."""
         definition = _definition_from_maps(body_joint_map or {}, face_joint_map or {})

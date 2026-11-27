@@ -2,12 +2,12 @@
 
 Release status: pre-release draft — qualified legal and tax review required
 
-Terms version: TC-INDIE-2026.1
+Terms version: TC-INDIE-2026.2
 
 These terms supplement the Tech Connector Community Source License for an Indie
 offer accepted through an official account. They are not an active offer until
-the account portal displays an approved immutable offer ID, price, covered
-version or subscription period, capabilities, and agreement content hash.
+the account portal displays an approved immutable offer ID, covered version,
+capabilities, contribution policy, and agreement content hash.
 
 ## 1. Eligibility and named users
 
@@ -21,25 +21,28 @@ Each seat is assigned to one verified human account. Credentials and seats may
 not be shared. A customer may administer named-user assignments through its
 organization account subject to the accepted reassignment policy.
 
-## 2. Draft standard offers
+## 2. Draft name-your-own-price offer
 
-- Annual: USD $200 per named user for one year. An active annual entitlement
-  covers releases made available during the paid term.
-- Perpetual: USD $500 per named user for Tech Connector major version 6,
+- Indie is available at a price chosen by the user, including USD $0.
+- The standard Indie grant is perpetual for Tech Connector major version 6,
   including minor and patch updates through the final v6 release.
-- Optional upgrade: USD $200 per named user to acquire major version 7 when
-  offered. Declining an upgrade does not terminate the perpetual v6 grant.
+- A voluntary contribution is separate from license activation. Paying more
+  does not grant additional rights, support priority, or product capabilities.
+- Future major versions may use a separate name-your-own-price offer. Declining
+  it does not terminate the perpetual v6 grant.
 
-Prices exclude applicable taxes and remain drafts until approved in the
-versioned backend catalog. Regional pricing, renewals, cancellation, refunds,
-tax treatment, and payment timing must be shown before purchase.
+The official account portal must permit enrollment without payment. A clear
+link to the official donation page may be offered before or after enrollment,
+but donation is optional and must never be represented as required to activate
+the Indie license. Any tax treatment or refund terms applicable to a voluntary
+contribution are shown by the donation provider before payment.
 
-## 3. No project residual for paid covered use
+## 3. No project residual for covered use
 
-No residual or profit share is owed for project work created under a valid paid
+No residual or profit share is owed for project work created under a valid
 Indie entitlement using a version and capabilities covered by that entitlement.
-The annual entitlement must be active when the licensed use occurs. A perpetual
-entitlement continues for its covered major version even if support ends.
+A perpetual entitlement continues for its covered major version even if support
+ends or the user makes no voluntary contribution.
 
 Use outside the covered version, named users, capabilities, organization,
 eligibility limits, hosted-use rights, redistribution rights, or other grant
@@ -53,8 +56,8 @@ offline for up to 60 days, capped by the subscription or license status, before
 online revalidation is required. Device identifiers are pseudonymous hashes;
 project assets and creative content are not licensing metadata.
 
-Standard self-service support is included during an active annual term. A
-perpetual purchase does not include future major versions or indefinite support.
+Standard self-service support is provided for the current release. A perpetual
+grant does not include future major versions or indefinite support.
 Any enhanced support commitment must be written in the accepted offer or a
 separate agreement.
 
@@ -73,9 +76,10 @@ outputs and project assets.
 ## 6. Records and acceptance
 
 The backend stores the immutable agreement ID and SHA-256, offer ID and version,
-price terms, covered versions, capabilities, named user or organization, seat
+contribution policy, covered versions, capabilities, named user or organization, seat
 assignment, device allowance, support period, and UTC acceptance time. Later
-catalog changes do not rewrite an accepted paid grant.
+catalog changes do not rewrite an accepted grant. Donation records are handled
+separately and do not change the license grant.
 
 This draft is not legal, tax, or accounting advice and is not approved for sale.
 Counsel and tax professionals must approve consumer/business classification,

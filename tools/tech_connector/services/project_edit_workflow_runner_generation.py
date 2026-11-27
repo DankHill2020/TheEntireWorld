@@ -18,6 +18,50 @@ def _meaningful_dependency_corrections(rows: list[Any]) -> list[Any]:
     ]
 
 
+def _deterministic_test_dependency_corrections(
+    named_chunks: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Bind a sole verification owner to its sole production declaration."""
+
+    production = [
+        chunk
+        for chunk in named_chunks
+        if not bool(chunk.get("is_test"))
+        and str(chunk.get("owner") or "") != "<module>"
+    ]
+    if len(production) != 1:
+        return []
+    provider_id = str(production[0].get("chunk_id") or "")
+    if not provider_id:
+        return []
+    corrections: list[dict[str, Any]] = []
+    for chunk in named_chunks:
+        is_verification = bool(chunk.get("is_test")) or any(
+            isinstance(requirement, dict)
+            and str(requirement.get("semantic_role") or "").casefold()
+            == "verification"
+            for requirement in chunk.get("requirements") or []
+        )
+        chunk_id = str(chunk.get("chunk_id") or "")
+        if (
+            not is_verification
+            or not chunk_id
+            or chunk_id == provider_id
+            or str(chunk.get("path") or "")
+            == str(production[0].get("path") or "")
+        ):
+            continue
+        corrections.append({
+            "chunk_id": chunk_id,
+            "depends_on_chunk_ids": [provider_id],
+            "reason": (
+                "sole approved test declaration verifies the sole approved "
+                "production declaration"
+            ),
+        })
+    return corrections
+
+
 class _ProjectEditGenerationPhase:
     """Provide the generation workflow phase."""
 
@@ -1027,6 +1071,9 @@ class _ProjectEditGenerationPhase:
                             ),
                         }
                     )
+        self.explicit_dependency_corrections.extend(
+            _deterministic_test_dependency_corrections(self.named_chunks)
+        )
         self.dependency_corrections = [
             correction
             for correction in self.semantic_audit.get("dependency_corrections") or []
@@ -1234,12 +1281,20 @@ class _ProjectEditGenerationPhase:
             )
             for self.signature in self.contract.get("callable_signatures") or []:
                 self.signature_text = str(self.signature)
+                self.verified_existing_signatures = {
+                    str(value)
+                    for value in self.contract.get(
+                        "verified_existing_callable_signatures", []
+                    )
+                    if str(value)
+                }
                 self.match = _deps.re.fullmatch(
                     "def\\s+([a-z_][A-Za-z0-9_]*)\\s*\\(\\s*self\\s*\\)(?:\\s*->\\s*.+)?",
                     self.signature_text,
                 )
                 if (
                     not self.match
+                    or self.signature_text in self.verified_existing_signatures
                     or self.match.group(1).split("_", 1)[0]
                     not in self.input_requiring_verbs
                     or (self.chunk_id, self.match.group(1))

@@ -1043,6 +1043,10 @@ class _ProjectEditAttemptPreparePhase:
                     request_prompt=self.prompt,
                 )
             )
+            if self.current_registered_contracts:
+                self.independently_verified_registered_contracts = tuple(
+                    self.current_registered_contracts
+                )
             for self.requirement_id in (
                 _deps._registered_contract_proven_requirement_ids(
                     self.requirement_ledger,

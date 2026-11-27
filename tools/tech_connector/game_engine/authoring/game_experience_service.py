@@ -140,6 +140,20 @@ _PRESETS: dict[str, dict[str, Any]] = {
         "axes": {"player_expression": 0.75, "competition": 0.65, "simulation_fidelity": 0.65},
         "modules": (GameplayModule("responsive_action", "action", ("input_buffering", "prediction", "animation_matching")),),
     },
+    "shooter": {
+        "axes": {"player_expression": 0.7, "competition": 0.8, "simulation_fidelity": 0.65},
+        "modules": (GameplayModule(
+            "shooter_combat", "combat",
+            ("projectile_simulation", "weapon_state", "damage_resolution", "combat_ai"),
+        ),),
+    },
+    "horror": {
+        "axes": {"narrative_agency": 0.7, "simulation_fidelity": 0.65, "accessibility": 0.65},
+        "modules": (GameplayModule(
+            "survival_horror", "gameplay",
+            ("tension_pacing", "resource_pressure", "environmental_interaction"),
+        ),),
+    },
     "rpg": {
         "axes": {"narrative_agency": 1.0, "systemic_depth": 0.85, "content_scale": 0.85},
         "modules": (GameplayModule("living_characters", "characters", ("character_rules", "memory", "relationships", "narrative_beats")),),

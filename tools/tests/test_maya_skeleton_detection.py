@@ -47,8 +47,14 @@ def test_detects_role_tagged_quadruped_and_generates_four_limbs():
     limb_ids = {row["id"] for row in plan["modules"] if row["kind"] == "ik_fk_limb"}
     assert limb_ids == {"front_l_limb", "front_r_limb", "hind_l_limb", "hind_r_limb"}
     assert all(len(row["joints"]) == 5 for row in plan["modules"] if row["kind"] == "ik_fk_limb")
-    rfl_ids = {row["id"] for row in plan["modules"] if row["kind"] == "reverse_foot"}
-    assert rfl_ids == {"front_l_rfl", "front_r_rfl", "hind_l_rfl", "hind_r_rfl"}
+    limb_modules = [row for row in plan["modules"] if row["kind"] == "ik_fk_limb"]
+    assert all(len(row.get("rfl_joints") or []) == 6 for row in limb_modules)
+    assert not [row for row in plan["modules"] if row["kind"] == "reverse_foot"]
+
+    mapping = skeleton_detection.quadruped_mapping(rows)
+    assert mapping["skeleton_type"] == "quadruped"
+    assert len(mapping["rfl_helpers"]) == 24
+    assert len([m for m in mapping["modules"] if m["kind"] == "ik_fk_limb"]) == 4
 
 
 def test_untagged_humanik_skeleton_stays_on_legacy_biped_path():
@@ -68,6 +74,162 @@ def test_incomplete_quadruped_metadata_does_not_override_biped_fallback():
     assert detected["skeleton_type"] == "biped"
 
 
+def test_mirrored_name_repairs_stale_side_and_hock_role_metadata():
+    rows = _quadruped_rows()
+    for row in rows:
+        name = row["name"]
+        attrs = row["attrs"]
+        if name.startswith(("R_front_", "R_hind_")):
+            attrs["tcQuadrupedSide"] = "L"
+        if name in {"R_hind_hock", "L_hind_hock"}:
+            attrs["tcQuadrupedRole"] = "hind_stifle"
+
+    # Match the production template's region-first naming convention.
+    for row in rows:
+        name = row["name"]
+        if name.startswith("R_front_"):
+            row["name"] = row["path"] = "|front_R_" + name[len("R_front_"):]
+        elif name.startswith("L_front_"):
+            row["name"] = row["path"] = "|front_L_" + name[len("L_front_"):]
+        elif name.startswith("R_hind_"):
+            row["name"] = row["path"] = "|hind_R_" + name[len("R_hind_"):]
+        elif name.startswith("L_hind_"):
+            row["name"] = row["path"] = "|hind_L_" + name[len("L_hind_"):]
+
+    plan = skeleton_detection.quadruped_module_plan(rows)
+    limbs = {
+        module["id"]: module for module in plan["modules"]
+        if module["kind"] == "ik_fk_limb"
+    }
+    assert set(limbs) == {
+        "front_l_limb", "front_r_limb", "hind_l_limb", "hind_r_limb"
+    }
+    assert all(len(module["joints"]) == 5 for module in limbs.values())
+    assert all(len(module.get("rfl_joints") or []) == 6 for module in limbs.values())
+    assert not [module for module in plan["modules"] if module["kind"] == "reverse_foot"]
+
+
+def test_short_front_names_repair_stale_metadata_and_keep_integrated_rfl():
+    rows = _quadruped_rows()
+    for row in rows:
+        name = row["name"]
+        attrs = row["attrs"]
+        if name.startswith(("R_front_", "front_R_")):
+            attrs["tcQuadrupedSide"] = "L"
+        if name.startswith("L_front_"):
+            short_name = "l_" + name[len("L_front_"):]
+            row["name"] = short_name
+            row["path"] = "|" + short_name
+        elif name.startswith("R_front_"):
+            short_name = "r_" + name[len("R_front_"):]
+            row["name"] = short_name
+            row["path"] = "|" + short_name
+        elif name.startswith("front_L_"):
+            short_name = "l_" + name[len("front_L_"):]
+            row["name"] = short_name
+            row["path"] = "|" + short_name
+        elif name.startswith("front_R_"):
+            short_name = "r_" + name[len("front_R_"):]
+            row["name"] = short_name
+            row["path"] = "|" + short_name
+
+    plan = skeleton_detection.quadruped_module_plan(rows)
+    limbs = {
+        module["id"]: module for module in plan["modules"]
+        if module["kind"] == "ik_fk_limb"
+    }
+    assert set(limbs) == {
+        "front_l_limb", "front_r_limb", "hind_l_limb", "hind_r_limb"
+    }
+    assert all(len(module["joints"]) == 5 for module in limbs.values())
+    assert all(len(module.get("rfl_joints") or []) == 6 for module in limbs.values())
+    assert limbs["front_r_limb"]["joints"][-1].endswith("r_toeTip")
+
+
+def test_quadruped_mapping_populates_hik_limbs_and_front_digits():
+    rows = _quadruped_rows()
+    rows.extend([
+        _joint("l_clavicle"), _joint("r_clavicle"),
+        _joint("l_dewclaw"), _joint("l_dewclaw_tip"),
+        _joint("r_dewclaw"), _joint("r_dewclaw_tip"),
+    ])
+    for side in ("l", "r"):
+        for digit in range(1, 5):
+            rows.append(_joint("{}_toe_{:02d}".format(side, digit)))
+            rows.append(_joint("{}_toe_{:02d}_tip".format(side, digit)))
+            rows.append(_joint("hind_{}_toe_{:02d}".format(side, digit)))
+            rows.append(_joint("hind_{}_toe_{:02d}_tip".format(side, digit)))
+
+    mapping = skeleton_detection.quadruped_mapping(rows)
+    slots = mapping["hik_slots"]
+    assert slots["LeftShoulder"].endswith("l_clavicle")
+    assert slots["LeftArm"].endswith("L_front_shoulder")
+    assert slots["LeftForeArm"].endswith("L_front_elbow")
+    assert slots["LeftHand"].endswith("L_front_carpus")
+    assert slots["RightUpLeg"].endswith("R_hind_hip")
+    assert slots["RightLeg"].endswith("R_hind_stifle")
+    assert slots["RightFoot"].endswith("R_hind_hock")
+    assert slots["RightToeBase"].endswith("R_hind_paw")
+    assert slots["LeftHandThumb1"].endswith("l_dewclaw")
+    assert slots["RightHandPinky2"].endswith("r_toe_04_tip")
+    limbs = {
+        module["id"]: module for module in mapping["modules"]
+        if module["kind"] == "ik_fk_limb"
+    }
+    assert len(limbs["front_l_limb"]["toe_chains"]) == 5
+    assert len(limbs["front_r_limb"]["toe_chains"]) == 5
+    assert all(len(limbs[module_id]["toe_chains"]) == 4 for module_id in (
+        "hind_l_limb", "hind_r_limb"
+    ))
+    assert len(mapping["deformation_joints"]) == 62
+
+
+def test_quadruped_head_features_separate_eyes_for_biped_aim_setup():
+    rows = _quadruped_rows()
+    rows.extend([
+        _joint("jaw", "jaw"),
+        _joint("tongue1", "tongue", parent="|jaw"),
+        _joint("tongue2", "tongue", parent="|tongue1"),
+        _joint("tongue3", "tongue", parent="|tongue2"),
+        _joint("tongue4", "tongue", parent="|tongue3"),
+        _joint("l_eye", "eye", "L"),
+        _joint("r_eye", "eye", "R"),
+        _joint("l_ear", "ear", "L"),
+        _joint("r_ear", "ear", "R"),
+    ])
+    plan = skeleton_detection.quadruped_module_plan(rows)
+    head = next(
+        module for module in plan["modules"]
+        if module["id"] == "quadruped_head_features"
+    )
+    assert [skeleton_detection._leaf(joint) for joint in head["eye_joints"]] == [
+        "l_eye", "r_eye"
+    ]
+    assert {skeleton_detection._leaf(joint) for joint in head["feature_joints"]} == {
+        "jaw", "l_ear", "r_ear"
+    }
+    assert [skeleton_detection._leaf(joint) for joint in head["tongue_joints"]] == [
+        "tongue1", "tongue2", "tongue3", "tongue4"
+    ]
+
+    from pathlib import Path
+    source = Path("maya_tools/Rigging/quadruped_rig.py").read_text(encoding="utf-8")
+    assert "create_rig.create_eye_aim_setup(" in source
+    assert '"system": "biped_eye_aim"' in source
+    assert 'control_shape="circle"' in source
+
+    template = Path(
+        "maya_tools/Rigging/templates/quadruped_rig_template.ma"
+    ).read_text(encoding="utf-8")
+    assert all('createNode joint -n "tongue{}"'.format(index) in template for index in range(1, 5))
+
+    placer_source = Path(
+        "maya_tools/Rigging/quadruped_joint_placer.py"
+    ).read_text(encoding="utf-8")
+    assert "def place_quadruped_tongue_joints(" in placer_source
+    assert '"separate_tongue_mesh_centerline"' in placer_source
+
+
 def test_biped_is_the_ui_default_and_quadruped_is_explicitly_available():
     from pathlib import Path
 
@@ -79,6 +241,34 @@ def test_biped_is_the_ui_default_and_quadruped_is_explicitly_available():
     assert '"quadruped": "Build Quadruped Modules"' in source
 
 
+def test_quadruped_selector_replaces_biped_granular_module_catalog():
+    from pathlib import Path
+
+    source = Path("maya_tools/Rigging/mocap/hik_ui.py").read_text(encoding="utf-8")
+    assert '"label": "Left Front Leg"' in source
+    assert '"label": "Right Hind Leg"' in source
+    assert '"label": "Head Features"' in source
+    assert '"label": "Left Front Reverse Foot"' not in source
+    assert "self._biped_body_modules_widget.setVisible(not quadruped)" in source
+    assert "self._quadruped_body_modules_widget.setVisible(quadruped)" in source
+    assert "self._face_modules_group.setVisible(not quadruped)" in source
+    assert "build_quadruped_rig(\n                plan=plan, module_ids=[module_id]" in source
+    assert '"Auto-Detect Quadruped Mapping"' in source
+    assert '"Set Quadruped HIK T-Pose"' in source
+    assert "skeleton_detection.quadruped_mapping()" in source
+    assert "set_quadruped_hik_t_pose(" in source
+
+
+def test_quadruped_modules_have_persistent_granular_build_and_remove_support():
+    from pathlib import Path
+
+    source = Path("maya_tools/Rigging/quadruped_rig.py").read_text(encoding="utf-8")
+    assert 'def build_quadruped_rig(plan=None, module_ids=None):' in source
+    assert 'def remove_quadruped_modules(module_ids=None):' in source
+    assert '_MODULE_ATTR = "tcQuadrupedModuleId"' in source
+    assert 'result["reverse_foot"]' in source
+
+
 def test_quadruped_placement_runs_orientation_cleanup_after_positions():
     from pathlib import Path
 
@@ -87,3 +277,5 @@ def test_quadruped_placement_runs_orientation_cleanup_after_positions():
     assert 'report["orientation_cleanup"] = clean_quadruped_limb_orientations(' in source
     assert 'BEND_AXIS_ATTR, "z"' in source
     assert "four_limb_exact_x_reference_z_plane_v2" in source
+    assert "def set_quadruped_neutral_pose(" in source
+    assert 'cmds.setAttr(joint + ".rotate", 0.0, 0.0, 0.0)' in source

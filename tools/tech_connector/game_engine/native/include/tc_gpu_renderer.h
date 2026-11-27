@@ -63,6 +63,16 @@ struct GpuRenderProfile {
     float ui_upload_ms{0.0F};
     float gpu_work_estimate_ms{0.0F};
     std::size_t history_allocations{0};
+    std::size_t render_job_worker_count{0};
+    std::uint64_t render_jobs_submitted{0};
+    std::uint64_t render_jobs_completed{0};
+    std::size_t visible_draws{0};
+    std::size_t culled_draws{0};
+    float visibility_preparation_ms{0.0F};
+    std::uint64_t cpu_skin_jobs_submitted{0};
+    std::uint64_t cpu_skin_jobs_completed{0};
+    std::size_t cpu_skin_source_vertices{0};
+    std::size_t cpu_skin_render_vertices{0};
 };
 
 struct GpuAdapterInfo {

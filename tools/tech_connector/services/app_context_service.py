@@ -196,6 +196,18 @@ def window_application_selection(window, context: AppContext | None = None) -> d
     }
 
 
+def application_selection_context_label(selection: dict | None) -> str:
+    """Return a compact, user-visible label for the captured app selection."""
+
+    selected = list((selection or {}).get("selected_objects") or [])
+    if not selected:
+        return ""
+    first_name = str((selected[0] or {}).get("name") or "").strip()
+    if len(selected) == 1 and first_name:
+        return f"Selected {first_name}"
+    return f"Selected objects {len(selected)}"
+
+
 def slash_suggestions(query: str = "", contexts: Iterable[AppContext] | None = None, limit: int = 12) -> list[AppContext]:
     q = _normalize(query)
     matches = []

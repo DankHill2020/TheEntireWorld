@@ -14,8 +14,8 @@ You may choose the application installation folder and optionally connect an
 existing project. Project connection records the selected path in local Tech
 Connector settings and does not copy application files into the project.
 
-This installer supports Community, Community Plus, Indie Annual, and Indie
-Perpetual access. Your signed-in account and license determine the features you
+This installer supports Community, Community Plus, and name-your-own-price
+Indie access. Your signed-in account and license determine the features you
 can use. Enterprise deployment is arranged separately.
 
 Production releases must be signed by The Entire World and downloaded from an

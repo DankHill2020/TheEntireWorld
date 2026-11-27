@@ -52,8 +52,8 @@ to another drive and may optionally connect an existing project. Project
 connection stores the path in local settings; application files remain in the
 chosen installation directory.
 
-The same self-service installer serves Community, Community Plus, Indie
-Annual, and Indie Perpetual members. The signed-in account and issued license
+The same self-service installer serves Community, Community Plus, and
+name-your-own-price Indie members. The signed-in account and issued license
 select the member's entitlement; separate binaries are not required. Enterprise
 deployments remain managed and do not use this public installer workflow.
 

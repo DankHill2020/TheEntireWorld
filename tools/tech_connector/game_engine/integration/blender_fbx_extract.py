@@ -573,6 +573,12 @@ def extract(input_path: str, manifest_path: str, float_path: str, uint_path: str
         file_has_actions=bool(bpy.data.actions),
     )
 
+    # System cleanup or an over-eager temp-file scanner can remove the isolated
+    # conversion directory while Blender is processing a large scene. Recreate
+    # the caller-owned output parent immediately before the three result writes;
+    # the parent is still scoped and removed by the caller after readback.
+    output_parent = Path(manifest_path).parent
+    output_parent.mkdir(parents=True, exist_ok=True)
     with open(float_path, "wb") as stream:
         floats.tofile(stream)
     with open(uint_path, "wb") as stream:

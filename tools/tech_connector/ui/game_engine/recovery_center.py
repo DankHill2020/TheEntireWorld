@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import time
 from typing import Any
@@ -23,7 +24,10 @@ class EngineRecoveryCenter(QWidget):
     openAssetRequested = Signal(str)
     statusMessage = Signal(str)
 
-    def __init__(self, project_root: str | Path, parent=None, *, database: AssetDatabase | None = None) -> None:
+    def __init__(
+        self, project_root: str | Path, parent=None, *, database: AssetDatabase | None = None,
+        defer_initial_refresh: bool = False,
+    ) -> None:
         super().__init__(parent)
         self.project_root = Path(project_root).expanduser().resolve()
         self.database = database
@@ -49,12 +53,14 @@ class EngineRecoveryCenter(QWidget):
         actions.addStretch(1); root.addLayout(actions)
         self.comparison = QPlainTextEdit(self); self.comparison.setReadOnly(True); self.comparison.setMaximumHeight(180); self.comparison.setPlaceholderText("Select a recovery copy, then compare it with the last saved version."); self.comparison.setAccessibleName("Recovery comparison details"); root.addWidget(self.comparison)
         self.summary = QLabel(self); root.addWidget(self.summary)
-        self.refresh()
+        self._has_refreshed = False
+        if not defer_initial_refresh:
+            self.refresh()
 
     def refresh(self) -> None:
         self.tree.clear()
         paths: set[Path] = set()
-        paths.update(self.project_root.rglob(".*.autosave.tcscene"))
+        paths.update(self._project_autosave_paths())
         recovery_root = default_recovery_directory()
         if recovery_root.is_dir(): paths.update(recovery_root.glob("Untitled-*.autosave.tcscene"))
         asset_root = self.project_root / ".tech_connector" / "recovery" / "assets"
@@ -80,6 +86,61 @@ class EngineRecoveryCenter(QWidget):
         self.summary.setText(f"{self.tree.topLevelItemCount()} recovery cop{'y' if self.tree.topLevelItemCount() == 1 else 'ies'} available • {actionable} newer and restorable")
         self.comparison.clear()
         self._selection_changed()
+        self._has_refreshed = True
+
+    def _project_autosave_paths(self) -> tuple[Path, ...]:
+        """Find scene recoveries without traversing build, VCS, or vendor payloads."""
+        ignored = {
+            ".git", ".hg", ".svn", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+            "__pycache__", "node_modules", ".venv", "venv", "dist", "build",
+            "deriveddatacache", "intermediate", "saved", "binaries",
+        }
+        results: set[Path] = set(self.project_root.glob(".*.autosave.tcscene"))
+        root = self.project_root
+        scan_roots = {
+            candidate.resolve()
+            for candidate in (
+                root / "Assets", root / "TCGame" / "Assets", root / "Content",
+                root / "Scenes", root / "Levels",
+            )
+            if candidate.is_dir()
+        }
+        if self.database is not None:
+            for record in self.database.list_assets():
+                if record.asset_type != "tc.level":
+                    continue
+                try:
+                    parent = Path(record.source_path).resolve().parent
+                    parent.relative_to(root)
+                except (OSError, ValueError):
+                    continue
+                if parent.is_dir():
+                    scan_roots.add(parent)
+        # Remove nested duplicate roots; walking Assets already covers
+        # Assets/Levels even when the database points to that directory.
+        roots: list[Path] = []
+        for candidate in sorted(scan_roots, key=lambda value: (len(value.parts), str(value).casefold())):
+            if not any(candidate == parent or parent in candidate.parents for parent in roots):
+                roots.append(candidate)
+        for scan_root in roots:
+            for current, directories, files in os.walk(scan_root, followlinks=False):
+                current_path = Path(current)
+                try:
+                    depth = len(current_path.relative_to(scan_root).parts)
+                except ValueError:
+                    continue
+                directories[:] = [
+                    name for name in directories
+                    if depth < 8
+                    and name.casefold() not in ignored
+                    and not (current_path / name).is_symlink()
+                ]
+                results.update(
+                    current_path / name
+                    for name in files
+                    if name.startswith(".") and name.endswith(".autosave.tcscene")
+                )
+        return tuple(sorted(results, key=lambda value: str(value).casefold()))
 
     def _saved_source(self, recovery: Path, kind: str, asset_id: str) -> Path | None:
         if kind == "Asset" and self.database is not None:

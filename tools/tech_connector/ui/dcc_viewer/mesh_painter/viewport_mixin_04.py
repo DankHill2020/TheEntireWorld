@@ -3080,10 +3080,9 @@ class ThreeDMeshPainterViewportMixin04:
         # the displayed latency measures this frame instead of unrelated queued
         # UI work. Linked DCC scenes keep the non-blocking queued update path.
         if hasattr(self, "canvas") and self.canvas:
-            if loaded_providers:
-                self.canvas.update()
-            else:
-                self.canvas.repaint()
+            # Coalesce with other UI work. repaint() blocks the event loop and
+            # caused local playback to report hundreds of milliseconds per frame.
+            self.schedule_paint_canvas_update(force=not loaded_providers, interval_ms=1)
         if not loaded_providers:
             if native_message:
                 self._resolved_shaded_status = native_message

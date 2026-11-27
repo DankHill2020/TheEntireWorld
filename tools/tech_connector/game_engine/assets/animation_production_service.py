@@ -16,13 +16,14 @@ from typing import Any, Mapping
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
+from tech_connector.game_engine.runtime.animation_production_runtime_service import execute_animation_production
 
 
 ANIMATION_PRODUCTION_SCHEMA = "tech_connector.animation_production.v1"
 ANIMATION_PRODUCTION_RUNTIME_SCHEMA = "tech_connector.animation_production.runtime.v1"
 ANIMATION_PRODUCTION_ASSET_TYPES = frozenset({
     "tc.animation_take", "tc.animation_layer_stack", "tc.pose_asset",
-    "tc.animation_montage", "tc.additive_animation", "tc.motion_matching_database",
+    "tc.animation_montage", "tc.additive_animation", "tc.motion_matching_schema", "tc.motion_matching_database",
     "tc.motion_trajectory", "tc.sync_marker_set", "tc.animation_event_track",
     "tc.root_motion_profile", "tc.curve_set", "tc.camera_animation",
     "tc.shot_sequence", "tc.cinematic_camera", "tc.lens_calibration",
@@ -47,6 +48,8 @@ class AnimationProductionService:
         self.project_root = Path(project_root).expanduser().resolve()
         self.database = database
         self.operations = AssetOperationsService(self.project_root, database)
+        self._property_cache: dict[str, tuple[int, dict[str, Any]]] = {}
+        self._record_cache: dict[str, Any] = {}
 
     def create(self, type_id: str, name: str, *, folder: str | Path = "Assets/Animation",
                properties: Mapping[str, Any] | None = None):
@@ -61,10 +64,15 @@ class AnimationProductionService:
 
     def properties(self, asset_id: str) -> dict[str, Any]:
         record = self._require(asset_id)
+        revision = record.source_path.stat().st_mtime_ns
+        cached = self._property_cache.get(record.asset_id)
+        if cached is not None and cached[0] == revision:
+            return deepcopy(cached[1])
         payload = json.loads(record.source_path.read_text(encoding="utf-8"))
         values = default_asset_properties(record.asset_type)
         values.update(deepcopy(dict(payload.get("properties") or {})))
-        return values
+        self._property_cache[record.asset_id] = (revision, deepcopy(values))
+        return deepcopy(values)
 
     def update(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
         record = self._require(asset_id)
@@ -75,6 +83,7 @@ class AnimationProductionService:
         temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
         temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(temporary, record.source_path)
+        self._property_cache.pop(record.asset_id, None)
         self._register_dependencies(record, properties)
         return properties
 
@@ -88,6 +97,7 @@ class AnimationProductionService:
             "tc.animation_take": ("skeleton_asset_id", "frame_range"),
             "tc.animation_layer_stack": ("layers",), "tc.pose_asset": ("skeleton_asset_id", "poses"),
             "tc.animation_montage": ("segments",), "tc.additive_animation": ("source_asset_id", "base_asset_id"),
+            "tc.motion_matching_schema": ("channels",),
             "tc.motion_matching_database": ("clip_asset_ids",), "tc.motion_trajectory": ("samples",),
             "tc.sync_marker_set": ("markers",), "tc.animation_event_track": ("events",),
             "tc.root_motion_profile": ("mode",), "tc.curve_set": ("curves",),
@@ -102,6 +112,40 @@ class AnimationProductionService:
             issues.append(AnimationProductionIssue("error", "invalid_frame_range", "Frame range must contain an end after its start.", "frame_range"))
         if values.get("sample_rate") is not None and float(values.get("sample_rate") or 0) <= 0:
             issues.append(AnimationProductionIssue("error", "invalid_sample_rate", "Sample rate must be positive.", "sample_rate"))
+        if record.asset_type == "tc.motion_matching_schema":
+            channels = [dict(row) for row in values.get("channels") or () if isinstance(row, Mapping)]
+            channel_ids = [str(row.get("id") or row.get("type") or "") for row in channels]
+            if any(not value for value in channel_ids) or len(channel_ids) != len(set(channel_ids)):
+                issues.append(AnimationProductionIssue("error", "invalid_motion_channels", "Motion Matching channel IDs must be unique and non-empty.", "channels"))
+            for row in channels:
+                if float(row.get("weight", 1.0)) < 0.0:
+                    issues.append(AnimationProductionIssue("error", "invalid_motion_channel_weight", "Motion Matching channel weights cannot be negative.", str(row.get("id") or row.get("type") or "channel")))
+        if record.asset_type == "tc.motion_matching_database":
+            clip_ids = set(map(str, values.get("clip_asset_ids") or ()))
+            entries = [dict(row) for row in values.get("pose_entries") or () if isinstance(row, Mapping)]
+            cardinalities = {len(list(row.get("features") or ())) for row in entries}
+            if entries and (0 in cardinalities or len(cardinalities) != 1):
+                issues.append(AnimationProductionIssue("error", "motion_feature_cardinality", "Motion Matching pose entries require one consistent non-empty feature cardinality.", "pose_entries"))
+            for index, row in enumerate(entries):
+                clip_id = str(row.get("clip_asset_id") or "")
+                if clip_id not in clip_ids:
+                    issues.append(AnimationProductionIssue("error", "motion_entry_clip", "Motion Matching pose entry must reference a database clip.", f"pose_entries[{index}]"))
+                if float(row.get("time_seconds", 0.0)) < 0.0:
+                    issues.append(AnimationProductionIssue("error", "motion_entry_time", "Motion Matching pose time cannot be negative.", f"pose_entries[{index}]"))
+        if record.asset_type == "tc.animation_montage":
+            for index, row in enumerate(values.get("segments") or ()):
+                if isinstance(row, Mapping) and float(row.get("play_rate", 1.0)) <= 0.0:
+                    issues.append(AnimationProductionIssue("error", "montage_play_rate", "Montage segment play rate must be positive.", f"segments[{index}]"))
+        if record.asset_type == "tc.animation_event_track":
+            for index, row in enumerate(values.get("events") or ()):
+                if isinstance(row, Mapping) and (float(row.get("time", row.get("start_time", 0.0))) < 0.0 or float(row.get("duration", 0.0)) < 0.0):
+                    issues.append(AnimationProductionIssue("error", "event_timing", "Animation event time and duration cannot be negative.", f"events[{index}]"))
+        if record.asset_type == "tc.motion_trajectory":
+            times = [float(row.get("time", 0.0)) for row in values.get("samples") or () if isinstance(row, Mapping)]
+            if times != sorted(set(times)):
+                issues.append(AnimationProductionIssue("error", "trajectory_time_order", "Trajectory sample times must be strictly increasing.", "samples"))
+        if record.asset_type == "tc.root_motion_profile" and str(values.get("mode") or "extract").casefold() not in {"extract", "preserve", "remove", "replace"}:
+            issues.append(AnimationProductionIssue("error", "root_motion_mode", "Root Motion mode must be extract, preserve, remove, or replace.", "mode"))
         for key in ("markers", "curves"):
             names = [str(row.get("name") or "") for row in values.get(key) or () if isinstance(row, Mapping)]
             if names and (any(not name for name in names) or len(names) != len(set(names))):
@@ -130,6 +174,20 @@ class AnimationProductionService:
                                            metadata={"type_id": record.asset_type, "platform": platform, "quality": quality},
                                            extension=".tcanimation")
 
+    def execute(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Evaluate a production animation asset with resolved project dependencies."""
+        record = self._require(asset_id)
+
+        def resolve(dependency_id: str):
+            dependency = self.database.asset(str(dependency_id))
+            if dependency is None: return None
+            payload = json.loads(dependency.source_path.read_text(encoding="utf-8"))
+            return dependency.asset_type, deepcopy(dict(payload.get("properties") or {}))
+
+        return execute_animation_production(
+            record.asset_type, self.properties(asset_id), context, resolve_asset=resolve,
+        )
+
     def rebuild_dependencies(self, asset_id: str) -> tuple[tuple[str, str], ...]:
         record = self._require(asset_id)
         return self._register_dependencies(record, self.properties(asset_id))
@@ -143,7 +201,7 @@ class AnimationProductionService:
     @staticmethod
     def _dependency_edges(values: Mapping[str, Any]) -> list[tuple[str, str]]:
         candidates: list[tuple[str, str]] = []
-        singular = ("skeleton_asset_id", "source_asset_id", "base_asset_id", "reference_pose_asset_id",
+        singular = ("skeleton_asset_id", "schema_asset_id", "source_asset_id", "base_asset_id", "reference_pose_asset_id",
                     "level_sequence_asset_id", "camera_asset_id", "lens_calibration_asset_id",
                     "render_queue_preset_asset_id")
         plural = ("clip_asset_ids", "asset_ids")
@@ -163,8 +221,12 @@ class AnimationProductionService:
         return result
 
     def _require(self, asset_id: str):
-        record = self.database.asset(str(asset_id))
+        key = str(asset_id)
+        record = self._record_cache.get(key)
+        if record is None or not record.source_path.is_file():
+            record = self.database.asset(key)
         if record is None: raise KeyError(asset_id)
         if record.asset_type not in ANIMATION_PRODUCTION_ASSET_TYPES:
             raise ValueError(f"{record.asset_type} is not an animation-production asset type.")
+        self._record_cache[key] = record
         return record

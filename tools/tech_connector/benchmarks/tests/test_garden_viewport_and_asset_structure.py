@@ -10,7 +10,8 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import QEventLoop, QThread, QTimer
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
 from PySide6.QtGui import QPixmap
 
@@ -24,6 +25,11 @@ from tech_connector.ui.dcc_viewer.mesh_painter.viewport_mixin_02 import ThreeDMe
 from tech_connector.ui.dcc_viewer.mesh_painter.geometry import interactive_frame_sample_ms
 from tech_connector.ui.dcc_viewer.gpu_viewport import DynamicEffectGeometry
 from tech_connector.ui.game_engine.engine_workspace import EngineWorkspaceWindow, GARDEN_FEATURE_CAPABILITIES
+from tech_connector.ui.game_engine.recovery_center import EngineRecoveryCenter
+from tech_connector.ui.game_engine.asset_browser import AssetBrowserWidget
+from tech_connector.game_engine.scene.federated_scene_service import (
+    FederatedSceneDocument, save_federated_scene,
+)
 from tech_connector.game_engine.assets.effect_asset_service import effect_system_defaults, effect_world_from_properties
 from tech_connector.game_engine.runtime.tc_simulation_render_bridge_service import build_simulation_render_stream
 from tech_connector.game_engine.runtime.tc_simulation_runtime_service import SimulationRuntimeInstance
@@ -159,6 +165,222 @@ class GardenViewportAndStructureTests(unittest.TestCase):
                 self.assertTrue(report["complete"])
                 self.assertTrue(report["single_viewport"])
                 self.assertTrue(all(group["complete"] for group in report["groups"].values()))
+            finally:
+                window.close()
+
+    def test_garden_opens_with_clear_template_view_and_play_choices(self) -> None:
+        with TemporaryDirectory() as directory:
+            window = EngineWorkspaceWindow(Path(directory), viewport_factory=lambda parent: QWidget(parent))
+            try:
+                self.assertIs(window.central_pages.currentWidget(), window.game_home)
+                self.assertEqual("Make Game Template…", window.game_home.make_template_button.text())
+                self.assertEqual("View Level", window.game_home.view_level_button.text())
+                self.assertEqual("Play in Editor", window.game_home.play_button.text())
+                self.assertFalse(window.game_home.view_level_button.isEnabled())
+                self.assertFalse(window.game_home.play_button.isEnabled())
+                self.assertEqual("Game Home", window.game_home_action.text())
+            finally:
+                window.close()
+
+    def test_recovery_discovery_is_deferred_and_prunes_generated_trees(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            valid = root / "Assets" / "Levels" / ".Garden.autosave.tcscene"
+            ignored = root / "node_modules" / "deep" / ".Vendor.autosave.tcscene"
+            valid.parent.mkdir(parents=True)
+            ignored.parent.mkdir(parents=True)
+            valid.write_text("recovery", encoding="utf-8")
+            ignored.write_text("not a project document", encoding="utf-8")
+            center = EngineRecoveryCenter(root, defer_initial_refresh=True)
+            try:
+                self.assertFalse(center._has_refreshed)
+                self.assertEqual(0, center.tree.topLevelItemCount())
+                found = center._project_autosave_paths()
+                self.assertEqual((valid,), found)
+                center.refresh()
+                self.assertTrue(center._has_refreshed)
+                listed = {
+                    Path(center.tree.topLevelItem(index).text(4))
+                    for index in range(center.tree.topLevelItemCount())
+                }
+                self.assertIn(valid, listed)
+                self.assertNotIn(ignored, listed)
+            finally:
+                center.close()
+
+    def test_content_inventory_scans_project_assets_not_vendor_trees(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            asset = root / "Assets" / "Levels" / "Garden.tcscene"
+            vendor = root / "node_modules" / "sample" / "Vendor.tcscene"
+            asset.parent.mkdir(parents=True)
+            vendor.parent.mkdir(parents=True)
+            asset.write_text("project level", encoding="utf-8")
+            vendor.write_text("vendor fixture", encoding="utf-8")
+            browser = AssetBrowserWidget(root, defer_initial_refresh=True)
+            try:
+                inventory = browser._collect_refresh_inventory()["discovered"]
+                paths = {Path(row[0]) for row in inventory.values()}
+                self.assertIn(asset.absolute(), paths)
+                self.assertNotIn(vendor.absolute(), paths)
+            finally:
+                browser.close()
+
+    def test_async_scene_apply_returns_to_the_qt_ui_thread(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            scene = root / "Assets" / "Levels" / "ThreadSafe.tcscene"
+            scene.parent.mkdir(parents=True)
+            save_federated_scene(scene, FederatedSceneDocument(name="ThreadSafe"))
+            window = EngineWorkspaceWindow(root, embedded=True)
+            loop = QEventLoop()
+            result = []
+
+            def finished(ok, path, message, elapsed):
+                result.append((bool(ok), str(path), QThread.currentThread() is self.app.thread()))
+                loop.quit()
+
+            try:
+                window.viewport.scene_load_finished.connect(finished)
+                self.assertTrue(window.load_level(scene))
+                QTimer.singleShot(5000, loop.quit)
+                loop.exec()
+                self.assertEqual([(True, str(scene), True)], result)
+                QTest.qWait(50)
+            finally:
+                window.close()
+
+    def test_native_level_materializes_runtime_actors_and_uses_its_active_camera(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            scene = root / "Fighting.tcscene"
+            character = root / "fighter.obj"
+            character.write_text(
+                "v -1 0 0\nv 1 0 0\nv 0 2 0\nf 1 2 3\n", encoding="utf-8",
+            )
+            document = FederatedSceneDocument(name="Fighting")
+            document.metadata["runtime_world"] = {
+                "entities": [
+                    {"name": "Player", "role": "player", "transform": {"position": [-3, 0, 0]},
+                     "render": {"mesh": str(character), "base_color": [0.2, 0.5, 0.9]}},
+                    {"name": "Opponent", "role": "fighter_opponent", "transform": {"position": [3, 0, 0]},
+                     "render": {"mesh": str(character), "base_color": [0.9, 0.2, 0.1]}},
+                    {"name": "Stage", "role": "walkable_surface",
+                     "transform": {"position": [0, -0.5, 0], "scale": [14, 1, 6]},
+                     "render": {"mesh": "builtin:cube", "base_color": [0.1, 0.1, 0.2]}},
+                    {"name": "Camera", "role": "player_camera", "transform": {"position": [0, 3, -13]},
+                     "camera": {"active": True, "look_at": [0, 1, 0], "field_of_view": 58}},
+                ],
+            }
+            save_federated_scene(scene, document)
+            viewport = ThreeDMeshPainterViewport()
+            try:
+                loaded, _message = viewport.load_federated_scene_file(str(scene), interactive=False)
+                self.assertTrue(loaded)
+                self.assertEqual(
+                    {"Player", "Opponent", "Stage"},
+                    {str(proxy.get("name") or "") for proxy in viewport.mesh.scene_proxy_objects},
+                )
+                self.assertEqual((0.0, 3.0, -13.0), viewport.viewport_camera.eye)
+                self.assertEqual((0.0, 1.0, 0.0), viewport.viewport_camera.target)
+                self.assertEqual((0.0, 1.0, 0.0), viewport.viewport_camera.up)
+                self.assertNotEqual("Sphere_Primitive_Demo", viewport.mesh.name)
+            finally:
+                viewport.close()
+
+    def test_game_template_runtime_level_replaces_stale_scene_proxies(self) -> None:
+        viewport = ThreeDMeshPainterViewport()
+        try:
+            viewport._runtime_world_state = {
+                "template_contract": {"runtime_status": "playable_fighting_core"},
+                "entities": [
+                    {"name": "Player", "role": "player",
+                     "transform": {"position": [-3, 0, 0], "rotation": [-90, 90, 0],
+                                   "scale": [0.01, 0.01, 0.01]},
+                     "render": {"mesh": "fighter.obj", "skin_binding": "fighter::skin"}},
+                    {"name": "Opponent", "role": "fighter_opponent",
+                     "transform": {"position": [3, 0, 0], "rotation": [-90, -90, 0],
+                                   "scale": [0.01, 0.01, 0.01]},
+                     "render": {"mesh": "fighter.obj", "skin_binding": "fighter::skin"}},
+                    {"name": "FightingStage", "role": "walkable_surface",
+                     "transform": {"position": [0, -0.5, 0], "scale": [14, 1, 6]},
+                     "render": {"mesh": "builtin:cube"}},
+                ],
+            }
+            stale = {"name": "StaleRigPreview"}
+            viewport.mesh.scene_proxy_objects = [stale]
+
+            self.assertEqual(3, viewport._restore_runtime_world_proxies())
+            self.assertEqual(
+                {"Player", "Opponent", "FightingStage"},
+                {str(proxy.get("name") or "") for proxy in viewport.mesh.scene_proxy_objects},
+            )
+            fighters = [proxy for proxy in viewport.mesh.scene_proxy_objects
+                        if proxy.get("name") in {"Player", "Opponent"}]
+            self.assertEqual({(-3.0, 0.0, 0.0), (3.0, 0.0, 0.0)},
+                             {tuple(proxy.get("center") or ()) for proxy in fighters})
+            self.assertTrue(all(proxy["source_transform"]["rotation"] == [0.0, 0.0, 0.0]
+                                for proxy in fighters))
+            self.assertTrue(all(proxy["source_transform"]["scale"] == [1.0, 1.0, 1.0]
+                                for proxy in fighters))
+            self.assertNotIn(stale, viewport.mesh.scene_proxy_objects)
+        finally:
+            viewport.close()
+
+    def test_game_home_suspends_covered_viewport_and_level_view_resumes_it(self) -> None:
+        class PerformanceViewport(QWidget):
+            def __init__(self, parent=None):
+                super().__init__(parent)
+                self.rendering_states = []
+
+            def set_viewport_rendering_suspended(self, suspended):
+                self.rendering_states.append(bool(suspended))
+
+        with TemporaryDirectory() as directory:
+            window = EngineWorkspaceWindow(Path(directory), viewport_factory=PerformanceViewport)
+            try:
+                self.assertTrue(window.viewport.rendering_states[-1])
+                window._show_level_viewport()
+                self.assertFalse(window.viewport.rendering_states[-1])
+                window.show_game_home()
+                self.assertTrue(window.viewport.rendering_states[-1])
+            finally:
+                window.close()
+
+    def test_home_view_level_and_play_use_the_authoritative_garden_level(self) -> None:
+        class LevelViewport(QWidget):
+            def __init__(self, parent=None):
+                super().__init__(parent)
+                self._federated_scene_path = ""
+                self._engine_world_settings = {}
+
+            def load_federated_scene_file(self, path: str, *, interactive: bool = True):
+                self._federated_scene_path = str(path)
+                return True, "Opened level"
+
+            def _save_federated_scene_to_path(self, path: str) -> bool:
+                return bool(path and Path(path).is_file())
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            level_path = root / "Assets" / "StarterWorld.tcscene"
+            level_path.parent.mkdir(parents=True)
+            level_path.write_text("{}", encoding="utf-8")
+            database = AssetDatabase(root / ".tech_connector" / "assets.sqlite3")
+            database.register_asset(level_path, "tc.level")
+            window = EngineWorkspaceWindow(root, database=database, viewport_factory=LevelViewport)
+            played: list[str] = []
+            window.playRequested.connect(played.append)
+            try:
+                self.assertTrue(window.game_home.view_level_button.isEnabled())
+                self.assertTrue(window.game_home.play_button.isEnabled())
+                self.assertTrue(window.view_current_level())
+                self.assertIs(window.central_pages.currentWidget(), window.viewport)
+                self.assertEqual(str(level_path), window.current_level_path)
+                self.assertTrue(window.show_game_home())
+                self.assertTrue(window.play_current_level_in_editor())
+                self.assertEqual([str(level_path)], played)
+                self.assertEqual("play", window._mode)
             finally:
                 window.close()
 

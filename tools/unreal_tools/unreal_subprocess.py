@@ -247,7 +247,8 @@ def run_preflight_sequence_import(
 
 
 def run_create_modular_control_rig(skeletal_mesh_name, rig_name, joint_map, unreal_project_path, log_file_path,
-                                  unreal_command_path="C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"):
+                                  unreal_command_path="C:/Program Files/Epic Games/UE_5.5/Engine/Binaries/Win64/UnrealEditor-Cmd.exe",
+                                  quadruped_mapping=None):
     """
 
     :param joint_map: Joint Map from HumanIK UI, for clear mapping for biped body parts
@@ -259,13 +260,25 @@ def run_create_modular_control_rig(skeletal_mesh_name, rig_name, joint_map, unre
     :return:
     """
     try:
-        payload = {
-            "function": "unreal_tools.control_rig.build_modular_fk_control_rig",
-            "args": [skeletal_mesh_name, rig_name, joint_map]
+        if quadruped_mapping:
+            payload = {
+                "function": "unreal_tools.retargeting.create_quadruped_ik_rig_for_mesh",
+                "args": [skeletal_mesh_name, rig_name, quadruped_mapping],
+                "kwargs": {"replace_existing": True},
             }
+        else:
+            payload = {
+                "function": "unreal_tools.control_rig.build_modular_fk_control_rig",
+                "args": [skeletal_mesh_name, rig_name, joint_map]
+                }
 
         return _post_unreal(payload)
     except requests.ConnectionError:
+        if quadruped_mapping:
+            raise RuntimeError(
+                "Quadruped IK Rig creation requires the connected Unreal Editor bridge; "
+                "the legacy commandlet fallback only supports biped modular rigs."
+            )
         script_dir = os.path.dirname(__file__)
         script_path = os.path.join(script_dir, "gameplay_import_func.py").replace('\\', '/')
 

@@ -2,8 +2,38 @@ cmake_minimum_required(VERSION 3.24)
 
 project(tc_graph_runtime VERSION 0.1.0 LANGUAGES C CXX)
 
+if(ANDROID)
+    set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+endif()
+
+if(EMSCRIPTEN)
+    set(TC_WEB_CONTENT_DIR "" CACHE PATH "Packaged Content directory preloaded by the Web player")
+    if(TC_WEB_CONTENT_DIR STREQUAL "")
+        message(FATAL_ERROR "TC_WEB_CONTENT_DIR is required for the Emscripten Web player")
+    endif()
+    add_executable(tc_web_app src/tc_web_app.cpp)
+    target_compile_features(tc_web_app PRIVATE cxx_std_23)
+    target_include_directories(tc_web_app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(tc_web_app PRIVATE tc_runtime_core)
+    target_compile_options(tc_web_app PRIVATE
+        -Wall -Wextra -Wpedantic -Werror
+        -Wno-dollar-in-identifier-extension
+    )
+    target_link_options(tc_web_app PRIVATE
+        "--preload-file" "${TC_WEB_CONTENT_DIR}@/Content"
+        "--shell-file" "${CMAKE_CURRENT_SOURCE_DIR}/src/tc_web_shell.html"
+        "-sUSE_WEBGL2=1" "-sMIN_WEBGL_VERSION=2" "-sMAX_WEBGL_VERSION=2"
+        "-sALLOW_MEMORY_GROWTH=1" "-sEXIT_RUNTIME=0" "-sASSERTIONS=1"
+        "-sENVIRONMENT=web"
+    )
+    set_target_properties(tc_web_app PROPERTIES SUFFIX ".html")
+endif()
+
 option(TC_GRAPH_BUILD_TESTS "Build native graph runtime tests" ON)
 option(TC_CHARACTER_CONTACT_BUILD_TESTS "Build focused native character-contact tests" OFF)
+option(TC_JOB_SYSTEM_BUILD_TESTS "Build focused native job-system tests" OFF)
+option(TC_WORLD_STREAMING_BUILD_TESTS "Build focused native world-streaming tests" OFF)
+option(TC_CRYPTO_BUILD_TESTS "Build focused native cryptography tests" OFF)
 option(TC_RUNTIME_BUILD_PLAYER "Build the standalone TC player" ON)
 
 add_library(tc_gpu_compute SHARED src/tc_gpu_compute.cpp)
@@ -12,6 +42,32 @@ target_include_directories(tc_gpu_compute PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/inc
 target_compile_definitions(tc_gpu_compute PRIVATE TC_GPU_COMPUTE_BUILD=1 NOMINMAX)
 if(WIN32)
     target_link_libraries(tc_gpu_compute PRIVATE d3d11 d3dcompiler)
+endif()
+
+if(TC_JOB_SYSTEM_BUILD_TESTS)
+    enable_testing()
+    add_executable(tc_job_system_tests tests/tc_job_system_tests.cpp)
+    target_compile_features(tc_job_system_tests PRIVATE cxx_std_23)
+    target_link_libraries(tc_job_system_tests PRIVATE tc_runtime_core)
+    if(MSVC)
+        target_compile_options(tc_job_system_tests PRIVATE /W4 /WX /permissive- /EHsc /UNDEBUG)
+    else()
+        target_compile_options(tc_job_system_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    endif()
+    add_test(NAME tc_job_system_tests COMMAND tc_job_system_tests)
+endif()
+
+if(TC_WORLD_STREAMING_BUILD_TESTS)
+    enable_testing()
+    add_executable(tc_world_streaming_tests tests/tc_world_streaming_tests.cpp)
+    target_compile_features(tc_world_streaming_tests PRIVATE cxx_std_23)
+    target_link_libraries(tc_world_streaming_tests PRIVATE tc_runtime_core)
+    if(MSVC)
+        target_compile_options(tc_world_streaming_tests PRIVATE /W4 /WX /permissive- /EHsc /UNDEBUG)
+    else()
+        target_compile_options(tc_world_streaming_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    endif()
+    add_test(NAME tc_world_streaming_tests COMMAND tc_world_streaming_tests)
 endif()
 
 if(TC_CHARACTER_CONTACT_BUILD_TESTS)
@@ -32,9 +88,11 @@ else()
     target_compile_options(tc_gpu_compute PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
-add_library(tc_graph_runtime SHARED
-    src/tc_graph_runtime.cpp
-)
+if(EMSCRIPTEN)
+    add_library(tc_graph_runtime STATIC src/tc_graph_runtime.cpp)
+else()
+    add_library(tc_graph_runtime SHARED src/tc_graph_runtime.cpp)
+endif()
 
 target_compile_features(tc_graph_runtime PUBLIC cxx_std_23)
 target_include_directories(tc_graph_runtime
@@ -56,7 +114,7 @@ else()
     target_compile_options(tc_graph_runtime PRIVATE -Wall -Wextra -Wpedantic -Werror)
 endif()
 
-add_library(tc_runtime_core STATIC src/tc_runtime_core.cpp src/tc_foot_placement.cpp src/tc_spatial_index.cpp src/tc_force_tree.cpp)
+add_library(tc_runtime_core STATIC src/tc_runtime_core.cpp src/tc_foot_placement.cpp src/tc_spatial_index.cpp src/tc_force_tree.cpp src/tc_job_system.cpp src/tc_world_streaming.cpp)
 target_compile_features(tc_runtime_core PUBLIC cxx_std_23)
 target_include_directories(tc_runtime_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(tc_runtime_core PUBLIC tc_graph_runtime)
@@ -64,6 +122,32 @@ if(MSVC)
     target_compile_options(tc_runtime_core PRIVATE /W4 /WX /permissive- /EHsc)
 else()
     target_compile_options(tc_runtime_core PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+add_library(tc_crypto STATIC src/tc_crypto.cpp)
+target_compile_features(tc_crypto PUBLIC cxx_std_23)
+target_include_directories(tc_crypto PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
+if(WIN32)
+    target_compile_definitions(tc_crypto PRIVATE NOMINMAX)
+    target_link_libraries(tc_crypto PRIVATE bcrypt)
+endif()
+if(MSVC)
+    target_compile_options(tc_crypto PRIVATE /W4 /WX /permissive- /EHsc)
+else()
+    target_compile_options(tc_crypto PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
+if(TC_CRYPTO_BUILD_TESTS)
+    enable_testing()
+    add_executable(tc_crypto_tests tests/tc_crypto_tests.cpp)
+    target_compile_features(tc_crypto_tests PRIVATE cxx_std_23)
+    target_link_libraries(tc_crypto_tests PRIVATE tc_crypto)
+    if(MSVC)
+        target_compile_options(tc_crypto_tests PRIVATE /W4 /WX /permissive- /EHsc /UNDEBUG)
+    else()
+        target_compile_options(tc_crypto_tests PRIVATE -Wall -Wextra -Wpedantic -Werror -UNDEBUG)
+    endif()
+    add_test(NAME tc_crypto_tests COMMAND tc_crypto_tests)
 endif()
 
 add_library(tc_audio_mixer STATIC src/tc_audio_mixer.cpp)
@@ -159,7 +243,7 @@ endif()
 if(TC_RUNTIME_BUILD_PLAYER)
     add_executable(tc_player src/tc_player.cpp)
     target_compile_features(tc_player PRIVATE cxx_std_23)
-    target_link_libraries(tc_player PRIVATE tc_runtime_core tc_audio_mixer tc_gpu_renderer)
+    target_link_libraries(tc_player PRIVATE tc_runtime_core tc_audio_mixer tc_gpu_renderer tc_crypto)
     if(WIN32)
         target_compile_definitions(tc_player PRIVATE UNICODE _UNICODE NOMINMAX)
         target_link_libraries(tc_player PRIVATE user32 gdi32 winmm shell32 xinput psapi ws2_32)
@@ -173,6 +257,14 @@ if(TC_RUNTIME_BUILD_PLAYER)
     endif()
 endif()
 
+if(ANDROID)
+    add_library(tc_android_app SHARED src/tc_android_app.cpp)
+    target_compile_features(tc_android_app PRIVATE cxx_std_23)
+    target_include_directories(tc_android_app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    target_link_libraries(tc_android_app PRIVATE tc_runtime_core android log EGL GLESv3 aaudio)
+    target_compile_options(tc_android_app PRIVATE -Wall -Wextra -Wpedantic -Werror)
+endif()
+
 include(GNUInstallDirs)
 install(TARGETS tc_graph_runtime tc_gpu_compute
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
@@ -182,4 +274,4 @@ install(TARGETS tc_graph_runtime tc_gpu_compute
 if(TC_RUNTIME_BUILD_PLAYER)
     install(TARGETS tc_player RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
-install(FILES include/tc_graph_runtime.h include/tc_runtime_core.h include/tc_spatial_index.h include/tc_force_tree.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES include/tc_graph_runtime.h include/tc_runtime_core.h include/tc_spatial_index.h include/tc_force_tree.h include/tc_job_system.h include/tc_world_streaming.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})

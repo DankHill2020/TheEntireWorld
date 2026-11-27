@@ -5,6 +5,43 @@ from __future__ import annotations
 import json
 
 
+def save_current_level():
+    """Save the loaded editor level and return explicit readback."""
+    import unreal
+
+    world = None
+    try:
+        subsystem = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem)
+        world = subsystem.get_editor_world() if subsystem else None
+    except Exception:
+        try:
+            world = unreal.EditorLevelLibrary.get_editor_world()
+        except Exception:
+            world = None
+    world_path = str(world.get_path_name()) if world else ""
+    package = world.get_outermost() if world else None
+    was_dirty = bool(package.is_dirty()) if package and hasattr(package, "is_dirty") else None
+    try:
+        saved = bool(unreal.EditorLoadingAndSavingUtils.save_current_level())
+    except Exception as exc:
+        return json.dumps({
+            "ok": False,
+            "status": "level_save_failed",
+            "world_path": world_path,
+            "was_dirty": was_dirty,
+            "error": str(exc),
+        }, indent=2, default=str)
+    is_dirty = bool(package.is_dirty()) if package and hasattr(package, "is_dirty") else None
+    return json.dumps({
+        "ok": saved,
+        "status": "level_saved" if saved else "level_not_saved",
+        "world_path": world_path,
+        "was_dirty": was_dirty,
+        "is_dirty": is_dirty,
+        "saved": saved,
+    }, indent=2, default=str)
+
+
 def _component_summary(component):
     try:
         return {

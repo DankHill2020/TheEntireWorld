@@ -24,6 +24,8 @@ _MODULES = (
     "world_intelligence_runtime_service", "world_intelligence_command_service",
     "graph_execution_service", "graph_instance_service", "graph_debugger_service",
     "tc_ocean_surface_service", "world_streaming_runtime_service", "tc_buoyancy_runtime_service",
+    "tc_network_impairment_service",
+    "tc_renderer_visibility_qualification_service",
 )
 
 _OWNERS: dict[str, str] = {}

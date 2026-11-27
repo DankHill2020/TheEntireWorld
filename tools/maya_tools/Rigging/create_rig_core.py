@@ -1358,7 +1358,12 @@ def create_ik_fk_limb(sel, root_parent):
     mid_vector = om.MVector(cmds.xform(sel[1], q=True, ws=True, t=True))
     end_pos = om.MVector(cmds.xform(sel[ik_end_index], q=True, ws=True, t=True))
     is_leg = (joint_count >= 4)
-    pv_distance = 40.0
+    # Keep the established 40-unit reach for production-scale characters,
+    # but scale smaller rigs from their authored limb length. A fixed 40-unit
+    # offset puts bird/prop PV controls far outside the useful viewport and
+    # makes them awkward to select without improving the solve plane.
+    limb_length = upper_vector.length() + lower_vector.length()
+    pv_distance = min(40.0, max(limb_length, 1.0e-3))
     limb_line = end_pos - start_pos
     if limb_line.length() > 1.0e-8:
         projection = start_pos + limb_line * (
@@ -1482,31 +1487,36 @@ def create_ik_fk_limb(sel, root_parent):
     ik_pose_targets = []
 
     for i in range(joint_count):
-        # Maya constraints have one shared offset, not one offset per target.
-        # Give the IK solution a small world-space proxy which retains its
-        # solver motion but removes the RP solver's bind-pose roll/position
-        # delta. FK and this proxy therefore agree exactly at rig creation.
-        pose_target_name = f"{ik_joints[i]}_poseTarget"
-        if cmds.objExists(pose_target_name):
-            cmds.delete(pose_target_name)
-        ik_pose_target = cmds.createNode(
-            "transform",
-            name=pose_target_name,
-            parent=root_parent,
-        )
-        cmds.xform(
-            ik_pose_target,
-            worldSpace=True,
-            matrix=cmds.xform(
-                driver_joints[i], query=True, worldSpace=True, matrix=True
-            ),
-        )
-        cmds.parentConstraint(ik_joints[i], ik_pose_target, mo=True)
-        ik_pose_targets.append(ik_pose_target)
+        if is_leg:
+            # The generated leg IK chain already agrees with the authored
+            # bind matrices. A maintained-offset proxy double-transforms the
+            # mirrored right knee/ankle in Maya even though both source
+            # targets are correct, so blend legs directly from their IK joints.
+            ik_driver_target = ik_joints[i]
+        else:
+            # Arm RP solving can have a bind-frame roll delta. Retain the
+            # established proxy there so IK and FK agree at construction.
+            pose_target_name = f"{ik_joints[i]}_poseTarget"
+            if cmds.objExists(pose_target_name):
+                cmds.delete(pose_target_name)
+            ik_pose_target = cmds.createNode(
+                "transform",
+                name=pose_target_name,
+            )
+            cmds.xform(
+                ik_pose_target,
+                worldSpace=True,
+                matrix=cmds.xform(
+                    driver_joints[i], query=True, worldSpace=True, matrix=True
+                ),
+            )
+            cmds.parentConstraint(ik_joints[i], ik_pose_target, mo=True)
+            ik_pose_targets.append(ik_pose_target)
+            ik_driver_target = ik_pose_target
 
         orient_con = cmds.orientConstraint(
             fk_joints[i],
-            ik_pose_target,
+            ik_driver_target,
             driver_joints[i],
             mo=False,
             n=f"{driver_joints[i]}_orientConstraint"
@@ -1524,7 +1534,7 @@ def create_ik_fk_limb(sel, root_parent):
         # driver and, in turn, the original bind chain.
         point_con = cmds.pointConstraint(
             fk_joints[i],
-            ik_pose_target,
+            ik_driver_target,
             driver_joints[i],
             mo=False,
             n=f"{driver_joints[i]}_pointConstraint",
@@ -2201,9 +2211,9 @@ def apply_side_color_override(node):
     # like a center control.
     name = node.rsplit("|", 1)[-1].rsplit(":", 1)[-1].lower()
 
-    if name.startswith("l_"):
+    if name.startswith("l_") or re.match(r"^(?:front|hind)_l_", name):
         color = 6
-    elif name.startswith("r_"):
+    elif name.startswith("r_") or re.match(r"^(?:front|hind)_r_", name):
         color = 13
     else:
         color = 17
@@ -5079,6 +5089,17 @@ def create_space_switch(
 
     driven_grp = driven_parent[0]
 
+    # Creating the driven keys below temporarily visits every enum value. Keep
+    # the animator's existing choice (or the first/default space on a new
+    # control) so building a switch cannot leave the limb in the final space
+    # and move its PV/IK controls as a side effect.
+    initial_space_index = 0
+    if cmds.attributeQuery(attr_name, node=driven, exists=True):
+        try:
+            initial_space_index = int(cmds.getAttr(f"{driven}.{attr_name}"))
+        except (RuntimeError, TypeError, ValueError):
+            initial_space_index = 0
+
     valid_targets = []
     valid_enum_names = []
 
@@ -5170,6 +5191,12 @@ def create_space_switch(
             v=0
         )
         cmds.setAttr(driver_attr, i)
+
+    if weights:
+        cmds.setAttr(
+            driver_attr,
+            max(0, min(initial_space_index, len(weights) - 1)),
+        )
 
     return {
         "drivers": driver_children,

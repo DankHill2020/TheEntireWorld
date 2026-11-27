@@ -1,4 +1,5 @@
 #include "tc_gpu_renderer.h"
+#include "tc_job_system.h"
 #include "tc_skin_source_validation.h"
 
 #include <algorithm>
@@ -43,6 +44,8 @@ struct Constants {
     XMFLOAT4X4 world;
     XMFLOAT4X4 view_projection;
     XMFLOAT4X4 light_view_projection;
+    std::array<XMFLOAT4X4,4> spot_shadow_view_projection;
+    std::array<XMFLOAT4X4,6> point_shadow_view_projection;
     XMFLOAT4X4 previous_world;
     XMFLOAT4X4 previous_view_projection;
     XMFLOAT4 base_metallic;
@@ -56,6 +59,13 @@ struct Constants {
     std::array<XMFLOAT4,8> bounce_position_radius;
     std::array<XMFLOAT4,8> bounce_color_intensity;
     XMFLOAT4 bounce_settings;
+    std::array<XMFLOAT4,8> local_light_position_range;
+    std::array<XMFLOAT4,8> local_light_direction_type;
+    std::array<XMFLOAT4,8> local_light_color_intensity;
+    std::array<XMFLOAT4,8> local_light_cone;
+    XMFLOAT4 local_light_settings;
+    XMFLOAT4 point_shadow_position_range;
+    XMFLOAT4 point_shadow_settings;
 };
 
 struct PostConstants {
@@ -93,7 +103,7 @@ constexpr Vertex vertices[] = {
 constexpr std::uint16_t indices[] = {0,2,1,0,3,2,4,5,6,4,6,7,8,10,9,8,11,10,12,13,14,12,14,15,16,18,17,16,19,18,20,21,22,20,22,23};
 
 constexpr const char* shader_source = R"(
-cbuffer Scene : register(b0) { matrix world; matrix viewProjection; matrix lightViewProjection; matrix previousWorld; matrix previousViewProjection; float4 baseMetallic; float4 lightRoughness; float4 sunColorIntensity; float4 cameraPosition; float4 environmentSettings; float4 skySettings; float4 groundSettings; float4 styleSettings; float4 bouncePositionRadius[8]; float4 bounceColorIntensity[8]; float4 bounceSettings; };
+cbuffer Scene : register(b0) { matrix world; matrix viewProjection; matrix lightViewProjection; matrix spotShadowViewProjection[4]; matrix pointShadowViewProjection[6]; matrix previousWorld; matrix previousViewProjection; float4 baseMetallic; float4 lightRoughness; float4 sunColorIntensity; float4 cameraPosition; float4 environmentSettings; float4 skySettings; float4 groundSettings; float4 styleSettings; float4 bouncePositionRadius[8]; float4 bounceColorIntensity[8]; float4 bounceSettings; float4 localLightPositionRange[8]; float4 localLightDirectionType[8]; float4 localLightColorIntensity[8]; float4 localLightCone[8]; float4 localLightSettings; float4 pointShadowPositionRange; float4 pointShadowSettings; };
 cbuffer Post : register(b1) { float4 temporalSettings; float4 displaySettings; };
 cbuffer Sky : register(b2) { matrix inverseViewProjection; float4 skyCamera; float4 skySunDirectionRadius; float4 skySunColorIntensity; float4 authoredSky; float4 authoredGround; float4 atmosphereSettings; };
 cbuffer Skin : register(b3) { uint skinEnabled; uint3 skinPadding; };
@@ -113,8 +123,12 @@ float2 LatLong(float3 d){d=normalize(d);return float2(atan2(d.z,d.x)/6.2831853+0
 Texture2D shadowMap:register(t0); Texture2D baseMap:register(t1); Texture2D normalMap:register(t2); Texture2D roughnessMap:register(t3); Texture2D metallicMap:register(t4); Texture2D emissionMap:register(t5); Texture2D environmentMap:register(t6);
 Texture2D currentFrame:register(t7); Texture2D motionMap:register(t8); Texture2D historyMap:register(t9);
 Texture2D uiMap:register(t12);
+Texture2DArray spotShadowMap:register(t13);
+Texture2DArray pointShadowMap:register(t14);
 SamplerComparisonState shadowSampler:register(s0); SamplerState materialSampler:register(s1);
 float FilterShadow(float4 lightPosition,float ndl){float3 p=lightPosition.xyz/lightPosition.w;float2 uv=float2(p.x*0.5+0.5,-p.y*0.5+0.5);if(any(uv<0)||any(uv>1)||p.z<0||p.z>1)return 1;float bias=max(0.0008*(1-ndl),0.00018);float result=0,filterRadius=max(1,styleSettings.w);[unroll]for(int y=-2;y<=2;y++){[unroll]for(int x=-2;x<=2;x++){result+=shadowMap.SampleCmpLevelZero(shadowSampler,uv+float2(x,y)*filterRadius/2048.0,p.z-bias);}}return result/25.0;}
+float FilterSpotShadow(float3 worldPosition,float ndl,int slot){float4 projected=mul(float4(worldPosition,1),spotShadowViewProjection[slot]);if(projected.w<=0)return 1;float3 p=projected.xyz/projected.w;float2 uv=float2(p.x*0.5+0.5,-p.y*0.5+0.5);if(any(uv<0)||any(uv>1)||p.z<0||p.z>1)return 1;float bias=max(0.0012*(1-ndl),0.00025),result=0;[unroll]for(int y=-1;y<=1;y++){[unroll]for(int x=-1;x<=1;x++){result+=spotShadowMap.SampleCmpLevelZero(shadowSampler,float3(uv+float2(x,y)/1024.0,slot),p.z-bias);}}return result/9.0;}
+float FilterPointShadow(float3 worldPosition,float ndl){float3 delta=worldPosition-pointShadowPositionRange.xyz,absoluteDelta=abs(delta);int face;if(absoluteDelta.x>=absoluteDelta.y&&absoluteDelta.x>=absoluteDelta.z)face=delta.x>=0?0:1;else if(absoluteDelta.y>=absoluteDelta.z)face=delta.y>=0?2:3;else face=delta.z>=0?4:5;float4 projected=mul(float4(worldPosition,1),pointShadowViewProjection[face]);if(projected.w<=0)return 1;float3 p=projected.xyz/projected.w;float2 uv=float2(p.x*0.5+0.5,-p.y*0.5+0.5);if(any(uv<0)||any(uv>1)||p.z<0||p.z>1)return 1;float bias=max(0.0035*(1-ndl),0.001),result=0;[unroll]for(int y=-1;y<=1;y++){[unroll]for(int x=-1;x<=1;x++){result+=pointShadowMap.SampleCmpLevelZero(shadowSampler,float3(uv+float2(x,y)/128.0,face),p.z-bias);}}return result/9.0;}
 struct SurfaceOut { float4 color:SV_TARGET0; float2 motion:SV_TARGET1; };
 float3 IndirectLight(float3 base,float3 N,float3 V,float3 worldPosition,float rough,float metal,float3 F){
     if(environmentSettings.z<0.5)return 0;
@@ -126,19 +140,33 @@ float3 IndirectLight(float3 base,float3 N,float3 V,float3 worldPosition,float ro
     float3 envSpec=environmentMap.SampleLevel(materialSampler,LatLong(reflect(-V,N)),rough*5).rgb*F;
     return (hemisphere*0.35+(envDiffuse+envSpec)*environmentSettings.x)*environmentSettings.w+dynamicBounce;
 }
+float3 LocalLights(float3 base,float3 N,float3 V,float3 worldPosition,float rough,float metal){
+    float3 result=0;[unroll]for(int index=0;index<8;index++){if(index>=int(localLightSettings.x))break;
+        float3 delta=localLightPositionRange[index].xyz-worldPosition;float distanceSquared=dot(delta,delta);if(distanceSquared<=1e-8)continue;
+        float distance=sqrt(distanceSquared),range=max(0.01,localLightPositionRange[index].w);if(distance>=range)continue;
+        float3 L=delta/distance;float falloff=saturate(1-distance/range);float attenuation=falloff*falloff/max(1,distanceSquared*0.05);
+        if(localLightDirectionType[index].w>1.5){float cone=dot(-L,normalize(localLightDirectionType[index].xyz));attenuation*=smoothstep(localLightCone[index].y,localLightCone[index].x,cone);}
+        float ndl=max(dot(N,L),0),ndv=max(dot(N,V),0.001);if(ndl<=0||attenuation<=0)continue;float3 H=normalize(V+L);float ndh=max(dot(N,H),0),hdv=max(dot(H,V),0);
+        if(localLightCone[index].z>=0)attenuation*=FilterSpotShadow(worldPosition,ndl,int(localLightCone[index].z));
+        if(localLightCone[index].w>0.5&&pointShadowSettings.x>0.5)attenuation*=FilterPointShadow(worldPosition,ndl);
+        float3 F0=lerp(0.04.xxx,base,metal),F=F0+(1-F0)*pow(1-hdv,5);float distribution=DistributionGGX(N,H,rough);float geometry=GeometrySchlick(ndv,rough)*GeometrySchlick(ndl,rough);
+        float3 specular=F*distribution*geometry/max(0.004,4*ndv*ndl),diffuse=base*(1-metal)/3.14159265;
+        result+=(diffuse+specular)*ndl*localLightColorIntensity[index].rgb*localLightColorIntensity[index].w*attenuation;
+    }return result;
+}
 float3 ShadeSurface(float3 base,float3 N,float3 V,float3 worldPosition,float rough,float metal,float shadow,float3 emission){
     if(environmentSettings.y>2.5)return base+emission;
     float3 L=normalize(-lightRoughness.xyz),H=normalize(V+L);
     float rawNdl=dot(N,L),ndl=max(rawNdl,0),ndv=max(dot(N,V),0.001),ndh=max(dot(N,H),0),hdv=max(dot(H,V),0);
     float3 F0=lerp(0.04.xxx,base,metal),F=F0+(1-F0)*pow(1-hdv,5);
-    float3 indirect=IndirectLight(base,N,V,worldPosition,rough,metal,F);
+    float3 indirect=IndirectLight(base,N,V,worldPosition,rough,metal,F),local=LocalLights(base,N,V,worldPosition,rough,metal);
     if(environmentSettings.y>1.5){
         float bands=max(2,styleSettings.x),band=floor(saturate(rawNdl)*bands)/(bands-1);
         float graphicShadow=lerp(0.3,1.0,step(0.55,shadow));
         float3 direct=base*band*graphicShadow*sunColorIntensity.rgb*sunColorIntensity.w;
         float3 specular=step(0.82+rough*0.12,ndh)*F*sunColorIntensity.rgb*sunColorIntensity.w;
         float rim=step(0.62,1-ndv)*styleSettings.y;
-        return indirect+direct+specular+rim*skySettings.rgb+emission;
+        return indirect+direct+specular+rim*skySettings.rgb+local+emission;
     }
     float distribution=DistributionGGX(N,H,rough);
     float geometry=GeometrySchlick(ndv,rough)*GeometrySchlick(ndl,rough);
@@ -147,9 +175,9 @@ float3 ShadeSurface(float3 base,float3 N,float3 V,float3 worldPosition,float rou
     if(environmentSettings.y>0.5){
         float wrapped=smoothstep(-0.2,0.85,rawNdl),rim=pow(saturate(1-ndv),3)*styleSettings.y;
         float3 direct=(base*(1-metal)*wrapped+specular*ndl)*sunColorIntensity.rgb*sunColorIntensity.w*shadow;
-        return indirect+direct+rim*skySettings.rgb+emission;
+        return indirect+direct+rim*skySettings.rgb+local+emission;
     }
-    return indirect+(diffuse+specular)*ndl*sunColorIntensity.rgb*sunColorIntensity.w*shadow+emission;
+    return indirect+(diffuse+specular)*ndl*sunColorIntensity.rgb*sunColorIntensity.w*shadow+local+emission;
 }
 SurfaceOut PSMain(VSOut input) {
     SurfaceOut output;float3 base=baseMetallic.xyz*baseMap.Sample(materialSampler,input.uv).rgb;
@@ -184,6 +212,10 @@ float4 PSTemporal(PostOut input):SV_TARGET {float2 velocity=motionMap.SampleLeve
 float4 PSDisplay(PostOut input):SV_TARGET {float3 center=historyMap.SampleLevel(materialSampler,input.uv,0).rgb;float3 neighbors=0.25*(historyMap.SampleLevel(materialSampler,input.uv+float2(displaySettings.x,0),0).rgb+historyMap.SampleLevel(materialSampler,input.uv-float2(displaySettings.x,0),0).rgb+historyMap.SampleLevel(materialSampler,input.uv+float2(0,displaySettings.y),0).rgb+historyMap.SampleLevel(materialSampler,input.uv-float2(0,displaySettings.y),0).rgb);float3 sharpened=max(0,center+(center-neighbors)*displaySettings.z);return float4(pow(ACES(sharpened),1/2.2),1);}
 float4 PSUi(PostOut input):SV_TARGET {return uiMap.SampleLevel(materialSampler,input.uv,0);}
 float4 VSShadow(VSIn input):SV_POSITION { float3 position,normal;ResolveSkin(input,position,normal);return mul(mul(float4(position,1),world),lightViewProjection); }
+struct PointShadowVertex { float3 worldPosition:POSITION; };
+PointShadowVertex VSPointShadow(VSIn input){PointShadowVertex output;float3 position,normal;ResolveSkin(input,position,normal);output.worldPosition=mul(float4(position,1),world).xyz;return output;}
+struct PointShadowOutput { float4 position:SV_POSITION; uint layer:SV_RenderTargetArrayIndex; };
+[maxvertexcount(18)]void GSPointShadow(triangle PointShadowVertex input[3],inout TriangleStream<PointShadowOutput> stream){[unroll]for(uint face=0;face<6;face++){[unroll]for(uint vertex=0;vertex<3;vertex++){PointShadowOutput output;output.position=mul(float4(input[vertex].worldPosition,1),pointShadowViewProjection[face]);output.layer=face;stream.Append(output);}stream.RestartStrip();}}
 )";
 
 bool compile_shader(const char* entry, const char* profile, ComPtr<ID3DBlob>& blob, std::string& error) {
@@ -238,15 +270,20 @@ public:
         }
         D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED,__uuidof(ID2D1Factory1),nullptr,
                           reinterpret_cast<void**>(d2d_factory_.GetAddressOf()));
-        ComPtr<ID3DBlob> vs_blob,ps_blob,shadow_blob,post_vs_blob,temporal_blob,display_blob,atmosphere_blob,ui_blob;
+        ComPtr<ID3DBlob> vs_blob,ps_blob,shadow_blob,point_shadow_vs_blob,point_shadow_gs_blob,
+            post_vs_blob,temporal_blob,display_blob,atmosphere_blob,ui_blob;
         if(!compile_shader("VSMain","vs_5_0",vs_blob,error)||!compile_shader("PSMain","ps_5_0",ps_blob,error)||
            !compile_shader("VSShadow","vs_5_0",shadow_blob,error)||!compile_shader("VSPost","vs_5_0",post_vs_blob,error)||
+           !compile_shader("VSPointShadow","vs_5_0",point_shadow_vs_blob,error)||
+           !compile_shader("GSPointShadow","gs_5_0",point_shadow_gs_blob,error)||
            !compile_shader("PSTemporal","ps_5_0",temporal_blob,error)||!compile_shader("PSDisplay","ps_5_0",display_blob,error)||
            !compile_shader("PSUi","ps_5_0",ui_blob,error)||
            !compile_shader("PSAtmosphere","ps_5_0",atmosphere_blob,error))return false;
         device_->CreateVertexShader(vs_blob->GetBufferPointer(),vs_blob->GetBufferSize(),nullptr,&vertex_shader_);
         device_->CreatePixelShader(ps_blob->GetBufferPointer(),ps_blob->GetBufferSize(),nullptr,&pixel_shader_);
         device_->CreateVertexShader(shadow_blob->GetBufferPointer(),shadow_blob->GetBufferSize(),nullptr,&shadow_shader_);
+        device_->CreateVertexShader(point_shadow_vs_blob->GetBufferPointer(),point_shadow_vs_blob->GetBufferSize(),nullptr,&point_shadow_vertex_shader_);
+        device_->CreateGeometryShader(point_shadow_gs_blob->GetBufferPointer(),point_shadow_gs_blob->GetBufferSize(),nullptr,&point_shadow_geometry_shader_);
         device_->CreateVertexShader(post_vs_blob->GetBufferPointer(),post_vs_blob->GetBufferSize(),nullptr,&post_vertex_shader_);
         device_->CreatePixelShader(temporal_blob->GetBufferPointer(),temporal_blob->GetBufferSize(),nullptr,&temporal_shader_);
         device_->CreatePixelShader(display_blob->GetBufferPointer(),display_blob->GetBufferSize(),nullptr,&display_shader_);
@@ -262,6 +299,7 @@ public:
         buffer.ByteWidth=sizeof(SkinConstants);device_->CreateBuffer(&buffer,nullptr,&skin_constants_);
         D3D11_SAMPLER_DESC sampler{};sampler.Filter=D3D11_FILTER_COMPARISON_MIN_MAG_LINEAR_MIP_POINT;sampler.AddressU=sampler.AddressV=sampler.AddressW=D3D11_TEXTURE_ADDRESS_BORDER;sampler.ComparisonFunc=D3D11_COMPARISON_LESS_EQUAL;sampler.BorderColor[0]=sampler.BorderColor[1]=sampler.BorderColor[2]=sampler.BorderColor[3]=1;device_->CreateSamplerState(&sampler,&shadow_sampler_);
         sampler={};sampler.Filter=D3D11_FILTER_ANISOTROPIC;sampler.AddressU=sampler.AddressV=sampler.AddressW=D3D11_TEXTURE_ADDRESS_WRAP;sampler.MaxAnisotropy=8;sampler.MaxLOD=D3D11_FLOAT32_MAX;device_->CreateSamplerState(&sampler,&material_sampler_);
+        sampler={};sampler.Filter=D3D11_FILTER_MIN_MAG_MIP_POINT;sampler.AddressU=sampler.AddressV=sampler.AddressW=D3D11_TEXTURE_ADDRESS_WRAP;sampler.MaxLOD=D3D11_FLOAT32_MAX;device_->CreateSamplerState(&sampler,&point_sampler_);
         D3D11_RASTERIZER_DESC raster{};raster.FillMode=D3D11_FILL_SOLID;raster.CullMode=D3D11_CULL_BACK;raster.DepthClipEnable=TRUE;device_->CreateRasterizerState(&raster,&default_rasterizer_);
         raster.DepthBias=600;raster.SlopeScaledDepthBias=1.5F;raster.DepthBiasClamp=0.01F;device_->CreateRasterizerState(&raster,&shadow_rasterizer_);
         D3D11_BLEND_DESC ui_blend{};ui_blend.RenderTarget[0].BlendEnable=TRUE;
@@ -337,6 +375,8 @@ public:
         capture_stage("render_begin");
         gpu_skinned_draws_=cpu_skinned_draws_=0;
         cpu_skin_wall_ms_=0.0F;
+        cpu_skin_jobs_submitted_=cpu_skin_jobs_completed_=0;
+        cpu_skin_source_vertices_=cpu_skin_render_vertices_=0;
         skinning_error_.clear();
         inverse_bind_frame_cache_.clear();
         inverse_bind_reads_=inverse_bind_cache_hits_=0;
@@ -348,7 +388,12 @@ public:
         dynamic_resolution_active_=world.render_settings.dynamic_resolution;
         temporal_enabled_=world.render_settings.upscaler!="native";
         const float requested_scale=dynamic_resolution_active_?adaptive_render_scale_:std::clamp(world.render_settings.render_scale,0.25F,1.0F);
-        if(std::abs(requested_scale-current_render_scale_)>0.001F&&!create_frame_resources(requested_scale,error))return false;
+        const int authored_width=world.render_settings.integer_scale?std::min(width_,world.render_settings.output_width):0;
+        const int authored_height=world.render_settings.integer_scale?std::min(height_,world.render_settings.output_height):0;
+        const int desired_width=authored_width>0?authored_width:std::max(1,static_cast<int>(std::lround(width_*requested_scale)));
+        const int desired_height=authored_height>0?authored_height:std::max(1,static_cast<int>(std::lround(height_*requested_scale)));
+        if((desired_width!=render_width_||desired_height!=render_height_)&&
+           !create_frame_resources(requested_scale,error,authored_width,authored_height))return false;
         begin_gpu_timing();
         const WorldVector3 camera_world=active_camera(world);
         const WorldVector3 camera_target_world=active_camera_target(world);
@@ -361,20 +406,38 @@ public:
                                                 static_cast<float>(camera_target_world.y-current_render_origin_.y),
                                                 static_cast<float>(camera_target_world.z-current_render_origin_.z),1);
         const XMMATRIX view=XMMatrixLookAtLH(eye,camera_target,XMVectorSet(0,1,0,0));
-        XMMATRIX projection=XMMatrixPerspectiveFovLH(XMConvertToRadians(active_fov(world)),float(width_)/float(std::max(1,height_)),0.05F,5000);
+        XMMATRIX projection=XMMatrixPerspectiveFovLH(XMConvertToRadians(active_fov(world)),float(render_width_)/float(std::max(1,render_height_)),0.05F,5000);
         if(temporal_enabled_){
             const float jitter_x=halton(frame_index_+1,2)-0.5F,jitter_y=halton(frame_index_+1,3)-0.5F;
             projection.r[2]=XMVectorAdd(projection.r[2],XMVectorSet(jitter_x*2.0F/render_width_,-jitter_y*2.0F/render_height_,0,0));
         }
         const XMMATRIX view_projection=view*projection;
-        current_sun_=active_sun(world);current_render_settings_=world.render_settings;build_dynamic_gi_sources(world);
+        current_sun_=active_sun(world);current_render_settings_=world.render_settings;
+        build_local_lights(world);build_dynamic_gi_sources(world);
         const XMVECTOR light_direction=XMVector3Normalize(XMVectorSet(current_sun_.direction.x,current_sun_.direction.y,current_sun_.direction.z,0));
         const XMVECTOR light_target=camera_target,light_position=XMVectorSubtract(light_target,XMVectorScale(light_direction,45.0F));
         const XMVECTOR world_up=std::abs(XMVectorGetY(light_direction))>0.98F?XMVectorSet(0,0,1,0):XMVectorSet(0,1,0,0);
         const XMMATRIX light_view=XMMatrixLookAtLH(light_position,light_target,world_up);
         const XMMATRIX light_projection=XMMatrixOrthographicLH(60,60,0.1F,100);
+        const float camera_fov=active_fov(world);
+        const float camera_aspect=float(render_width_)/float(std::max(1,render_height_));
+        std::vector<PreparedDraw> prepared_draws;
+        try{
+            prepared_draws=prepare_draw_items(world,view,light_view,camera_fov,camera_aspect);
+        }catch(const std::exception& exception){
+            error="Renderer visibility preparation failed: "+std::string(exception.what());
+            return false;
+        }catch(...){
+            error="Renderer visibility preparation failed with an unknown exception.";
+            return false;
+        }
         const auto shadow_start=std::chrono::steady_clock::now();
-        draw_shadow(world,light_view,light_view*light_projection);
+        ID3D11ShaderResourceView* no_spot_shadow=nullptr;
+        context_->PSSetShaderResources(13,1,&no_spot_shadow);
+        context_->PSSetShaderResources(14,1,&no_spot_shadow);
+        draw_shadow(world,light_view*light_projection,prepared_draws);
+        draw_spot_shadow(world,prepared_draws);
+        draw_point_shadow(world,prepared_draws);
         if(!skinning_error_.empty()){error=skinning_error_;return false;}
         shadow_wall_ms_=std::chrono::duration<float,std::milli>(std::chrono::steady_clock::now()-shadow_start).count();
         capture_stage("shadow_complete");
@@ -394,23 +457,21 @@ public:
         ID3D11RenderTargetView* scene_targets[]={scene_target_.Get(),motion_target_.Get()};
         context_->OMSetRenderTargets(2,scene_targets,depth_view_.Get());
         bind_geometry();context_->VSSetShader(vertex_shader_.Get(),nullptr,0);context_->PSSetShader(pixel_shader_.Get(),nullptr,0);
-        context_->PSSetShaderResources(0,1,shadow_srv_.GetAddressOf());context_->PSSetSamplers(0,1,shadow_sampler_.GetAddressOf());context_->PSSetSamplers(1,1,material_sampler_.GetAddressOf());
-        for(const auto& [entity,material]:world.renderables){
-            const auto transform=world.transforms.find(entity);
-            if(transform==world.transforms.end())continue;
-            GpuMesh* render_mesh=is_builtin_cube(world,material)?nullptr:imported_mesh(world,material.mesh_asset);
-            XMVECTOR bounds_center{};float bounds_radius{};
-            const float camera_aspect=float(width_)/float(std::max(1,height_));
-            bool in_view=true;
-            if(material.skin_binding.empty())in_view=render_mesh?
-                (!render_sphere(transform->second,render_mesh,bounds_center,bounds_radius)||
-                 sphere_intersects_camera_frustum(bounds_center,bounds_radius,view,active_fov(world),camera_aspect)):
-                cube_intersects_camera_frustum(transform->second,view,active_fov(world),camera_aspect);
-            if(!in_view){
-                previous_transforms_[entity]=transform->second;
+        context_->PSSetShaderResources(0,1,shadow_srv_.GetAddressOf());context_->PSSetSamplers(0,1,shadow_sampler_.GetAddressOf());
+        context_->PSSetShaderResources(13,1,spot_shadow_srv_.GetAddressOf());
+        context_->PSSetShaderResources(14,1,point_shadow_srv_.GetAddressOf());
+        ID3D11SamplerState* active_sampler=world.render_settings.texture_filter=="nearest"?point_sampler_.Get():material_sampler_.Get();
+        context_->PSSetSamplers(1,1,&active_sampler);
+        for(const auto& prepared:prepared_draws){
+            const auto entity=prepared.entity;
+            const auto& material=*prepared.material;
+            const auto& transform=*prepared.transform;
+            GpuMesh* render_mesh=prepared.mesh;
+            if(!prepared.camera_visible){
+                previous_transforms_[entity]=transform;
                 continue;
             }
-            const auto environment=reflection_environment(world,transform->second.position);
+            const auto environment=reflection_environment(world,transform.position);
             current_environment_intensity_=environment.second;
             bind_skinning(world,material.skin_binding,render_mesh);
             if(!skinning_error_.empty()){error=skinning_error_;return false;}
@@ -425,21 +486,31 @@ public:
             };
             context_->PSSetShaderResources(1,6,maps);
             const auto previous=previous_transforms_.find(entity);
-            const Transform& previous_transform=previous==previous_transforms_.end()?transform->second:previous->second;
-            update_constants(transform->second,previous_transform,material,view_projection,
+            const Transform& previous_transform=previous==previous_transforms_.end()?transform:previous->second;
+            update_constants(transform,previous_transform,material,view_projection,
                              previous_view_projection_valid_?previous_view_projection_:view_projection,light_view*light_projection,eye);
             context_->DrawIndexed(index_count,0,0);
             ++submitted_geometry_draws_;
             unbind_skinning();
-            previous_transforms_[entity]=transform->second;
+            previous_transforms_[entity]=transform;
         }
         capture_stage("geometry_complete");
         geometry_wall_ms_=std::chrono::duration<float,std::milli>(std::chrono::steady_clock::now()-geometry_start).count();
         const auto post_start=std::chrono::steady_clock::now();
         ID3D11ShaderResourceView* none[10]={};context_->PSSetShaderResources(0,10,none);
+        context_->PSSetShaderResources(13,1,&no_spot_shadow);
+        context_->PSSetShaderResources(14,1,&no_spot_shadow);
         const int write_history=1-history_index_;
         context_->OMSetRenderTargets(1,history_target_[write_history].GetAddressOf(),nullptr);
-        D3D11_VIEWPORT output_viewport{0,0,float(width_),float(height_),0,1};context_->RSSetViewports(1,&output_viewport);
+        D3D11_VIEWPORT output_viewport{0,0,float(width_),float(height_),0,1};
+        if(world.render_settings.integer_scale){
+            const int scale=std::max(1,std::min(width_/std::max(1,render_width_),height_/std::max(1,render_height_)));
+            const int scaled_width=render_width_*scale,scaled_height=render_height_*scale;
+            output_viewport.TopLeftX=float((width_-scaled_width)/2);output_viewport.TopLeftY=float((height_-scaled_height)/2);
+            output_viewport.Width=float(scaled_width);output_viewport.Height=float(scaled_height);
+            const float letterbox[]={0,0,0,1};context_->ClearRenderTargetView(history_target_[write_history].Get(),letterbox);
+        }
+        context_->RSSetViewports(1,&output_viewport);
         context_->IASetInputLayout(nullptr);context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context_->VSSetShader(post_vertex_shader_.Get(),nullptr,0);context_->PSSetShader(temporal_shader_.Get(),nullptr,0);
         update_post_constants(world.render_settings.sharpness);
@@ -447,6 +518,7 @@ public:
         context_->PSSetShaderResources(7,3,temporal_inputs);context_->Draw(3,0);
         context_->PSSetShaderResources(7,3,none);
         context_->OMSetRenderTargets(1,display_target_.GetAddressOf(),nullptr);
+        D3D11_VIEWPORT display_viewport{0,0,float(width_),float(height_),0,1};context_->RSSetViewports(1,&display_viewport);
         context_->ClearRenderTargetView(display_target_.Get(),clear);
         context_->PSSetShader(display_shader_.Get(),nullptr,0);
         context_->PSSetShaderResources(9,1,history_resource_[write_history].GetAddressOf());context_->Draw(3,0);
@@ -489,6 +561,10 @@ public:
                   std::to_string(static_cast<unsigned long>(device_->GetDeviceRemovedReason()))+").";
             return false;
         }
+        const auto final_job_stats=render_jobs_.stats();
+        render_job_worker_count_=final_job_stats.worker_count;
+        render_jobs_submitted_=final_job_stats.submitted;
+        render_jobs_completed_=final_job_stats.completed;
         ++frame_index_;error.clear();return true;
     }
     bool capture(const std::filesystem::path& path,std::string& error){
@@ -559,7 +635,11 @@ public:
         error.clear();return true;
     }
     bool ready()const noexcept{return device_&&swap_chain_&&render_target_&&display_target_&&back_buffer_;}
-    GpuRenderProfile profile()const noexcept{return {average_gpu_ms_,current_render_scale_,render_width_,render_height_,temporal_enabled_,dynamic_resolution_active_,gpu_skinned_draws_,cpu_skinned_draws_,submitted_geometry_draws_,submitted_shadow_draws_,resolved_gpu_samples_ms_,resolved_gpu_sample_count_,vsync_,gpu_skin_stream_cache_.size(),gpu_skin_cache_.size(),present_wall_ms_,cpu_skin_wall_ms_,shadow_wall_ms_,geometry_wall_ms_,post_wall_ms_,inverse_bind_reads_,inverse_bind_cache_hits_,ui_compositions_,ui_texture_creations_,ui_image_decodes_,ui_bitmap_ms_,ui_draw_ms_,ui_copy_ms_,ui_text_ms_,ui_blend_ms_,ui_upload_ms_,average_gpu_work_ms_,history_allocations_};}
+    GpuRenderProfile profile()const noexcept{
+        const float latest_gpu_ms=resolved_gpu_sample_count_?
+            resolved_gpu_samples_ms_[resolved_gpu_sample_count_-1]:0.0F;
+        return {latest_gpu_ms,current_render_scale_,render_width_,render_height_,temporal_enabled_,dynamic_resolution_active_,gpu_skinned_draws_,cpu_skinned_draws_,submitted_geometry_draws_,submitted_shadow_draws_,resolved_gpu_samples_ms_,resolved_gpu_sample_count_,vsync_,gpu_skin_stream_cache_.size(),gpu_skin_cache_.size(),present_wall_ms_,cpu_skin_wall_ms_,shadow_wall_ms_,geometry_wall_ms_,post_wall_ms_,inverse_bind_reads_,inverse_bind_cache_hits_,ui_compositions_,ui_texture_creations_,ui_image_decodes_,ui_bitmap_ms_,ui_draw_ms_,ui_copy_ms_,ui_text_ms_,ui_blend_ms_,ui_upload_ms_,average_gpu_work_ms_,history_allocations_,render_job_worker_count_,render_jobs_submitted_,render_jobs_completed_,visible_draws_,culled_draws_,visibility_preparation_ms_,cpu_skin_jobs_submitted_,cpu_skin_jobs_completed_,cpu_skin_source_vertices_,cpu_skin_render_vertices_};
+    }
     GpuAdapterInfo adapter_info()const{return adapter_info_;}
 private:
     bool draw_ui(const World& world,std::string& error){
@@ -774,6 +854,14 @@ private:
     }
     struct CpuSkinFrame{std::vector<Vertex> vertices;std::vector<XMFLOAT3> skinned_positions;std::vector<std::uint8_t> has_skin;ComPtr<ID3D11Buffer> gpu_vertices;std::uint64_t frame{std::numeric_limits<std::uint64_t>::max()};std::uint64_t gpu_frame{std::numeric_limits<std::uint64_t>::max()};};
     struct GpuMesh{ComPtr<ID3D11Buffer> vertices;ComPtr<ID3D11Buffer> indices;UINT index_count{};std::vector<Vertex> source_vertices;std::vector<std::uint32_t> source_position_indices;XMFLOAT3 bounds_center{};float bounds_radius{};bool bounds_valid{false};std::uint64_t skin_frame{std::numeric_limits<std::uint64_t>::max()};std::string skin_binding_id;bool cpu_skin_active{false};std::unordered_map<std::string,CpuSkinFrame> cpu_skin_frames;};
+    struct PreparedDraw{
+        EntityId entity{0};
+        const Renderable* material{nullptr};
+        const Transform* transform{nullptr};
+        GpuMesh* mesh{nullptr};
+        bool camera_visible{true};
+        bool shadow_visible{true};
+    };
     struct CpuSkinData{std::vector<XMFLOAT3> rest_positions;std::vector<std::uint32_t> offsets,joint_indices;std::vector<float> weights;bool valid{false};};
     struct GpuSkinData{ComPtr<ID3D11Buffer> vertices,palette,influences;ComPtr<ID3D11ShaderResourceView> vertex_srv,palette_srv,influence_srv;std::size_t joint_count{};std::uint64_t frame{std::numeric_limits<std::uint64_t>::max()};bool valid{false};};
     struct GpuSkinStreams{ComPtr<ID3D11Buffer> vertices,influences;ComPtr<ID3D11ShaderResourceView> vertex_srv,influence_srv;};
@@ -825,6 +913,71 @@ private:
             }
         }
         D3D11_BUFFER_DESC desc{};desc.Usage=D3D11_USAGE_DYNAMIC;desc.CPUAccessFlags=D3D11_CPU_ACCESS_WRITE;desc.BindFlags=D3D11_BIND_VERTEX_BUFFER;desc.ByteWidth=static_cast<UINT>(output.size()*sizeof(Vertex));D3D11_SUBRESOURCE_DATA data{output.data()};if(FAILED(device_->CreateBuffer(&desc,&data,&mesh.vertices)))return nullptr;desc.Usage=D3D11_USAGE_IMMUTABLE;desc.CPUAccessFlags=0;desc.BindFlags=D3D11_BIND_INDEX_BUFFER;desc.ByteWidth=static_cast<UINT>(output_indices.size()*sizeof(std::uint32_t));data.pSysMem=output_indices.data();if(FAILED(device_->CreateBuffer(&desc,&data,&mesh.indices)))return nullptr;mesh.index_count=static_cast<UINT>(output_indices.size());mesh.source_vertices=std::move(output);mesh.source_position_indices=std::move(source_position_indices);mesh_cache_[id]=std::move(mesh);return &mesh_cache_[id];
+    }
+    std::vector<PreparedDraw> prepare_draw_items(
+        const World& world,XMMATRIX view,XMMATRIX light_view,float fov,float aspect){
+        const auto started=std::chrono::steady_clock::now();
+        std::vector<EntityId> entities;entities.reserve(world.renderables.size());
+        for(const auto& [entity,material]:world.renderables){
+            static_cast<void>(material);
+            if(world.transforms.contains(entity)&&world.entity_render_resident(entity))entities.push_back(entity);
+        }
+        std::sort(entities.begin(),entities.end());
+        std::vector<PreparedDraw> prepared;prepared.reserve(entities.size());
+        const auto camera_position = active_camera(world);
+        for(const EntityId entity:entities){
+            const auto& material=world.renderables.at(entity);
+            GpuMesh* mesh=is_builtin_cube(world,material)?nullptr:imported_mesh(world,material.mesh_asset);
+            const auto& transform = world.transforms.at(entity);
+            const auto role = world.roles.find(entity);
+            const bool camera_owner = role != world.roles.end() && (
+                role->second == "player" || role->second == "xr_origin" || role->second == "ar_session");
+            const double camera_dx = transform.position.x - camera_position.x;
+            const double camera_dy = transform.position.y - camera_position.y;
+            const double camera_dz = transform.position.z - camera_position.z;
+            const bool inside_camera_owner = camera_owner &&
+                camera_dx * camera_dx + camera_dy * camera_dy + camera_dz * camera_dz < 2.25 * 2.25;
+            // A first-person camera is physically inside its owning character.
+            // Rendering the complete third-person body from that point fills the
+            // frame with clipped skin. Keep its shadow, but omit it from the
+            // camera pass; first-person arms/weapons remain separate entities.
+            prepared.push_back({entity,&material,&transform,mesh,!inside_camera_owner,material.casts_shadow});
+        }
+        // Visibility tests are intentionally lightweight.  Submitting one future for every
+        // 32 draws made queue/future management dominate large scenes (625 jobs for 20k
+        // draws).  Keep enough batches to balance uneven imported-mesh work without
+        // overwhelming the workers with scheduler overhead.
+        const auto visibility_workers=std::max<std::size_t>(1,render_jobs_.worker_count());
+        const auto visibility_grain=std::max<std::size_t>(256,
+            (prepared.size()+visibility_workers*4-1)/(visibility_workers*4));
+        render_jobs_.parallel_for(prepared.size(),visibility_grain,[&](std::size_t begin,std::size_t end){
+            for(std::size_t index=begin;index<end;++index){
+                auto& item=prepared[index];const auto& material=*item.material;const auto& transform=*item.transform;
+                if(item.camera_visible && material.skin_binding.empty()){
+                    XMVECTOR center{};float radius{};
+                    item.camera_visible=item.mesh?
+                        (!render_sphere(transform,item.mesh,center,radius)||
+                         sphere_intersects_camera_frustum(center,radius,view,fov,aspect)):
+                        cube_intersects_camera_frustum(transform,view,fov,aspect);
+                    if(item.shadow_visible){
+                        item.shadow_visible=item.mesh?
+                            (!render_sphere(transform,item.mesh,center,radius)||
+                             sphere_intersects_shadow_volume(center,radius,light_view)):
+                            cube_intersects_shadow_volume(transform,light_view);
+                    }
+                }
+            }
+        });
+        const auto stats=render_jobs_.stats();
+        render_job_worker_count_=stats.worker_count;
+        render_jobs_submitted_=stats.submitted;
+        render_jobs_completed_=stats.completed;
+        visible_draws_=static_cast<std::size_t>(std::count_if(
+            prepared.begin(),prepared.end(),[](const PreparedDraw& item){return item.camera_visible;}));
+        culled_draws_=prepared.size()-visible_draws_;
+        visibility_preparation_ms_=std::chrono::duration<float,std::milli>(
+            std::chrono::steady_clock::now()-started).count();
+        return prepared;
     }
     template<typename Value>static bool read_binary(const std::filesystem::path& path,std::size_t count,std::vector<Value>& output){if(count>320000000U)return false;std::ifstream stream(path,std::ios::binary|std::ios::ate);if(!stream)return false;const auto size=stream.tellg();if(size<0||static_cast<std::uint64_t>(size)<count*sizeof(Value))return false;stream.seekg(0);output.resize(count);stream.read(reinterpret_cast<char*>(output.data()),static_cast<std::streamsize>(count*sizeof(Value)));return bool(stream);}
     bool build_skin_matrix_palette(const World& world,const std::string& skin_id,std::vector<Matrix4>& palette,std::string& error){
@@ -900,8 +1053,32 @@ private:
             auto& has_skin=cache?cache->has_skin:fresh_has_skin;
             skinned_positions.resize(data.rest_positions.size());
             has_skin.assign(data.rest_positions.size(),0);
-            for(std::size_t source_index=0;source_index<data.rest_positions.size();++source_index){const auto& point=data.rest_positions[source_index];XMFLOAT3 position{};double total=0.0;for(std::size_t influence=data.offsets[source_index];influence<data.offsets[source_index+1];++influence){const auto joint=data.joint_indices[influence];if(joint>=palette.size())return false;const double weight=data.weights[influence];const auto& matrix=palette[joint];position.x+=static_cast<float>((point.x*matrix[0]+point.y*matrix[4]+point.z*matrix[8]+matrix[12])*weight);position.y+=static_cast<float>((point.x*matrix[1]+point.y*matrix[5]+point.z*matrix[9]+matrix[13])*weight);position.z+=static_cast<float>((point.x*matrix[2]+point.y*matrix[6]+point.z*matrix[10]+matrix[14])*weight);total+=weight;}if(total>1.0e-8){position.x/=static_cast<float>(total);position.y/=static_cast<float>(total);position.z/=static_cast<float>(total);skinned_positions[source_index]=position;has_skin[source_index]=1;}}
-            for(std::size_t render_index=0;render_index<deformed->size();++render_index){const std::size_t source_index=mesh.source_position_indices[render_index];if(source_index>=skinned_positions.size())return false;if(has_skin[source_index])(*deformed)[render_index].position=skinned_positions[source_index];}
+            if(std::any_of(mesh.source_position_indices.begin(),mesh.source_position_indices.end(),
+                           [&](std::uint32_t source){return source>=skinned_positions.size();}))return false;
+            const auto jobs_before=render_jobs_.stats();
+            render_jobs_.parallel_for(data.rest_positions.size(),256,[&](std::size_t begin,std::size_t end){
+                for(std::size_t source_index=begin;source_index<end;++source_index){
+                    const auto& point=data.rest_positions[source_index];XMFLOAT3 position{};double total=0.0;
+                    for(std::size_t influence=data.offsets[source_index];influence<data.offsets[source_index+1];++influence){
+                        const auto joint=data.joint_indices[influence];const double weight=data.weights[influence];const auto& matrix=palette[joint];
+                        position.x+=static_cast<float>((point.x*matrix[0]+point.y*matrix[4]+point.z*matrix[8]+matrix[12])*weight);
+                        position.y+=static_cast<float>((point.x*matrix[1]+point.y*matrix[5]+point.z*matrix[9]+matrix[13])*weight);
+                        position.z+=static_cast<float>((point.x*matrix[2]+point.y*matrix[6]+point.z*matrix[10]+matrix[14])*weight);total+=weight;
+                    }
+                    if(total>1.0e-8){position.x/=static_cast<float>(total);position.y/=static_cast<float>(total);position.z/=static_cast<float>(total);skinned_positions[source_index]=position;has_skin[source_index]=1;}
+                }
+            });
+            render_jobs_.parallel_for(deformed->size(),512,[&](std::size_t begin,std::size_t end){
+                for(std::size_t render_index=begin;render_index<end;++render_index){
+                    const std::size_t source_index=mesh.source_position_indices[render_index];
+                    if(has_skin[source_index])(*deformed)[render_index].position=skinned_positions[source_index];
+                }
+            });
+            const auto jobs_after=render_jobs_.stats();
+            cpu_skin_jobs_submitted_+=jobs_after.submitted-jobs_before.submitted;
+            cpu_skin_jobs_completed_+=jobs_after.completed-jobs_before.completed;
+            cpu_skin_source_vertices_+=data.rest_positions.size();
+            cpu_skin_render_vertices_+=deformed->size();
             if(cache)cache->frame=frame_index_;
             upload=deformed;
         }
@@ -1095,7 +1272,7 @@ private:
         else if(average_gpu_work_ms_<target*0.82F)adaptive_render_scale_=std::min(maximum,adaptive_render_scale_+0.025F);
         gpu_timing_samples_=0;
     }
-    bool create_frame_resources(float scale,std::string& error){
+    bool create_frame_resources(float scale,std::string& error,int authored_width=0,int authored_height=0){
         if(width_<1||height_<1)return false;
         context_->OMSetRenderTargets(0,nullptr,nullptr);
         scene_texture_.Reset();scene_target_.Reset();scene_resource_.Reset();
@@ -1110,9 +1287,13 @@ private:
             for(int index=0;index<2;++index){history_texture_[index].Reset();history_target_[index].Reset();history_resource_[index].Reset();}
             history_valid_=false;history_index_=0;
         }
-        current_render_scale_=std::clamp(scale,0.25F,1.0F);
-        render_width_=std::max(1,static_cast<int>(std::lround(width_*current_render_scale_)));
-        render_height_=std::max(1,static_cast<int>(std::lround(height_*current_render_scale_)));
+        current_render_scale_=std::clamp(scale,0.01F,1.0F);
+        render_width_=authored_width>0?std::clamp(authored_width,1,width_):
+            std::max(1,static_cast<int>(std::lround(width_*current_render_scale_)));
+        render_height_=authored_height>0?std::clamp(authored_height,1,height_):
+            std::max(1,static_cast<int>(std::lround(height_*current_render_scale_)));
+        current_render_scale_=std::min(float(render_width_)/float(std::max(1,width_)),
+                                       float(render_height_)/float(std::max(1,height_)));
         if(!create_render_texture(render_width_,render_height_,DXGI_FORMAT_R16G16B16A16_FLOAT,scene_texture_,scene_target_,scene_resource_)||
            !create_render_texture(render_width_,render_height_,DXGI_FORMAT_R16G16_FLOAT,motion_texture_,motion_target_,motion_resource_)||
            (!reuse_history&&(!create_render_texture(width_,height_,DXGI_FORMAT_R16G16B16A16_FLOAT,history_texture_[0],history_target_[0],history_resource_[0])||
@@ -1127,7 +1308,65 @@ private:
         }
         error.clear();return true;
     }
-    bool create_shadow(std::string& error){D3D11_TEXTURE2D_DESC desc{};desc.Width=2048;desc.Height=2048;desc.MipLevels=1;desc.ArraySize=1;desc.Format=DXGI_FORMAT_R32_TYPELESS;desc.SampleDesc.Count=1;desc.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;if(FAILED(device_->CreateTexture2D(&desc,nullptr,&shadow_texture_))){error="Shadow-map allocation failed.";return false;}D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};dsv.Format=DXGI_FORMAT_D32_FLOAT;dsv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;device_->CreateDepthStencilView(shadow_texture_.Get(),&dsv,&shadow_view_);D3D11_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=DXGI_FORMAT_R32_FLOAT;srv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;srv.Texture2D.MipLevels=1;device_->CreateShaderResourceView(shadow_texture_.Get(),&srv,&shadow_srv_);return true;}
+    bool create_shadow_resource(UINT size,ComPtr<ID3D11Texture2D>& texture,
+                                ComPtr<ID3D11DepthStencilView>& view,
+                                ComPtr<ID3D11ShaderResourceView>& resource){
+        D3D11_TEXTURE2D_DESC desc{};desc.Width=size;desc.Height=size;desc.MipLevels=1;desc.ArraySize=1;
+        desc.Format=DXGI_FORMAT_R32_TYPELESS;desc.SampleDesc.Count=1;
+        desc.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;
+        if(FAILED(device_->CreateTexture2D(&desc,nullptr,&texture)))return false;
+        D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};dsv.Format=DXGI_FORMAT_D32_FLOAT;
+        dsv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2D;
+        if(FAILED(device_->CreateDepthStencilView(texture.Get(),&dsv,&view)))return false;
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=DXGI_FORMAT_R32_FLOAT;
+        srv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2D;srv.Texture2D.MipLevels=1;
+        return SUCCEEDED(device_->CreateShaderResourceView(texture.Get(),&srv,&resource));
+    }
+    bool create_spot_shadow_array(){
+        D3D11_TEXTURE2D_DESC desc{};desc.Width=1024;desc.Height=1024;desc.MipLevels=1;desc.ArraySize=4;
+        desc.Format=DXGI_FORMAT_R32_TYPELESS;desc.SampleDesc.Count=1;
+        desc.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;
+        if(FAILED(device_->CreateTexture2D(&desc,nullptr,&spot_shadow_texture_)))return false;
+        for(UINT slot=0;slot<spot_shadow_views_.size();++slot){
+            D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};dsv.Format=DXGI_FORMAT_D32_FLOAT;
+            dsv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+            dsv.Texture2DArray.MipSlice=0;dsv.Texture2DArray.FirstArraySlice=slot;
+            dsv.Texture2DArray.ArraySize=1;
+            if(FAILED(device_->CreateDepthStencilView(spot_shadow_texture_.Get(),&dsv,&spot_shadow_views_[slot])))return false;
+        }
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=DXGI_FORMAT_R32_FLOAT;
+        srv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DARRAY;srv.Texture2DArray.MipLevels=1;
+        srv.Texture2DArray.ArraySize=4;
+        return SUCCEEDED(device_->CreateShaderResourceView(spot_shadow_texture_.Get(),&srv,&spot_shadow_srv_));
+    }
+    bool create_point_shadow_array(){
+        D3D11_TEXTURE2D_DESC desc{};desc.Width=128;desc.Height=128;desc.MipLevels=1;desc.ArraySize=6;
+        desc.Format=DXGI_FORMAT_R32_TYPELESS;desc.SampleDesc.Count=1;
+        desc.BindFlags=D3D11_BIND_DEPTH_STENCIL|D3D11_BIND_SHADER_RESOURCE;
+        if(FAILED(device_->CreateTexture2D(&desc,nullptr,&point_shadow_texture_)))return false;
+        for(UINT face=0;face<point_shadow_views_.size();++face){
+            D3D11_DEPTH_STENCIL_VIEW_DESC dsv{};dsv.Format=DXGI_FORMAT_D32_FLOAT;
+            dsv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+            dsv.Texture2DArray.MipSlice=0;dsv.Texture2DArray.FirstArraySlice=face;
+            dsv.Texture2DArray.ArraySize=1;
+            if(FAILED(device_->CreateDepthStencilView(point_shadow_texture_.Get(),&dsv,&point_shadow_views_[face])))return false;
+        }
+        D3D11_DEPTH_STENCIL_VIEW_DESC array_dsv{};array_dsv.Format=DXGI_FORMAT_D32_FLOAT;
+        array_dsv.ViewDimension=D3D11_DSV_DIMENSION_TEXTURE2DARRAY;
+        array_dsv.Texture2DArray.MipSlice=0;array_dsv.Texture2DArray.ArraySize=6;
+        if(FAILED(device_->CreateDepthStencilView(point_shadow_texture_.Get(),&array_dsv,&point_shadow_array_view_)))return false;
+        D3D11_SHADER_RESOURCE_VIEW_DESC srv{};srv.Format=DXGI_FORMAT_R32_FLOAT;
+        srv.ViewDimension=D3D11_SRV_DIMENSION_TEXTURE2DARRAY;srv.Texture2DArray.MipLevels=1;
+        srv.Texture2DArray.ArraySize=6;
+        return SUCCEEDED(device_->CreateShaderResourceView(point_shadow_texture_.Get(),&srv,&point_shadow_srv_));
+    }
+    bool create_shadow(std::string& error){
+        if(!create_shadow_resource(2048,shadow_texture_,shadow_view_,shadow_srv_)||
+           !create_spot_shadow_array()||!create_point_shadow_array()){
+            error="Shadow-map allocation failed.";return false;
+        }
+        return true;
+    }
     UINT bind_geometry(GpuMesh* mesh=nullptr){UINT stride=sizeof(Vertex),offset=0;context_->IASetInputLayout(layout_.Get());ID3D11Buffer* vertices_buffer=mesh?mesh->vertices.Get():vertex_buffer_.Get();if(mesh&&mesh->cpu_skin_active){const auto cached=mesh->cpu_skin_frames.find(mesh->skin_binding_id);if(cached!=mesh->cpu_skin_frames.end()&&cached->second.gpu_vertices&&cached->second.gpu_frame==frame_index_)vertices_buffer=cached->second.gpu_vertices.Get();}context_->IASetVertexBuffers(0,1,&vertices_buffer,&stride,&offset);context_->IASetIndexBuffer(mesh?mesh->indices.Get():index_buffer_.Get(),mesh?DXGI_FORMAT_R32_UINT:DXGI_FORMAT_R16_UINT,0);context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);context_->VSSetConstantBuffers(0,1,constants_.GetAddressOf());context_->PSSetConstantBuffers(0,1,constants_.GetAddressOf());return mesh?mesh->index_count:static_cast<UINT>(std::size(indices));}
     XMMATRIX transform_matrix(const Transform& transform,const WorldVector3& origin)const{
         return XMMatrixScaling(transform.scale.x,transform.scale.y,transform.scale.z)*
@@ -1158,7 +1397,12 @@ private:
         D3D11_MAPPED_SUBRESOURCE mapped{};context_->Map(constants_.Get(),0,D3D11_MAP_WRITE_DISCARD,0,&mapped);
         auto* c=static_cast<Constants*>(mapped.pData);
         XMStoreFloat4x4(&c->world,XMMatrixTranspose(world));XMStoreFloat4x4(&c->view_projection,XMMatrixTranspose(vp));
-        XMStoreFloat4x4(&c->light_view_projection,XMMatrixTranspose(lvp));XMStoreFloat4x4(&c->previous_world,XMMatrixTranspose(previous_world));
+        XMStoreFloat4x4(&c->light_view_projection,XMMatrixTranspose(lvp));
+        for(std::size_t slot=0;slot<c->spot_shadow_view_projection.size();++slot)
+            XMStoreFloat4x4(&c->spot_shadow_view_projection[slot],XMMatrixTranspose(current_spot_shadow_view_projections_[slot]));
+        for(std::size_t face=0;face<c->point_shadow_view_projection.size();++face)
+            XMStoreFloat4x4(&c->point_shadow_view_projection[face],XMMatrixTranspose(current_point_shadow_view_projections_[face]));
+        XMStoreFloat4x4(&c->previous_world,XMMatrixTranspose(previous_world));
         XMStoreFloat4x4(&c->previous_view_projection,XMMatrixTranspose(previous_vp));
         c->base_metallic={material.base_color.x,material.base_color.y,material.base_color.z,material.metallic};
         c->light_roughness={current_sun_.direction.x,current_sun_.direction.y,current_sun_.direction.z,material.roughness};
@@ -1179,6 +1423,14 @@ private:
             if(dx*dx+dy*dy+dz*dz<1.0e-6F)c->bounce_color_intensity[index].w=0.0F;
         }
         c->bounce_settings={static_cast<float>(current_bounce_count_),0,0,0};
+        c->local_light_position_range=current_local_light_positions_;
+        c->local_light_direction_type=current_local_light_directions_;
+        c->local_light_color_intensity=current_local_light_colors_;
+        c->local_light_cone=current_local_light_cones_;
+        c->local_light_settings={static_cast<float>(current_local_light_count_),
+                                 static_cast<float>(current_spot_shadow_count_),0,0};
+        c->point_shadow_position_range=current_point_shadow_position_range_;
+        c->point_shadow_settings={current_point_shadow_enabled_?1.0F:0.0F,0,0,0};
         context_->Unmap(constants_.Get(),0);
     }
     void update_post_constants(float sharpness){
@@ -1273,29 +1525,81 @@ private:
                y+radius>=-30.0F&&y-radius<=30.0F&&
                z+radius>=0.1F&&z-radius<=100.0F;
     }
-    void draw_shadow(const World& world,XMMATRIX light_view,XMMATRIX lvp){
+    bool point_shadow_in_range(const PreparedDraw& item)const{
+        XMVECTOR center{};float radius{};
+        if(item.mesh){
+            if(!render_sphere(*item.transform,item.mesh,center,radius))return true;
+        }else{
+            radius=cube_radius(*item.transform);
+            center=XMVectorSet(
+                static_cast<float>(item.transform->position.x-current_render_origin_.x),
+                static_cast<float>(item.transform->position.y-current_render_origin_.y),
+                static_cast<float>(item.transform->position.z-current_render_origin_.z),1);
+        }
+        const XMVECTOR light=XMVectorSet(current_point_shadow_position_range_.x,
+                                         current_point_shadow_position_range_.y,
+                                         current_point_shadow_position_range_.z,1);
+        const float distance=XMVectorGetX(XMVector3Length(XMVectorSubtract(center,light)));
+        return distance-radius<=current_point_shadow_position_range_.w;
+    }
+    void draw_shadow(const World& world,XMMATRIX lvp,const std::vector<PreparedDraw>& prepared){
         context_->ClearDepthStencilView(shadow_view_.Get(),D3D11_CLEAR_DEPTH,1,0);
         if(!current_sun_.casts_shadow)return;
         context_->OMSetRenderTargets(0,nullptr,shadow_view_.Get());context_->RSSetState(shadow_rasterizer_.Get());
         D3D11_VIEWPORT viewport{0,0,2048,2048,0,1};context_->RSSetViewports(1,&viewport);
         context_->VSSetShader(shadow_shader_.Get(),nullptr,0);context_->PSSetShader(nullptr,nullptr,0);
-        for(const auto& [entity,material]:world.renderables){
-            const auto transform=world.transforms.find(entity);
-            if(!material.casts_shadow||transform==world.transforms.end())continue;
-            GpuMesh* mesh=is_builtin_cube(world,material)?nullptr:imported_mesh(world,material.mesh_asset);
-            XMVECTOR bounds_center{};float bounds_radius{};
-            bool in_shadow=true;
-            if(material.skin_binding.empty())in_shadow=mesh?
-                (!render_sphere(transform->second,mesh,bounds_center,bounds_radius)||
-                 sphere_intersects_shadow_volume(bounds_center,bounds_radius,light_view)):
-                cube_intersects_shadow_volume(transform->second,light_view);
-            if(!in_shadow)continue;
+        for(const auto& item:prepared){
+            if(!item.shadow_visible)continue;
+            const auto& material=*item.material;
+            const auto& transform=*item.transform;
+            GpuMesh* mesh=item.mesh;
             bind_skinning(world,material.skin_binding,mesh);
             if(!skinning_error_.empty())return;
             const UINT count=bind_geometry(mesh);
-            update_constants(transform->second,transform->second,material,XMMatrixIdentity(),XMMatrixIdentity(),lvp,XMVectorZero());
+            update_constants(transform,transform,material,XMMatrixIdentity(),XMMatrixIdentity(),lvp,XMVectorZero());
             context_->DrawIndexed(count,0,0);++submitted_shadow_draws_;unbind_skinning();
         }
+        context_->RSSetState(default_rasterizer_.Get());
+    }
+    void draw_spot_shadow(const World& world,const std::vector<PreparedDraw>& prepared){
+        for(auto& view:spot_shadow_views_)context_->ClearDepthStencilView(view.Get(),D3D11_CLEAR_DEPTH,1,0);
+        if(current_spot_shadow_count_==0)return;
+        context_->RSSetState(shadow_rasterizer_.Get());
+        D3D11_VIEWPORT viewport{0,0,1024,1024,0,1};context_->RSSetViewports(1,&viewport);
+        context_->VSSetShader(shadow_shader_.Get(),nullptr,0);context_->PSSetShader(nullptr,nullptr,0);
+        for(std::size_t slot=0;slot<current_spot_shadow_count_;++slot){
+            context_->OMSetRenderTargets(0,nullptr,spot_shadow_views_[slot].Get());
+            for(const auto& item:prepared){
+                if(!item.material->casts_shadow)continue;
+                const auto& material=*item.material;const auto& transform=*item.transform;GpuMesh* mesh=item.mesh;
+                bind_skinning(world,material.skin_binding,mesh);if(!skinning_error_.empty())return;
+                const UINT count=bind_geometry(mesh);
+                update_constants(transform,transform,material,XMMatrixIdentity(),XMMatrixIdentity(),
+                                 current_spot_shadow_view_projections_[slot],XMVectorZero());
+                context_->DrawIndexed(count,0,0);++submitted_shadow_draws_;unbind_skinning();
+            }
+        }
+        context_->RSSetState(default_rasterizer_.Get());
+    }
+    void draw_point_shadow(const World& world,const std::vector<PreparedDraw>& prepared){
+        context_->ClearDepthStencilView(point_shadow_array_view_.Get(),D3D11_CLEAR_DEPTH,1,0);
+        if(!current_point_shadow_enabled_)return;
+        context_->RSSetState(shadow_rasterizer_.Get());
+        D3D11_VIEWPORT viewport{0,0,128,128,0,1};context_->RSSetViewports(1,&viewport);
+        context_->OMSetRenderTargets(0,nullptr,point_shadow_array_view_.Get());
+        context_->VSSetShader(point_shadow_vertex_shader_.Get(),nullptr,0);
+        context_->GSSetShader(point_shadow_geometry_shader_.Get(),nullptr,0);
+        context_->GSSetConstantBuffers(0,1,constants_.GetAddressOf());context_->PSSetShader(nullptr,nullptr,0);
+        for(const auto& item:prepared){
+            if(!item.material->casts_shadow||!point_shadow_in_range(item))continue;
+            const auto& material=*item.material;const auto& transform=*item.transform;GpuMesh* mesh=item.mesh;
+            bind_skinning(world,material.skin_binding,mesh);if(!skinning_error_.empty())return;
+            const UINT count=bind_geometry(mesh);
+            update_constants(transform,transform,material,XMMatrixIdentity(),XMMatrixIdentity(),
+                             XMMatrixIdentity(),XMVectorZero());
+            context_->DrawIndexed(count,0,0);++submitted_shadow_draws_;unbind_skinning();
+        }
+        context_->GSSetShader(nullptr,nullptr,0);
         context_->RSSetState(default_rasterizer_.Get());
     }
     std::pair<std::string,float> reflection_environment(const World& world,const WorldVector3& position)const{
@@ -1316,9 +1620,92 @@ private:
         return {world.render_settings.environment_texture,world.render_settings.environment_intensity};
     }
     DirectionalLight active_sun(const World& world)const{
-        DirectionalLight result{};float best=-1.0F;
-        for(const auto& [unused,light]:world.lights){static_cast<void>(unused);if(light.intensity>best){result=light;best=light.intensity;}}
+        DirectionalLight result{};result.intensity=0.0F;float best=-1.0F;
+        for(const auto& [unused,light]:world.lights){static_cast<void>(unused);if(light.type==LightType::directional&&light.enabled&&light.intensity>best){result=light;best=light.intensity;}}
         return result;
+    }
+    void build_local_lights(const World& world){
+        current_local_light_count_=0;current_local_light_positions_.fill({0,0,0,0});
+        current_local_light_directions_.fill({0,0,1,0});current_local_light_colors_.fill({0,0,0,0});
+        current_local_light_cones_.fill({0,0,-1,0});
+        current_spot_shadow_count_=0;
+        current_spot_shadow_view_projections_.fill(XMMatrixIdentity());
+        current_point_shadow_enabled_=false;current_point_shadow_view_projections_.fill(XMMatrixIdentity());
+        current_point_shadow_face_views_.fill(XMMatrixIdentity());
+        current_point_shadow_position_range_={0,0,0,0};
+        struct Candidate{
+            EntityId entity;XMFLOAT4 position,direction,color,cone;float score;
+            float outer_cone_degrees;bool casts_shadow;
+        };
+        std::vector<Candidate> candidates;
+        for(const auto& [entity,light]:world.lights){
+            if(light.type==LightType::directional||!light.enabled||light.intensity<=0.0F)continue;
+            const auto transform=world.transforms.find(entity);if(transform==world.transforms.end())continue;
+            XMVECTOR direction=XMVector3TransformNormal(
+                XMVectorSet(light.direction.x,light.direction.y,light.direction.z,0),
+                XMMatrixRotationRollPitchYaw(
+                    XMConvertToRadians(transform->second.rotation.x),
+                    XMConvertToRadians(transform->second.rotation.y),
+                    XMConvertToRadians(transform->second.rotation.z)));
+            direction=XMVector3Normalize(direction);XMFLOAT3 authored_direction{};XMStoreFloat3(&authored_direction,direction);
+            constexpr float radians=3.14159265358979323846F/180.0F;
+            candidates.push_back({entity,
+                {static_cast<float>(transform->second.position.x-current_render_origin_.x),
+                 static_cast<float>(transform->second.position.y-current_render_origin_.y),
+                 static_cast<float>(transform->second.position.z-current_render_origin_.z),light.range},
+                {authored_direction.x,authored_direction.y,authored_direction.z,
+                 light.type==LightType::spot?2.0F:1.0F},
+                {light.color.x,light.color.y,light.color.z,light.intensity},
+                {std::cos(light.inner_cone_degrees*radians),
+                 std::cos(light.outer_cone_degrees*radians),-1,0},
+                light.intensity*light.range,light.outer_cone_degrees,light.casts_shadow});
+        }
+        std::sort(candidates.begin(),candidates.end(),[](const Candidate& left,const Candidate& right){
+            if(left.score!=right.score)return left.score>right.score;return left.entity<right.entity;
+        });
+        current_local_light_count_=std::min(candidates.size(),current_local_light_positions_.size());
+        for(std::size_t index=0;index<current_local_light_count_;++index){
+            current_local_light_positions_[index]=candidates[index].position;
+            current_local_light_directions_[index]=candidates[index].direction;
+            current_local_light_colors_[index]=candidates[index].color;
+            current_local_light_cones_[index]=candidates[index].cone;
+            const auto& candidate=candidates[index];
+            if(current_spot_shadow_count_<current_spot_shadow_view_projections_.size()&&
+               candidate.casts_shadow&&candidate.direction.w>1.5F){
+                const std::size_t slot=current_spot_shadow_count_++;
+                const XMVECTOR position=XMVectorSet(candidate.position.x,candidate.position.y,candidate.position.z,1);
+                const XMVECTOR direction=XMVector3Normalize(XMVectorSet(
+                    candidate.direction.x,candidate.direction.y,candidate.direction.z,0));
+                const XMVECTOR up=std::abs(XMVectorGetY(direction))>0.98F?
+                    XMVectorSet(0,0,1,0):XMVectorSet(0,1,0,0);
+                const XMMATRIX view=XMMatrixLookAtLH(position,XMVectorAdd(position,direction),up);
+                const float field_of_view=std::clamp(candidate.outer_cone_degrees*2.0F,1.0F,175.0F);
+                const XMMATRIX projection=XMMatrixPerspectiveFovLH(
+                    XMConvertToRadians(field_of_view),1.0F,0.05F,std::max(0.1F,candidate.position.w));
+                current_spot_shadow_view_projections_[slot]=view*projection;
+                current_local_light_cones_[index].z=static_cast<float>(slot);
+            }
+            if(!current_point_shadow_enabled_&&candidate.casts_shadow&&candidate.direction.w<1.5F){
+                const XMVECTOR position=XMVectorSet(candidate.position.x,candidate.position.y,candidate.position.z,1);
+                const std::array<XMVECTOR,6> directions{
+                    XMVectorSet(1,0,0,0),XMVectorSet(-1,0,0,0),XMVectorSet(0,1,0,0),
+                    XMVectorSet(0,-1,0,0),XMVectorSet(0,0,1,0),XMVectorSet(0,0,-1,0)};
+                const std::array<XMVECTOR,6> up{
+                    XMVectorSet(0,1,0,0),XMVectorSet(0,1,0,0),XMVectorSet(0,0,-1,0),
+                    XMVectorSet(0,0,1,0),XMVectorSet(0,1,0,0),XMVectorSet(0,1,0,0)};
+                const XMMATRIX projection=XMMatrixPerspectiveFovLH(
+                    XM_PIDIV2,1.0F,0.05F,std::max(0.1F,candidate.position.w));
+                for(std::size_t face=0;face<directions.size();++face){
+                    current_point_shadow_face_views_[face]=
+                        XMMatrixLookAtLH(position,XMVectorAdd(position,directions[face]),up[face]);
+                    current_point_shadow_view_projections_[face]=
+                        current_point_shadow_face_views_[face]*projection;
+                }
+                current_point_shadow_position_range_=candidate.position;
+                current_local_light_cones_[index].w=1.0F;
+                current_point_shadow_enabled_=true;
+            }
+        }
     }
     void build_dynamic_gi_sources(const World& world){
         current_bounce_count_=0;current_bounce_positions_.fill({0,0,0,0});current_bounce_colors_.fill({0,0,0,0});
@@ -1355,6 +1742,19 @@ private:
     float current_environment_intensity_{1.0F},current_render_scale_{1.0F};
     DirectionalLight current_sun_{};RenderSettings current_render_settings_{};
     std::array<XMFLOAT4,8> current_bounce_positions_{},current_bounce_colors_{};std::size_t current_bounce_count_{0};
+    std::array<XMFLOAT4,8> current_local_light_positions_{},current_local_light_directions_{},
+        current_local_light_colors_{},current_local_light_cones_{};
+    std::size_t current_local_light_count_{0};
+    std::array<XMMATRIX,4> current_spot_shadow_view_projections_{
+        XMMatrixIdentity(),XMMatrixIdentity(),XMMatrixIdentity(),XMMatrixIdentity()};
+    std::size_t current_spot_shadow_count_{0};
+    std::array<XMMATRIX,6> current_point_shadow_view_projections_{
+        XMMatrixIdentity(),XMMatrixIdentity(),XMMatrixIdentity(),
+        XMMatrixIdentity(),XMMatrixIdentity(),XMMatrixIdentity()};
+    std::array<XMMATRIX,6> current_point_shadow_face_views_{
+        XMMatrixIdentity(),XMMatrixIdentity(),XMMatrixIdentity(),
+        XMMatrixIdentity(),XMMatrixIdentity(),XMMatrixIdentity()};
+    XMFLOAT4 current_point_shadow_position_range_{};bool current_point_shadow_enabled_{false};
     WorldVector3 current_render_origin_{},previous_render_origin_{};bool previous_render_origin_valid_{false};
     bool history_valid_{false},previous_view_projection_valid_{false};int history_index_{0};XMMATRIX previous_view_projection_{};
     std::size_t history_allocations_{0};
@@ -1370,6 +1770,13 @@ private:
     float present_wall_ms_{0.0F},cpu_skin_wall_ms_{0.0F};
     float shadow_wall_ms_{0.0F},geometry_wall_ms_{0.0F},post_wall_ms_{0.0F};
     std::size_t submitted_geometry_draws_{0},submitted_shadow_draws_{0};
+    JobSystem render_jobs_;
+    std::size_t render_job_worker_count_{0};
+    std::uint64_t render_jobs_submitted_{0},render_jobs_completed_{0};
+    std::size_t visible_draws_{0},culled_draws_{0};
+    float visibility_preparation_ms_{0.0F};
+    std::uint64_t cpu_skin_jobs_submitted_{0},cpu_skin_jobs_completed_{0};
+    std::size_t cpu_skin_source_vertices_{0},cpu_skin_render_vertices_{0};
     GpuAdapterInfo adapter_info_{};
     ComPtr<ID3D11Device> device_;ComPtr<ID3D11DeviceContext> context_;ComPtr<IDXGISwapChain> swap_chain_;
     ComPtr<ID2D1Factory1> d2d_factory_;ComPtr<ID2D1RenderTarget> ui_target_;
@@ -1390,16 +1797,20 @@ private:
     ComPtr<ID3D11BlendState> ui_blend_state_;
     ComPtr<ID3D11RenderTargetView> render_target_,display_target_,scene_target_,motion_target_;
     std::array<ComPtr<ID3D11RenderTargetView>,2> history_target_;
-    ComPtr<ID3D11Texture2D> back_buffer_,display_texture_,depth_texture_,shadow_texture_,scene_texture_,motion_texture_;
+    ComPtr<ID3D11Texture2D> back_buffer_,display_texture_,depth_texture_,shadow_texture_,spot_shadow_texture_,point_shadow_texture_,scene_texture_,motion_texture_;
     std::array<ComPtr<ID3D11Texture2D>,2> history_texture_;
     ComPtr<ID3D11DepthStencilView> depth_view_,shadow_view_;
-    ComPtr<ID3D11ShaderResourceView> shadow_srv_,white_texture_,normal_texture_,black_texture_,scene_resource_,motion_resource_;
+    std::array<ComPtr<ID3D11DepthStencilView>,4> spot_shadow_views_;
+    std::array<ComPtr<ID3D11DepthStencilView>,6> point_shadow_views_;
+    ComPtr<ID3D11DepthStencilView> point_shadow_array_view_;
+    ComPtr<ID3D11ShaderResourceView> shadow_srv_,spot_shadow_srv_,point_shadow_srv_,white_texture_,normal_texture_,black_texture_,scene_resource_,motion_resource_;
     std::array<ComPtr<ID3D11ShaderResourceView>,2> history_resource_;
-    ComPtr<ID3D11VertexShader> vertex_shader_,shadow_shader_,post_vertex_shader_;
+    ComPtr<ID3D11VertexShader> vertex_shader_,shadow_shader_,point_shadow_vertex_shader_,post_vertex_shader_;
+    ComPtr<ID3D11GeometryShader> point_shadow_geometry_shader_;
     ComPtr<ID3D11PixelShader> pixel_shader_,temporal_shader_,display_shader_,atmosphere_shader_,ui_shader_;
     RenderBackend requested_backend_{RenderBackend::automatic};
     ComPtr<ID3D11InputLayout> layout_;ComPtr<ID3D11Buffer> vertex_buffer_,index_buffer_,constants_,post_constants_,sky_constants_,skin_constants_;
-    ComPtr<ID3D11SamplerState> shadow_sampler_,material_sampler_;ComPtr<IWICImagingFactory> wic_;
+    ComPtr<ID3D11SamplerState> shadow_sampler_,material_sampler_,point_sampler_;ComPtr<IWICImagingFactory> wic_;
     ComPtr<ID3D11RasterizerState> default_rasterizer_,shadow_rasterizer_;
     std::unordered_map<std::string,ComPtr<ID3D11ShaderResourceView>> texture_cache_;std::unordered_map<std::string,GpuMesh> mesh_cache_;
     std::unordered_map<std::string,CpuSkinData> cpu_skin_cache_;

@@ -1772,6 +1772,8 @@ def _chunk_manifest_declarations(
             "path": path,
             "owner": "<module>",
             "kind": "module",
+            "requirement_ids": list(item.get("requirement_ids") or []),
+            "is_test": bool(item.get("is_test")),
         })
         for raw_symbol in item.get("public_symbols") or []:
             if isinstance(raw_symbol, dict):
@@ -1815,6 +1817,8 @@ def _chunk_manifest_declarations(
                 "kind": kind,
                 "existing_declaration": existing,
                 "inferred_from_request": inferred,
+                "requirement_ids": list(item.get("requirement_ids") or []),
+                "is_test": bool(item.get("is_test")),
             }
             seen_owners[owner] = row
             declarations.append(row)
@@ -1860,6 +1864,7 @@ def build_user_visible_implementation_plan(
                     "existing_declaration": bool(
                         declaration.get("existing_declaration")
                     ),
+                    "is_test": bool(declaration.get("is_test")),
                     "requirements": [],
                     "depends_on": [],
                     "resolution": [],
@@ -2237,6 +2242,19 @@ def build_project_edit_chunk_plan_stage(
         }
         for item in requirement_ledger
     ]
+    requested_requirement_ids = {
+        item["requirement_id"] for item in requirements if item["requirement_id"]
+    }
+    scoped_declarations = [
+        declaration
+        for declaration in declarations
+        if not list(declaration.get("requirement_ids") or [])
+        or requested_requirement_ids.intersection(
+            str(value) for value in declaration.get("requirement_ids") or []
+        )
+    ]
+    if scoped_declarations:
+        declarations = scoped_declarations
     grounding_packet = dict(grounding_packet or {})
     grounded_capabilities = [
         {

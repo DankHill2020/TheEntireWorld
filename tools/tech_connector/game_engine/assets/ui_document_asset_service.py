@@ -72,6 +72,14 @@ def validate_ui_document(values: Mapping[str, Any]) -> tuple[AssetValidationIssu
             issues.append(AssetValidationIssue("error", "ui_event", f"{identifier or index}: event name must be an identifier."))
         if kind == "image" and not str(widget.get("image_asset_id") or "").strip():
             issues.append(AssetValidationIssue("error", "ui_image", f"{identifier or index}: image asset ID is required."))
+        binding = str(widget.get("binding") or "")
+        if "\t" in binding or "\n" in binding or "\r" in binding:
+            issues.append(AssetValidationIssue("error", "ui_binding", f"{identifier or index}: binding contains invalid whitespace."))
+        precision = widget.get("precision", 0)
+        if not isinstance(precision, int) or isinstance(precision, bool) or not 0 <= precision <= 6:
+            issues.append(AssetValidationIssue("error", "ui_precision", f"{identifier or index}: precision must be an integer from 0 to 6."))
+        if str(widget.get("value_format") or "number") not in {"number", "clock"}:
+            issues.append(AssetValidationIssue("error", "ui_value_format", f"{identifier or index}: value_format must be number or clock."))
     for identifier, widget in by_id.items():
         parent_id = str(widget.get("parent_id") or "")
         if parent_id and parent_id not in by_id:
@@ -171,6 +179,29 @@ def audit_ui_document_accessibility(
     return tuple(issues)
 
 
+def accessible_focus_order(
+    values: Mapping[str, Any], *, viewport: tuple[int, int] | None = None,
+) -> list[dict[str, Any]]:
+    """Return the visible, named, operable focus targets for keyboard/gamepad UI."""
+    layout = layout_ui_document(values, viewport=viewport)
+    authored = {str(row["id"]): (index, row) for index, row in enumerate(values.get("widgets") or ())}
+    result: list[dict[str, Any]] = []
+    for widget in layout["widgets"]:
+        if widget["type"] != "button" or not widget["visible"]:
+            continue
+        index, source = authored[widget["id"]]
+        name = str(widget.get("accessible_name") or "").strip()
+        if not name:
+            raise ValueError(f"Focus target {widget['id']} has no accessible name.")
+        result.append({
+            "id": widget["id"], "accessible_name": name,
+            "on_activate": widget["on_activate"], "rect": list(widget["rect"]),
+            "tab_index": int(source.get("tab_index", index)), "source_index": index,
+        })
+    result.sort(key=lambda row: (row["tab_index"], row["source_index"]))
+    return result
+
+
 class UIDocumentAssetService:
     def __init__(self, project_root: str | Path, database: AssetDatabase) -> None:
         self.project_root = Path(project_root).resolve()
@@ -230,6 +261,9 @@ class UIDocumentAssetService:
     def preview(self, asset_id: str, *, viewport: tuple[int, int] | None = None) -> dict[str, Any]:
         return layout_ui_document(self.properties(asset_id), viewport=viewport)
 
+    def focus_order(self, asset_id: str, *, viewport: tuple[int, int] | None = None) -> list[dict[str, Any]]:
+        return accessible_focus_order(self.properties(asset_id), viewport=viewport)
+
     def cook(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         values = self.properties(asset_id)
         self._require_valid(values)
@@ -271,4 +305,4 @@ class UIDocumentAssetService:
         self.database.set_dependencies(asset_id, self._dependency_edges(asset_id, values))
 
 
-__all__ = ["UIDocumentAssetService", "audit_ui_document_accessibility", "layout_ui_document", "validate_ui_document"]
+__all__ = ["UIDocumentAssetService", "accessible_focus_order", "audit_ui_document_accessibility", "layout_ui_document", "validate_ui_document"]

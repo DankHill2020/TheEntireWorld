@@ -49,6 +49,19 @@ from tech_connector.services.project_edit_workflow_runner_attempt_finalize impor
 )
 
 
+def _bounded_attempt_indices(starting_attempt: int, max_attempts: int) -> range:
+    """Return a non-empty, strictly bounded retry sequence.
+
+    ``max_attempts`` is an absolute cap for a fresh run.  A resumed checkpoint
+    at or beyond that cap receives one final convergence check, but can never
+    turn the configured retry budget into an unbounded loop.
+    """
+
+    start = max(0, int(starting_attempt))
+    stop = max(start + 1, max(1, int(max_attempts)))
+    return range(start, stop)
+
+
 class _ProjectEditWorkflowRunner(
     _ProjectEditPlanningPhase,
     _ProjectEditContractPhase,
@@ -78,6 +91,7 @@ class _ProjectEditWorkflowRunner(
         approved_plan_id: str,
         plan_only: bool,
         original_prompt: str,
+        grounding_evidence: list[dict[str, Any]] | None = None,
     ) -> None:
         """Initialize shared workflow state.
 
@@ -107,6 +121,7 @@ class _ProjectEditWorkflowRunner(
         self.approved_plan_id = approved_plan_id
         self.plan_only = plan_only
         self.original_prompt = original_prompt
+        self.grounding_evidence = [dict(item) for item in (grounding_evidence or [])]
         self.harness_source = ""
 
     def run(self) -> ProjectEditWorkflowResult:
@@ -139,7 +154,9 @@ class _ProjectEditWorkflowRunner(
             run_timed_phase("requirements", self._run_requirement_phase)
             run_timed_phase("generation", self._run_generation_phase)
             run_timed_phase("verification", self._run_verification_phase)
-            for self.attempt in _deps.itertools.count(self.starting_attempt):
+            for self.attempt in _bounded_attempt_indices(
+                self.starting_attempt, self.max_attempts
+            ):
                 try:
                     run_timed_phase("attempt_prepare", self._run_attempt_prepare_phase)
                     run_timed_phase("attempt_synthesize", self._run_attempt_synthesize_phase)
@@ -234,6 +251,7 @@ def run_multi_file_project_edit_workflow(
     approved_plan_id: str = "",
     plan_only: bool = False,
     original_prompt: str = "",
+    grounding_evidence: list[dict[str, Any]] | None = None,
 ) -> ProjectEditWorkflowResult:
     """Run the shared one-or-many-file project-edit workflow.
 
@@ -249,6 +267,7 @@ def run_multi_file_project_edit_workflow(
     :param approved_plan_id: Optional approved implementation plan identifier.
     :param plan_only: Whether to stop after implementation planning.
     :param original_prompt: Original user prompt before workflow augmentation.
+    :param grounding_evidence: Exact source-verified callables discovered before planning.
     :return: Project-edit workflow result.
     """
 
@@ -265,4 +284,5 @@ def run_multi_file_project_edit_workflow(
         approved_plan_id=approved_plan_id,
         plan_only=plan_only,
         original_prompt=original_prompt,
+        grounding_evidence=grounding_evidence,
     ).run()

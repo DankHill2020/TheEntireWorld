@@ -1109,6 +1109,8 @@ Return exactly one complete class named {class_name}.
             "path": str(path),
             "symbol": str(class_name),
             "owner_source": "\n\n".join(target_context),
+            "package_interfaces": list(package_interfaces),
+            "approved_contract": str(approved_contract or ""),
             "all_validation_errors": list(validation_errors),
             "full_objective": str(objective or ""),
         },

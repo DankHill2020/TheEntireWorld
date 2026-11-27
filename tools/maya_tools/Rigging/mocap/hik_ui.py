@@ -207,9 +207,12 @@ class ParentSelectionDialog(QtWidgets.QDialog):
 
 
 class ControlRigPopup(QtWidgets.QDialog):
-    def __init__(self, skeletal_meshes, joint_map, uproject, parent=None):
+    def __init__(self, skeletal_meshes, joint_map, uproject, parent=None, quadruped_mapping=None):
         super(ControlRigPopup, self).__init__(parent)
-        self.setWindowTitle("Create Control Rig")
+        self.quadruped_mapping = copy.deepcopy(quadruped_mapping or {})
+        self.setWindowTitle(
+            "Create Quadruped IK Rig" if self.quadruped_mapping else "Create Control Rig"
+        )
         self.skeletal_meshes = skeletal_meshes
         self.joint_map = joint_map
         self.uproject = uproject
@@ -231,15 +234,23 @@ class ControlRigPopup(QtWidgets.QDialog):
         self.mesh_filter_input.textChanged.connect(self.filter_meshes)
 
         # Control Rig Name
-        layout.addWidget(QtWidgets.QLabel("Control Rig Name:"))
+        layout.addWidget(QtWidgets.QLabel(
+            "IK Rig Name:" if self.quadruped_mapping else "Control Rig Name:"
+        ))
         self.cr_name_input = QtWidgets.QLineEdit()
         self.cr_name_input.setPlaceholderText("Enter Control Rig Name")
         self.cr_name_input.setToolTip("Specify the asset name for the new Control Rig (e.g. CR_MyCharacter).")
         layout.addWidget(self.cr_name_input)
 
         # Create Button
-        self.create_button = QtWidgets.QPushButton("Create Control Rig")
-        self.create_button.setToolTip("Initiate the Control Rig generation process in Unreal.")
+        self.create_button = QtWidgets.QPushButton(
+            "Create Quadruped IK Rig" if self.quadruped_mapping else "Create Control Rig"
+        )
+        self.create_button.setToolTip(
+            "Create an Unreal IK Rig with spine, neck, tail, four leg, and toe chains."
+            if self.quadruped_mapping else
+            "Initiate the Control Rig generation process in Unreal."
+        )
         self.create_button.clicked.connect(self.create_control_rig)
         layout.addWidget(self.create_button)
         self.status_label = QtWidgets.QLabel("")
@@ -256,8 +267,11 @@ class ControlRigPopup(QtWidgets.QDialog):
         selected_mesh = self.mesh_input.currentText()
         rig_name = self.cr_name_input.text().strip()
         try:
-            usp.run_create_modular_control_rig(selected_mesh, rig_name, self.joint_map, self.uproject, self.log_path,
-                                             self.cmd_path)
+            usp.run_create_modular_control_rig(
+                selected_mesh, rig_name, self.joint_map, self.uproject,
+                self.log_path, self.cmd_path,
+                quadruped_mapping=self.quadruped_mapping or None,
+            )
         except Exception as exc:
             self.status_label.setText("Control Rig creation failed: {}".format(exc))
             self.status_label.setStyleSheet("color: #ff9a9a; font-weight: bold;")
@@ -489,6 +503,11 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         self.buttons = {}
         self.module_create_buttons = {}
         self.module_remove_buttons = {}
+        self.quadruped_module_create_buttons = {}
+        self.quadruped_module_remove_buttons = {}
+        self._quadruped_module_status_labels = {}
+        self._quadruped_module_catalog = []
+        self.quadruped_mapping = {}
         self.default_map = copy.deepcopy(setup_hik.DEFAULT_JOINT_MAP)
         self.default_map["HipSwing"] = {"index": -1, "joint": ""}
         self.default_face_map = copy.deepcopy(setup_hik.DEFAULT_FACE_JOINT_MAP)
@@ -1380,6 +1399,17 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             "background-color: #3b825c; color: white; font-weight: bold; font-size: 11pt; height: 28px;")
         mapping_btn.clicked.connect(self.create_rig_mapping)
         actions_layout.addWidget(mapping_btn)
+        self.rig_mapping_button = mapping_btn
+        self.quadruped_mapping_status_label = QtWidgets.QLabel("")
+        self.quadruped_mapping_status_label.setWordWrap(True)
+        self.quadruped_mapping_status_label.setTextInteractionFlags(
+            QtCore.Qt.TextSelectableByMouse
+        )
+        self.quadruped_mapping_status_label.setStyleSheet(
+            "color: #8fc7a5; margin: 2px 4px 6px 4px;"
+        )
+        self.quadruped_mapping_status_label.hide()
+        actions_layout.addWidget(self.quadruped_mapping_status_label)
 
         self.snap_rfl_checkbox = QtWidgets.QCheckBox(
             "Snap RFL helpers during T-pose"
@@ -1430,9 +1460,11 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         )
         t_pose_btn.clicked.connect(self.set_t_pose_from_mapping)
         actions_layout.addWidget(t_pose_btn)
+        self.t_pose_button = t_pose_btn
         if self.host_mode != "maya":
-            t_pose_btn.setEnabled(False)
-            t_pose_btn.setToolTip("Setting the deformation skeleton T-pose requires Maya.")
+            t_pose_btn.setToolTip(
+                "Set the explicit characterization pose through the active DCC scene adapter."
+            )
 
         rig_type_row = QtWidgets.QHBoxLayout()
         rig_type_label = QtWidgets.QLabel("Rig Type:")
@@ -1468,6 +1500,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 "quadruped": "Build Quadruped Modules",
                 "auto": "Build Auto-Detected Rig",
             }.get(mode, "Build Full Biped Rig"))
+            self._update_rig_module_catalog(mode)
 
         self.rig_build_mode_combo.currentIndexChanged.connect(
             update_build_button_for_rig_type
@@ -1512,6 +1545,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         # ------------------------------------------------------------
         self.rig_layout.addSpacing(20)
         body_modules_group = QtWidgets.QGroupBox("Body Modules Setup (Granular Controls)")
+        self._body_modules_group = body_modules_group
         body_modules_layout = QtWidgets.QVBoxLayout(body_modules_group)
 
         body_form = QtWidgets.QFormLayout()
@@ -1605,7 +1639,17 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             body_grid.addWidget(r_btn, row, 2)
             body_grid.addWidget(detail_widget, row + 1, 0, 1, 3)
 
-        body_modules_layout.addLayout(body_grid)
+        self._biped_body_modules_widget = QtWidgets.QWidget()
+        self._biped_body_modules_widget.setLayout(body_grid)
+        body_modules_layout.addWidget(self._biped_body_modules_widget)
+
+        self._quadruped_body_modules_widget = QtWidgets.QWidget()
+        self._quadruped_body_modules_layout = QtWidgets.QVBoxLayout(
+            self._quadruped_body_modules_widget
+        )
+        self._quadruped_body_modules_layout.setContentsMargins(0, 0, 0, 0)
+        self._quadruped_body_modules_widget.hide()
+        body_modules_layout.addWidget(self._quadruped_body_modules_widget)
 
         additional_header = QtWidgets.QLabel("<b>Additional Rig Systems</b>")
         additional_header.setToolTip(
@@ -1627,6 +1671,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         # ------------------------------------------------------------
         self.rig_layout.addSpacing(20)
         face_modules_group = QtWidgets.QGroupBox("Face Modules Setup (Granular Controls)")
+        self._face_modules_group = face_modules_group
         face_modules_layout = QtWidgets.QVBoxLayout(face_modules_group)
 
         face_form = QtWidgets.QFormLayout()
@@ -1738,12 +1783,287 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         face_modules_layout.addLayout(face_grid)
         self.rig_layout.addWidget(face_modules_group)
 
+        # The selector is created above the granular sections. Apply it again
+        # now that both catalogs exist so Quadruped never displays biped rows.
+        self._update_rig_module_catalog(
+            str(self.rig_build_mode_combo.currentData() or "biped")
+        )
+
         self.rig_layout.addStretch()
 
         # ---------- End of Tab ----------
 
         self.rig_layout.addSpacing(15)
         self.tabs.addTab(scroll_area, "Rigging")
+
+    @staticmethod
+    def _default_quadruped_module_catalog():
+        """Stable catalog shown even before a role-tagged skeleton is loaded."""
+        return [
+            {"id": "quadruped_root", "label": "Root / Origin", "kind": "root", "joints": []},
+            {"id": "quadruped_spine", "label": "Spine", "kind": "controls", "joints": []},
+            {"id": "quadruped_neck_head", "label": "Neck / Head", "kind": "controls", "joints": []},
+            {"id": "quadruped_tail", "label": "Tail", "kind": "controls", "joints": []},
+            {"id": "front_l_limb", "label": "Left Front Leg", "kind": "ik_fk_limb", "joints": []},
+            {"id": "front_r_limb", "label": "Right Front Leg", "kind": "ik_fk_limb", "joints": []},
+            {"id": "hind_l_limb", "label": "Left Hind Leg", "kind": "ik_fk_limb", "joints": []},
+            {"id": "hind_r_limb", "label": "Right Hind Leg", "kind": "ik_fk_limb", "joints": []},
+            {"id": "quadruped_head_features", "label": "Head Features", "kind": "controls", "joints": []},
+        ]
+
+    def _scene_quadruped_module_catalog(self):
+        try:
+            if MAYA_HOST:
+                from maya_tools.Rigging import skeleton_detection
+                plan = skeleton_detection.quadruped_module_plan()
+            else:
+                plan = setup_hik.quadruped_module_plan()
+            detected = {
+                str(module.get("id") or ""): module
+                for module in plan.get("modules") or []
+            }
+            catalog = []
+            for fallback in self._default_quadruped_module_catalog():
+                catalog.append(detected.pop(fallback["id"], fallback))
+            catalog.extend(detected.values())
+            return catalog, None
+        except Exception as exc:
+            return self._default_quadruped_module_catalog(), exc
+
+    def _update_rig_module_catalog(self, requested_mode):
+        """Switch granular controls with the rig-type selector."""
+        if not hasattr(self, "_biped_body_modules_widget"):
+            return
+        requested_mode = str(requested_mode or "biped")
+        display_mode = requested_mode
+        if requested_mode == "auto":
+            display_mode = "biped"
+            try:
+                if MAYA_HOST:
+                    from maya_tools.Rigging import skeleton_detection
+                    detection = skeleton_detection.detect_scene_skeleton()
+                else:
+                    detection = setup_hik.detect_scene_skeleton()
+                if detection.get("skeleton_type") == "quadruped":
+                    display_mode = "quadruped"
+            except Exception:
+                pass
+
+        quadruped = display_mode == "quadruped"
+        self._biped_body_modules_widget.setVisible(not quadruped)
+        self._quadruped_body_modules_widget.setVisible(quadruped)
+        self._face_modules_group.setVisible(not quadruped)
+        self._body_modules_group.setTitle(
+            "Quadruped Modules Setup (Granular Controls)"
+            if quadruped else "Body Modules Setup (Granular Controls)"
+        )
+        self.body_parent_field.setPlaceholderText(
+            "e.g. origin_ctrl / spine_ctrl (Optional)"
+            if quadruped else "e.g. clavicle_ctrl / pelvis_ctrl (Optional)"
+        )
+        if quadruped:
+            self._rebuild_quadruped_module_grid()
+            self.rig_mapping_button.setText("Auto-Detect Quadruped Mapping")
+            self.t_pose_button.setText("Set Quadruped HIK T-Pose")
+            self.t_pose_button.setToolTip(
+                "Explicitly flatten the mapped front limbs and align the hind limbs for "
+                "HumanIK characterization. Quadruped rig builds do not run this operation."
+            )
+            self._auto_detect_quadruped_mapping(silent=True)
+        else:
+            self.rig_mapping_button.setText("Create Rig Mapping")
+            self.t_pose_button.setText("Set T-Pose")
+            self.t_pose_button.setToolTip(
+                "Align mapped arms and legs; optionally fit reverse-foot helpers using the selected footwear mesh."
+            )
+            self.quadruped_mapping_status_label.hide()
+
+    def _rebuild_quadruped_module_grid(self):
+        layout = self._quadruped_body_modules_layout
+        self._clear_widget_layout(layout)
+        self.quadruped_module_create_buttons.clear()
+        self.quadruped_module_remove_buttons.clear()
+        self._quadruped_module_status_labels.clear()
+
+        catalog, catalog_error = self._scene_quadruped_module_catalog()
+        self._quadruped_module_catalog = catalog
+        if catalog_error:
+            note = QtWidgets.QLabel(
+                "Quadruped skeleton roles are incomplete. The module catalog is "
+                "shown, but Create requires a detected role-tagged quadruped."
+            )
+            note.setWordWrap(True)
+            note.setStyleSheet("color: #d6a85f; font-style: italic;")
+            note.setToolTip(str(catalog_error))
+            layout.addWidget(note)
+
+        grid = QtWidgets.QGridLayout()
+        grid.setHorizontalSpacing(10)
+        grid.setVerticalSpacing(5)
+        grid.addWidget(QtWidgets.QLabel("<b>Quadruped Module</b>"), 0, 0)
+        grid.addWidget(QtWidgets.QLabel("<b>Create Setup</b>"), 0, 1)
+        grid.addWidget(QtWidgets.QLabel("<b>Remove Setup</b>"), 0, 2)
+        grid.setColumnStretch(3, 3)
+
+        try:
+            from maya_tools.Rigging import quadruped_rig
+            importlib.reload(quadruped_rig)
+        except Exception:
+            quadruped_rig = None
+
+        for index, module in enumerate(catalog, start=1):
+            module_id = str(module.get("id") or "")
+            label_text = str(module.get("label") or module_id)
+            joints = [str(joint) for joint in module.get("joints") or []]
+
+            label_layout = QtWidgets.QHBoxLayout()
+            label_layout.setContentsMargins(0, 0, 0, 0)
+            toggle_btn = QtWidgets.QToolButton()
+            toggle_btn.setText("▶")
+            toggle_btn.setFixedSize(16, 16)
+            toggle_btn.setStyleSheet("border: none; font-weight: bold; color: #aaaaaa;")
+            select_btn = QtWidgets.QPushButton("⌖")
+            select_btn.setFixedSize(20, 20)
+            select_btn.setToolTip("Select source joints or generated nodes for {}".format(label_text))
+            select_btn.setStyleSheet("border: none; color: #aaaaaa; font-weight: bold;")
+            select_btn.clicked.connect(
+                lambda checked=False, module_key=module_id: self._select_quadruped_module(module_key)
+            )
+            status_label = QtWidgets.QLabel("●")
+            status_label.setFixedWidth(14)
+            built = bool(
+                quadruped_rig.module_is_built(module_id)
+                if quadruped_rig else create_rig.quadruped_module_is_built(module_id)
+            )
+            status_label.setStyleSheet(
+                "color: #51b765; font-size: 10pt;" if built
+                else "color: #555555; font-size: 10pt;"
+            )
+            name_label = QtWidgets.QLabel(label_text)
+            name_label.setStyleSheet("font-weight: bold;")
+            label_layout.addWidget(toggle_btn)
+            label_layout.addWidget(select_btn)
+            label_layout.addWidget(status_label)
+            label_layout.addWidget(name_label)
+            label_layout.addStretch()
+            label_widget = QtWidgets.QWidget()
+            label_widget.setLayout(label_layout)
+
+            create_btn = QtWidgets.QPushButton("Create")
+            create_btn.setStyleSheet("background-color: #2e6930; color: white; font-weight: bold;")
+            minimum_joints = {
+                "root": 1,
+                "controls": 1,
+                "ik_fk_limb": 3,
+                "reverse_foot": 6,
+            }.get(str(module.get("kind") or "controls"), 1)
+            module_available = len(joints) >= minimum_joints
+            create_btn.setEnabled(module_available)
+            if not module_available:
+                create_btn.setToolTip(
+                    "This module is visible but cannot build until its quadruped "
+                    "role joints are mapped ({}/{} found).".format(
+                        len(joints), minimum_joints
+                    )
+                )
+            create_btn.clicked.connect(
+                lambda checked=False, module_key=module_id: self.create_quadruped_module_setup(module_key)
+            )
+            remove_btn = QtWidgets.QPushButton("Remove")
+            remove_btn.setStyleSheet("background-color: #7d2a2a; color: white; font-weight: bold;")
+            remove_btn.clicked.connect(
+                lambda checked=False, module_key=module_id: self.remove_quadruped_module_setup(module_key)
+            )
+
+            detail = QtWidgets.QLabel(
+                "Module ID: {}\nType: {}\nJoints: {}\nReverse foot: {}".format(
+                    module_id,
+                    module.get("kind") or "controls",
+                    ", ".join(joints) if joints else "waiting for quadruped role detection",
+                    (
+                        "integrated ({} helpers)".format(len(module.get("rfl_joints") or []))
+                        if module.get("kind") == "ik_fk_limb"
+                        else "not applicable"
+                    ),
+                )
+            )
+            detail.setWordWrap(True)
+            detail.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
+            detail.setStyleSheet("color: #aaaaaa; margin-left: 36px;")
+            detail.hide()
+            toggle_btn.clicked.connect(
+                lambda checked=False, widget=detail, button=toggle_btn: (
+                    widget.setVisible(not widget.isVisible()),
+                    button.setText("▼" if widget.isVisible() else "▶"),
+                )
+            )
+
+            row = index * 2
+            grid.addWidget(label_widget, row, 0)
+            grid.addWidget(create_btn, row, 1)
+            grid.addWidget(remove_btn, row, 2)
+            grid.addWidget(detail, row + 1, 0, 1, 3)
+            self.quadruped_module_create_buttons[module_id] = create_btn
+            self.quadruped_module_remove_buttons[module_id] = remove_btn
+            self._quadruped_module_status_labels[module_id] = status_label
+
+        layout.addLayout(grid)
+
+    def _select_quadruped_module(self, module_id):
+        module = next((
+            row for row in self._quadruped_module_catalog
+            if row.get("id") == module_id
+        ), {})
+        if MAYA_HOST:
+            from maya_tools.Rigging import quadruped_rig
+            candidates = quadruped_rig.module_nodes(module_id) or list(module.get("joints") or [])
+        else:
+            candidates = list(module.get("joints") or [])
+        existing = [node for node in candidates if cmds.objExists(node)]
+        if existing:
+            cmds.select(existing, replace=True)
+
+    def create_quadruped_module_setup(self, module_id):
+        try:
+            if MAYA_HOST:
+                reload_rig_function_stack(force=True)
+                from maya_tools.Rigging import quadruped_rig, skeleton_detection
+                importlib.reload(skeleton_detection)
+                importlib.reload(quadruped_rig)
+                plan = skeleton_detection.quadruped_module_plan()
+                result = quadruped_rig.build_quadruped_rig(
+                plan=plan, module_ids=[module_id]
+                )
+            else:
+                plan = setup_hik.quadruped_module_plan()
+                result = create_rig.build_quadruped_rig(plan=plan, module_ids=[module_id])
+            self._rebuild_quadruped_module_grid()
+            self._notify_operation(
+                "Quadruped Module Created",
+                "Built: {}".format(", ".join(result.get("built_modules") or [module_id])),
+                "success",
+            )
+            return result
+        except Exception as exc:
+            self._notify_operation("Quadruped Module Build Failed", str(exc), "error")
+            raise
+
+    def remove_quadruped_module_setup(self, module_id):
+        if MAYA_HOST:
+            reload_rig_function_stack(force=True)
+            from maya_tools.Rigging import quadruped_rig
+            importlib.reload(quadruped_rig)
+            result = quadruped_rig.remove_quadruped_modules([module_id])
+        else:
+            result = create_rig.remove_quadruped_modules([module_id])
+        self._rebuild_quadruped_module_grid()
+        level = "success" if result.get("deleted_count") else "warning"
+        self._notify_operation(
+            "Quadruped Module Removed",
+            "Deleted {} node(s) for {}.".format(result.get("deleted_count", 0), module_id),
+            level,
+        )
+        return result
 
     def _build_skinning_tab(self):
         """Move all skinning tools into a dedicated, scrollable tab."""
@@ -3170,6 +3490,70 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         )
         return report_path
 
+    def _resolved_rig_mapping_mode(self):
+        combo = getattr(self, "rig_build_mode_combo", None)
+        requested = str(combo.currentData() or "biped") if combo else "biped"
+        if requested != "auto":
+            return requested
+        try:
+            if MAYA_HOST:
+                from maya_tools.Rigging import skeleton_detection
+                detection = skeleton_detection.detect_scene_skeleton()
+            else:
+                detection = setup_hik.detect_scene_skeleton()
+            return str(detection.get("skeleton_type") or "biped")
+        except Exception:
+            return "biped"
+
+    def _auto_detect_quadruped_mapping(self, silent=False):
+        try:
+            if MAYA_HOST:
+                from maya_tools.Rigging import skeleton_detection
+                importlib.reload(skeleton_detection)
+                mapping = skeleton_detection.quadruped_mapping()
+            else:
+                mapping = setup_hik.quadruped_mapping()
+            self.quadruped_mapping = mapping
+            body_joint_map = copy.deepcopy(self.default_map)
+            for slot_data in body_joint_map.values():
+                if isinstance(slot_data, dict) and "joint" in slot_data:
+                    slot_data["joint"] = ""
+            for slot, joint in dict(mapping.get("hik_slots") or {}).items():
+                if slot in body_joint_map:
+                    body_joint_map[slot]["joint"] = joint
+            self._apply_rig_mapping_to_ui(body_joint_map, self.default_face_map)
+            modules = list(mapping.get("modules") or [])
+            limbs = [module for module in modules if module.get("kind") == "ik_fk_limb"]
+            rfl_limbs = [module for module in limbs if len(module.get("rfl_joints") or []) == 6]
+            missing = list((mapping.get("detection") or {}).get("missing_quadruped_roles") or [])
+            self.quadruped_mapping_status_label.setText(
+                "Auto-detected quadruped mapping: {} joints, {} modules, "
+                "{}/4 limbs with integrated reverse-foot helpers, {} HIK slots.{}".format(
+                    len(mapping.get("deformation_joints") or []),
+                    len(modules),
+                    len(rfl_limbs),
+                    len(mapping.get("hik_slots") or {}),
+                    " Missing roles: {}.".format(", ".join(missing)) if missing else "",
+                )
+            )
+            self.quadruped_mapping_status_label.setStyleSheet(
+                "color: #8fc7a5; margin: 2px 4px 6px 4px;"
+            )
+            self.quadruped_mapping_status_label.show()
+            return mapping
+        except Exception as exc:
+            self.quadruped_mapping = {}
+            self.quadruped_mapping_status_label.setText(
+                "Quadruped mapping was not detected: {}".format(exc)
+            )
+            self.quadruped_mapping_status_label.setStyleSheet(
+                "color: #d6a85f; margin: 2px 4px 6px 4px;"
+            )
+            self.quadruped_mapping_status_label.show()
+            if not silent:
+                self._notify_operation("Quadruped Mapping", str(exc), "warning")
+            return None
+
     def _mapping_values_from_ui(self):
         """Return artist-authored body/face values without auto-detection."""
         body_joint_map = copy.deepcopy(self.default_map)
@@ -3215,6 +3599,12 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             self._update_list_widget(list_widget, values)
 
     def create_rig_mapping(self, refresh_details=True):
+        if self._resolved_rig_mapping_mode() == "quadruped":
+            mapping = self._auto_detect_quadruped_mapping(silent=False)
+            if mapping and hasattr(self, "_quadruped_body_modules_layout"):
+                self._rebuild_quadruped_module_grid()
+            return bool(mapping)
+
         # Capture every artist-authored UI value before completing missing
         # body and face slots through the same public operation pipelines use.
         body_joint_map, face_joint_map = self._mapping_values_from_ui()
@@ -3274,11 +3664,65 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
 
     def set_t_pose_from_mapping(self):
         """Set the mapped deformation skeleton to T-pose as one undoable action."""
-        if self.host_mode != "maya":
+        if self._resolved_rig_mapping_mode() == "quadruped":
+            mapping = self._auto_detect_quadruped_mapping(silent=False)
+            if not mapping:
+                return None
+            if MAYA_HOST:
+                from maya_tools.Rigging import quadruped_joint_placer
+                importlib.reload(quadruped_joint_placer)
+                try:
+                    quadruped_joint_placer.set_quadruped_hik_t_pose(
+                        mapping=mapping, preview=True
+                    )
+                except Exception as exc:
+                    self._notify_operation("Set Quadruped T-Pose Blocked", str(exc), "error")
+                    return None
+                cmds.undoInfo(openChunk=True, chunkName="Set Quadruped HIK T-Pose")
+                try:
+                    result = quadruped_joint_placer.set_quadruped_hik_t_pose(
+                        mapping=mapping, preview=False
+                    )
+                except Exception as exc:
+                    traceback.print_exc()
+                    cmds.undoInfo(closeChunk=True)
+                    cmds.undo()
+                    self._notify_operation(
+                        "Set Quadruped T-Pose Failed",
+                        "The skeleton was restored.\r\n\r\n{}".format(exc),
+                        "error",
+                    )
+                    return None
+                cmds.undoInfo(closeChunk=True)
+            else:
+                try:
+                    result = setup_hik.set_quadruped_t_pose(mapping)
+                except Exception as exc:
+                    self._notify_operation("Set Quadruped T-Pose Failed", str(exc), "error")
+                    return None
             self._notify_operation(
-                "Set T-Pose", "Setting the deformation skeleton T-pose requires Maya.", "warning"
+                "Set Quadruped T-Pose Complete",
+                (
+                    "Quadruped HumanIK characterization pose applied.\r\n"
+                    "Front limbs: horizontal HIK arm pose.\r\n"
+                    "Hind limbs: vertical HIK leg pose.\r\n"
+                    "This pose is not applied by quadruped rig builds."
+                ).format(
+                ),
+                "success",
             )
-            return None
+            return result
+
+        if self.host_mode != "maya":
+            if not self.create_rig_mapping():
+                return None
+            result = setup_hik.set_t_pose(self.default_map)
+            self._notify_operation(
+                "Set T-Pose Complete",
+                "Biped characterization pose applied through the active DCC adapter.",
+                "success",
+            )
+            return result
 
         reload_rig_function_stack()
         self.create_rig_mapping()
@@ -3383,9 +3827,12 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         mode_combo = getattr(self, "rig_build_mode_combo", None)
         if mode_combo is not None:
             build_mode = str(mode_combo.currentData() or "biped")
-        if MAYA_HOST and build_mode in {"quadruped", "auto"}:
-            from maya_tools.Rigging import skeleton_detection
-            detection = skeleton_detection.detect_scene_skeleton()
+        if build_mode in {"quadruped", "auto"}:
+            if MAYA_HOST:
+                from maya_tools.Rigging import skeleton_detection
+                detection = skeleton_detection.detect_scene_skeleton()
+            else:
+                detection = setup_hik.detect_scene_skeleton()
             print("[HIK UI] Automatic skeleton detection: {}".format(detection))
             use_quadruped = build_mode == "quadruped" or (
                 build_mode == "auto" and detection.get("skeleton_type") == "quadruped"
@@ -3397,8 +3844,12 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                         "a complete quadruped role topology. Import/map a quadruped "
                         "skeleton or choose Biped."
                     )
-                from maya_tools.Rigging import quadruped_rig
-                result = quadruped_rig.build_quadruped_rig()
+                if MAYA_HOST:
+                    from maya_tools.Rigging import quadruped_rig
+                    importlib.reload(quadruped_rig)
+                    result = quadruped_rig.build_quadruped_rig()
+                else:
+                    result = create_rig.build_quadruped_rig()
                 elapsed = time.perf_counter() - build_started
                 message = (
                     "Quadruped Rig Build Completed!\r\n\r\n"
@@ -3412,6 +3863,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                     result.get("control_count", 0),
                     elapsed,
                 )
+                self._rebuild_quadruped_module_grid()
                 self._notify_operation("Build Full Rig Complete", message, "success")
                 return result
         body_joint_map, face_joint_map = self._mapping_values_from_ui()
@@ -4554,6 +5006,25 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             )
             return
         root_joint = roots[0]
+        try:
+            if MAYA_HOST:
+                from maya_tools.Rigging import skeleton_detection
+                detection = skeleton_detection.detect_scene_skeleton()
+            else:
+                detection = setup_hik.detect_scene_skeleton()
+            if detection.get("skeleton_type") == "quadruped":
+                if not self._auto_detect_quadruped_mapping(silent=False):
+                    raise RuntimeError("Quadruped HumanIK mapping could not be completed.")
+                self._notify_operation(
+                    "Auto Detect Bones",
+                    "Mapped the quadruped torso, all four legs, paws, and front digits from {}.".format(
+                        root_joint
+                    ),
+                    "success",
+                )
+                return
+        except Exception as exc:
+            print("[Warning] Quadruped HIK auto-detection failed: {}".format(exc))
         if not self.create_rig_mapping(refresh_details=False):
             self._notify_operation(
                 "Auto Detect Bones",
@@ -4636,7 +5107,18 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                     )
                     return
 
-                self.popup = ControlRigPopup(skel_meshes, joint_map, uproject)
+                quadruped_mapping = None
+                if self._resolved_rig_mapping_mode() == "quadruped":
+                    quadruped_mapping = (
+                        self.quadruped_mapping
+                        or self._auto_detect_quadruped_mapping(silent=False)
+                    )
+                    if not quadruped_mapping:
+                        return
+                self.popup = ControlRigPopup(
+                    skel_meshes, joint_map, uproject,
+                    quadruped_mapping=quadruped_mapping,
+                )
                 self.popup.exec_()
 
     def store_all_face_connections(self, silent=False):
@@ -6609,6 +7091,10 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             w = item.widget()
             if w:
                 w.deleteLater()
+                continue
+            child_layout = item.layout()
+            if child_layout is not None:
+                self._clear_widget_layout(child_layout)
 
     def _select_node(self, node):
         """Select *node* in the Maya scene if it exists."""

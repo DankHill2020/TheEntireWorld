@@ -592,13 +592,23 @@ class _ProjectEditAttemptSynthesizePhase:
         :return: None.
         """
         if self.preview.ok and (not self.errors):
-            self.current_registered_contracts = (
-                _deps._verify_registered_contract_repairs(
+            self.current_registered_contracts = tuple(dict.fromkeys((
+                *tuple(getattr(
+                    self,
+                    "independently_verified_registered_contracts",
+                    (),
+                ) or ()),
+                *tuple(getattr(self, "current_registered_contracts", ()) or ()),
+                *_deps._verify_registered_contract_repairs(
                     self.generated_files,
                     getattr(self, "registered_contract_repairs", {}),
                     request_prompt=self.prompt,
-                )
-            )
+                ),
+                *_deps._verify_applicable_registered_contracts(
+                    self.generated_files,
+                    request_prompt=self.prompt,
+                ),
+            )))
             if self.current_registered_contracts:
                 for self.requirement_id in (
                     _deps._registered_contract_proven_requirement_ids(
@@ -764,6 +774,24 @@ class _ProjectEditAttemptSynthesizePhase:
                         )
                         + "; behavioral clauses remain independently reviewed."
                     )
+                # Counterexample expansion and verification-role normalization can
+                # refine the plan after the first registered-contract hash pass.
+                # Rebind the independently executed full-contract proof to the
+                # final materialized plan immediately before semantic filtering.
+                if self.current_registered_contracts:
+                    for self.requirement_id in (
+                        _deps._registered_contract_proven_requirement_ids(
+                            self.requirement_ledger,
+                            self.current_registered_contracts,
+                        )
+                    ):
+                        self.semantic_proof_cache[self.requirement_id] = (
+                            _deps._requirement_source_hash(
+                                self.requirement_id,
+                                implementation_plan=self.implementation_plan,
+                                generated_files=self.generated_files,
+                            )
+                        )
                 self.pending_semantic_ledger = [
                     row
                     for row in self.semantic_ledger

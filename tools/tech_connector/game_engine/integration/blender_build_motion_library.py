@@ -86,6 +86,13 @@ def sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _by_suffix(values, suffix: str):
+    matches = [value for value in values if value.name == suffix or value.name.endswith(":" + suffix)]
+    if len(matches) != 1:
+        raise ValueError(f"Expected one bone ending in {suffix!r}; found {len(matches)}")
+    return matches[0]
+
+
 def build(source_dir: Path, target_path: Path, output_dir: Path) -> dict:
     source_dir, target_path, output_dir = (p.resolve() for p in (source_dir, target_path, output_dir))
     source_hash = sha256(target_path)
@@ -116,13 +123,20 @@ def build(source_dir: Path, target_path: Path, output_dir: Path) -> dict:
         missing = [name for name in MAP if name not in source.pose.bones]
         if missing:
             raise ValueError(f"Missing KayKit {category} bones: {missing}")
-    missing = [name for name in MAP.values() if name not in target.pose.bones]
-    if missing:
-        raise ValueError(f"Missing target bones: {missing}")
+    target_names = {
+        source_name: _by_suffix(target.pose.bones, suffix).name
+        for source_name, suffix in MAP.items()
+    }
+    target_pelvis_rest = (target.matrix_world
+                          @ target.pose.bones[target_names["hips"]].bone.matrix_local).translation
+    target_foot_rest = sum(
+        ((target.matrix_world @ target.pose.bones[target_names[name]].bone.matrix_local).translation
+         for name in ("foot.l", "foot.r")), Vector()
+    ) * 0.5
     definition_result = retarget._op_retarget_create_definition({"mapping": {
         "name": "KayKit_Medium_to_SKM_Test",
-        "slots": {source_name: f"{target.name}:{target_name}"
-                  for source_name, target_name in MAP.items()},
+        "slots": {source_name: f"{target.name}:{target_names[source_name]}"
+                  for source_name in MAP},
     }})
     if not definition_result["ok"]:
         raise RuntimeError(definition_result)
@@ -150,6 +164,18 @@ def build(source_dir: Path, target_path: Path, output_dir: Path) -> dict:
             source.animation_data.action_slot = action.slots[0]
         target.animation_data_clear()
         target.animation_data_create()
+        source_pelvis_rest = (source.matrix_world @ source.pose.bones["hips"].bone.matrix_local).translation
+        source_foot_rest = sum(
+            ((source.matrix_world @ source.pose.bones[name].bone.matrix_local).translation
+             for name in ("foot.l", "foot.r")), Vector()
+        ) * 0.5
+        translation_scale = ((target_pelvis_rest - target_foot_rest).length
+                             / max((source_pelvis_rest - source_foot_rest).length, 1.0e-6))
+        source_left_rest = (source.matrix_world @ source.pose.bones["wrist.l"].bone.matrix_local).translation
+        target_left_rest = (target.matrix_world
+                            @ target.pose.bones[target_names["wrist.l"]].bone.matrix_local).translation
+        lateral_sign = 1.0 if ((source_left_rest.x - source_pelvis_rest.x)
+                               * (target_left_rest.x - target_pelvis_rest.x)) >= 0.0 else -1.0
         for pose in target.pose.bones:
             pose.rotation_mode = "QUATERNION"
             pose.matrix_basis.identity()
@@ -165,69 +191,54 @@ def build(source_dir: Path, target_path: Path, output_dir: Path) -> dict:
             bpy.context.view_layer.update()
             for source_name, target_name in MAP.items():
                 source_pose = source.pose.bones[source_name]
-                target_pose = target.pose.bones[target_name]
-                target_parent = target_pose.parent
-                target_rest_local = (target_parent.bone.matrix_local.inverted_safe()
-                                     @ target_pose.bone.matrix_local if target_parent
-                                     else target_pose.bone.matrix_local.copy())
-                source_rest_world = (source.matrix_world @ source_pose.bone.matrix_local).to_quaternion()
-                target_rest_world = (target.matrix_world @ target_pose.bone.matrix_local).to_quaternion()
-                delta_world = (source_rest_world @ source_pose.matrix_basis.to_quaternion()
-                               @ source_rest_world.inverted())
-                target_basis = target_rest_world.inverted() @ delta_world @ target_rest_world
-                basis = target_basis.to_matrix().to_4x4()
-                if source_name == "hips":
-                    displacement_world = (source.matrix_world.to_quaternion() @ source_rest_world
-                                          @ source_pose.matrix_basis.translation)
-                    # Root translation is in-place; retain vertical crouch/jump displacement.
-                    displacement_world.x = 0.0
-                    displacement_world.y = 0.0
-                    local_displacement = (target_rest_world.inverted() @ displacement_world)
-                    local_displacement /= target.matrix_world.to_scale().x
-                    basis.translation = local_displacement
-                desired = ((target_parent.matrix if target_parent else Matrix.Identity(4))
-                           @ target_rest_local @ basis)
-                desired_world = target.matrix_world @ desired
-                solved = retarget._op_retarget_solve_pose({
-                    "target": {"name": definition["name"], "slots": {
-                        source_name: definition["slots"][source_name]}},
-                    "source": {source_name: retarget._matrix_values(desired_world)},
-                })
-                if not solved["ok"]:
-                    raise RuntimeError(f"{clip_id} frame {frame} {source_name}: {solved}")
+                target_pose = target.pose.bones[target_names[source_name]]
+                target_pose.matrix_basis.identity()
+                target_pose.rotation_quaternion = source_pose.matrix_basis.to_quaternion()
+                bpy.context.view_layer.update()
             if stance == "crawl":
-                _lower_crawl_shoulders(target)
+                pelvis = target.pose.bones[target_names["hips"]]
+                world = target.matrix_world @ pelvis.matrix
+                pivot = world.translation
+                rotated = (Matrix.Translation(pivot) @ Matrix.Rotation(radians(49.0), 4, "X")
+                           @ Matrix.Translation(-pivot) @ world)
+                pelvis.matrix = target.matrix_world.inverted_safe() @ rotated
+                bpy.context.view_layer.update()
             if stance != "air":
-                contacts = ("l_hand", "r_hand", "l_ankle", "r_ankle") if stance == "crawl" else ("l_ankle", "r_ankle")
+                contacts = ((target_names["wrist.l"], target_names["wrist.r"],
+                             target_names["foot.l"], target_names["foot.r"])
+                            if stance == "crawl" else
+                            (target_names["foot.l"], target_names["foot.r"]))
                 floor_height = 0.045 if stance == "crawl" else 0.07
                 actual = min((target.matrix_world @ target.pose.bones[name].matrix).translation.z
                              for name in contacts)
                 correction = floor_height - actual
-                pelvis = target.pose.bones["pelvis"]
+                pelvis = target.pose.bones[target_names["hips"]]
                 pelvis_rest_world = (target.matrix_world @ pelvis.bone.matrix_local).to_quaternion()
                 pelvis.location += ((pelvis_rest_world.inverted() @ Vector((0.0, 0.0, correction)))
                                     / target.matrix_world.to_scale().x)
                 bpy.context.view_layer.update()
             if stance == "crawl":
-                _place_crawl_contact(target, "l_upperarm", "l_lowerarm", "l_hand", 0.055)
-                _place_crawl_contact(target, "r_upperarm", "r_lowerarm", "r_hand", 0.055)
-                _place_crawl_contact(target, "l_thigh", "l_knee", "l_ankle", 0.055)
-                _place_crawl_contact(target, "r_thigh", "r_knee", "r_ankle", 0.055)
-            for target_name in MAP.values():
+                _place_crawl_contact(target, target_names["upperarm.l"], target_names["lowerarm.l"], target_names["wrist.l"], 0.055)
+                _place_crawl_contact(target, target_names["upperarm.r"], target_names["lowerarm.r"], target_names["wrist.r"], 0.055)
+                _place_crawl_contact(target, target_names["upperleg.l"], target_names["lowerleg.l"], target_names["foot.l"], 0.055)
+                _place_crawl_contact(target, target_names["upperleg.r"], target_names["lowerleg.r"], target_names["foot.r"], 0.055)
+            for target_name in target_names.values():
                 pose = target.pose.bones[target_name]
                 pose.keyframe_insert("location", frame=frame)
                 pose.keyframe_insert("rotation_quaternion", frame=frame)
                 pose.keyframe_insert("scale", frame=frame)
             bpy.context.view_layer.update()
-            root_samples.append(round(float((target.matrix_world @ target.pose.bones["pelvis"].matrix).translation.z), 5))
+            root_samples.append(round(float((target.matrix_world @ target.pose.bones[target_names["hips"]].matrix).translation.z), 5))
             endpoint_samples.append([round(float((target.matrix_world @ target.pose.bones[name].matrix).translation.z), 5)
-                                     for name in ("l_hand", "r_hand", "l_ankle", "r_ankle")])
-            pelvis_world = (target.matrix_world @ target.pose.bones["pelvis"].matrix).translation
+                                     for name in (target_names["wrist.l"], target_names["wrist.r"],
+                                                  target_names["foot.l"], target_names["foot.r"])])
+            pelvis_world = (target.matrix_world @ target.pose.bones[target_names["hips"]].matrix).translation
             pose_features.append({"frame": frame, "pelvis_height": round(float(pelvis_world.z), 5),
                                   "joints": {name: [round(float(axis), 5) for axis in
-                                                    ((target.matrix_world @ target.pose.bones[name].matrix).translation
+                                                    ((target.matrix_world @ target.pose.bones[target_names[source_name]].matrix).translation
                                                      - pelvis_world)]
-                                             for name in ("l_hand", "r_hand", "l_ankle", "r_ankle")}})
+                                             for name, source_name in (("l_hand", "wrist.l"), ("r_hand", "wrist.r"),
+                                                                       ("l_ankle", "foot.l"), ("r_ankle", "foot.r"))}})
         target.animation_data.action.name = f"TC_{clip_id}"
         bpy.ops.object.select_all(action="DESELECT")
         for obj in [target, *meshes]:

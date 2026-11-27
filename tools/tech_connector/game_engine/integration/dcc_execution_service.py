@@ -345,6 +345,85 @@ def _signature_for_callable(callable_name: str, context: RequestContext) -> dict
     }
 
 
+def _unreal_context_slot_values(context: RequestContext) -> dict[str, Any]:
+    """Extract stable active/selected Unreal targets already attached to the request."""
+    extras = dict(context.extras or {})
+    asset_values: list[str] = []
+    actor_values: list[str] = []
+    graph_values: list[str] = []
+    node_values: list[str] = []
+    pin_values: list[str] = []
+    file_values: list[str] = []
+
+    def identifiers(values: list[Any]) -> list[str]:
+        resolved = []
+        for row in values:
+            if isinstance(row, dict):
+                value = next((row.get(key) for key in ("node_id", "pin_id", "id", "guid", "name") if row.get(key)), "")
+            else:
+                value = row
+            if str(value or "").strip():
+                resolved.append(str(value))
+        return resolved
+
+    def asset_identifiers(values: list[Any]) -> list[str]:
+        resolved = []
+        for row in values:
+            if isinstance(row, dict):
+                value = next((row.get(key) for key in ("asset_path", "path", "object_path", "native_id", "name") if row.get(key)), "")
+            else:
+                value = row
+            if str(value or "").startswith("/Game/"):
+                resolved.append(str(value).split(".", 1)[0])
+        return resolved
+
+    def visit(value: Any, depth: int = 0) -> None:
+        if depth > 5 or not isinstance(value, dict):
+            return
+        for key, item in value.items():
+            normalized = str(key).lower()
+            values = item if isinstance(item, (list, tuple)) else [item]
+            if normalized in {"active_asset", "active_asset_path", "primary_asset", "selected_asset", "selected_assets", "edited_assets"}:
+                asset_values.extend(asset_identifiers(values))
+            elif normalized in {"active_actor", "selected_actor", "selected_actors"}:
+                actor_values.extend(str(row) for row in values if str(row or "").strip())
+            elif normalized in {"active_graph", "active_graph_name", "graph_name"}:
+                graph_values.extend(str(row) for row in values if str(row or "").strip())
+            elif normalized in {"active_node", "selected_node", "selected_nodes", "selected_graph_nodes"}:
+                node_values.extend(identifiers(values))
+            elif normalized in {"active_pin", "selected_pin", "selected_pins", "selected_graph_pins"}:
+                pin_values.extend(identifiers(values))
+            elif normalized in {"active_file", "selected_file", "selected_files", "attached_file", "attached_files"}:
+                for row in values:
+                    value = next((row.get(key) for key in ("path", "file_path", "source_path", "name") if row.get(key)), "") if isinstance(row, dict) else row
+                    if str(value or "").strip():
+                        file_values.append(str(value))
+            if isinstance(item, dict):
+                visit(item, depth + 1)
+
+    visit(extras)
+    assets = list(dict.fromkeys(asset_values))
+    actors = list(dict.fromkeys(actor_values))
+    graphs = list(dict.fromkeys(graph_values))
+    nodes = list(dict.fromkeys(node_values))
+    pins = list(dict.fromkeys(pin_values))
+    files = list(dict.fromkeys(file_values))
+    prompt = str(context.text or "").lower()
+    if not graphs and "event graph" in prompt:
+        graphs = ["EventGraph"]
+    return {
+        "asset": assets[0] if len(assets) == 1 else "",
+        "assets": assets,
+        "actor": actors[0] if len(actors) == 1 else "",
+        "actors": actors,
+        "graph": graphs[0] if len(graphs) == 1 else "",
+        "nodes": nodes,
+        "pins": pins,
+        "file": files[0] if len(files) == 1 else "",
+        "files": files,
+    }
+
+
 def _required_args_from_signature(signature: str) -> list[str]:
     text = str(signature or "")
     if "(" not in text or ")" not in text:
@@ -384,6 +463,37 @@ def build_dcc_execution_request(decision: dict, context: RequestContext) -> DccE
         except Exception:
             UNREAL_OPERATIONS = {}
         known_unreal_operation = target_identifier in UNREAL_OPERATIONS
+    if execution_environment == "unreal" and str(decision.get("mutation_scope") or "read_only") == "read_only":
+        # A read-only route must never retain a mutating callable selected by a
+        # fuzzy operation match.  This is a final execution-boundary guard;
+        # intent routing should normally have selected the proper query first.
+        try:
+            registry = UNREAL_OPERATIONS
+        except UnboundLocalError:
+            try:
+                from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS as registry
+            except Exception:
+                registry = {}
+        selected_operation = registry.get(target_identifier)
+        if selected_operation is None and callable_name:
+            selected_operation = next(
+                (
+                    op for op in registry.values()
+                    if str(getattr(op, "function", "") or "") == callable_name
+                ),
+                None,
+            )
+        if selected_operation is not None and bool(getattr(selected_operation, "mutates_project", False)):
+            if re.search(r"\bblueprints?\b", context.text or "", re.IGNORECASE):
+                target_identifier = "blueprint.scan"
+                safe_operation = registry.get(target_identifier)
+                callable_name = str(getattr(safe_operation, "function", "") or "")
+                known_unreal_operation = safe_operation is not None
+            else:
+                if target_identifier in registry:
+                    target_identifier = ""
+                callable_name = ""
+                known_unreal_operation = False
     known_dcc_operation = False
     if execution_environment in {"maya", "blender", "substance_painter", "motionbuilder", "unity"} and target_identifier:
         try:
@@ -415,6 +525,41 @@ def build_dcc_execution_request(decision: dict, context: RequestContext) -> DccE
         missing_slots.append("callable")
 
     keyword_args = dict(decision.get("keyword_args") or {})
+    if execution_environment == "unreal":
+        attached = _unreal_context_slot_values(context)
+        non_target_paths = {"destination_path", "folder_path", "output_path", "save_path"}
+        asset_slots = {
+            slot for slot in missing_slots
+            if (slot.endswith("_path") or slot in {"asset_path", "target_asset", "source_asset"})
+            and slot not in non_target_paths
+        }
+        actor_slots = {"actor", "actor_name", "target_actor", "owner_actor"}
+        if attached["asset"] and len(asset_slots) == 1:
+            keyword_args.setdefault(next(iter(asset_slots)), attached["asset"])
+        missing_actor_slots = [slot for slot in missing_slots if slot in actor_slots or slot in {"actor_query"}]
+        if attached["actor"] and len(missing_actor_slots) == 1:
+            keyword_args.setdefault(missing_actor_slots[0], attached["actor"])
+        for slot in list(missing_slots):
+            if slot in {"asset_paths", "assets"} and attached["assets"]:
+                keyword_args.setdefault(slot, list(attached["assets"]))
+            elif slot == "query" and attached["actor"]:
+                keyword_args.setdefault(slot, attached["actor"])
+            elif slot == "graph_name" and attached["graph"]:
+                keyword_args.setdefault(slot, attached["graph"])
+            elif slot in {"anim_dict_path", "file_path", "source_file", "source_path"} and attached["file"]:
+                keyword_args.setdefault(slot, attached["file"])
+        node_slots = [slot for slot in ("source_node", "target_node", "node_id", "node") if slot in missing_slots]
+        if len(attached["nodes"]) == 2 and {"source_node", "target_node"}.issubset(node_slots):
+            keyword_args.setdefault("source_node", attached["nodes"][0])
+            keyword_args.setdefault("target_node", attached["nodes"][1])
+        elif len(attached["nodes"]) == 1 and len(node_slots) == 1:
+            keyword_args.setdefault(node_slots[0], attached["nodes"][0])
+        pin_slots = [slot for slot in ("source_pin", "target_pin", "pin_id", "pin") if slot in missing_slots]
+        if len(attached["pins"]) == 2 and {"source_pin", "target_pin"}.issubset(pin_slots):
+            keyword_args.setdefault("source_pin", attached["pins"][0])
+            keyword_args.setdefault("target_pin", attached["pins"][1])
+        elif len(attached["pins"]) == 1 and len(pin_slots) == 1:
+            keyword_args.setdefault(pin_slots[0], attached["pins"][0])
     if execution_environment == "maya" and not keyword_args.get("maya_port"):
         port_match = re.search(r"\b(?:maya\s+)?(?:port|session)\s*:?\s*(7\d{3,5})\b", context.text or "", re.IGNORECASE)
         if port_match:
@@ -1151,6 +1296,7 @@ class BlenderExecutionAdapter(WindowDccExecutionAdapter):
 
 class UnrealExecutionAdapter(WindowDccExecutionAdapter):
     def check_capabilities(self, request: DccExecutionRequest, context: RequestContext) -> CapabilityCheckResult:
+        self._resolve_live_context_slots(request)
         read_only_direct = (
             request.mutation_scope == "read_only"
             and (
@@ -1169,12 +1315,97 @@ class UnrealExecutionAdapter(WindowDccExecutionAdapter):
             return CapabilityCheckResult(ok=True)
         return super().check_capabilities(request, context)
 
+    def _resolve_live_context_slots(self, request: DccExecutionRequest) -> None:
+        """Resolve singular 'this/selected/active' slots from a live editor snapshot."""
+        if not request.missing_slots or not re.search(
+            r"\b(?:this|selected|active|current|highlighted)\b",
+            request.original_prompt or "",
+            re.IGNORECASE,
+        ):
+            return
+        non_target_paths = {"destination_path", "folder_path", "output_path", "save_path"}
+        asset_slots = {
+            slot for slot in request.missing_slots
+            if (slot.endswith("_path") or slot in {"asset_path", "target_asset", "source_asset"})
+            and slot not in non_target_paths
+        }
+        asset_list_slots = {"asset_paths", "assets"}
+        actor_slots = {"actor", "actor_name", "target_actor", "owner_actor"}
+        relevant = set(request.missing_slots) & (asset_slots | asset_list_slots | actor_slots | {"actor_query", "query", "graph_name"})
+        if not relevant:
+            return
+        bridge = self._unreal_bridge()
+        if bridge is None:
+            return
+        source = """
+import json
+import unreal
+out = {'selected_assets': [], 'edited_assets': [], 'selected_actors': []}
+try:
+    out['selected_assets'] = [str(x.get_path_name()) for x in unreal.EditorUtilityLibrary.get_selected_assets() or []]
+except Exception:
+    pass
+try:
+    subsystem = unreal.get_editor_subsystem(unreal.AssetEditorSubsystem)
+    out['edited_assets'] = [str(x.get_path_name()) for x in subsystem.get_all_edited_assets() or []] if subsystem else []
+except Exception:
+    pass
+try:
+    subsystem = unreal.get_editor_subsystem(unreal.EditorActorSubsystem)
+    actors = subsystem.get_selected_level_actors() if subsystem else []
+    out['selected_actors'] = [str(x.get_path_name()) for x in actors or []]
+except Exception:
+    pass
+print(json.dumps(out))
+"""
+        try:
+            response = bridge.execute_python(source, timeout=5, reset_globals=True)
+        except Exception:
+            return
+        if not isinstance(response, dict) or not response.get("ok"):
+            return
+        state = _extract_json_payload(response.get("data") or response)
+        selected_assets = list(dict.fromkeys(str(x) for x in state.get("selected_assets") or [] if str(x)))
+        edited_assets = list(dict.fromkeys(str(x) for x in state.get("edited_assets") or [] if str(x)))
+        actors = list(dict.fromkeys(str(x) for x in state.get("selected_actors") or [] if str(x)))
+        asset = selected_assets[0] if len(selected_assets) == 1 else (edited_assets[0] if len(edited_assets) == 1 else "")
+        actor = actors[0] if len(actors) == 1 else ""
+        missing_asset_slots = [slot for slot in request.missing_slots if slot in asset_slots]
+        if asset and len(missing_asset_slots) == 1:
+            request.keyword_args[missing_asset_slots[0]] = asset.split(".", 1)[0]
+        for slot in request.missing_slots:
+            if slot in asset_list_slots and selected_assets:
+                request.keyword_args[slot] = [value.split(".", 1)[0] for value in selected_assets]
+        if actor:
+            for slot in request.missing_slots:
+                if slot in actor_slots:
+                    request.keyword_args[slot] = actor
+                elif slot in {"actor_query", "query"}:
+                    request.keyword_args[slot] = actor
+        if "graph_name" in request.missing_slots and re.search(r"\bevent\s+graph\b", request.original_prompt or "", re.IGNORECASE):
+            request.keyword_args["graph_name"] = "EventGraph"
+        request.missing_slots = [
+            slot for slot in request.missing_slots
+            if request.keyword_args.get(slot) in (None, "")
+        ]
+
     def query(self, request: DccExecutionRequest, context: RequestContext) -> DccDispatchResult:
         window = _window(context)
         if request.target_identifier == "editor_state":
             return self._query_unreal_editor_state_direct(request)
         if request.target_identifier == "project.snapshot":
             return self._execute_unreal_project_snapshot_direct(request)
+        if request.target_identifier == "blueprint.assess_features":
+            return self._execute_unreal_blueprint_feature_assessment(request)
+        try:
+            from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS
+            registered_query = UNREAL_OPERATIONS.get(request.target_identifier)
+        except Exception:
+            registered_query = None
+        if registered_query is not None and not bool(getattr(registered_query, "mutates_project", False)):
+            result = self._execute_known_unreal_operation(request.target_identifier, request, context)
+            if result is not None:
+                return result
         preset_result = self._execute_query_preset(request, context)
         if preset_result is not None:
             return preset_result
@@ -1208,7 +1439,79 @@ class UnrealExecutionAdapter(WindowDccExecutionAdapter):
             result = self._execute_unreal_graph_request(request, context)
             if result is not None:
                 return result
-        return super().preview(request, context)
+        self._resolve_live_context_slots(request)
+        try:
+            from tech_connector.services.unreal.unreal_operation_service import UNREAL_OPERATIONS
+
+            operation = UNREAL_OPERATIONS.get(request.target_identifier)
+        except Exception:
+            operation = None
+        if operation is None:
+            return super().preview(request, context)
+
+        target_keys = {
+            "asset_path", "blueprint_path", "target_asset", "target_path", "sequence_path",
+            "system_path", "mesh_path", "animation_path", "control_rig_path", "anim_bp_path",
+            "actor", "actor_name", "target_actor", "owner_actor", "level_path", "world_path",
+        }
+        affected_targets = [
+            str(value)
+            for key, value in request.keyword_args.items()
+            if key in target_keys and value not in (None, "", [], {})
+        ]
+        mutates = bool(operation.mutates_project)
+        verification = (
+            "Run the operation's Unreal-side validation/readback and report diagnostics."
+            if mutates
+            else "Return the Unreal-side query result without changing the project."
+        )
+        rollback = (
+            "Use the Unreal transaction/undo path when supported; retain the captured target for checkpoint recovery."
+            if mutates
+            else "Not required for this read-only operation."
+        )
+        plan = {
+            "operation": operation.key,
+            "label": operation.label,
+            "callable": operation.function,
+            "description": operation.description,
+            "arguments": dict(request.keyword_args),
+            "unresolved_arguments": list(request.missing_slots),
+            "mutates_project": mutates,
+            "requires_confirmation": mutates,
+            "affected_targets": affected_targets,
+            "verification": verification,
+            "rollback": rollback,
+            "executed": False,
+        }
+        lines = [
+            f"Unreal preview: {operation.label}",
+            f"Operation: {operation.key}",
+            f"Callable: {operation.function}",
+            f"Project changes: {'yes — confirmation required' if mutates else 'no (read-only)'}",
+        ]
+        if affected_targets:
+            lines.append("Locked targets: " + ", ".join(affected_targets))
+        if request.keyword_args:
+            lines.append("Resolved arguments: " + json.dumps(request.keyword_args, sort_keys=True, default=str))
+        if request.missing_slots:
+            lines.append("Still needed: " + ", ".join(request.missing_slots))
+        lines.extend((f"Verification: {verification}", f"Rollback: {rollback}", "Nothing has been executed."))
+        return DccDispatchResult(
+            status="preview",
+            execution_environment=self.host,
+            operation_mode="preview",
+            user_message="\n".join(lines),
+            rendered_output="\n".join(lines),
+            structured_data={"preview": plan, "request": request.to_dict()},
+            affected_targets=affected_targets,
+            mutation_summary=operation.description if mutates else "Read-only Unreal operation.",
+            missing_slots=list(request.missing_slots),
+            confirmation_request=(
+                {"required": True, "operation": operation.key, "affected_targets": affected_targets}
+                if mutates else {}
+            ),
+        )
 
     def _execute_project_inspection_query(self, request: DccExecutionRequest, context: RequestContext) -> DccDispatchResult | None:
         if not _is_unreal_project_inspection_prompt(request.original_prompt):
@@ -1547,14 +1850,17 @@ class UnrealExecutionAdapter(WindowDccExecutionAdapter):
             )
         params = dict(request.keyword_args or {})
         label, ok, raw = fn(operation_key, params)
-        detail_text = _format_unreal_user_message(raw) if ok else str(raw)
-        user_message = _format_unreal_operation_report(
-            raw,
-            operation=operation_key,
-            ok=ok,
-            request=request.to_dict(),
-            detail_text=detail_text,
-        )
+        if operation_key in {"blueprint.scan", "blueprint.assess_features"} and ok:
+            user_message = _format_unreal_blueprint_assessment_report(raw, request.original_prompt)
+        else:
+            detail_text = _format_unreal_user_message(raw) if ok else str(raw)
+            user_message = _format_unreal_operation_report(
+                raw,
+                operation=operation_key,
+                ok=ok,
+                request=request.to_dict(),
+                detail_text=detail_text,
+            )
         return DccDispatchResult(
             status="completed" if ok else "failed",
             execution_environment=self.host,
@@ -1572,6 +1878,163 @@ class UnrealExecutionAdapter(WindowDccExecutionAdapter):
             return UnrealBridge()
         except Exception:
             return None
+
+    def _execute_unreal_blueprint_feature_assessment(
+        self, request: DccExecutionRequest
+    ) -> DccDispatchResult:
+        """Assess Blueprint abilities through deployed read-only bridge primitives."""
+        bridge = self._unreal_bridge()
+        if bridge is None:
+            return DccDispatchResult(
+                status="failed",
+                execution_environment=self.host,
+                operation_mode="query",
+                user_message="The Unreal bridge is unavailable for Blueprint feature assessment.",
+            )
+        params = dict(request.keyword_args or {})
+        target_query = str(params.get("asset_path") or "")
+        ok, raw = bridge.call(
+            "tech_connector.bridges.unreal.unreal_blueprint_inspection.scan_blueprint_by_query",
+            kwargs={"asset_path": target_query, "include_graphs": True, "include_defaults": False},
+            timeout=30,
+            retries=0,
+            retry_safe=True,
+            operation="blueprint.resolve_context",
+        )
+        resolved = _coerce_dict(raw)
+        target_path = str(resolved.get("asset_path") or "")
+        if not ok or not target_path:
+            message = "Could not resolve one Blueprint from the active Unreal context. Select or open the intended character Blueprint and retry."
+            return DccDispatchResult(
+                status="failed",
+                execution_environment=self.host,
+                operation_mode="query",
+                user_message=message,
+                rendered_output=message,
+                raw_result=raw,
+            )
+
+        details: list[dict[str, Any]] = []
+        paths = [target_path]
+        relationships = {target_path: "target"}
+        seen = set()
+        while paths and len(details) < 8:
+            path = paths.pop(0)
+            if path in seen:
+                continue
+            seen.add(path)
+            detail_ok, detail_raw = bridge.call(
+                "tech_connector.bridges.unreal.unreal_semantic_index_collector.collect_semantic_project_batch",
+                kwargs={
+                    "cursor": 0,
+                    "batch_size": 1,
+                    "detail_paths": [path],
+                    "include_dependencies": False,
+                },
+                timeout=45,
+                retries=0,
+                retry_safe=True,
+                operation="blueprint.semantic_assessment",
+            )
+            packet = _coerce_dict(detail_raw)
+            rows = list(packet.get("details") or []) if detail_ok else []
+            if not rows or not isinstance(rows[0], dict):
+                continue
+            detail = dict(rows[0])
+            detail["relationship"] = relationships.get(path, "related")
+            details.append(detail)
+            parent_text = str(detail.get("parent_class") or "")
+            parent_match = re.search(r"(/Game/[^'\"\s]+)", parent_text)
+            if parent_match:
+                parent_path = parent_match.group(1).split(".", 1)[0]
+                if parent_path not in seen:
+                    relationships[parent_path] = "parent"
+                    paths.append(parent_path)
+
+            blob = json.dumps(detail, default=str)
+            if "BP_TemporalSlotManager" in blob and not any(
+                "BP_TemporalSlotManager" in value for value in seen | set(paths)
+            ):
+                manager_matches = re.findall(
+                    r"(/Game/[A-Za-z0-9_./-]*BP_TemporalSlotManager)(?:\.BP_TemporalSlotManager(?:_C)?)?",
+                    blob,
+                )
+                manager_path = (
+                    manager_matches[0].split(".BP_TemporalSlotManager", 1)[0]
+                    if manager_matches
+                    else ""
+                )
+                if not manager_path:
+                    catalog_ok, catalog_raw = bridge.call(
+                        "unreal_tools.get_skeletons.get_all_assets_of_type",
+                        args=["Blueprint", "/Game/"],
+                        timeout=30,
+                        retries=0,
+                        retry_safe=True,
+                        operation="blueprint.find_related_manager",
+                    )
+                    catalog = _coerce_dict(catalog_raw) if catalog_ok else {}
+                    for object_path, row in catalog.items():
+                        name = str(row.get("asset_name") or "") if isinstance(row, dict) else ""
+                        if name == "BP_TemporalSlotManager":
+                            manager_path = str(row.get("package_name") or object_path).split(".", 1)[0]
+                            break
+                if manager_path and manager_path not in seen:
+                    relationships[manager_path] = "referenced_manager"
+                    paths.append(manager_path)
+
+        evidence: dict[str, list[dict[str, str]]] = {}
+        for detail in details:
+            for graph in detail.get("graphs") or []:
+                if not isinstance(graph, dict):
+                    continue
+                for node in graph.get("nodes") or []:
+                    if not isinstance(node, dict):
+                        continue
+                    blob = json.dumps(node, default=str)
+                    for ability in re.findall(r"\bBP_Ability[A-Za-z0-9_]+\b", blob):
+                        item = {
+                            "blueprint": str(detail.get("asset_path") or ""),
+                            "graph": str(graph.get("name") or ""),
+                            "node": str(node.get("title") or node.get("name") or ""),
+                        }
+                        evidence.setdefault(ability, [])
+                        if item not in evidence[ability]:
+                            evidence[ability].append(item)
+        assessment = {
+            "asset_path": target_path,
+            "feature_query": request.original_prompt,
+            "abilities": [
+                {"name": name, "evidence": rows}
+                for name, rows in sorted(evidence.items())
+            ],
+            "ability_count": len(evidence),
+            "inspected_blueprints": [
+                {
+                    "asset_path": detail.get("asset_path"),
+                    "relationship": detail.get("relationship"),
+                    "graph_count": len(detail.get("graphs") or []),
+                    "node_count": sum(
+                        len(graph.get("nodes") or [])
+                        for graph in detail.get("graphs") or []
+                        if isinstance(graph, dict)
+                    ),
+                }
+                for detail in details
+            ],
+            "read_only": True,
+            "warnings": [] if evidence else ["No BP_Ability graph bindings were found in the bounded relationship trace."],
+        }
+        report = _format_unreal_blueprint_assessment_report(assessment, request.original_prompt)
+        return DccDispatchResult(
+            status="completed" if evidence else "failed",
+            execution_environment=self.host,
+            operation_mode="query",
+            user_message=report,
+            rendered_output=report,
+            structured_data={"operation": "blueprint.assess_features", "ok": bool(evidence), "assessment": assessment},
+            raw_result=assessment,
+        )
 
     def _run_unreal_python(self, source: str, request: DccExecutionRequest) -> tuple[bool, Any]:
         bridge = self._unreal_bridge()
@@ -1740,6 +2203,57 @@ print(json.dumps(out))
             return self._execute_unreal_project_snapshot_direct(request)
         if operation_key == "level.get_selected_actors":
             return self._query_unreal_selection_direct(request)
+        if operation_key != "navigation.open_asset":
+            try:
+                from tech_connector.services.unreal.unreal_operation_service import (
+                    UNREAL_OPERATIONS,
+                    unreal_operation_payload,
+                )
+
+                op = UNREAL_OPERATIONS[operation_key]
+                if getattr(op, "mutates_project", False):
+                    return None
+                payload = unreal_operation_payload(operation_key, dict(request.keyword_args or {}))
+                bridge = self._unreal_bridge()
+                if bridge is None:
+                    return None
+                ok, raw = bridge.call(
+                    payload["function"],
+                    args=payload.get("args") or [],
+                    kwargs=payload.get("kwargs") or {},
+                    timeout=min(float(request.timeout_seconds or 30.0), 45.0),
+                    retries=0,
+                    retry_safe=True,
+                    operation=operation_key,
+                )
+                if operation_key in {"blueprint.scan", "blueprint.assess_features"} and ok:
+                    report = _format_unreal_blueprint_assessment_report(raw, request.original_prompt)
+                else:
+                    detail_text = _format_unreal_user_message(raw) if ok else str(raw)
+                    report = _format_unreal_operation_report(
+                        raw,
+                        operation=operation_key,
+                        ok=ok,
+                        request=request.to_dict(),
+                        detail_text=detail_text,
+                    )
+                return DccDispatchResult(
+                    status="completed" if ok else "failed",
+                    execution_environment=self.host,
+                    operation_mode="query",
+                    user_message=report,
+                    rendered_output=report,
+                    structured_data={"operation": operation_key, "label": "direct_unreal_bridge", "ok": ok},
+                    raw_result=raw,
+                )
+            except Exception as exc:
+                return DccDispatchResult(
+                    status="failed",
+                    execution_environment=self.host,
+                    operation_mode="query",
+                    user_message=f"Unreal {operation_key} query failed: {exc}",
+                    retry_metadata={"operation": operation_key, "method": "direct_unreal_bridge.call"},
+                )
         if operation_key != "navigation.open_asset":
             return None
         params = dict(request.keyword_args or {})
@@ -2215,6 +2729,118 @@ def _is_unreal_project_inspection_prompt(prompt: str) -> bool:
     if not any(term in lower for term in ("project", "sprint", "stamina", "energy", "movement", "gameplay ability", "component", "input")):
         return False
     return any(term in lower for term in ("do not edit", "don't edit", "dont edit", "report what you find", "before making changes", "not edit anything"))
+
+
+def _format_unreal_blueprint_assessment_report(raw: Any, prompt: str) -> str:
+    """Turn a live Blueprint reflection scan into a compact evidence report."""
+    parsed = _coerce_dict(raw)
+    data = parsed.get("data") if isinstance(parsed.get("data"), dict) else parsed
+    # Bridge responses may wrap a JSON string one level below ``data``.
+    if isinstance(parsed.get("data"), str):
+        data = _coerce_dict(parsed.get("data"))
+    asset_path = str(data.get("asset_path") or data.get("object_path") or data.get("name") or "resolved Blueprint")
+    abilities = list(data.get("abilities") or [])
+    inspected_blueprints = list(data.get("inspected_blueprints") or [])
+    if abilities:
+        lines = [
+            "Unreal Blueprint feature assessment",
+            "",
+            f"- Blueprint context: `{asset_path}`",
+            f"- Abilities found: {len(abilities)}",
+        ]
+        for item in abilities:
+            if isinstance(item, dict):
+                name = str(item.get("name") or "unknown")
+                evidence = list(item.get("evidence") or [])
+            else:
+                name = str(item)
+                evidence = []
+            locations = []
+            for row in evidence[:4]:
+                if not isinstance(row, dict):
+                    continue
+                location = " / ".join(
+                    value for value in (
+                        str(row.get("blueprint") or "").rsplit("/", 1)[-1],
+                        str(row.get("graph") or ""),
+                        str(row.get("node") or ""),
+                    ) if value
+                )
+                if location and location not in locations:
+                    locations.append(location)
+            lines.append(f"- `{name}`" + (f" - {', '.join(locations)}" if locations else ""))
+        if inspected_blueprints:
+            lines.extend(["", "Relationship trace:"])
+            for row in inspected_blueprints:
+                if not isinstance(row, dict):
+                    continue
+                lines.append(
+                    f"- {row.get('relationship') or 'related'}: `{row.get('asset_path') or 'unknown'}` "
+                    f"({int(row.get('node_count') or 0)} nodes)"
+                )
+        lines.append("- Read-only: no Blueprint was compiled, saved, or modified.")
+        warnings = [str(item) for item in data.get("warnings") or [] if str(item).strip()]
+        if warnings:
+            lines.extend(["", "Inspection warnings:", *[f"- {warning}" for warning in warnings[:8]]])
+        return "\n".join(lines)
+    parent_class = str(data.get("parent_class") or "unknown")
+    functions = list(data.get("functions") or [])
+    variables = list(data.get("variables") or [])
+    graphs = list(data.get("graphs") or [])
+    components = list(data.get("components") or [])
+
+    def label(item: Any) -> str:
+        if isinstance(item, dict):
+            return str(item.get("name") or item.get("path") or item.get("class") or "").strip()
+        return str(item or "").strip()
+
+    prompt_lower = str(prompt or "").lower()
+    time_query = bool(re.search(r"\b(?:time[ -]?based|timer|cooldown|duration|rewind|temporal)\b", prompt_lower))
+    time_terms = (
+        "time", "timer", "delay", "duration", "cooldown", "rewind", "temporal",
+        "slow", "haste", "tick", "interval", "elapsed", "remaining", "charge", "reset",
+    )
+    sections = (
+        ("Functions", functions),
+        ("Variables", variables),
+        ("Graphs", graphs),
+        ("Components", components),
+    )
+    matches: list[tuple[str, list[str]]] = []
+    for section, items in sections:
+        names = [label(item) for item in items]
+        names = [name for name in names if name and any(term in name.lower() for term in time_terms)]
+        if names:
+            matches.append((section, names[:20]))
+
+    lines = [
+        "Unreal Blueprint assessment",
+        "",
+        f"- Blueprint: `{asset_path}`",
+        f"- Parent class: `{parent_class}`",
+        f"- Reflected inventory: {len(functions)} functions, {len(variables)} variables, {len(graphs)} graphs, {len(components)} components",
+    ]
+    if time_query:
+        lines.extend(["", "Time-based ability signals:"])
+        if matches:
+            for section, names in matches:
+                lines.append(f"- {section}: " + ", ".join(f"`{name}`" for name in names))
+        else:
+            lines.append("- No timer, cooldown, duration, rewind, temporal, tick, or related names were found in the reflected Blueprint surface.")
+        lines.append(
+            "- This is a read-only reflection assessment. It identifies exposed names and structure; "
+            "confirming node-level timing behavior requires graph-node inspection when that API is available."
+        )
+    else:
+        for section, items in sections:
+            names = [label(item) for item in items]
+            names = [name for name in names if name]
+            if names:
+                lines.append(f"- {section}: " + ", ".join(f"`{name}`" for name in names[:20]))
+    warnings = [str(item) for item in data.get("warnings") or [] if str(item).strip()]
+    if warnings:
+        lines.extend(["", "Inspection warnings:", *[f"- {warning}" for warning in warnings[:8]]])
+    return "\n".join(lines)
 
 
 def _format_unreal_project_inspection_report(raw: Any, *, prompt: str, ok: bool) -> str:

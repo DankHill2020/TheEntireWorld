@@ -217,10 +217,16 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
     "blueprint.scan": UnrealOperation(
         key="blueprint.scan",
         label="Unreal Scan Blueprint",
-        function="tech_connector.bridges.unreal.unreal_blueprint_inspection.scan_blueprint",
-        required=("asset_path",),
-        optional={"include_graphs": True, "include_defaults": True},
+        function="tech_connector.bridges.unreal.unreal_blueprint_inspection.scan_blueprint_by_query",
+        optional={"asset_path": "", "include_graphs": True, "include_defaults": True},
         description="Return Blueprint variables, functions, components, parent class, interfaces, event graph features, and compile status.",
+    ),
+    "blueprint.assess_features": UnrealOperation(
+        key="blueprint.assess_features",
+        label="Unreal Assess Blueprint Features",
+        function="tech_connector.bridges.unreal.unreal_blueprint_inspection.assess_blueprint_features",
+        optional={"asset_path": "", "feature_query": "", "max_related_blueprints": 8},
+        description="Trace read-only feature and ability evidence through the active Blueprint, Blueprint parents, and referenced managers.",
     ),
     "blueprint.add_component": UnrealOperation(
         key="blueprint.add_component",
@@ -609,6 +615,13 @@ UNREAL_OPERATIONS: dict[str, UnrealOperation] = {
     ),
 
     # ── Level Editing Additions ──
+    "level.save": UnrealOperation(
+        key="level.save",
+        label="Unreal Save Current Level",
+        function="unreal_tools.level.save_current_level",
+        mutates_project=True,
+        description="Save the currently loaded Unreal level and verify its package state.",
+    ),
     "level.delete_actor": UnrealOperation(
         key="level.delete_actor",
         label="Unreal Delete Actor",
@@ -1564,6 +1577,284 @@ UNREAL_OPERATIONS.update(
     }
 )
 
+UNREAL_OPERATIONS.update(
+    {
+        "animation.import_verified": UnrealOperation(
+            key="animation.import_verified", label="Unreal Import Animation with Verification",
+            function="unreal_tools.animation_import_adapter.import_animation_verified",
+            required=("anim_path", "skeleton_path", "destination_path"),
+            optional={"destination_name": "", "replace_existing": True},
+            mutates_project=True,
+            description="Import animation-only FBX data and verify its saved AnimSequence and Skeleton linkage.",
+        ),
+        "animation.export_assets": UnrealOperation(
+            key="animation.export_assets", label="Unreal Export Animation Interchange",
+            function="unreal_tools.animation_interchange_exporter.export_animation_assets",
+            required=("asset_paths",), optional={"destination": ""},
+            description="Export selected animation assets into the engine-neutral animation interchange document.",
+        ),
+        "animation.export_selected": UnrealOperation(
+            key="animation.export_selected", label="Unreal Export Selected Animation Assets",
+            function="unreal_tools.animation_interchange_exporter.export_selected_animation_assets",
+            optional={"destination": ""},
+            description="Export the active Content Browser animation selection into an interchange document.",
+        ),
+        "animation.import_source": UnrealOperation(
+            key="animation.import_source", label="Unreal Import Animation Source Skeleton",
+            function="unreal_tools.animation_source_import.import_animation_source",
+            required=("source_path", "destination_path", "destination_name"),
+            optional={"replace_existing": False, "save": True}, mutates_project=True,
+            description="Import an FBX source Skeleton, optional mesh, and animations for editor retargeting.",
+        ),
+        "animation.resolve_target": UnrealOperation(
+            key="animation.resolve_target", label="Unreal Resolve Animation Target",
+            function="unreal_tools.animation.resolve_animation_target",
+            optional={"target_hint": "", "directory": "/Game/"},
+            description="Resolve one target SkeletalMesh, Skeleton, and Animation Blueprint from current project assets.",
+        ),
+        "animation.import_gameplay_json": UnrealOperation(
+            key="animation.import_gameplay_json", label="Unreal Import Gameplay Animations from JSON",
+            function="unreal_tools.sequence_importer.import_gameplay_animations_from_json",
+            required=("anim_dict_path",), mutates_project=True,
+            description="Import gameplay animation entries described by a validated sequence JSON document.",
+        ),
+        "asset.import_fbx_verified": UnrealOperation(
+            key="asset.import_fbx_verified", label="Unreal Import FBX with Registry Verification",
+            function="unreal_tools.asset_transfer_adapter.import_fbx_verified",
+            required=("source_file",),
+            optional={
+                "destination_path": "/Game/AIStudio/Imports", "subject": "asset",
+                "skeleton_path": "", "replace_existing": False, "save": True,
+                "assemble_lods": False,
+            },
+            mutates_project=True,
+            description="Import an FBX and verify every resulting registry asset and skeletal dependency.",
+        ),
+        "blueprint.add_custom_events": UnrealOperation(
+            key="blueprint.add_custom_events", label="Unreal Add Blueprint Custom Events",
+            function="unreal_tools.blueprint_events.add_custom_events_to_blueprint",
+            required=("bp_path", "event_names"), mutates_project=True,
+            description="Add a set of idempotent custom events to the active Blueprint graph.",
+        ),
+        "blueprint.add_import_variables": UnrealOperation(
+            key="blueprint.add_import_variables", label="Unreal Add Imported Blueprint Variables",
+            function="unreal_tools.blueprint_variables.add_variables_to_blueprint",
+            required=("bp_path", "variable_names"), mutates_project=True,
+            description="Add imported animation-curve variables and expose them for cinematic control.",
+        ),
+        "control_rig.create_from_asset": UnrealOperation(
+            key="control_rig.create_from_asset", label="Unreal Create Control Rig from Character Asset",
+            function="unreal_tools.control_rig.create_control_rig_from_asset",
+            required=("asset_path",), mutates_project=True,
+            description="Create a modular Control Rig from a SkeletalMesh or Skeleton asset.",
+        ),
+        "control_rig.build_modular_fk": UnrealOperation(
+            key="control_rig.build_modular_fk", label="Unreal Build Modular FK Control Rig",
+            function="unreal_tools.control_rig.build_modular_fk_control_rig",
+            required=("skeletal_mesh_name", "rig_name", "joint_map"), mutates_project=True,
+            description="Build and verify a complete modular FK Control Rig from an explicit joint map.",
+        ),
+        "control_rig.inspect_bone_hierarchy": UnrealOperation(
+            key="control_rig.inspect_bone_hierarchy", label="Unreal Inspect Control Rig Bone Hierarchy",
+            function="unreal_tools.control_rig.get_bone_hierarchy",
+            required=("skeletal_mesh_path",),
+            description="Inspect the reference-pose bone hierarchy used to author a Control Rig.",
+        ),
+        "retarget.inspect_bone_hierarchy": UnrealOperation(
+            key="retarget.inspect_bone_hierarchy", label="Unreal Inspect Retarget Bone Hierarchy",
+            function="unreal_tools.retargeting.inspect_bone_hierarchy",
+            required=("skeletal_mesh_path", "root_bone"),
+            description="Inspect a SkeletalMesh hierarchy from an explicit retarget root.",
+        ),
+        "retarget.inspect_ik_rig": UnrealOperation(
+            key="retarget.inspect_ik_rig", label="Unreal Inspect IK Rig",
+            function="unreal_tools.retargeting.inspect_ik_rig", required=("asset_path",),
+            description="Read back an IK Rig preview mesh, retarget root, and chain endpoints.",
+        ),
+        "retarget.inspect_ik_retargeter": UnrealOperation(
+            key="retarget.inspect_ik_retargeter", label="Unreal Read Back IK Retargeter Operation Stack",
+            function="unreal_tools.retargeting.inspect_ik_retargeter", required=("asset_path",),
+            description="Read back an IK Retargeter's rigs, operation stack, and effective chain mappings.",
+        ),
+        "retarget.bake_matching_animation": UnrealOperation(
+            key="retarget.bake_matching_animation", label="Unreal Bake Animation with Matching IK Retargeter",
+            function="unreal_tools.retargeting.retarget_animation_with_matching_project_asset",
+            required=(
+                "animation_path", "source_skeletal_mesh_path", "target_skeletal_mesh_path",
+                "destination_path",
+            ),
+            optional={"destination_suffix": "_Retargeted", "save": True}, mutates_project=True,
+            description="Find a strictly matching project IK Retargeter, bake the animation, and verify output.",
+        ),
+        "retarget.create_verified_ik_rig": UnrealOperation(
+            key="retarget.create_verified_ik_rig", label="Unreal Create Verified IK Rig",
+            function="unreal_tools.retargeting.create_ik_rig",
+            required=("skeletal_mesh_path", "destination_path", "asset_name", "retarget_root", "chains"),
+            optional={"replace_existing": False, "save": True}, mutates_project=True,
+            description="Create an IK Rig from explicit bone-chain data and verify saved controller readback.",
+        ),
+        "retarget.create_from_template": UnrealOperation(
+            key="retarget.create_from_template", label="Unreal Create IK Retargeter from Template",
+            function="unreal_tools.retargeting.create_ik_retargeter_from_template",
+            required=("template_path", "destination_path", "asset_name", "source_ik_rig_path", "target_ik_rig_path"),
+            optional={"mapping_mode": "exact", "replace_existing": False, "save": True}, mutates_project=True,
+            description="Duplicate an IK Retargeter template, rebuild its operation stack, and verify chain mappings.",
+        ),
+        "skeletal.inspect_sockets": UnrealOperation(
+            key="skeletal.inspect_sockets", label="Unreal Inspect Skeletal Mesh Sockets",
+            function="unreal_tools.skeletal.inspect_sockets", required=("skeletal_mesh_path",),
+            description="Inspect socket names, parent bones, and local transforms on a SkeletalMesh.",
+        ),
+        "skeletal.list_import_targets": UnrealOperation(
+            key="skeletal.list_import_targets", label="Unreal List Skeletal Import Targets",
+            function="unreal_tools.skeletal_mesh_import.list_skeletal_import_targets",
+            optional={"directory": "/Game"},
+            description="List SkeletalMesh, Skeleton, and PhysicsAsset targets available for import or update.",
+        ),
+        "skeletal.import_fbx": UnrealOperation(
+            key="skeletal.import_fbx", label="Unreal Import Skeletal Mesh FBX",
+            function="unreal_tools.skeletal_mesh_import.import_skeletal_mesh_fbx",
+            required=("source_file", "rig_name"),
+            optional={
+                "destination_path": "/Game/Characters", "existing_skeletal_mesh_path": "",
+                "skeleton_mode": "create_new", "existing_skeleton_path": "",
+                "create_physics_asset": True,
+            },
+            mutates_project=True,
+            description="Import or update a SkeletalMesh with an explicit Skeleton and PhysicsAsset policy.",
+        ),
+        "physics.list_profiles": UnrealOperation(
+            key="physics.list_profiles", label="Unreal List Physics Profiles",
+            function="unreal_tools.physics.list_profiles", required=("asset_path",),
+            description="List the physical animation and collision profiles stored on a PhysicsAsset.",
+        ),
+        "level.resolve_actor": UnrealOperation(
+            key="level.resolve_actor", label="Unreal Resolve Level Actor",
+            function="unreal_tools.level.resolve_actor",
+            optional={"query": "selected", "allow_asset_lookup": True},
+            description="Resolve the selected actor or an actor name, label, path, tag, Blueprint, or mesh reference without changing the level.",
+        ),
+        "level.create_validation_map": UnrealOperation(
+            key="level.create_validation_map", label="Unreal Create Disposable Validation Map",
+            function="unreal_tools.level.create_validation_map",
+            optional={
+                "map_path": "/Game/Developers/AI_Validation/Disposable_TestMap",
+                "spawn_actors": [], "test_steps": [], "save": True,
+            },
+            mutates_project=True,
+            description="Create or open an isolated validation map, optionally spawn test actors, and return readback evidence.",
+        ),
+        "sequencer.validate_playback": UnrealOperation(
+            key="sequencer.validate_playback", label="Unreal Validate Level Sequence Playback",
+            function="unreal_tools.sequencer.validate_playback", required=("sequence_path",),
+            optional={"expected_assets": [], "open_sequence": False},
+            description="Validate a Level Sequence's tracks, referenced assets, range, and editor playback readiness.",
+        ),
+        "sequencer.create_level_sequence": UnrealOperation(
+            key="sequencer.create_level_sequence", label="Unreal Create Level Sequence",
+            function="unreal_tools.sequence_importer.create_level_sequence",
+            required=("sequence_name",), optional={"destination_path": "/Game/Cinematics/"},
+            mutates_project=True,
+            description="Create a Level Sequence asset in the requested Content Browser destination.",
+        ),
+        "sequencer.preflight_import_json": UnrealOperation(
+            key="sequencer.preflight_import_json", label="Unreal Preflight Sequence JSON Import",
+            function="unreal_tools.sequence_importer.preflight_sequence_import_from_json",
+            required=("anim_dict_path",),
+            optional={"mode": "gameplay", "destination_path": "/Game/Animations"},
+            description="Validate sequence interchange JSON, source assets, timing, and destination policy without changing the project.",
+        ),
+        "sequencer.create_cinematic_from_json": UnrealOperation(
+            key="sequencer.create_cinematic_from_json", label="Unreal Create Cinematic Sequence from JSON",
+            function="unreal_tools.sequence_importer.create_cinematic_sequence_from_json",
+            required=("anim_dict_path",),
+            optional={"destination_path": "/Game/Cinematics/", "from_cmd": True},
+            mutates_project=True,
+            description="Create and validate a cinematic Level Sequence from interchange JSON.",
+        ),
+        "sequencer.retry_failed_import": UnrealOperation(
+            key="sequencer.retry_failed_import", label="Unreal Retry Failed Cinematic Sequence Import",
+            function="unreal_tools.sequence_importer.retry_failed_cinematic_sequence_from_json",
+            required=("anim_dict_path", "previous_result"),
+            optional={"destination_path": "/Game/Cinematics/", "from_cmd": False},
+            mutates_project=True,
+            description="Retry only the cinematic entries identified as failed by a previous structured import result.",
+        ),
+        "sequencer.list_maps": UnrealOperation(
+            key="sequencer.list_maps", label="Unreal List Maps for Sequencer",
+            function="unreal_tools.sequence_importer.list_all_maps",
+            description="List project map assets available for Level Sequence and cinematic workflows.",
+        ),
+        "sequencer.render": UnrealOperation(
+            key="sequencer.render", label="Unreal Render Level Sequence",
+            function="unreal_tools.sequence_importer.render_level_sequence",
+            required=("level_sequence_path", "output_directory"),
+            optional={"resolution": [1920, 1080]}, mutates_project=True,
+            description="Render a Level Sequence through Unreal's movie render pipeline to an explicit output directory.",
+        ),
+        "sequencer.preflight_workspace": UnrealOperation(
+            key="sequencer.preflight_workspace", label="Preflight Sequence Publishing Workspace",
+            function="unreal_tools.sequence_publish_adapter.preflight_sequence_workspace",
+            required=("document",),
+            optional={"mode": "gameplay", "destination_path": "/Game/Animations", "conflict_policy": "update", "source_control_policy": "auto", "unreal_project_path": "", "unreal_command_path": "", "log_file_path": ""},
+            execution_host="desktop",
+            description="Preflight a cross-application sequence workspace through the live bridge or configured command fallback.",
+        ),
+        "sequencer.publish_workspace": UnrealOperation(
+            key="sequencer.publish_workspace", label="Publish Sequence Workspace",
+            function="unreal_tools.sequence_publish_adapter.publish_sequence_workspace",
+            required=("document",),
+            optional={"mode": "gameplay", "destination_path": "/Game/Animations", "conflict_policy": "update", "source_control_policy": "auto", "unreal_project_path": "", "unreal_command_path": "", "log_file_path": ""},
+            execution_host="desktop", mutates_project=True,
+            description="Publish a sequence workspace through the live Unreal bridge with command fallback and structured results.",
+        ),
+        "project.unreal_engine_association": UnrealOperation(
+            key="project.unreal_engine_association", label="Read Unreal Engine Association",
+            function="unreal_tools.unreal_project_data.get_engine_association", required=("uproject_path",),
+            execution_host="desktop", description="Read the EngineAssociation declared by an Unreal project.",
+        ),
+        "project.unreal_command_path": UnrealOperation(
+            key="project.unreal_command_path", label="Resolve Unreal Command Executable",
+            function="unreal_tools.unreal_project_data.get_unreal_cmd_exe", required=("uproject_path",),
+            execution_host="desktop", description="Resolve the command-line Unreal Editor executable for a project.",
+        ),
+        "project.unreal_install_path": UnrealOperation(
+            key="project.unreal_install_path", label="Resolve Unreal Install Path",
+            function="unreal_tools.unreal_project_data.get_unreal_install_path", required=("engine_version",),
+            execution_host="desktop", description="Resolve an installed Unreal Engine location for an explicit version.",
+        ),
+        "diagnostics.latest_unreal_log": UnrealOperation(
+            key="diagnostics.latest_unreal_log", label="Find Latest Unreal Project Log",
+            function="unreal_tools.unreal_project_data.get_latest_unreal_log", required=("uproject_path",),
+            execution_host="desktop", description="Find the newest Unreal project log for diagnostics.",
+        ),
+        "project.ensure_unreal_python_plugin": UnrealOperation(
+            key="project.ensure_unreal_python_plugin", label="Enable Unreal Python Plugin",
+            function="unreal_tools.unreal_project_data.ensure_unreal_python_plugin_enabled", required=("uproject_path",),
+            execution_host="desktop", mutates_project=True,
+            description="Enable PythonScriptPlugin in an Unreal project when it is not already enabled.",
+        ),
+        "project.install_unreal_bridge": UnrealOperation(
+            key="project.install_unreal_bridge", label="Install Tech Connector Unreal Bridge",
+            function="unreal_tools.unreal_project_data.install_ai_studio_bridge_plugin", required=("uproject_path",),
+            optional={"source_plugin_root": ""}, execution_host="desktop", mutates_project=True,
+            description="Install and enable the Tech Connector bridge plugin for an Unreal project.",
+        ),
+        "project.build_unreal_bridge": UnrealOperation(
+            key="project.build_unreal_bridge", label="Build Tech Connector Unreal Bridge",
+            function="unreal_tools.unreal_project_data.build_ai_studio_bridge_plugin", required=("uproject_path",),
+            optional={"source_plugin_root": ""}, execution_host="desktop", mutates_project=True,
+            description="Build, install, and enable the Tech Connector Unreal bridge while reporting progress.",
+        ),
+        "project.add_unreal_startup_script": UnrealOperation(
+            key="project.add_unreal_startup_script", label="Add Unreal Startup Script",
+            function="unreal_tools.unreal_project_data.add_unreal_startup_script", required=("uproject_path", "script_path"),
+            execution_host="desktop", mutates_project=True,
+            description="Register a Python startup script in an Unreal project's DefaultEngine configuration.",
+        ),
+    }
+)
+
 UNREAL_OPERATIONS_REQUIRING_IMPLEMENTATION_STRATEGY: set[str] = set()
 
 
@@ -1640,6 +1931,8 @@ def build_unreal_editable_character_fx_params(text: str) -> dict[str, Any]:
 
 
 def operation_catalog() -> list[dict[str, Any]]:
+    from tech_connector.services.unreal.unreal_prompt_surface_service import unreal_operation_prompt_examples
+
     return [
         {
             "key": op.key,
@@ -1650,6 +1943,7 @@ def operation_catalog() -> list[dict[str, Any]]:
             "mutates_project": op.mutates_project,
             "execution_host": op.execution_host,
             "description": op.description,
+            "prompt_examples": unreal_operation_prompt_examples(op.key),
         }
         for op in UNREAL_OPERATIONS.values()
     ]

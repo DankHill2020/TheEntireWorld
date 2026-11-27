@@ -22,6 +22,8 @@ class _Harness(MainWindowEditorMixin):
         self.input = QLineEdit()
         self.messages: list[str] = []
         self.live_status = ""
+        self.context_label_updates = 0
+        self.sent_messages = 0
 
     def append(self, message: str) -> None:
         self.messages.append(message)
@@ -33,7 +35,13 @@ class _Harness(MainWindowEditorMixin):
         self.live_status = message
 
     def update_prompt_context_label(self) -> None:
-        pass
+        self.context_label_updates += 1
+
+    def update_unified_prompt_context_label(self) -> None:
+        self.context_label_updates += 1
+
+    def send_message(self) -> None:
+        self.sent_messages += 1
 
 
 class _CountingEditor(CodeEditor):
@@ -100,6 +108,28 @@ def test_ask_tech_connector_attaches_exact_selection(tmp_path):
     assert attached["current_function"] == "repair"
     assert attached["explicitly_attached"] is True
     assert "rig.py" in harness.input.placeholderText()
+    assert harness.context_label_updates == 1
+
+
+def test_debug_action_attaches_selection_and_starts_grounded_request(tmp_path):
+    QApplication.instance() or QApplication([])
+    first_path = str(tmp_path / "rig.py")
+    second_path = str(tmp_path / "other.py")
+    first = _editor(first_path, "def repair():\n    broken_call()\n")
+    second = _editor(second_path, "pass\n")
+    harness = _Harness(first_path, first, second_path, second)
+    start = first.toPlainText().index("broken_call")
+    _select(first, start, start + len("broken_call()"))
+
+    assert harness.debug_current_editor_context() is True
+
+    attached = harness._pending_editor_prompt_context
+    assert attached["path"] == first_path
+    assert attached["selection_text"] == "broken_call()"
+    assert attached["explicitly_attached"] is True
+    assert harness.input.text().startswith("Debug this highlighted code.")
+    assert harness.sent_messages == 1
+    assert harness.context_label_updates == 1
 
 
 def test_repeated_cursor_context_reuses_unchanged_qt_buffer(tmp_path):

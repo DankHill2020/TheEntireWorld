@@ -8,8 +8,8 @@ optionally connect an existing project. Connecting a project records the
 selected folder in local Tech Connector settings; it does not copy files into,
 initialize, or otherwise modify that project.
 
-The same installer supports Community, Community Plus, Indie Annual, and Indie
-Perpetual accounts. The account's license selects its entitlement after sign-in.
+The same installer supports Community, Community Plus, and name-your-own-price
+Indie accounts. The account's license selects its entitlement after sign-in.
 Enterprise deployment is arranged separately.
 
 Tech Connector licensing is still required. The licensing service receives

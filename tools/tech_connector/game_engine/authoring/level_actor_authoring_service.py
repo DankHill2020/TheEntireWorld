@@ -13,6 +13,10 @@ from tech_connector.game_engine.scene.federated_scene_service import load_federa
 
 LEVEL_ACTOR_EDIT_SCHEMA = "tech_connector.level_actor_edit.v1"
 
+LEVEL_ACTOR_TYPES = {
+    "empty", "point_light", "directional_light", "camera", "player_start", "trigger",
+}
+
 
 class LevelActorAuthoringService:
     """Apply deterministic, reference-safe actor edits to a saved Level asset."""
@@ -57,8 +61,20 @@ class LevelActorAuthoringService:
         translation: Iterable[float] = (0.0, 0.0, 0.0),
         rotation: Iterable[float] = (0.0, 0.0, 0.0),
         scale_multiplier: Iterable[float] = (1.0, 1.0, 1.0),
+        translation_snap: float = 0.0,
+        rotation_snap: float = 0.0,
+        scale_snap: float = 0.0,
+        snap_mode: str = "increment",
     ) -> dict[str, Any]:
         move, rotate, scale = _vector(translation, 0.0), _vector(rotation, 0.0), _vector(scale_multiplier, 1.0)
+        move_step = max(0.0, float(translation_snap))
+        rotate_step = max(0.0, float(rotation_snap))
+        scale_step = max(0.0, float(scale_snap))
+        mode = str(snap_mode or "increment").strip().casefold()
+        if mode not in {"increment", "grid"}:
+            raise ValueError("snap_mode must be 'increment' or 'grid'.")
+        if move_step and mode == "increment":
+            move = [_snap(value, move_step) for value in move]
         def mutate(world: dict[str, Any], selected: list[dict[str, Any]]) -> None:
             for entity in selected:
                 transform = entity.setdefault("transform", {})
@@ -66,7 +82,88 @@ class LevelActorAuthoringService:
                 transform["position"] = [position[i] + move[i] for i in range(3)]
                 transform["rotation"] = [angles[i] + rotate[i] for i in range(3)]
                 transform["scale"] = [size[i] * scale[i] for i in range(3)]
-        return self._edit(level_asset_id, actor_ids, "transform", mutate, skip_locked=True)
+                if move_step and mode == "grid":
+                    transform["position"] = [_snap(value, move_step) for value in transform["position"]]
+                if rotate_step:
+                    transform["rotation"] = [_snap(value, rotate_step) for value in transform["rotation"]]
+                if scale_step:
+                    transform["scale"] = [max(0.001, _snap(value, scale_step)) for value in transform["scale"]]
+        result = self._edit(level_asset_id, actor_ids, "transform", mutate, skip_locked=True)
+        result["snapping"] = {
+            "translation": move_step, "rotation": rotate_step, "scale": scale_step,
+            "mode": mode,
+        }
+        return result
+
+    def create_actor(
+        self, level_asset_id: str, actor_type: str = "empty", *, name: str = "",
+        location: Iterable[float] = (0.0, 0.0, 0.0),
+        rotation: Iterable[float] = (0.0, 0.0, 0.0),
+        scale: Iterable[float] = (1.0, 1.0, 1.0),
+        placement_snap: float = 0.0,
+        select_created: bool = True,
+    ) -> dict[str, Any]:
+        """Place a built-in actor using the same schema and defaults as the viewport UI."""
+
+        kind = str(actor_type or "empty").strip().casefold().replace(" ", "_")
+        if kind not in LEVEL_ACTOR_TYPES:
+            raise ValueError("Unsupported actor_type: " + kind)
+        actor_id = f"actor-{uuid.uuid4().hex}"
+        component_id = f"component-{uuid.uuid4().hex}"
+        position = _vector(location, 0.0)
+        step = max(0.0, float(placement_snap))
+        if step:
+            position = [_snap(value, step) for value in position]
+        angles = _vector(rotation, 0.0)
+        size = [max(0.001, value) for value in _vector(scale, 1.0)]
+        labels = {
+            "empty": "EmptyActor", "point_light": "PointLight",
+            "directional_light": "DirectionalLight", "camera": "CameraActor",
+            "player_start": "PlayerStart", "trigger": "TriggerVolume",
+        }
+
+        def mutate(world: dict[str, Any], _rows: list[dict[str, Any]]) -> None:
+            entities = world.setdefault("entities", [])
+            existing = {str(row.get("name") or "") for row in entities if isinstance(row, dict)}
+            base_name = str(name or labels[kind])
+            unique_name = base_name
+            suffix = 2
+            while unique_name in existing:
+                unique_name = f"{base_name}_{suffix}"
+                suffix += 1
+            actor: dict[str, Any] = {
+                "entity_id": actor_id, "name": unique_name,
+                "transform": {"position": position, "rotation": angles, "scale": size},
+                "asset_instance": {"asset_id": "", "type_id": f"tc.{kind}", "source": f"builtin:{kind}"},
+                "participation": {"editor": True, "play": True, "build": True, "reason": "engine_actor"},
+                "components": [{"component_id": component_id, "type": "transform", "enabled": True}],
+            }
+            if kind in {"point_light", "directional_light"}:
+                actor["light"] = {
+                    "type": kind.removesuffix("_light"), "color": [1.0, 1.0, 1.0],
+                    "intensity": 1000.0 if kind == "point_light" else 10.0, "cast_shadows": True,
+                }
+                actor["components"].append({"component_id": f"component-{uuid.uuid4().hex}", "type": "light", "enabled": True})
+            elif kind == "camera":
+                actor["camera"] = {"fov_degrees": 60.0, "near_clip": 10.0, "far_clip": 100000.0}
+                actor["components"].append({"component_id": f"component-{uuid.uuid4().hex}", "type": "camera", "enabled": True})
+            elif kind == "player_start":
+                actor["spawn_point"] = {"player_index": 0, "enabled": True}
+                actor["components"].append({"component_id": f"component-{uuid.uuid4().hex}", "type": "player_start", "enabled": True})
+            elif kind == "trigger":
+                actor["collision"] = {"shape": "box", "is_trigger": True, "size": [100.0, 100.0, 100.0]}
+                actor["components"].append({"component_id": f"component-{uuid.uuid4().hex}", "type": "trigger", "enabled": True})
+            entities.append(actor)
+            if select_created:
+                world["editor_selected_actor_ids"] = [actor_id]
+
+        result = self._edit(level_asset_id, (), "create_actor", mutate)
+        created = next(row for row in self.actors(level_asset_id) if str(row.get("entity_id") or "") == actor_id)
+        result.update({
+            "actor_ids": (actor_id,), "changed_count": 1, "actor": created,
+            "placement_snap": step, "selected": bool(select_created),
+        })
+        return result
 
     def set_visibility(self, level_asset_id: str, actor_ids: Iterable[str], visible: bool) -> dict[str, Any]:
         return self._edit(level_asset_id, actor_ids, "visibility", lambda _world, rows: [row.__setitem__("visible", bool(visible)) for row in rows])
@@ -169,6 +266,107 @@ class LevelActorAuthoringService:
             component = components.pop(index); components.insert(max(1, min(len(components), int(new_index))), component); rows[0]["components"] = components
         return self._edit(level_asset_id, (actor_id,), "reorder_component", mutate, skip_locked=True)
 
+    def selected_actors(self, level_asset_id: str) -> tuple[dict[str, Any], ...]:
+        """Read the persisted native editor actor selection for one level."""
+        _record, _document, _blobs, world = self._load(level_asset_id)
+        selected = {str(value) for value in world.get("editor_selected_actor_ids") or ()}
+        return tuple(copy.deepcopy(row) for row in world.get("entities") or ()
+                     if isinstance(row, dict) and str(row.get("entity_id") or "") in selected)
+
+    def set_selected_actors(self, level_asset_id: str, actor_ids: Iterable[str]) -> dict[str, Any]:
+        """Persist an exact actor selection after validating every target identity."""
+        wanted = tuple(dict.fromkeys(str(value) for value in actor_ids if str(value)))
+        def mutate(world: dict[str, Any], _rows: list[dict[str, Any]]) -> None:
+            world["editor_selected_actor_ids"] = list(wanted)
+        return self._edit(level_asset_id, wanted, "set_selection", mutate)
+
+    def set_collision_profile(
+        self, level_asset_id: str, actor_ids: Iterable[str], profile_name: str, *, component_name: str = "",
+    ) -> dict[str, Any]:
+        """Assign a collision profile to matching actor components with readback."""
+        changed_components: list[str] = []
+        def mutate(_world: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+            for actor in rows:
+                components = [row for row in actor.get("components") or () if isinstance(row, dict)]
+                matches = [row for row in components if not component_name or str(row.get("name") or row.get("component_id") or "") == str(component_name)]
+                if component_name and not matches:
+                    raise KeyError(f"Actor '{actor.get('name')}' has no component '{component_name}'.")
+                if not component_name:
+                    matches = [row for row in matches if str(row.get("type") or "") != "transform"] or matches
+                for component in matches:
+                    component["collision_profile"] = str(profile_name)
+                    changed_components.append(str(component.get("component_id") or component.get("name") or ""))
+        result = self._edit(level_asset_id, actor_ids, "collision_profile", mutate, skip_locked=True)
+        result.update({"profile_name": str(profile_name), "component_ids": tuple(changed_components)})
+        return result
+
+    def add_effect_actor(
+        self, level_asset_id: str, effect_asset_id: str, *, location: Iterable[float] = (0.0, 0.0, 0.0),
+        name: str = "Effect",
+    ) -> dict[str, Any]:
+        """Instantiate a native Effect System as a level actor."""
+        effect = self.database.asset(str(effect_asset_id))
+        if effect is None or effect.asset_type != "tc.effect_system":
+            raise ValueError(f"Expected a native Effect System asset: {effect_asset_id}")
+        actor_id = f"actor-{uuid.uuid4().hex}"
+        component_id = f"component-{uuid.uuid4().hex}"
+        position = _vector(location, 0.0)
+        def mutate(world: dict[str, Any], _rows: list[dict[str, Any]]) -> None:
+            world.setdefault("entities", []).append({
+                "entity_id": actor_id, "name": str(name),
+                "transform": {"position": position, "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+                "components": [
+                    {"component_id": f"component-{uuid.uuid4().hex}", "name": "Transform", "type": "transform"},
+                    {"component_id": component_id, "name": "Effect", "type": "effect", "effect_asset_id": effect.asset_id, "parameters": {}},
+                ],
+            })
+        result = self._edit(level_asset_id, (), "add_effect_actor", mutate)
+        result.update({"actor_ids": (actor_id,), "changed_count": 1, "effect_asset_id": effect.asset_id, "component_id": component_id})
+        return result
+
+    def attach_effect(
+        self, level_asset_id: str, actor_ids: Iterable[str], effect_asset_id: str, *,
+        component_name: str = "Effect", socket_name: str = "", parameters: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Attach an editable Effect System component to existing level actors."""
+        effect = self.database.asset(str(effect_asset_id))
+        if effect is None or effect.asset_type != "tc.effect_system":
+            raise ValueError(f"Expected a native Effect System asset: {effect_asset_id}")
+        created: list[str] = []
+        def mutate(_world: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+            for actor in rows:
+                component_id = f"component-{uuid.uuid4().hex}"; created.append(component_id)
+                actor.setdefault("components", []).append({
+                    "component_id": component_id, "name": str(component_name), "type": "effect",
+                    "effect_asset_id": effect.asset_id, "socket_name": str(socket_name),
+                    "parameters": copy.deepcopy(dict(parameters or {})),
+                })
+        result = self._edit(level_asset_id, actor_ids, "attach_effect", mutate, skip_locked=True)
+        result.update({"effect_asset_id": effect.asset_id, "component_ids": tuple(created)})
+        return result
+
+    def add_navigation_bounds(
+        self, level_asset_id: str, *, location: Iterable[float] = (0.0, 0.0, 0.0),
+        extent: Iterable[float] = (1000.0, 1000.0, 500.0), name: str = "Navigation Bounds",
+    ) -> dict[str, Any]:
+        """Place an editable native navigation-bounds volume in a saved Level."""
+        actor_id = f"actor-{uuid.uuid4().hex}"; component_id = f"component-{uuid.uuid4().hex}"
+        position = _vector(location, 0.0); size = _vector(extent, 1.0)
+        if any(value <= 0.0 for value in size): raise ValueError("Navigation bounds extents must be positive.")
+        def mutate(world: dict[str, Any], _rows: list[dict[str, Any]]) -> None:
+            world.setdefault("entities", []).append({
+                "entity_id": actor_id, "name": str(name),
+                "transform": {"position": position, "rotation": [0.0, 0.0, 0.0], "scale": [1.0, 1.0, 1.0]},
+                "components": [
+                    {"component_id": f"component-{uuid.uuid4().hex}", "name": "Transform", "type": "transform"},
+                    {"component_id": component_id, "name": "Navigation Bounds", "type": "navigation_bounds", "extent": size},
+                ],
+            })
+            world.setdefault("navigation_bounds", []).append({"actor_id": actor_id, "location": position, "extent": size})
+        result = self._edit(level_asset_id, (), "add_navigation_bounds", mutate)
+        result.update({"actor_ids": (actor_id,), "component_id": component_id, "location": position, "extent": size, "changed_count": 1})
+        return result
+
     def save_camera_bookmark(self, level_asset_id: str, slot: int, camera: dict[str, Any]) -> dict[str, Any]:
         index = max(1, min(9, int(slot)))
         required = {"eye", "target", "up"}
@@ -210,4 +408,13 @@ def _vector(values: Iterable[float] | None, default: float) -> list[float]:
     return result[:3]
 
 
-__all__ = ["LEVEL_ACTOR_EDIT_SCHEMA", "LevelActorAuthoringService"]
+def _snap(value: float, step: float) -> float:
+    """Round predictably to an editor increment while avoiding binary float noise."""
+
+    if step <= 0.0:
+        return float(value)
+    snapped = round(float(value) / float(step)) * float(step)
+    return round(snapped, 10)
+
+
+__all__ = ["LEVEL_ACTOR_EDIT_SCHEMA", "LEVEL_ACTOR_TYPES", "LevelActorAuthoringService"]

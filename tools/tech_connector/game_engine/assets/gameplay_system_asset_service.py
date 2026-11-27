@@ -13,6 +13,9 @@ from typing import Any, Mapping
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
+from tech_connector.game_engine.runtime.gameplay_system_runtime_service import (
+    execute_gameplay_system, validate_gameplay_system_document,
+)
 
 
 GAMEPLAY_SYSTEM_SCHEMA = "tech_connector.gameplay_system.v1"
@@ -46,6 +49,8 @@ class GameplaySystemAssetService:
         self.project_root = Path(project_root).expanduser().resolve()
         self.database = database
         self.operations = AssetOperationsService(self.project_root, database)
+        self._property_cache: dict[str, tuple[int, dict[str, Any]]] = {}
+        self._record_cache: dict[str, Any] = {}
 
     def create(self, type_id: str, name: str, *, folder: str | Path = "Assets/Gameplay",
                properties: Mapping[str, Any] | None = None):
@@ -60,10 +65,15 @@ class GameplaySystemAssetService:
 
     def properties(self, asset_id: str) -> dict[str, Any]:
         record = self._require(asset_id)
+        revision = record.source_path.stat().st_mtime_ns
+        cached = self._property_cache.get(record.asset_id)
+        if cached is not None and cached[0] == revision:
+            return deepcopy(cached[1])
         payload = json.loads(record.source_path.read_text(encoding="utf-8"))
         values = default_asset_properties(record.asset_type)
         values.update(deepcopy(dict(payload.get("properties") or {})))
-        return values
+        self._property_cache[record.asset_id] = (revision, deepcopy(values))
+        return deepcopy(values)
 
     def update(self, asset_id: str, values: Mapping[str, Any]) -> dict[str, Any]:
         record = self._require(asset_id)
@@ -74,6 +84,7 @@ class GameplaySystemAssetService:
         temporary = record.source_path.with_name(f".{record.source_path.name}.{os.getpid()}.tmp")
         temporary.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
         os.replace(temporary, record.source_path)
+        self._property_cache.pop(record.asset_id, None)
         self._register_dependencies(record, properties)
         return properties
 
@@ -128,6 +139,7 @@ class GameplaySystemAssetService:
                 issues.append(GameplaySystemIssue("error", "loot_weight", "Loot weights must be positive.", "entries"))
         if record.asset_type == "tc.camera_mode" and not 1.0 <= float(values.get("field_of_view", 0.0)) <= 179.0:
             issues.append(GameplaySystemIssue("error", "field_of_view", "Field of view must be between 1 and 179 degrees."))
+        issues.extend(GameplaySystemIssue(**row) for row in validate_gameplay_system_document(record.asset_type, values))
         return issues
 
     def preview(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -166,6 +178,24 @@ class GameplaySystemAssetService:
             result["properties"] = deepcopy(values)
         return result
 
+    def execute(self, asset_id: str, *, context: Mapping[str, Any] | None = None,
+                max_steps: int = 512) -> dict[str, Any]:
+        """Execute AI/gameplay assets through the same document used by authoring and cook."""
+        record = self._require(asset_id)
+
+        def resolve(dependency_id: str) -> tuple[str, Mapping[str, Any]] | None:
+            dependency = self.database.asset(str(dependency_id))
+            if dependency is None or dependency.asset_type not in GAMEPLAY_SYSTEM_TYPES:
+                return None
+            return dependency.asset_type, self.properties(dependency.asset_id)
+
+        runtime_context = deepcopy(dict(context or {}))
+        runtime_context["source_asset_id"] = record.asset_id
+        return execute_gameplay_system(
+            record.asset_type, self.properties(asset_id), runtime_context,
+            resolve_asset=resolve, max_steps=max_steps,
+        )
+
     def cook(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         record = self._require(asset_id)
         issues = self.validate(asset_id)
@@ -195,21 +225,38 @@ class GameplaySystemAssetService:
     def _dependency_edges(values: Mapping[str, Any]) -> list[tuple[str, str]]:
         result: list[tuple[str, str]] = []
         seen: set[str] = set()
-        for key, value in values.items():
-            candidates = [value] if key.endswith("_asset_id") else list(value or ()) if key.endswith("_asset_ids") else []
-            for candidate in candidates:
-                dependency = str(candidate or "")
-                if dependency and dependency not in seen:
-                    seen.add(dependency)
-                    result.append((dependency, key.removesuffix("_asset_id").removesuffix("_asset_ids")))
+
+        def visit(value: Any, relation: str = "gameplay_reference") -> None:
+            if isinstance(value, Mapping):
+                for key, nested in value.items():
+                    label = str(key)
+                    if label.endswith("_asset_id"):
+                        dependency = str(nested or "")
+                        if dependency and dependency not in seen:
+                            seen.add(dependency); result.append((dependency, label.removesuffix("_asset_id")))
+                    elif label.endswith("_asset_ids"):
+                        for item in nested or ():
+                            dependency = str(item or "")
+                            if dependency and dependency not in seen:
+                                seen.add(dependency); result.append((dependency, label.removesuffix("_asset_ids")))
+                    else:
+                        visit(nested, relation)
+            elif isinstance(value, (list, tuple)):
+                for item in value: visit(item, relation)
+
+        visit(values)
         return result
 
     def _require(self, asset_id: str):
-        record = self.database.asset(str(asset_id))
+        key = str(asset_id)
+        record = self._record_cache.get(key)
+        if record is None or not record.source_path.is_file():
+            record = self.database.asset(key)
         if record is None:
             raise KeyError(asset_id)
         if record.asset_type not in GAMEPLAY_SYSTEM_TYPES:
             raise ValueError(f"{record.asset_type} is not a gameplay system asset type.")
+        self._record_cache[key] = record
         return record
 
 

@@ -16,7 +16,7 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Mapping, Optional, Tuple, Union
 
 from tech_connector.models.constants import SKIP_DIRS
 from tech_connector.models.files import is_supported_code_file
@@ -1242,7 +1242,12 @@ def score_concept_overlap(candidate_text: str, concepts: list[set[str]]) -> int:
             satisfied_count += 1
     if satisfied_count == 0:
         return 0
-    return satisfied_count * 1000 + (satisfied_count ** 2) * 500
+    # This score is combined with verified subsystem hints, exact meaningful
+    # module names, indexed source evidence and active-file proximity. The old
+    # 1,500-point minimum made one generic path token (for example ``app`` in
+    # app.py) outweigh every stronger signal. Preserve nonlinear preference
+    # for several independent concepts without allowing a singleton to win.
+    return satisfied_count * 12 + (satisfied_count ** 2) * 4
 
 
 _PACKAGE_ROOT = Path(__file__).resolve().parents[1]
@@ -1342,8 +1347,8 @@ TARGET_SUBSYSTEM_HINTS = (
             "validation",
         ),
         "paths": (
-            "../../maya_tools/Rigging/create_rig.py",
             "../../maya_tools/Rigging/mocap/hik_ui.py",
+            "../../maya_tools/Rigging/create_rig.py",
             "../../custom_qt/custom_widgets.py",
         ),
     },
@@ -1490,11 +1495,9 @@ TARGET_SUBSYSTEM_HINTS = (
             "error",
         ),
         "paths": (
-            "services/project_edit_agent_service.py",
-            "services/project_edit_agent_part_06.py",
-            "services/project_edit_agent_part_05.py",
-            "services/project_edit_agent_part_02.py",
             "knowledge/search.py",
+            "scripts/tech_connector_headless.py",
+            "services/project_service.py",
         ),
     },
 )
@@ -1717,13 +1720,41 @@ def _path_score(path: str, terms: list[str], active_path: str | None = None, que
     if question:
         concepts = extract_semantic_concepts(question)
         score += score_concept_overlap(p, concepts)
+        question_lower = question.casefold()
+        if "maya" in question_lower and "/maya_tools/" in p:
+            score += 25
+        if (
+            "maya" in question_lower
+            and re.search(r"\b(?:ui|window|widget|pyside|qt)\b", question_lower)
+            and p.endswith("/maya_tools/rigging/mocap/hik_ui.py")
+        ):
+            score += 20
+        if (
+            "maya" in question_lower
+            and re.search(r"\b(?:rig|rigging)\b", question_lower)
+            and "/custom_qt/" in p
+        ):
+            score -= 10
         
     for term in terms:
         if term in name:
             score += 12
         if term in p:
             score += 5
-        if term == name or term + ".py" == name or term == Path(p).stem.lower():
+        # Generic architectural words such as ``app`` or ``service`` occur as
+        # filenames throughout a large repository. Giving them the historical
+        # exact-name bonus overwhelms stronger subsystem hints and can select an
+        # unrelated backend merely because it is named app.py.
+        generic_module_terms = {
+            "api", "app", "core", "editor", "main", "manager", "model",
+            "models", "service", "services", "test", "tests", "ui", "utils",
+            "window",
+        }
+        if (
+            term not in generic_module_terms
+            and len(term) >= 4
+            and (term == name or term + ".py" == name or term == Path(p).stem.lower())
+        ):
             score += 500
     if active_path:
         try:
@@ -1739,16 +1770,32 @@ def _path_score(path: str, terms: list[str], active_path: str | None = None, que
     return score
 
 
-def _add_hint_candidates(file_scores: dict[str, dict[str, Any]], hints: list[dict[str, Any]]) -> None:
+def _add_hint_candidates(
+    file_scores: dict[str, dict[str, Any]],
+    hints: list[dict[str, Any]],
+    *,
+    terms: list[str],
+    active_path: str | None,
+    question: str,
+) -> None:
     for hint in hints:
-        for hint_path in hint.get("paths") or ():
+        hint_paths = list(hint.get("paths") or ())
+        for hint_index, hint_path in enumerate(hint_paths):
             path = _resolve_hint_path(str(hint_path))
             if not Path(path).exists():
                 continue
             if not _is_project_edit_candidate_path(path):
                 continue
+            is_new = path not in file_scores
             entry = file_scores.setdefault(path, {"path": path, "score": 0, "symbols": [], "chunks": []})
+            if is_new:
+                entry["score"] += _path_score(
+                    path, terms, active_path, question=question
+                )
             entry["score"] += _subsystem_hint_score(path, [hint])
+            # Hint order is curated: the first path is the canonical owner and
+            # later paths are supporting patterns or integration references.
+            entry["score"] += max(0, (len(hint_paths) - hint_index) * 20)
 
 
 def _is_project_edit_candidate_path(path: str) -> bool:
@@ -1808,7 +1855,23 @@ def discover_edit_targets(
     symbol_rows: list[dict[str, Any]] = []
     chunk_rows: list[dict[str, Any]] = []
 
-    if terms:
+    file_scores: dict[str, dict[str, Any]] = {}
+    _add_hint_candidates(
+        file_scores,
+        hints,
+        terms=terms,
+        active_path=effective_active_path,
+        question=question,
+    )
+    curated_hint_sufficient = bool(
+        len(file_scores) >= 2
+        and max(
+            (int(item.get("score") or 0) for item in file_scores.values()),
+            default=0,
+        ) >= 100
+    )
+
+    if terms and not curated_hint_sufficient:
         symbol_rows = search_index_symbols(
             terms,
             limit=max(limit * 4, 24),
@@ -1826,9 +1889,6 @@ def discover_edit_targets(
         )
 
     symbol_rows = _dedupe_rows(symbol_rows)
-
-    file_scores: dict[str, dict[str, Any]] = {}
-    _add_hint_candidates(file_scores, hints)
 
     # Inject explicit dotted module paths named in question (e.g. custom_qt.shader_manager_dialog -> custom_qt/shader_manager_dialog.py)
     import re
@@ -1901,6 +1961,28 @@ def discover_edit_targets(
                 entry["score"] += 1
         entry["chunks"].append(row)
 
+    source_edit_request = bool(
+        re.search(
+            r"\b(?:bug|class|code|docstrings?|fix|functions?|methods?|parser|patch|"
+            r"python|script|traceback|ui|widget)\b",
+            question or "",
+            flags=re.IGNORECASE,
+        )
+    )
+    if source_edit_request:
+        source_suffixes = {
+            ".c", ".cc", ".cpp", ".cs", ".go", ".h", ".hpp", ".java",
+            ".js", ".jsx", ".py", ".rs", ".ts", ".tsx",
+        }
+        source_rows = [
+            item
+            for item in file_scores.values()
+            if Path(str(item.get("path") or "")).suffix.casefold() in source_suffixes
+        ]
+        if source_rows:
+            file_scores = {
+                str(item.get("path") or ""): item for item in source_rows
+            }
     ranked = sorted(file_scores.values(), key=lambda item: item["score"], reverse=True)[:limit]
     best = ranked[0] if ranked else None
     confidence = "none"
@@ -1922,6 +2004,143 @@ def discover_edit_targets(
         "candidates": ranked,
         "confidence": confidence,
     }
+
+
+def build_edit_discovery_evidence(
+    question: str,
+    discovery: Mapping[str, Any],
+    *,
+    selected_target: str = "",
+    limit: int = 8,
+) -> list[dict[str, Any]]:
+    """Turn ranked source targets into exact, reusable callable evidence.
+
+    The edit target and its dependencies are intentionally separate.  A UI
+    request may target one file while reusing an existing callable from a
+    second ranked file.  This helper verifies declarations from current source
+    instead of asking a model to infer a name or signature from search prose.
+    """
+    import ast
+
+    cross_file_dependency_request = bool(
+        re.search(
+            r"\b(?:reuse|call|invoke|wrap|around|via|through)\b[^.!?\n]{0,140}"
+            r"\b(?:existing|internal|project|our)\b[^.!?\n]{0,100}"
+            r"\b(?:function|method|callable|api|tool|service)\b|"
+            r"\b(?:existing|internal|project|our)\b[^.!?\n]{0,100}"
+            r"\b(?:function|method|callable|api|tool|service)\b[^.!?\n]{0,140}"
+            r"\b(?:reuse|call|invoke|wrap|around|via|through)\b",
+            question or "",
+            flags=re.IGNORECASE,
+        )
+    )
+    if not cross_file_dependency_request:
+        return []
+
+    prompt_tokens = {
+        token.casefold()
+        for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]{2,}", question or "")
+        if token.casefold() not in {
+            "and", "around", "build", "existing", "find", "function",
+            "multiple", "patterns", "using", "with",
+        }
+    }
+    wants_multiple_arguments = bool(re.search(
+        r"\b(?:multiple|several|two or more)\s+(?:arguments?|parameters?)\b",
+        question or "",
+        flags=re.IGNORECASE,
+    ))
+    selected_key = str(Path(selected_target).expanduser().resolve()).casefold() if selected_target else ""
+    ranked: list[tuple[int, dict[str, Any]]] = []
+    for candidate_index, candidate in enumerate(discovery.get("candidates") or []):
+        path_text = str(candidate.get("path") or "")
+        if not path_text:
+            continue
+        path = Path(path_text).expanduser().resolve()
+        if path.suffix.casefold() != ".py" or not path.is_file():
+            continue
+        if selected_key and str(path).casefold() == selected_key:
+            continue
+        try:
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=str(path))
+        except (OSError, SyntaxError, UnicodeError):
+            continue
+        module = ""
+        for root_value in discovery.get("project_roots") or []:
+            try:
+                relative = path.relative_to(Path(root_value).expanduser().resolve())
+            except (OSError, ValueError):
+                continue
+            if relative.suffix.casefold() == ".py":
+                parts = list(relative.with_suffix("").parts)
+                if parts and parts[-1] == "__init__":
+                    parts.pop()
+                module = ".".join(parts)
+                break
+        for node in tree.body:
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            positional = [*node.args.posonlyargs, *node.args.args]
+            parameter_count = len(positional) + len(node.args.kwonlyargs)
+            if node.args.vararg is not None:
+                parameter_count += 1
+            if node.args.kwarg is not None:
+                parameter_count += 1
+            if wants_multiple_arguments and parameter_count < 2:
+                continue
+            name_tokens = {
+                value.casefold()
+                for value in re.findall(r"[A-Za-z][A-Za-z0-9]*", node.name.replace("_", " "))
+            }
+            path_tokens = {
+                value.casefold()
+                for value in re.findall(r"[A-Za-z][A-Za-z0-9]*", str(path).replace("_", " "))
+            }
+            overlap = len(prompt_tokens & (name_tokens | path_tokens))
+            score = (
+                max(0, 40 - candidate_index * 5)
+                + overlap * 12
+                + min(parameter_count, 8) * (3 if wants_multiple_arguments else 1)
+                + (30 if {"create", "rig"} <= name_tokens else 0)
+                + (18 if "rig" in name_tokens else 0)
+                - (20 if node.name.startswith("_") else 0)
+            )
+            rendered_lines = ast.unparse(node).splitlines()
+            signature = next(
+                (
+                    line.strip()
+                    for line in rendered_lines
+                    if line.lstrip().startswith(("def ", "async def "))
+                ),
+                rendered_lines[0].strip(),
+            )
+            excerpt = ast.get_source_segment(source, node) or signature
+            qualified_name = ".".join(value for value in (module, node.name) if value)
+            ranked.append((score, {
+                "qualified_name": qualified_name,
+                "owner_module": module,
+                "import_statement": f"from {module} import {node.name}" if module else "",
+                "signature": signature,
+                "source_excerpt": excerpt[:1600],
+                "path": str(path),
+                "provider": "project_target_discovery",
+                "provenance": "current_source_ast",
+                "confidence": "exact",
+                "authoritative_signature": True,
+                "kind": "function",
+                "access_kind": "callable",
+                "supports": [question],
+                "query_links": [question],
+                "parameter_count": parameter_count,
+                "relevance_score": score,
+            }))
+    ranked.sort(key=lambda item: (-item[0], item[1]["qualified_name"].casefold()))
+    records = [record for _score, record in ranked[: max(1, int(limit))]]
+    if records:
+        records[0]["selected_for_generation"] = True
+        records[0]["usage_role"] = "invoke"
+    return records
 
 
 def format_edit_target_context(

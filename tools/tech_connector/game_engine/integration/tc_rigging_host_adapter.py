@@ -168,6 +168,15 @@ class TCRiggingHostAdapter:
                 **copy.deepcopy(joint),
                 "native_id": joint_id,
                 "depth": depths[joint_id],
+                # Semantic rig roles live on the corresponding graph node.
+                # Surface them with joint rows so every DCC-backed workspace
+                # receives the same mapping evidence as Maya scene queries.
+                "attributes": {
+                    **copy.deepcopy(joint.get("attributes") or {}),
+                    **copy.deepcopy(
+                        (self.graph.nodes.get(joint_id) or {}).get("attributes") or {}
+                    ),
+                },
                 "world_matrix": list(
                     world_matrices.get(joint_id)
                     or joint.get("local_matrix")

@@ -5,6 +5,7 @@ from __future__ import annotations
 import array
 from dataclasses import asdict, dataclass
 from functools import lru_cache
+import hashlib
 import json
 import math
 import os
@@ -20,7 +21,7 @@ from tech_connector.game_engine.deformation.blend_shape import (
 from tech_connector.game_engine.scene.federated_scene_service import FederatedSceneDocument
 
 from .asset_database_service import AssetDatabase
-from .asset_operations_service import AssetOperationsService
+from .asset_operations_service import AssetOperationReceipt, AssetOperationsService
 from .asset_type_registry import AssetTypeRegistry, builtin_asset_type_registry
 from .character_asset_service import generate_bone_lods, recommended_mesh_lods
 from .physics_asset_service import automatic_physics_asset
@@ -50,6 +51,7 @@ class StarterCharacterReceipt:
     triangle_count: int
     bone_count: int
     presentation_variant: str
+    created_asset_ids: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, Any]:
         return {"schema": STARTER_CHARACTER_SCHEMA, **asdict(self)}
@@ -113,17 +115,15 @@ class StarterCharacterService:
                 },
             )
             created.append(skeleton.asset_id)
-            texture = self.operations.import_asset(
-                STARTER_ALBEDO_SOURCE, folder=Path(folder) / "Textures", type_id="tc.texture",
-                importer_settings={
-                    "color_space": "srgb", "generate_mips": True,
-                    "compression": "color", "max_size": 2048,
-                },
-            )
-            created.append(texture.asset_id)
+            texture, texture_created = self._shared_starter_texture(Path(folder) / "Textures")
+            if texture_created:
+                created.append(texture.asset_id)
             material = self.operations.create_asset(
                 "tc.material", f"M_{safe_name}", folder=Path(folder) / "Materials", properties={
-                    "shading_model": "toon" if variant == "pixel_8bit" else "pbr",
+                    # Pixel presentation is an unlit material plus palette/pixel-snap
+                    # metadata. "toon" is a presentation lighting mode, not a
+                    # cookable material shading model.
+                    "shading_model": "unlit" if variant == "pixel_8bit" else "pbr",
                     "base_color": "#287fc2", "roughness": 0.48, "metalness": 0.02,
                     "palette": ["#10283d", "#287fc2", "#7dc8f5", "#f0f5f7"] if variant == "pixel_8bit" else [],
                     "pixel_snap": variant == "pixel_8bit", "two_sided": False,
@@ -253,6 +253,7 @@ class StarterCharacterService:
                 material.asset_id, texture.asset_id, ik_rig.asset_id, control_rig.asset_id,
                 physics.asset_id, str(mesh_source), str(texture.destination_path),
                 len(geometry.vertices), len(geometry.triangles), len(bones), variant,
+                tuple(created),
             )
         except Exception:
             priority = {
@@ -274,6 +275,37 @@ class StarterCharacterService:
                     pass
             mesh_source.unlink(missing_ok=True)
             raise
+
+    def _shared_starter_texture(self, folder: Path) -> tuple[AssetOperationReceipt, bool]:
+        """Import once, then reuse the immutable built-in texture by content hash."""
+        destination = (self.project_root / folder / STARTER_ALBEDO_SOURCE.name).resolve()
+        existing = self.database.asset_for_path(destination) if destination.is_file() else None
+        if destination.is_file():
+            source_hash = hashlib.sha256(STARTER_ALBEDO_SOURCE.read_bytes()).hexdigest()
+            destination_hash = hashlib.sha256(destination.read_bytes()).hexdigest()
+            if source_hash != destination_hash:
+                raise ValueError(
+                    f"Shared starter texture was modified and will not be overwritten: {destination}"
+                )
+            if existing is not None:
+                if existing.asset_type != "tc.texture":
+                    raise ValueError(
+                        f"Shared starter texture is registered as {existing.asset_type}, expected tc.texture: {destination}"
+                    )
+                return AssetOperationReceipt(
+                    "reuse_import", existing.asset_id, existing.asset_type,
+                    str(STARTER_ALBEDO_SOURCE), str(destination), (),
+                    "Reused the content-identical shared starter texture.",
+                ), False
+        receipt = self.operations.import_asset(
+            STARTER_ALBEDO_SOURCE, folder=folder, type_id="tc.texture",
+            conflict_policy="replace" if destination.is_file() else "error",
+            importer_settings={
+                "color_space": "srgb", "generate_mips": True,
+                "compression": "color", "max_size": 2048,
+            },
+        )
+        return receipt, True
 
     def attach_to_level(
         self,
@@ -818,6 +850,21 @@ def _author_starter_locomotion_clips(document: FederatedSceneDocument) -> None:
         ("tc_walk_left", "TC Walk Left", 1, 25, 24.0),
         ("tc_walk_forward_left", "TC Walk Forward Left", 1, 25, 24.0),
         ("tc_run", "TC Run", 1, 17, 24.0),
+        ("tc_sprint", "TC Sprint", 1, 15, 24.0),
+        ("tc_melee", "TC Melee", 1, 19, 30.0),
+        ("tc_guard", "TC Guard", 1, 25, 30.0),
+        ("tc_dodge_left", "TC Dodge Left", 1, 21, 30.0),
+        ("tc_dodge_right", "TC Dodge Right", 1, 21, 30.0),
+        ("tc_hit_front", "TC Hit Reaction Front", 1, 17, 30.0),
+        ("tc_hit_back", "TC Hit Reaction Back", 1, 17, 30.0),
+        ("tc_hit_left", "TC Hit Reaction Left", 1, 17, 30.0),
+        ("tc_hit_right", "TC Hit Reaction Right", 1, 17, 30.0),
+        ("tc_knockdown", "TC Knockdown", 1, 31, 30.0),
+        ("tc_getup", "TC Get Up", 1, 37, 30.0),
+        ("tc_death", "TC Death", 1, 43, 30.0),
+        ("tc_reload", "TC Reload", 1, 49, 30.0),
+        ("tc_vault", "TC Vault", 1, 29, 30.0),
+        ("tc_mantle", "TC Mantle", 1, 35, 30.0),
         ("tc_jump", "TC Jump", 1, 25, 24.0),
         ("tc_jump_start", "TC Jump Takeoff", 1, 4, 24.0),
         ("tc_jump_loop", "TC Airborne Loop", 1, 25, 24.0),
@@ -834,7 +881,19 @@ def _author_starter_locomotion_clips(document: FederatedSceneDocument) -> None:
     )
     clips += tuple((f"tc_run_{suffix}", f"TC Run {suffix.replace('_', ' ').title()}", 1, 13, 24.0)
                    for suffix in ("forward_right", "right", "backward_right", "backward", "backward_left", "left", "forward_left"))
-    non_looping = {"tc_jump_start", "tc_jump", "tc_land", "tc_start_forward", "tc_stop_forward", "tc_pivot_left", "tc_pivot_right"}
+    clips += tuple((f"tc_crouch_{suffix}", f"TC Crouch {suffix.replace('_', ' ').title()}", 1, 25, 24.0)
+                   for suffix in ("forward_right", "right", "backward_right", "backward", "backward_left", "left", "forward_left"))
+    clips += tuple((f"tc_crawl_{suffix}", f"TC Crawl {suffix.replace('_', ' ').title()}", 1, 25, 24.0)
+                   for suffix in ("forward_right", "right", "backward_right", "backward", "backward_left", "left", "forward_left"))
+    action_clips = {
+        "tc_melee", "tc_dodge_left", "tc_dodge_right", "tc_hit_front", "tc_hit_back",
+        "tc_hit_left", "tc_hit_right", "tc_knockdown", "tc_getup", "tc_death",
+        "tc_reload", "tc_vault", "tc_mantle",
+    }
+    non_looping = {
+        "tc_jump_start", "tc_jump", "tc_land", "tc_start_forward", "tc_stop_forward",
+        "tc_pivot_left", "tc_pivot_right", *action_clips,
+    }
     for clip_id, name, start, end, fps in clips:
         take_id = create_take(graph, name, start_frame=start, end_frame=end, frame_rate=fps)
         graph.animation[take_id]["id"] = clip_id
@@ -849,7 +908,7 @@ def _author_starter_locomotion_clips(document: FederatedSceneDocument) -> None:
         "tc_walk_forward_left": -45.0,
     }
     walk_cycles = tuple((clip, 25, 28.0) for clip in directional_walks)
-    for clip, end, amplitude in (*walk_cycles, ("tc_run", 17, 44.0)):
+    for clip, end, amplitude in (*walk_cycles, ("tc_run", 17, 44.0), ("tc_sprint", 15, 58.0)):
         middle = (end + 1) // 2
         quarter = max(2, (end + 1) // 4)
         three_quarter = min(end - 1, quarter * 3)
@@ -942,6 +1001,68 @@ def _author_starter_locomotion_clips(document: FederatedSceneDocument) -> None:
     for frame, value in ((1, 8.0), (13, 20.0), (25, 28.0)):
         set_keyframe(graph, "tc_fall", joint("tc_l_upperarm"), "rotateZ", frame, value)
         set_keyframe(graph, "tc_fall", joint("tc_r_upperarm"), "rotateZ", frame, -value)
+    for frame, shoulder, elbow, twist in ((1, 0.0, 12.0, 0.0), (6, -48.0, 82.0, -32.0),
+                                           (11, 62.0, 18.0, 38.0), (19, 0.0, 12.0, 0.0)):
+        set_keyframe(graph, "tc_melee", joint("tc_r_upperarm"), "rotateY", frame, shoulder)
+        set_keyframe(graph, "tc_melee", joint("tc_r_forearm"), "rotateY", frame, elbow)
+        set_keyframe(graph, "tc_melee", joint("tc_spine_02"), "rotateY", frame, twist)
+    graph.animation["tc_melee"]["events"] = [
+        {"frame": 8, "name": "melee_window_open"}, {"frame": 12, "name": "melee_window_close"},
+    ]
+    # A starter project needs enough authored coverage to debug gameplay without
+    # silently reusing the locomotion pose for every action.  These clips are
+    # deliberately compact but carry production-facing semantic events and
+    # root-motion intent so montages, AI and gameplay code can consume them.
+    for clip, side in (("tc_dodge_left", -1.0), ("tc_dodge_right", 1.0)):
+        for frame, lean, offset in ((1, 0.0, 0.0), (7, 28.0 * side, 0.45 * side),
+                                    (15, 18.0 * side, 0.9 * side), (21, 0.0, 1.05 * side)):
+            set_keyframe(graph, clip, joint("tc_hips"), "rotateZ", frame, lean)
+            set_keyframe(graph, clip, joint("tc_root"), "translateX", frame, offset)
+        graph.animation[clip]["root_motion"] = True
+        graph.animation[clip]["events"] = [
+            {"frame": 3, "name": "invulnerability_open"},
+            {"frame": 16, "name": "invulnerability_close"},
+        ]
+    for clip, axis, sign in (
+        ("tc_hit_front", "rotateX", -1.0), ("tc_hit_back", "rotateX", 1.0),
+        ("tc_hit_left", "rotateZ", -1.0), ("tc_hit_right", "rotateZ", 1.0),
+    ):
+        for frame, amount in ((1, 0.0), (5, 24.0 * sign), (11, 10.0 * sign), (17, 0.0)):
+            set_keyframe(graph, clip, joint("tc_spine_02"), axis, frame, amount)
+        graph.animation[clip]["events"] = [{"frame": 5, "name": "hit_reaction_peak"}]
+    for frame, pitch, height in ((1, 0.0, 1.0), (11, -42.0, 0.72), (23, -78.0, 0.30), (31, -90.0, 0.18)):
+        set_keyframe(graph, "tc_knockdown", joint("tc_hips"), "rotateX", frame, pitch)
+        set_keyframe(graph, "tc_knockdown", joint("tc_hips"), "translateY", frame, height)
+    graph.animation["tc_knockdown"]["events"] = [{"frame": 23, "name": "ground_contact"}]
+    for frame, pitch, height in ((1, -90.0, 0.18), (13, -54.0, 0.35), (27, -18.0, 0.76), (37, 0.0, 1.0)):
+        set_keyframe(graph, "tc_getup", joint("tc_hips"), "rotateX", frame, pitch)
+        set_keyframe(graph, "tc_getup", joint("tc_hips"), "translateY", frame, height)
+    graph.animation["tc_getup"]["events"] = [{"frame": 32, "name": "movement_unlock"}]
+    for frame, pitch, height in ((1, 0.0, 1.0), (15, -36.0, 0.78), (31, -82.0, 0.28), (43, -90.0, 0.18)):
+        set_keyframe(graph, "tc_death", joint("tc_hips"), "rotateX", frame, pitch)
+        set_keyframe(graph, "tc_death", joint("tc_hips"), "translateY", frame, height)
+    graph.animation["tc_death"]["events"] = [{"frame": 31, "name": "death_ground_contact"}]
+    for frame, shoulder, elbow in ((1, 8.0, 18.0), (14, -32.0, 74.0), (31, -18.0, 92.0), (49, 8.0, 18.0)):
+        for side in ("l", "r"):
+            set_keyframe(graph, "tc_reload", joint(f"tc_{side}_upperarm"), "rotateY", frame, shoulder * (-1 if side == "l" else 1))
+            set_keyframe(graph, "tc_reload", joint(f"tc_{side}_forearm"), "rotateY", frame, elbow)
+    graph.animation["tc_reload"]["events"] = [
+        {"frame": 18, "name": "magazine_detach"}, {"frame": 34, "name": "magazine_attach"},
+        {"frame": 45, "name": "reload_complete"},
+    ]
+    for clip, end, apex, height in (("tc_vault", 29, 14, 1.28), ("tc_mantle", 35, 20, 1.45)):
+        for frame, root_z, hips_y in ((1, 0.0, 1.0), (apex, 0.65, height), (end, 1.25, 1.0)):
+            set_keyframe(graph, clip, joint("tc_root"), "translateZ", frame, root_z)
+            set_keyframe(graph, clip, joint("tc_hips"), "translateY", frame, hips_y)
+        graph.animation[clip]["root_motion"] = True
+        graph.animation[clip]["events"] = [
+            {"frame": 2, "name": "motion_warp_begin"},
+            {"frame": end - 2, "name": "motion_warp_end"},
+        ]
+    for frame, shoulder, elbow in ((1, 0.0, 10.0), (7, -42.0, 68.0), (25, -42.0, 68.0)):
+        for side in ("l", "r"):
+            set_keyframe(graph, "tc_guard", joint(f"tc_{side}_upperarm"), "rotateY", frame, shoulder * (-1 if side == "l" else 1))
+            set_keyframe(graph, "tc_guard", joint(f"tc_{side}_forearm"), "rotateY", frame, elbow)
 
 
 def _write_obj(path: Path, geometry: StarterCharacterGeometry, variant: str) -> None:
@@ -965,10 +1086,18 @@ def _refine_starter_grounded_motion(document: FederatedSceneDocument) -> None:
                   "tc_walk_backward_right": 135, "tc_walk_backward": 180,
                   "tc_walk_backward_left": -135, "tc_walk_left": -90, "tc_walk_forward_left": -45}
     recipes = [(name, 57, 1.6, 0.54, 0.94, 0.12, yaw) for name, yaw in directions.items()]
-    recipes += [("tc_run", 48, 3.5, 0.28, 0.91, 0.18, 0),
+    # Keep the planted-foot travel inside the starter rig's actual 0.882 m leg
+    # reach.  The former 48/42-frame fast cycles asked the IK solve to reach
+    # more than a metre and produced the familiar collapsed/backward stride.
+    recipes += [("tc_run", 34, 5.5, 0.28, 0.91, 0.18, 0),
+                ("tc_sprint", 28, 7.4, 0.24, 0.90, 0.22, 0),
                 ("tc_crouch_walk", 50, 1.0, 0.65, 0.70, 0.08, 0),
                 ("tc_crawl_walk", 60, 0.825, 0.65, 0.38, 0.06, 0)]
     recipes += [("tc_run_"+suffix, 48, 3.5, 0.28, 0.91, 0.18, yaw) for suffix, yaw in
+                (("forward_right",45),("right",90),("backward_right",135),("backward",180),("backward_left",-135),("left",-90),("forward_left",-45))]
+    recipes += [("tc_crouch_"+suffix, 50, 1.0, 0.65, 0.70, 0.08, yaw) for suffix, yaw in
+                (("forward_right",45),("right",90),("backward_right",135),("backward",180),("backward_left",-135),("left",-90),("forward_left",-45))]
+    recipes += [("tc_crawl_"+suffix, 60, 0.825, 0.65, 0.38, 0.06, yaw) for suffix, yaw in
                 (("forward_right",45),("right",90),("backward_right",135),("backward",180),("backward_left",-135),("left",-90),("forward_left",-45))]
     rows = {str(row["id"]): row for row in expanded_tc_rig_template_joints()}
     def leg_pose(side: str, pelvis_y: float, foot_y: float, foot_z: float) -> tuple[float, float, float]:
@@ -1000,12 +1129,13 @@ def _refine_starter_grounded_motion(document: FederatedSceneDocument) -> None:
         distance = speed * count / 60.0 * stance
         for index in range(count + 1):
             phase = index / count
-            height = pelvis + (0.03 * math.cos(4.0*math.pi*(phase-stance/2-0.25)) if clip.startswith("tc_run") else
+            fast = clip.startswith("tc_run") or clip == "tc_sprint"
+            height = pelvis + (0.03 * math.cos(4.0*math.pi*(phase-stance/2-0.25)) if fast else
                                0.025 * math.cos(4.0*math.pi*(phase-stance/2)) if clip in directions else
                                0.005 * math.cos(phase*4.0*math.pi))
             set_keyframe(graph, clip, joint("tc_hips"), "translateY", index + 1, height)
             set_keyframe(graph, clip, joint("tc_spine_03"), "rotateZ", index + 1, 2.0 * math.sin(phase * 2.0 * math.pi))
-            if clip.startswith("tc_run"):
+            if fast:
                 set_keyframe(graph, clip, joint("tc_spine_01"), "rotateX", index + 1, 8.0)
                 set_keyframe(graph, clip, joint("tc_neck"), "rotateX", index + 1, -4.0)
             for side, offset in (("l", 0.0), ("r", 0.5)):
@@ -1019,7 +1149,7 @@ def _refine_starter_grounded_motion(document: FederatedSceneDocument) -> None:
                 thigh, knee, ankle = leg_pose(side,height,y,z)
                 for bone, value in ((f"tc_{side}_thigh", thigh), (f"tc_{side}_knee", knee), (f"tc_{side}_ankle", ankle)):
                     set_keyframe(graph, clip, joint(bone), "rotateX", index + 1, math.degrees(value))
-                arm = (1.0 if side == "l" else -1.0) * math.cos(phase * 2.0 * math.pi + offset * 2.0 * math.pi) * (24.0 if clip.startswith("tc_run") else 14.0)
+                arm = (1.0 if side == "l" else -1.0) * math.cos(phase * 2.0 * math.pi + offset * 2.0 * math.pi) * (24.0 if fast else 14.0)
                 set_keyframe(graph, clip, joint(f"tc_{side}_upperarm"), "rotateY", index + 1, arm)
         set_keyframe(graph, clip, joint("tc_hips"), "rotateY", 1, yaw)
         set_keyframe(graph, clip, joint("tc_hips"), "rotateY", count + 1, yaw)
@@ -1051,17 +1181,19 @@ def _refine_starter_grounded_motion(document: FederatedSceneDocument) -> None:
         for side in ("l", "r"):
             curves.pop(joint(f"tc_{side}_upperarm")+".rotateZ",None)
             curves.pop(joint(f"tc_{side}_upperarm")+".rotateX",None)
-            curves.pop(joint(f"tc_{side}_forearm")+".rotateY",None)
+            if clip != "tc_melee":
+                curves.pop(joint(f"tc_{side}_forearm")+".rotateY",None)
         airborne = clip in {"tc_jump_start", "tc_jump_loop", "tc_fall", "tc_jump"}
         crawling = clip.startswith("tc_crawl")
         if crawling:
             for side in ("l", "r"):
                 curves.pop(joint(f"tc_{side}_upperarm")+".rotateY",None)
-        abduction = 45.0 if crawling else 52.0 if airborne else 72.0
+        attacking = clip == "tc_melee"
+        abduction = 45.0 if crawling else 52.0 if airborne else 64.0 if attacking else 72.0
         for frame in (int(take["start_frame"]), int(take["end_frame"])):
             for side, sign in (("l", -1.0), ("r", 1.0)):
                 set_keyframe(graph, clip, joint(f"tc_{side}_upperarm"), "rotateZ", frame, sign*abduction)
-                if crawling or not take.get("reference_speed"):
+                if (crawling or not take.get("reference_speed")) and not attacking:
                     set_keyframe(graph, clip, joint(f"tc_{side}_upperarm"), "rotateY", frame, sign*(80.0 if crawling else 25.0 if airborne else 0.0))
                 set_keyframe(graph, clip, joint(f"tc_{side}_forearm"), "rotateY", frame, sign*(75.0 if clip.startswith("tc_run") else 28.0 if airborne else 12.0))
 
@@ -1073,6 +1205,54 @@ def _refine_starter_grounded_motion(document: FederatedSceneDocument) -> None:
                     if len({key["value"] for key in keys}) != 1:
                         raise ValueError("Starter animation curve extends beyond its clip")
                     curve["keys"] = [dict(keys[0], frame=take["start_frame"]), dict(keys[-1], frame=take["end_frame"])]
+
+
+def build_starter_motion_database(document: FederatedSceneDocument) -> dict[str, Any]:
+    """Bake a complete deterministic pose-search corpus for the starter rig."""
+    frames: list[dict[str, Any]] = []
+    for clip_id, take in sorted(document.rig_graph.animation.items()):
+        if clip_id == "tc_melee":
+            continue
+        if clip_id == "tc_jump_start":
+            family = "start"
+        elif clip_id in {"tc_jump_loop", "tc_fall", "tc_jump"}:
+            family = "air"
+        elif clip_id == "tc_land":
+            family = "land"
+        elif clip_id.startswith("tc_crouch"):
+            family = "crouch"
+        elif clip_id.startswith("tc_crawl"):
+            family = "crawl"
+        elif clip_id.startswith("tc_start"):
+            family = "start"
+        elif clip_id.startswith(("tc_stop", "tc_pivot")):
+            continue
+        else:
+            family = "stand"
+        count = max(1, int(take.get("end_frame", 1)) - int(take.get("start_frame", 1)) + 1)
+        speed = float(take.get("reference_speed", 0.0) or 0.0)
+        direction = math.radians(float(take.get("direction_degrees", 0.0) or 0.0))
+        velocity = [round(math.sin(direction) * speed, 6), round(math.cos(direction) * speed, 6)]
+        pelvis = 0.38 if family == "crawl" else 0.70 if family == "crouch" else 1.0
+        for frame in range(count):
+            phase = frame / max(1, count - 1)
+            cycle = math.sin(phase * math.tau)
+            stride = 0.0 if speed <= 0.0 else 0.18 * cycle
+            frames.append({
+                "clip_id": clip_id, "frame": frame, "family": family,
+                "velocity": velocity, "pelvis_height": round(pelvis + 0.015 * abs(cycle), 6),
+                "joints": {
+                    "l_hand": [-0.36, round(pelvis + 0.32, 6), round(-stride, 6)],
+                    "r_hand": [0.36, round(pelvis + 0.32, 6), round(stride, 6)],
+                    "l_ankle": [-0.14, 0.07, round(stride, 6)],
+                    "r_ankle": [0.14, 0.07, round(-stride, 6)],
+                },
+            })
+    return {
+        "schema": "tech_connector.motion_matching_database.v1",
+        "skeleton": "tc_starter_humanoid", "frames": frames,
+        "features": ["trajectory_velocity", "pelvis_height", "hands", "ankles"],
+    }
 
 
 def _update_properties(database: AssetDatabase, asset_id: str, values: dict[str, Any]) -> None:

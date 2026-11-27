@@ -14,6 +14,10 @@ import textwrap
 import time
 from typing import Callable
 
+TOOLS_ROOT = Path(__file__).resolve().parents[2]
+if str(TOOLS_ROOT) not in sys.path:
+    sys.path.insert(0, str(TOOLS_ROOT))
+
 from tech_connector.models.constants import temp_output_path
 
 
@@ -953,10 +957,6 @@ def _parse_timing_section(text: str) -> dict[str, object]:
 
 def run_case(case_factory: Callable[[], dict[str, str]]) -> dict[str, object]:
     from tech_connector.app.main_window_editor import answer_project_index_request
-    from tech_connector.services.project_edit_agent_service import (
-        build_project_edit_agent_request,
-        project_edit_plan_fingerprint,
-    )
 
     case = case_factory()
     statuses: list[dict[str, object]] = []
@@ -971,19 +971,25 @@ def run_case(case_factory: Callable[[], dict[str, str]]) -> dict[str, object]:
         print(f"[{case['name']}] +{entry['at_seconds']}s {message}", flush=True)
 
     start = time.perf_counter()
-    edit_plan = build_project_edit_agent_request(case["question"], active_path=case["active"], limit=8)
-    approved_plan = {
-        "plan": case["plan"],
-        "fingerprint": project_edit_plan_fingerprint(edit_plan),
-        "leaf_work_units": edit_plan.discovery.get("leaf_work_units", None),
-    }
-    text, payload = answer_project_index_request(
+    plan_text, plan_payload = answer_project_index_request(
         path=case["active"],
         question=case["question"],
         intent="project_edit",
         status_callback=status_callback,
-        approved_plan=approved_plan,
     )
+    if not isinstance(plan_payload, dict) or plan_payload.get("type") != "project_edit_plan":
+        text, payload = plan_text, plan_payload
+    else:
+        status_callback(
+            "Approving the exact persisted implementation plan and resuming preview generation"
+        )
+        text, payload = answer_project_index_request(
+            path=case["active"],
+            question=case["question"],
+            intent="project_edit",
+            status_callback=status_callback,
+            approved_plan=plan_payload,
+        )
     response_log = ROOT / f"project_edit_ui_stress_response_{case['name']}.txt"
     response_log.write_text(str(text or ""), encoding="utf-8")
     elapsed = time.perf_counter() - start

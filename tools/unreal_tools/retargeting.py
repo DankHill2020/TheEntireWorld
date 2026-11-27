@@ -3,6 +3,114 @@
 from __future__ import annotations
 
 
+QUADRUPED_IK_RIG_SCHEMA = "tech_connector.unreal.quadruped_ik_rig.v1"
+
+
+def _bone_name(value: str) -> str:
+    return str(value or "").replace("\\", "|").rsplit("|", 1)[-1].rsplit(":", 1)[-1]
+
+
+def quadruped_ik_rig_spec(mapping: dict) -> dict:
+    """Translate the shared quadruped module map into Unreal IK Rig chains."""
+    value = dict(mapping or {})
+    if str(value.get("skeleton_type") or "") != "quadruped":
+        raise ValueError("An auto-detected quadruped mapping is required.")
+    modules = {
+        str(row.get("id") or ""): dict(row)
+        for row in value.get("modules") or [] if row.get("id")
+    }
+    required_limbs = ("front_l_limb", "front_r_limb", "hind_l_limb", "hind_r_limb")
+    missing = [module_id for module_id in required_limbs if len(modules.get(module_id, {}).get("joints") or []) < 4]
+    if missing:
+        raise ValueError("Quadruped mapping is missing complete Unreal limb chains: " + ", ".join(missing))
+
+    chains = []
+
+    def add(name: str, joints) -> None:
+        bones = [_bone_name(joint) for joint in joints or [] if joint]
+        if len(bones) >= 2:
+            chains.append({"name": name, "start_bone": bones[0], "end_bone": bones[-1], "goal_name": ""})
+
+    add("Spine", modules.get("quadruped_spine", {}).get("joints"))
+    add("Neck", modules.get("quadruped_neck_head", {}).get("joints"))
+    add("Tail", modules.get("quadruped_tail", {}).get("joints"))
+    for module_id, chain_name in (
+        ("front_l_limb", "FrontLeg_L"),
+        ("front_r_limb", "FrontLeg_R"),
+        ("hind_l_limb", "HindLeg_L"),
+        ("hind_r_limb", "HindLeg_R"),
+    ):
+        module = modules[module_id]
+        add(chain_name, module.get("joints"))
+        for index, toe_chain in enumerate(module.get("toe_chains") or [], 1):
+            add(f"{chain_name}_Toe_{index:02d}", toe_chain)
+
+    hik_slots = dict(value.get("hik_slots") or {})
+    retarget_root = _bone_name(
+        hik_slots.get("Hips")
+        or next(iter((modules.get("quadruped_root") or {}).get("joints") or []), "")
+    )
+    if not retarget_root:
+        raise ValueError("Quadruped mapping has no pelvis/retarget root.")
+    return {
+        "schema": QUADRUPED_IK_RIG_SCHEMA,
+        "skeleton_type": "quadruped",
+        "retarget_root": retarget_root,
+        "chains": chains,
+        "required_chain_names": ["FrontLeg_L", "FrontLeg_R", "HindLeg_L", "HindLeg_R"],
+    }
+
+
+def create_quadruped_ik_rig(
+    skeletal_mesh_path: str,
+    destination_path: str,
+    asset_name: str,
+    mapping: dict,
+    replace_existing: bool = False,
+    save: bool = True,
+) -> dict:
+    """Create and read back an Unreal IK Rig from the shared quadruped map."""
+    spec = quadruped_ik_rig_spec(mapping)
+    report = create_ik_rig(
+        skeletal_mesh_path,
+        destination_path,
+        asset_name,
+        spec["retarget_root"],
+        spec["chains"],
+        replace_existing=replace_existing,
+        save=save,
+    )
+    report.update({"quadruped_spec": spec, "skeleton_type": "quadruped"})
+    required = set(spec["required_chain_names"])
+    actual = {str(row.get("name") or "") for row in report.get("chains") or []}
+    report["quadruped_chains_valid"] = required.issubset(actual)
+    report["ok"] = bool(report.get("ok")) and report["quadruped_chains_valid"]
+    return report
+
+
+def create_quadruped_ik_rig_for_mesh(
+    skeletal_mesh_path: str,
+    asset_name: str,
+    mapping: dict,
+    replace_existing: bool = False,
+    save: bool = True,
+) -> dict:
+    """UI/bridge-friendly wrapper that stores the IK Rig beside its mesh."""
+    mesh_path = str(skeletal_mesh_path or "").split(".", 1)[0]
+    if "/" not in mesh_path:
+        raise ValueError("A full Unreal SkeletalMesh asset path is required.")
+    destination, mesh_name = mesh_path.rsplit("/", 1)
+    name = str(asset_name or f"IK_{mesh_name}").rsplit("/", 1)[-1]
+    return create_quadruped_ik_rig(
+        mesh_path,
+        destination,
+        name,
+        mapping,
+        replace_existing=replace_existing,
+        save=save,
+    )
+
+
 def _load_asset(unreal, asset_path: str):
     asset = unreal.EditorAssetLibrary.load_asset(asset_path)
     if not asset:

@@ -12,6 +12,7 @@
 #include <iomanip>
 #include <limits>
 #include <locale>
+#include <queue>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_set>
@@ -46,10 +47,6 @@ std::filesystem::path path_from_utf8(const std::string& text) {
 #endif
 }
 
-Matrix4 identity_matrix() {
-    return {1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1};
-}
-
 Matrix4 multiply_matrix(const Matrix4& left,const Matrix4& right){
     Matrix4 result{};for(int row=0;row<4;++row)for(int column=0;column<4;++column)for(int inner=0;inner<4;++inner)result[row*4+column]+=left[row*4+inner]*right[inner*4+column];return result;
 }
@@ -67,6 +64,773 @@ Matrix4 rotation_matrix(double x_degrees,double y_degrees,double z_degrees){
 }
 
 using Clock = std::chrono::steady_clock;
+
+double dot(const WorldVector3& first, const WorldVector3& second);
+WorldVector3 normalize(const WorldVector3& value, WorldVector3 fallback);
+WorldVector3 rotate_local_vector(WorldVector3 value, const TcGraphVector3& rotation_degrees);
+std::array<WorldVector3, 3> box_basis(const Transform& transform);
+std::pair<Transform, Collider> effective_primitive_collider(
+    const Transform& source_transform, const Collider& source_collider);
+WorldVector3 collider_world_center(const Transform& transform, const Collider& collider);
+WorldVector3 collider_world_half_extents(const Transform& transform, const Collider& collider);
+
+struct NavigationQueueNode {
+    double score{};
+    std::size_t cell{};
+    bool operator<(const NavigationQueueNode& other) const noexcept { return score > other.score; }
+};
+
+const NavigationAgentProfile* navigation_agent_profile(const World& world, EntityId actor) {
+    const auto profile = world.navigation_agents.find(actor);
+    return profile == world.navigation_agents.end() ? nullptr : &profile->second;
+}
+
+double navigation_agent_radius(const World& world, EntityId actor) {
+    const auto* profile = navigation_agent_profile(world, actor);
+    return profile != nullptr && profile->radius >= 0.0
+        ? profile->radius : world.navigation_settings.agent_radius;
+}
+
+struct NavigationObstacleFootprint {
+    enum class Kind { aabb, polygon, circle, capsule };
+    WorldVector3 center{};
+    WorldVector3 world_extents{};
+    std::array<WorldVector3, 8> vertices{};
+    std::size_t vertex_count{};
+    WorldVector3 segment_start{};
+    WorldVector3 segment_end{};
+    double radius{};
+    Kind kind{Kind::aabb};
+};
+
+double navigation_cross_2d(
+    const WorldVector3& origin, const WorldVector3& first, const WorldVector3& second) {
+    return (first.x - origin.x) * (second.z - origin.z) -
+        (first.z - origin.z) * (second.x - origin.x);
+}
+
+std::size_t navigation_convex_hull(
+    std::array<WorldVector3, 8> points, std::array<WorldVector3, 8>& result) {
+    std::sort(points.begin(), points.end(), [](const WorldVector3& first, const WorldVector3& second) {
+        return first.x < second.x || (first.x == second.x && first.z < second.z);
+    });
+    const auto unique_end = std::unique(points.begin(), points.end(), [](const WorldVector3& first,
+                                                                        const WorldVector3& second) {
+        return std::abs(first.x - second.x) <= 1.0e-9 &&
+            std::abs(first.z - second.z) <= 1.0e-9;
+    });
+    const std::size_t count = static_cast<std::size_t>(unique_end - points.begin());
+    if (count < 3U) return 0U;
+    std::array<WorldVector3, 16> hull{};
+    std::size_t hull_count = 0U;
+    for (std::size_t index = 0U; index < count; ++index) {
+        while (hull_count >= 2U && navigation_cross_2d(
+            hull[hull_count - 2U], hull[hull_count - 1U], points[index]) <= 1.0e-9)
+            --hull_count;
+        hull[hull_count++] = points[index];
+    }
+    const std::size_t lower_count = hull_count;
+    for (std::size_t index = count - 1U; index-- > 0U;) {
+        while (hull_count > lower_count && navigation_cross_2d(
+            hull[hull_count - 2U], hull[hull_count - 1U], points[index]) <= 1.0e-9)
+            --hull_count;
+        hull[hull_count++] = points[index];
+    }
+    if (hull_count > 1U) --hull_count;
+    const std::size_t result_count = std::min(result.size(), hull_count);
+    std::copy_n(hull.begin(), result_count, result.begin());
+    return result_count;
+}
+
+NavigationObstacleFootprint navigation_obstacle_footprint(
+    const Transform& transform, const Collider& collider) {
+    NavigationObstacleFootprint result;
+    result.center = collider_world_center(transform, collider);
+    result.world_extents = collider_world_half_extents(transform, collider);
+    const auto [effective_transform, effective] = effective_primitive_collider(transform, collider);
+    if (effective.shape == ColliderShape::sphere) {
+        result.kind = NavigationObstacleFootprint::Kind::circle;
+        result.radius = effective.radius;
+        return result;
+    }
+    if (effective.shape == ColliderShape::capsule) {
+        const WorldVector3 axis = effective.world_up ? WorldVector3{0.0, 1.0, 0.0} :
+            normalize(rotate_local_vector({0.0, 1.0, 0.0}, effective_transform.rotation),
+                      {0.0, 1.0, 0.0});
+        result.kind = NavigationObstacleFootprint::Kind::capsule;
+        result.radius = effective.radius;
+        result.segment_start = {
+            result.center.x - axis.x * effective.half_height, 0.0,
+            result.center.z - axis.z * effective.half_height,
+        };
+        result.segment_end = {
+            result.center.x + axis.x * effective.half_height, 0.0,
+            result.center.z + axis.z * effective.half_height,
+        };
+        return result;
+    }
+    if (effective.shape != ColliderShape::box) return result;
+    const auto basis = box_basis(effective_transform);
+    std::array<WorldVector3, 8> corners{};
+    std::size_t corner = 0U;
+    for (const double x_sign : {-1.0, 1.0})
+        for (const double y_sign : {-1.0, 1.0})
+            for (const double z_sign : {-1.0, 1.0}) {
+                corners[corner++] = {
+                    result.center.x + basis[0].x * effective.half_extents.x * x_sign +
+                        basis[1].x * effective.half_extents.y * y_sign +
+                        basis[2].x * effective.half_extents.z * z_sign,
+                    0.0,
+                    result.center.z + basis[0].z * effective.half_extents.x * x_sign +
+                        basis[1].z * effective.half_extents.y * y_sign +
+                        basis[2].z * effective.half_extents.z * z_sign,
+                };
+            }
+    result.vertex_count = navigation_convex_hull(corners, result.vertices);
+    if (result.vertex_count >= 3U) result.kind = NavigationObstacleFootprint::Kind::polygon;
+    return result;
+}
+
+double navigation_point_segment_distance_2d(
+    const WorldVector3& point, const WorldVector3& start, const WorldVector3& end) {
+    const double direction_x = end.x - start.x;
+    const double direction_z = end.z - start.z;
+    const double denominator = direction_x * direction_x + direction_z * direction_z;
+    const double alpha = denominator > 1.0e-12 ? std::clamp(
+        ((point.x - start.x) * direction_x + (point.z - start.z) * direction_z) /
+            denominator, 0.0, 1.0) : 0.0;
+    return std::hypot(point.x - (start.x + direction_x * alpha),
+                      point.z - (start.z + direction_z * alpha));
+}
+
+bool navigation_point_inside_polygon(
+    const WorldVector3& point, const NavigationObstacleFootprint& footprint,
+    double expansion) {
+    bool inside = false;
+    double edge_distance = std::numeric_limits<double>::infinity();
+    for (std::size_t index = 0U, previous = footprint.vertex_count - 1U;
+         index < footprint.vertex_count; previous = index++) {
+        const auto& first = footprint.vertices[previous];
+        const auto& second = footprint.vertices[index];
+        if ((first.z > point.z) != (second.z > point.z) &&
+            point.x < (second.x - first.x) * (point.z - first.z) /
+                (second.z - first.z) + first.x)
+            inside = !inside;
+        edge_distance = std::min(
+            edge_distance, navigation_point_segment_distance_2d(point, first, second));
+    }
+    return inside || edge_distance <= expansion;
+}
+
+const NavigationArea* navigation_area_at(const World& world, const WorldVector3& point) {
+    const NavigationArea* selected = nullptr;
+    for (const auto& area : world.navigation_areas) {
+        if (point.x < area.minimum_x || point.x > area.maximum_x ||
+            point.z < area.minimum_z || point.z > area.maximum_z) continue;
+        if (selected == nullptr || area.priority > selected->priority ||
+            (area.priority == selected->priority && area.name < selected->name))
+            selected = &area;
+    }
+    return selected;
+}
+
+bool navigation_area_excluded(const World& world, EntityId actor, const WorldVector3& point) {
+    const auto* profile = navigation_agent_profile(world, actor);
+    const auto* area = navigation_area_at(world, point);
+    return profile != nullptr && area != nullptr && profile->excluded_areas.contains(area->name);
+}
+
+bool navigation_link_allowed(
+    const World& world, EntityId actor, const NavigationLink& link) {
+    const auto* profile = navigation_agent_profile(world, actor);
+    if (profile == nullptr) return true;
+    if (link.traversal_mode == "jump") return profile->allow_jump_links;
+    if (link.traversal_mode == "teleport") return profile->allow_teleport_links;
+    if (link.traversal_mode == "climb") return profile->allow_climb_links;
+    if (link.traversal_mode == "vault") return profile->allow_vault_links;
+    return profile->allow_walk_links;
+}
+
+bool navigation_point_is_blocked(
+    const World& world, EntityId actor, const WorldVector3& point) {
+    const auto& settings = world.navigation_settings;
+    if (!settings.enabled) return false;
+    if (point.x < settings.minimum_x || point.x > settings.maximum_x ||
+        point.z < settings.minimum_z || point.z > settings.maximum_z) return true;
+    for (const auto obstacle : world.navigation_obstacles) {
+        if (obstacle == actor || !world.transforms.contains(obstacle) ||
+            !world.colliders.contains(obstacle)) continue;
+        const auto footprint = navigation_obstacle_footprint(
+            world.transforms.at(obstacle), world.colliders.at(obstacle));
+        const double agent_radius = navigation_agent_radius(world, actor);
+        const WorldVector3 delta{point.x - footprint.center.x, 0.0, point.z - footprint.center.z};
+        if (footprint.kind == NavigationObstacleFootprint::Kind::polygon &&
+            navigation_point_inside_polygon(point, footprint, agent_radius)) {
+            return true;
+        }
+        if (footprint.kind == NavigationObstacleFootprint::Kind::circle &&
+            std::hypot(delta.x, delta.z) <= footprint.radius + agent_radius) {
+            return true;
+        }
+        if (footprint.kind == NavigationObstacleFootprint::Kind::capsule &&
+            navigation_point_segment_distance_2d(
+                point, footprint.segment_start, footprint.segment_end) <=
+                footprint.radius + agent_radius) {
+            return true;
+        }
+        if (footprint.kind == NavigationObstacleFootprint::Kind::aabb &&
+            std::abs(delta.x) <= footprint.world_extents.x + agent_radius &&
+            std::abs(delta.z) <= footprint.world_extents.z + agent_radius) {
+            return true;
+        }
+    }
+    return navigation_area_excluded(world, actor, point);
+}
+
+double navigation_traversal_cost(
+    const World& world, EntityId actor, const WorldVector3& point) {
+    const auto* selected = navigation_area_at(world, point);
+    if (selected == nullptr) return 1.0;
+    const auto* profile = navigation_agent_profile(world, actor);
+    if (profile != nullptr) {
+        const auto override_cost = profile->area_costs.find(selected->name);
+        if (override_cost != profile->area_costs.end()) return override_cost->second;
+    }
+    return selected->traversal_cost;
+}
+
+enum class NavigationLinkTraversalState { none, active, completed };
+
+NavigationLinkTraversalState advance_navigation_link_traversal(
+    World& world, EntityId actor, NavigationWaypoint& waypoint, RigidBody& body,
+    double delta_seconds) {
+    if (waypoint.link_name.empty()) return NavigationLinkTraversalState::none;
+    if (!waypoint.traversal_started) {
+        waypoint.traversal_started = true;
+        waypoint.traversal_start = world.transforms.at(actor).position;
+        waypoint.traversal_original_kinematic = body.kinematic;
+        world.events.push_back(
+            "NavigationLinkStarted:" + world.name(actor) + ":" + waypoint.link_name + ":" +
+            waypoint.traversal_mode);
+        if (waypoint.traversal_mode == "teleport") {
+            world.transforms.at(actor).position = waypoint.point;
+            body.velocity = {};
+            body.sleeping = false;
+            return NavigationLinkTraversalState::completed;
+        }
+        if (waypoint.traversal_mode == "jump") {
+            body.velocity.y = std::max(body.velocity.y, waypoint.traversal_impulse);
+            body.sleeping = false;
+        }
+        if (waypoint.traversal_mode == "climb" || waypoint.traversal_mode == "vault") {
+            body.kinematic = true;
+            body.velocity = {};
+            body.angular_velocity = {};
+            body.sleeping = false;
+        }
+    }
+    if (waypoint.traversal_mode != "climb" && waypoint.traversal_mode != "vault")
+        return NavigationLinkTraversalState::none;
+    waypoint.traversal_elapsed += std::max(0.0, delta_seconds);
+    const double duration = std::max(0.05, waypoint.traversal_duration);
+    const double alpha = std::clamp(waypoint.traversal_elapsed / duration, 0.0, 1.0);
+    const double eased = alpha * alpha * (3.0 - 2.0 * alpha);
+    auto position = waypoint.traversal_start;
+    position.x += (waypoint.point.x - waypoint.traversal_start.x) * eased;
+    position.y += (waypoint.point.y - waypoint.traversal_start.y) * eased;
+    position.z += (waypoint.point.z - waypoint.traversal_start.z) * eased;
+    if (waypoint.traversal_mode == "vault")
+        position.y += std::sin(alpha * 3.14159265358979323846) * waypoint.traversal_height;
+    world.transforms.at(actor).position = position;
+    world.variables[world.name(actor) + ".navigation_link_progress"] = alpha;
+    if (alpha < 1.0) return NavigationLinkTraversalState::active;
+    body.kinematic = waypoint.traversal_original_kinematic;
+    body.velocity = {};
+    body.sleeping = false;
+    return NavigationLinkTraversalState::completed;
+}
+
+void cancel_navigation_link_traversal(
+    World& world, EntityId actor, const std::vector<NavigationWaypoint>& path, RigidBody& body) {
+    if (path.empty()) return;
+    const auto& waypoint = path.front();
+    if (!waypoint.traversal_started ||
+        (waypoint.traversal_mode != "climb" && waypoint.traversal_mode != "vault")) return;
+    body.kinematic = waypoint.traversal_original_kinematic;
+    body.velocity = {};
+    body.sleeping = false;
+    world.variables[world.name(actor) + ".navigation_link_progress"] = 0.0;
+    world.events.push_back(
+        "NavigationLinkCancelled:" + world.name(actor) + ":" + waypoint.link_name);
+}
+
+std::size_t update_navigation_grid_cache(
+    World& world, EntityId actor, NavigationGridCache& cache,
+    std::size_t columns, std::size_t rows) {
+    const auto& settings = world.navigation_settings;
+    const double agent_radius = navigation_agent_radius(world, actor);
+    const std::size_t tile_size = std::clamp<std::size_t>(
+        settings.tile_size_cells, 4U, 128U);
+    const bool topology_changed = !cache.initialized || cache.columns != columns ||
+        cache.rows != rows || cache.minimum_x != settings.minimum_x ||
+        cache.minimum_z != settings.minimum_z || cache.maximum_x != settings.maximum_x ||
+        cache.maximum_z != settings.maximum_z || cache.cell_size != settings.cell_size ||
+        cache.agent_radius != agent_radius || cache.tile_size_cells != tile_size;
+    const auto cell_coordinates = [&](double x, double z) {
+        const auto cell_x = static_cast<std::size_t>(std::clamp(
+            std::floor((x - settings.minimum_x) / settings.cell_size), 0.0,
+            static_cast<double>(columns - 1U)));
+        const auto cell_z = static_cast<std::size_t>(std::clamp(
+            std::floor((z - settings.minimum_z) / settings.cell_size), 0.0,
+            static_cast<double>(rows - 1U)));
+        return std::pair{cell_x, cell_z};
+    };
+    std::unordered_map<EntityId, std::array<std::size_t, 4>> current_obstacles;
+    std::unordered_map<EntityId, std::array<double, 18>> current_geometry;
+    for (const auto obstacle : world.navigation_obstacles) {
+        if (obstacle == actor || !world.transforms.contains(obstacle) ||
+            !world.colliders.contains(obstacle)) continue;
+        const auto& transform = world.transforms.at(obstacle);
+        const auto& collider = world.colliders.at(obstacle);
+        const auto footprint = navigation_obstacle_footprint(transform, collider);
+        const double extent_x = footprint.world_extents.x + agent_radius;
+        const double extent_z = footprint.world_extents.z + agent_radius;
+        const double center_x = footprint.center.x;
+        const double center_z = footprint.center.z;
+        if (center_x + extent_x < settings.minimum_x || center_x - extent_x > settings.maximum_x ||
+            center_z + extent_z < settings.minimum_z || center_z - extent_z > settings.maximum_z)
+            continue;
+        const auto minimum = cell_coordinates(center_x - extent_x, center_z - extent_z);
+        const auto maximum = cell_coordinates(center_x + extent_x, center_z + extent_z);
+        current_obstacles[obstacle] = {
+            minimum.first, minimum.second, maximum.first, maximum.second,
+        };
+        current_geometry[obstacle] = {
+            transform.position.x, transform.position.y, transform.position.z,
+            transform.rotation.x, transform.rotation.y, transform.rotation.z,
+            transform.scale.x, transform.scale.y, transform.scale.z,
+            collider.center_offset.x, collider.center_offset.y, collider.center_offset.z,
+            collider.half_extents.x, collider.half_extents.y, collider.half_extents.z,
+            collider.radius, collider.half_height, static_cast<double>(collider.shape),
+        };
+    }
+    const std::size_t tile_columns = (columns + tile_size - 1U) / tile_size;
+    const std::size_t tile_rows = (rows + tile_size - 1U) / tile_size;
+    std::unordered_set<std::size_t> dirty_tiles;
+    const auto dirty_stamp = [&](const std::array<std::size_t, 4>& stamp) {
+        for (std::size_t tile_z = stamp[1] / tile_size;
+             tile_z <= stamp[3] / tile_size; ++tile_z)
+            for (std::size_t tile_x = stamp[0] / tile_size;
+                 tile_x <= stamp[2] / tile_size; ++tile_x)
+                dirty_tiles.insert(tile_z * tile_columns + tile_x);
+    };
+    if (topology_changed) {
+        for (std::size_t tile = 0U; tile < tile_columns * tile_rows; ++tile)
+            dirty_tiles.insert(tile);
+        cache.blocked.assign(columns * rows, 0U);
+    } else {
+        for (const auto& [obstacle, old_stamp] : cache.obstacle_cells) {
+            const auto current = current_obstacles.find(obstacle);
+            const auto old_geometry = cache.obstacle_geometry.find(obstacle);
+            const auto new_geometry = current_geometry.find(obstacle);
+            if (current == current_obstacles.end() || current->second != old_stamp ||
+                old_geometry == cache.obstacle_geometry.end() ||
+                new_geometry == current_geometry.end() ||
+                old_geometry->second != new_geometry->second) {
+                dirty_stamp(old_stamp);
+                if (current != current_obstacles.end()) dirty_stamp(current->second);
+            }
+        }
+        for (const auto& [obstacle, current_stamp] : current_obstacles)
+            if (!cache.obstacle_cells.contains(obstacle)) dirty_stamp(current_stamp);
+    }
+    cache.initialized = true;
+    cache.minimum_x = settings.minimum_x;
+    cache.minimum_z = settings.minimum_z;
+    cache.maximum_x = settings.maximum_x;
+    cache.maximum_z = settings.maximum_z;
+    cache.cell_size = settings.cell_size;
+    cache.agent_radius = agent_radius;
+    cache.columns = columns;
+    cache.rows = rows;
+    cache.tile_size_cells = tile_size;
+    cache.obstacle_cells = std::move(current_obstacles);
+    cache.obstacle_geometry = std::move(current_geometry);
+    for (const auto tile : dirty_tiles) {
+        const std::size_t tile_x = tile % tile_columns;
+        const std::size_t tile_z = tile / tile_columns;
+        const std::size_t minimum_x = tile_x * tile_size;
+        const std::size_t minimum_z = tile_z * tile_size;
+        const std::size_t maximum_x = std::min(columns, minimum_x + tile_size);
+        const std::size_t maximum_z = std::min(rows, minimum_z + tile_size);
+        for (std::size_t z = minimum_z; z < maximum_z; ++z)
+            std::fill(
+                cache.blocked.begin() + static_cast<std::ptrdiff_t>(z * columns + minimum_x),
+                cache.blocked.begin() + static_cast<std::ptrdiff_t>(z * columns + maximum_x),
+                static_cast<std::uint8_t>(0U));
+        for (std::size_t z = minimum_z; z < maximum_z; ++z) {
+            for (std::size_t x = minimum_x; x < maximum_x; ++x) {
+                const WorldVector3 point{
+                    settings.minimum_x + (static_cast<double>(x) + 0.5) * settings.cell_size,
+                    world.transforms.at(actor).position.y,
+                    settings.minimum_z + (static_cast<double>(z) + 0.5) * settings.cell_size,
+                };
+                cache.blocked[z * columns + x] =
+                    navigation_point_is_blocked(world, actor, point) ? 1U : 0U;
+            }
+        }
+    }
+    cache.last_rebuilt_tiles = dirty_tiles.size();
+    if (!dirty_tiles.empty()) {
+        ++cache.revision;
+        const auto prefix = world.name(actor) + ".";
+        world.variables[prefix + "navigation_revision"] = static_cast<double>(cache.revision);
+        world.variables[prefix + "navigation_rebuilt_tiles"] =
+            static_cast<double>(dirty_tiles.size());
+        world.events.push_back(
+            "NavigationTilesRebuilt:" + world.name(actor) + ":" +
+            std::to_string(dirty_tiles.size()) + ":" + std::to_string(cache.revision));
+    }
+    return dirty_tiles.size();
+}
+
+std::size_t refresh_navigation_grid_cache(
+    World& world, EntityId actor, NavigationGridCache& cache) {
+    const auto& settings = world.navigation_settings;
+    if (!settings.enabled || settings.cell_size <= 0.0) return 0U;
+    const auto columns = static_cast<std::size_t>(std::ceil(
+        (settings.maximum_x - settings.minimum_x) / settings.cell_size));
+    const auto rows = static_cast<std::size_t>(std::ceil(
+        (settings.maximum_z - settings.minimum_z) / settings.cell_size));
+    if (columns == 0U || rows == 0U || columns > 262144U ||
+        rows > 262144U || columns * rows > 262144U) return 0U;
+    return update_navigation_grid_cache(world, actor, cache, columns, rows);
+}
+
+std::vector<NavigationWaypoint> plan_navigation_path(
+    World& world, EntityId actor, const WorldVector3& requested_destination,
+    NavigationGridCache& navigation_cache) {
+    const auto& settings = world.navigation_settings;
+    if (!settings.enabled || !world.transforms.contains(actor)) {
+        NavigationWaypoint waypoint;
+        waypoint.point = requested_destination;
+        return {std::move(waypoint)};
+    }
+    const std::size_t columns = static_cast<std::size_t>(std::ceil(
+        (settings.maximum_x - settings.minimum_x) / settings.cell_size));
+    const std::size_t rows = static_cast<std::size_t>(std::ceil(
+        (settings.maximum_z - settings.minimum_z) / settings.cell_size));
+    if (columns == 0U || rows == 0U || columns * rows > 262144U) return {};
+    const auto cell_index = [columns](std::size_t x, std::size_t z) { return z * columns + x; };
+    const auto cell_coordinates = [&](const WorldVector3& point) {
+        const auto x = static_cast<std::size_t>(std::clamp(
+            std::floor((point.x - settings.minimum_x) / settings.cell_size), 0.0,
+            static_cast<double>(columns - 1U)));
+        const auto z = static_cast<std::size_t>(std::clamp(
+            std::floor((point.z - settings.minimum_z) / settings.cell_size), 0.0,
+            static_cast<double>(rows - 1U)));
+        return std::pair{x, z};
+    };
+    const auto cell_center = [&](std::size_t cell, double y) {
+        const auto x = cell % columns;
+        const auto z = cell / columns;
+        return WorldVector3{
+            settings.minimum_x + (static_cast<double>(x) + 0.5) * settings.cell_size, y,
+            settings.minimum_z + (static_cast<double>(z) + 0.5) * settings.cell_size,
+        };
+    };
+    update_navigation_grid_cache(world, actor, navigation_cache, columns, rows);
+    std::vector<std::uint8_t> blocked = navigation_cache.blocked;
+    const auto start_coordinates = cell_coordinates(world.transforms.at(actor).position);
+    const auto requested_coordinates = cell_coordinates(requested_destination);
+    const std::size_t start = cell_index(start_coordinates.first, start_coordinates.second);
+    std::size_t goal = cell_index(requested_coordinates.first, requested_coordinates.second);
+    blocked[start] = 0U;
+    if (const auto* profile = navigation_agent_profile(world, actor);
+        profile != nullptr && !profile->excluded_areas.empty()) {
+        for (std::size_t cell = 0; cell < blocked.size(); ++cell) {
+            if (navigation_area_excluded(
+                    world, actor, cell_center(cell, world.transforms.at(actor).position.y)))
+                blocked[cell] = 1U;
+        }
+        blocked[start] = 0U;
+    }
+    if (blocked[goal]) {
+        std::queue<std::size_t> pending;
+        std::vector<std::uint8_t> visited(blocked.size(), 0U);
+        pending.push(goal); visited[goal] = 1U;
+        bool found = false;
+        while (!pending.empty() && !found) {
+            const auto cell = pending.front(); pending.pop();
+            const auto x = cell % columns; const auto z = cell / columns;
+            for (const auto& [dx, dz] : {std::pair{-1, 0}, {1, 0}, {0, -1}, {0, 1}}) {
+                const auto nx = static_cast<long long>(x) + dx;
+                const auto nz = static_cast<long long>(z) + dz;
+                if (nx < 0 || nz < 0 || nx >= static_cast<long long>(columns) || nz >= static_cast<long long>(rows)) continue;
+                const auto next = cell_index(static_cast<std::size_t>(nx), static_cast<std::size_t>(nz));
+                if (visited[next]) continue;
+                visited[next] = 1U;
+                if (!blocked[next]) { goal = next; found = true; break; }
+                pending.push(next);
+            }
+        }
+        if (!found) return {};
+    }
+    const double infinity = std::numeric_limits<double>::infinity();
+    std::vector<double> costs(blocked.size(), infinity);
+    std::vector<std::size_t> previous(blocked.size(), std::numeric_limits<std::size_t>::max());
+    std::vector<std::size_t> previous_link(
+        blocked.size(), std::numeric_limits<std::size_t>::max());
+    std::priority_queue<NavigationQueueNode> open;
+    costs[start] = 0.0;
+    open.push({0.0, start});
+    const auto heuristic_for = [&](std::size_t cell) {
+        if (!world.navigation_links.empty()) return 0.0;
+        const double remaining_x = std::abs(
+            static_cast<double>(cell % columns) - static_cast<double>(goal % columns));
+        const double remaining_z = std::abs(
+            static_cast<double>(cell / columns) - static_cast<double>(goal / columns));
+        return std::max(remaining_x, remaining_z) +
+            0.4142135623730951 * std::min(remaining_x, remaining_z);
+    };
+    while (!open.empty()) {
+        const auto current = open.top().cell; open.pop();
+        if (current == goal) break;
+        const auto x = current % columns; const auto z = current / columns;
+        for (int dz = -1; dz <= 1; ++dz) for (int dx = -1; dx <= 1; ++dx) {
+            if (dx == 0 && dz == 0) continue;
+            const auto nx = static_cast<long long>(x) + dx;
+            const auto nz = static_cast<long long>(z) + dz;
+            if (nx < 0 || nz < 0 || nx >= static_cast<long long>(columns) || nz >= static_cast<long long>(rows)) continue;
+            const auto next = cell_index(static_cast<std::size_t>(nx), static_cast<std::size_t>(nz));
+            if (blocked[next]) continue;
+            if (dx != 0 && dz != 0 &&
+                (blocked[cell_index(static_cast<std::size_t>(nx), z)] ||
+                 blocked[cell_index(x, static_cast<std::size_t>(nz))])) continue;
+            const double step = dx != 0 && dz != 0 ? 1.4142135623730951 : 1.0;
+            const double candidate = costs[current] +
+                step * navigation_traversal_cost(
+                    world, actor, cell_center(next, world.transforms.at(actor).position.y));
+            if (candidate >= costs[next]) continue;
+            costs[next] = candidate; previous[next] = current;
+            previous_link[next] = std::numeric_limits<std::size_t>::max();
+            open.push({candidate + heuristic_for(next), next});
+        }
+        for (std::size_t link_index = 0; link_index < world.navigation_links.size(); ++link_index) {
+            const auto& link = world.navigation_links[link_index];
+            if (!navigation_link_allowed(world, actor, link)) continue;
+            const auto start_point = cell_coordinates(link.start);
+            const auto end_point = cell_coordinates(link.end);
+            const auto link_start = cell_index(start_point.first, start_point.second);
+            const auto link_end = cell_index(end_point.first, end_point.second);
+            std::size_t next = std::numeric_limits<std::size_t>::max();
+            if (current == link_start) next = link_end;
+            else if (link.bidirectional && current == link_end) next = link_start;
+            if (next == std::numeric_limits<std::size_t>::max() || blocked[next]) continue;
+            const double candidate = costs[current] + link.traversal_cost *
+                navigation_traversal_cost(
+                    world, actor, cell_center(next, world.transforms.at(actor).position.y));
+            if (candidate >= costs[next]) continue;
+            costs[next] = candidate;
+            previous[next] = current;
+            previous_link[next] = link_index;
+            open.push({candidate + heuristic_for(next), next});
+        }
+    }
+    if (goal != start && previous[goal] == std::numeric_limits<std::size_t>::max()) return {};
+    std::vector<std::size_t> cells;
+    for (auto current = goal; current != start; current = previous[current]) cells.push_back(current);
+    std::reverse(cells.begin(), cells.end());
+    const auto visible_corridor_cost = [&](std::size_t from, std::size_t to) {
+        long long x = static_cast<long long>(from % columns);
+        long long z = static_cast<long long>(from / columns);
+        const long long target_x = static_cast<long long>(to % columns);
+        const long long target_z = static_cast<long long>(to / columns);
+        const long long difference_x = std::abs(target_x - x);
+        const long long difference_z = std::abs(target_z - z);
+        const long long step_x = x < target_x ? 1LL : -1LL;
+        const long long step_z = z < target_z ? 1LL : -1LL;
+        long long error = difference_x - difference_z;
+        double traversal_cost = 0.0;
+        while (x != target_x || z != target_z) {
+            const long long previous_x = x;
+            const long long previous_z = z;
+            const long long doubled_error = error * 2LL;
+            if (doubled_error > -difference_z) {
+                error -= difference_z;
+                x += step_x;
+            }
+            if (doubled_error < difference_x) {
+                error += difference_x;
+                z += step_z;
+            }
+            const auto next = cell_index(
+                static_cast<std::size_t>(x), static_cast<std::size_t>(z));
+            if (blocked[next]) return std::pair{false, infinity};
+            const bool diagonal = x != previous_x && z != previous_z;
+            if (diagonal &&
+                (blocked[cell_index(static_cast<std::size_t>(x),
+                                    static_cast<std::size_t>(previous_z))] ||
+                 blocked[cell_index(static_cast<std::size_t>(previous_x),
+                                    static_cast<std::size_t>(z))]))
+                return std::pair{false, infinity};
+            traversal_cost += (diagonal ? 1.4142135623730951 : 1.0) *
+                navigation_traversal_cost(
+                    world, actor, cell_center(next, world.transforms.at(actor).position.y));
+        }
+        return std::pair{true, traversal_cost};
+    };
+    std::vector<std::size_t> corridor_indices;
+    corridor_indices.reserve(cells.size());
+    std::size_t cursor = 0U;
+    std::size_t anchor_cell = start;
+    while (cursor < cells.size()) {
+        std::size_t link_position = cursor;
+        while (link_position < cells.size() &&
+               previous_link[cells[link_position]] == std::numeric_limits<std::size_t>::max())
+            ++link_position;
+        if (link_position > cursor) {
+            const std::size_t regular_end = link_position - 1U;
+            while (cursor <= regular_end) {
+                std::size_t selected = cursor;
+                for (std::size_t candidate = regular_end + 1U; candidate-- > cursor;) {
+                    const auto [visible, direct_cost] =
+                        visible_corridor_cost(anchor_cell, cells[candidate]);
+                    const double authored_cost = costs[cells[candidate]] - costs[anchor_cell];
+                    if (visible && direct_cost <= authored_cost + 1.0e-6) {
+                        selected = candidate;
+                        break;
+                    }
+                }
+                corridor_indices.push_back(selected);
+                anchor_cell = cells[selected];
+                cursor = selected + 1U;
+            }
+        }
+        if (link_position < cells.size()) {
+            corridor_indices.push_back(link_position);
+            anchor_cell = cells[link_position];
+            cursor = link_position + 1U;
+        }
+    }
+    std::vector<NavigationWaypoint> path;
+    path.reserve(corridor_indices.size());
+    for (const auto corridor_index : corridor_indices) {
+        const auto cell = cells[corridor_index];
+        NavigationWaypoint waypoint;
+        waypoint.point = cell_center(cell, world.transforms.at(actor).position.y);
+        const auto link_index = previous_link[cell];
+        if (link_index != std::numeric_limits<std::size_t>::max()) {
+            const auto& link = world.navigation_links[link_index];
+            waypoint.link_name = link.name;
+            waypoint.traversal_mode = link.traversal_mode;
+            waypoint.traversal_impulse = link.traversal_impulse;
+            waypoint.traversal_duration = link.traversal_duration;
+            waypoint.traversal_height = link.traversal_height;
+            const auto link_end_coordinates = cell_coordinates(link.end);
+            const auto link_end_cell = cell_index(
+                link_end_coordinates.first, link_end_coordinates.second);
+            waypoint.point.y = cell == link_end_cell ? link.end.y : link.start.y;
+        }
+        path.push_back(std::move(waypoint));
+    }
+    if (!path.empty() && path.back().link_name.empty() &&
+        goal == cell_index(requested_coordinates.first, requested_coordinates.second))
+        path.back().point = requested_destination;
+    const auto actor_prefix = world.name(actor) + ".";
+    world.variables[actor_prefix + "navigation_raw_waypoints"] =
+        static_cast<double>(cells.size());
+    world.variables[actor_prefix + "navigation_waypoints"] =
+        static_cast<double>(path.size());
+    world.variables[actor_prefix + "navigation_corridor_reduction"] =
+        static_cast<double>(cells.size() - path.size());
+    if (path.size() < cells.size())
+        world.events.push_back(
+            "NavigationPathOptimized:" + world.name(actor) + ":" +
+            std::to_string(cells.size()) + ":" + std::to_string(path.size()));
+    return path;
+}
+
+struct BehaviorEvaluation {
+    bool success{false};
+    double action{0.0};
+    double score{0.0};
+    std::size_t visited{0U};
+};
+
+BehaviorEvaluation evaluate_behavior_tree(const World& world, const BehaviorTree& tree) {
+    std::unordered_set<std::string> visiting;
+    std::function<BehaviorEvaluation(const std::string&)> visit =
+        [&](const std::string& node_id) -> BehaviorEvaluation {
+        const auto found = tree.nodes.find(node_id);
+        if (found == tree.nodes.end() || !visiting.insert(node_id).second) return {};
+        const auto& node = found->second;
+        BehaviorEvaluation result;
+        result.visited = 1U;
+        const auto compare = [](double actual, const BehaviorCondition& condition) {
+            if (condition.comparison == "not_equal") return std::abs(actual - condition.value) > 1.0e-9;
+            if (condition.comparison == "greater") return actual > condition.value;
+            if (condition.comparison == "greater_equal") return actual >= condition.value;
+            if (condition.comparison == "less") return actual < condition.value;
+            if (condition.comparison == "less_equal") return actual <= condition.value;
+            return std::abs(actual - condition.value) <= 1.0e-9;
+        };
+        for (const auto& condition : node.conditions) {
+            const auto value = world.variables.find(condition.variable);
+            if (!compare(value == world.variables.end() ? 0.0 : value->second, condition)) {
+                visiting.erase(node_id);
+                return result;
+            }
+        }
+        if (node.kind == "action") {
+            result = {true, node.action, node.utility, 1U};
+        } else if (node.kind == "selector") {
+            for (const auto& child : node.children) {
+                auto child_result = visit(child);
+                result.visited += child_result.visited;
+                if (child_result.success) {
+                    result.success = true;
+                    result.action = child_result.action;
+                    result.score = node.utility + child_result.score;
+                    break;
+                }
+            }
+        } else if (node.kind == "sequence") {
+            result.success = true;
+            result.score = node.utility;
+            for (const auto& child : node.children) {
+                auto child_result = visit(child);
+                result.visited += child_result.visited;
+                if (!child_result.success) {
+                    result.success = false;
+                    result.action = 0.0;
+                    break;
+                }
+                result.score += child_result.score;
+                if (child_result.action != 0.0) result.action = child_result.action;
+            }
+        } else if (node.kind == "utility_selector") {
+            bool selected = false;
+            for (const auto& child : node.children) {
+                auto child_result = visit(child);
+                result.visited += child_result.visited;
+                if (!child_result.success) continue;
+                child_result.score += node.utility;
+                if (!selected || child_result.score > result.score + 1.0e-9 ||
+                    (std::abs(child_result.score - result.score) <= 1.0e-9 &&
+                     child_result.action < result.action)) {
+                    result.success = true;
+                    result.action = child_result.action;
+                    result.score = child_result.score;
+                    selected = true;
+                }
+            }
+        }
+        visiting.erase(node_id);
+        return result;
+    };
+    return visit(tree.root);
+}
 
 std::vector<std::string> fields(const std::string& line) {
     std::vector<std::string> result;
@@ -393,6 +1157,42 @@ TcGraphVector3 quaternion_euler(Quaternion value) {
             static_cast<float>(std::atan2(sin_z, cos_z) * degrees)};
 }
 
+void update_entity_attachments(World& world) {
+    std::unordered_set<EntityId> pending;
+    for (const auto& [child, attachment] : world.attachments) {
+        static_cast<void>(attachment);
+        pending.insert(child);
+    }
+    for (std::size_t pass = 0U; !pending.empty() && pass <= world.attachments.size(); ++pass) {
+        bool progressed = false;
+        for (auto child = pending.begin(); child != pending.end();) {
+            const auto& attachment = world.attachments.at(*child);
+            if (pending.contains(attachment.parent)) {
+                ++child;
+                continue;
+            }
+            if (!world.transforms.contains(*child) || !world.transforms.contains(attachment.parent))
+                throw std::runtime_error("runtime attachment references an entity without a transform");
+            auto& child_transform = world.transforms.at(*child);
+            const auto& parent_transform = world.transforms.at(attachment.parent);
+            child_transform.position = add(
+                parent_transform.position,
+                rotate_local_vector(attachment.local_position, parent_transform.rotation));
+            if (attachment.inherit_rotation) {
+                child_transform.rotation = quaternion_euler(multiply_quaternion(
+                    euler_quaternion(parent_transform.rotation),
+                    euler_quaternion(attachment.local_rotation)));
+            } else {
+                child_transform.rotation = attachment.local_rotation;
+            }
+            child = pending.erase(child);
+            progressed = true;
+        }
+        if (!progressed && !pending.empty())
+            throw std::runtime_error("runtime attachment hierarchy contains a cycle");
+    }
+}
+
 Quaternion rotation_vector_quaternion(const WorldVector3& degrees) {
     const double angle_degrees = vector_length(degrees);
     if (angle_degrees <= 1.0e-12) return {};
@@ -634,13 +1434,64 @@ ContactManifold sphere_cooked_manifold(const Transform& sphere_transform, const 
     return {normalize(subtract(best, sphere_transform.position), {0.0, 1.0, 0.0}), best, sphere.radius - distance, true};
 }
 
+WorldVector3 collider_world_center(const Transform& transform, const Collider& collider) {
+    const WorldVector3 absolute_scale{
+        std::abs(static_cast<double>(transform.scale.x)),
+        std::abs(static_cast<double>(transform.scale.y)),
+        std::abs(static_cast<double>(transform.scale.z)),
+    };
+    const WorldVector3 scaled_offset{
+        collider.center_offset.x * absolute_scale.x,
+        collider.center_offset.y * absolute_scale.y,
+        collider.center_offset.z * absolute_scale.z,
+    };
+    return add(transform.position, collider.world_up ? scaled_offset :
+        rotate_local_vector(scaled_offset, transform.rotation));
+}
+
+std::pair<Transform, Collider> effective_primitive_collider(
+    const Transform& source_transform, const Collider& source_collider) {
+    Transform transform = source_transform;
+    Collider collider = source_collider;
+    if (collider.shape != ColliderShape::box && collider.shape != ColliderShape::sphere &&
+        collider.shape != ColliderShape::capsule)
+        return {transform, collider};
+    const WorldVector3 absolute_scale{
+        std::abs(static_cast<double>(transform.scale.x)),
+        std::abs(static_cast<double>(transform.scale.y)),
+        std::abs(static_cast<double>(transform.scale.z)),
+    };
+    transform.position = collider_world_center(transform, collider);
+    transform.scale = {1.0F, 1.0F, 1.0F};
+    collider.center_offset = {};
+    if (collider.shape == ColliderShape::box) {
+        collider.half_extents = {
+            collider.half_extents.x * absolute_scale.x,
+            collider.half_extents.y * absolute_scale.y,
+            collider.half_extents.z * absolute_scale.z,
+        };
+    } else if (collider.shape == ColliderShape::sphere) {
+        collider.radius *= std::max({absolute_scale.x, absolute_scale.y, absolute_scale.z});
+    } else {
+        collider.radius *= std::max(absolute_scale.x, absolute_scale.z);
+        collider.half_height *= absolute_scale.y;
+    }
+    return {transform, collider};
+}
+
 ContactManifold collider_manifold(const Transform& first_transform, const Collider& first,
                                   const Transform& second_transform, const Collider& second) {
     if (first.shape == ColliderShape::compound && first.cooked) {
         ContactManifold best{};
         for (const auto& source : first.cooked->children) {
             Transform child_transform = first_transform;
-            child_transform.position = add(first_transform.position, rotate_local_vector(source.translation, first_transform.rotation));
+            const WorldVector3 scaled_translation{
+                source.translation.x * first_transform.scale.x,
+                source.translation.y * first_transform.scale.y,
+                source.translation.z * first_transform.scale.z,
+            };
+            child_transform.position = add(first_transform.position,
+                rotate_local_vector(scaled_translation, first_transform.rotation));
             const Quaternion parent_rotation = euler_quaternion(first_transform.rotation);
             const Quaternion child_rotation{source.rotation[0], source.rotation[1], source.rotation[2], source.rotation[3]};
             child_transform.rotation = quaternion_euler(multiply_quaternion(parent_rotation, child_rotation));
@@ -657,57 +1508,87 @@ ContactManifold collider_manifold(const Transform& first_transform, const Collid
         result.normal = scale(result.normal, -1.0);
         return result;
     }
+    const auto [effective_first_transform, effective_first] =
+        effective_primitive_collider(first_transform, first);
+    const auto [effective_second_transform, effective_second] =
+        effective_primitive_collider(second_transform, second);
     const auto cooked_shape = [](ColliderShape shape) {
         return shape == ColliderShape::convex_hull || shape == ColliderShape::triangle_mesh;
     };
-    if (first.shape == ColliderShape::sphere && cooked_shape(second.shape))
-        return sphere_cooked_manifold(first_transform, first, second_transform, second);
-    if (cooked_shape(first.shape) && second.shape == ColliderShape::sphere) {
-        ContactManifold result = sphere_cooked_manifold(second_transform, second, first_transform, first);
+    if (effective_first.shape == ColliderShape::sphere && cooked_shape(effective_second.shape))
+        return sphere_cooked_manifold(effective_first_transform, effective_first,
+                                      effective_second_transform, effective_second);
+    if (cooked_shape(effective_first.shape) && effective_second.shape == ColliderShape::sphere) {
+        ContactManifold result = sphere_cooked_manifold(
+            effective_second_transform, effective_second, effective_first_transform, effective_first);
         result.normal = scale(result.normal, -1.0);
         return result;
     }
-    if (first.shape == ColliderShape::sphere && second.shape == ColliderShape::sphere)
-        return sphere_manifold(first_transform.position, first, second_transform.position, second);
-    if (first.shape == ColliderShape::capsule && second.shape == ColliderShape::capsule)
-        return capsule_capsule_manifold(first_transform, first, second_transform, second);
-    if (first.shape == ColliderShape::sphere && second.shape == ColliderShape::capsule)
-        return sphere_capsule_manifold(first_transform, first, second_transform, second);
-    if (first.shape == ColliderShape::capsule && second.shape == ColliderShape::sphere) {
-        ContactManifold result = sphere_capsule_manifold(second_transform, second, first_transform, first);
+    if (effective_first.shape == ColliderShape::sphere && effective_second.shape == ColliderShape::sphere)
+        return sphere_manifold(effective_first_transform.position, effective_first,
+                               effective_second_transform.position, effective_second);
+    if (effective_first.shape == ColliderShape::capsule && effective_second.shape == ColliderShape::capsule)
+        return capsule_capsule_manifold(effective_first_transform, effective_first,
+                                        effective_second_transform, effective_second);
+    if (effective_first.shape == ColliderShape::sphere && effective_second.shape == ColliderShape::capsule)
+        return sphere_capsule_manifold(effective_first_transform, effective_first,
+                                       effective_second_transform, effective_second);
+    if (effective_first.shape == ColliderShape::capsule && effective_second.shape == ColliderShape::sphere) {
+        ContactManifold result = sphere_capsule_manifold(
+            effective_second_transform, effective_second, effective_first_transform, effective_first);
         result.normal = scale(result.normal, -1.0);
         return result;
     }
-    if (first.shape == ColliderShape::capsule && second.shape == ColliderShape::box)
-        return capsule_box_manifold(first_transform, first, second_transform, second);
-    if (first.shape == ColliderShape::box && second.shape == ColliderShape::capsule) {
-        ContactManifold result = capsule_box_manifold(second_transform, second, first_transform, first);
+    if (effective_first.shape == ColliderShape::capsule && effective_second.shape == ColliderShape::box)
+        return capsule_box_manifold(effective_first_transform, effective_first,
+                                    effective_second_transform, effective_second);
+    if (effective_first.shape == ColliderShape::box && effective_second.shape == ColliderShape::capsule) {
+        ContactManifold result = capsule_box_manifold(
+            effective_second_transform, effective_second, effective_first_transform, effective_first);
         result.normal = scale(result.normal, -1.0);
         return result;
     }
-    if (first.shape == ColliderShape::sphere && second.shape == ColliderShape::box)
-        return sphere_box_manifold(first_transform, first, second_transform, second);
-    if (first.shape == ColliderShape::box && second.shape == ColliderShape::sphere) {
-        ContactManifold result = sphere_box_manifold(second_transform, second, first_transform, first);
+    if (effective_first.shape == ColliderShape::sphere && effective_second.shape == ColliderShape::box)
+        return sphere_box_manifold(effective_first_transform, effective_first,
+                                   effective_second_transform, effective_second);
+    if (effective_first.shape == ColliderShape::box && effective_second.shape == ColliderShape::sphere) {
+        ContactManifold result = sphere_box_manifold(
+            effective_second_transform, effective_second, effective_first_transform, effective_first);
         result.normal = scale(result.normal, -1.0);
         return result;
     }
-    return box_manifold(first_transform, first, second_transform, second);
+    return box_manifold(effective_first_transform, effective_first,
+                        effective_second_transform, effective_second);
 }
 
 WorldVector3 collider_world_half_extents(const Transform& transform, const Collider& collider) {
-    if (collider.shape == ColliderShape::sphere) return {collider.radius, collider.radius, collider.radius};
-    if (collider.shape == ColliderShape::capsule) {
-        const WorldVector3 axis = collider.world_up?WorldVector3{0.0,1.0,0.0}:
-            normalize(rotate_local_vector({0.0, 1.0, 0.0}, transform.rotation));
-        return {collider.radius + std::fabs(axis.x) * collider.half_height,
-                collider.radius + std::fabs(axis.y) * collider.half_height,
-                collider.radius + std::fabs(axis.z) * collider.half_height};
+    if (collider.shape != ColliderShape::box && collider.shape != ColliderShape::sphere &&
+        collider.shape != ColliderShape::capsule) {
+        Collider bounds = collider;
+        bounds.half_extents = {
+            collider.half_extents.x * std::abs(static_cast<double>(transform.scale.x)),
+            collider.half_extents.y * std::abs(static_cast<double>(transform.scale.y)),
+            collider.half_extents.z * std::abs(static_cast<double>(transform.scale.z)),
+        };
+        const auto basis = box_basis(transform);
+        return {projected_box_radius(bounds, basis, {1.0, 0.0, 0.0}),
+                projected_box_radius(bounds, basis, {0.0, 1.0, 0.0}),
+                projected_box_radius(bounds, basis, {0.0, 0.0, 1.0})};
     }
-    const auto basis = box_basis(transform);
-    return {projected_box_radius(collider, basis, {1.0, 0.0, 0.0}),
-            projected_box_radius(collider, basis, {0.0, 1.0, 0.0}),
-            projected_box_radius(collider, basis, {0.0, 0.0, 1.0})};
+    const auto [effective_transform, effective] = effective_primitive_collider(transform, collider);
+    if (effective.shape == ColliderShape::sphere)
+        return {effective.radius, effective.radius, effective.radius};
+    if (effective.shape == ColliderShape::capsule) {
+        const WorldVector3 axis = effective.world_up?WorldVector3{0.0,1.0,0.0}:
+            normalize(rotate_local_vector({0.0, 1.0, 0.0}, effective_transform.rotation));
+        return {effective.radius + std::fabs(axis.x) * effective.half_height,
+                effective.radius + std::fabs(axis.y) * effective.half_height,
+                effective.radius + std::fabs(axis.z) * effective.half_height};
+    }
+    const auto basis = box_basis(effective_transform);
+    return {projected_box_radius(effective, basis, {1.0, 0.0, 0.0}),
+            projected_box_radius(effective, basis, {0.0, 1.0, 0.0}),
+            projected_box_radius(effective, basis, {0.0, 0.0, 1.0})};
 }
 
 PhysicsJointType physics_joint_type(const std::string& value) {
@@ -765,7 +1646,15 @@ bool World::destroy_entity(EntityId entity) {
     particles.erase(entity);
     cameras.erase(entity);
     lights.erase(entity);
+    attachments.erase(entity);
+    std::erase_if(attachments, [entity](const auto& item) {
+        return item.second.parent == entity;
+    });
     reflection_probes.erase(entity);
+    roles.erase(entity);
+    streaming_cell_by_entity.erase(entity);
+    streaming_hlod_cell_by_entity.erase(entity);
+    std::erase_if(streaming_sources, [entity](const auto& source) { return source.entity == entity; });
     std::erase_if(physics_joints, [entity](const auto& item) {
         return item.second.first == entity || item.second.second == entity;
     });
@@ -778,6 +1667,30 @@ EntityId World::find_entity(const std::string& stable_name) const {
 }
 
 const std::vector<EntityId>& World::entities() const noexcept { return entities_; }
+
+bool World::entity_resident(EntityId entity) const noexcept {
+    const auto membership = streaming_cell_by_entity.find(entity);
+    if (membership == streaming_cell_by_entity.end()) return true;
+    const auto residency = streaming_cell_residency.find(membership->second);
+    return residency != streaming_cell_residency.end() && residency->second;
+}
+
+bool World::entity_render_resident(EntityId entity) const noexcept {
+    const auto hlod = streaming_hlod_cell_by_entity.find(entity);
+    if (hlod == streaming_hlod_cell_by_entity.end()) return entity_resident(entity);
+    const auto residency = streaming_cell_residency.find(hlod->second);
+    const auto layers_loaded = streaming_cell_layers_loaded.find(hlod->second);
+    return residency != streaming_cell_residency.end() && !residency->second &&
+        layers_loaded != streaming_cell_layers_loaded.end() && layers_loaded->second;
+}
+
+bool World::entity_active(EntityId entity) const noexcept {
+    if (streaming_hlod_cell_by_entity.contains(entity)) return false;
+    const auto membership = streaming_cell_by_entity.find(entity);
+    if (membership == streaming_cell_by_entity.end()) return true;
+    const auto active = streaming_cell_activation.find(membership->second);
+    return active != streaming_cell_activation.end() && active->second;
+}
 
 std::vector<UiRect> layout_ui_widgets(const World& world, float viewport_width, float viewport_height,
                                       float ui_scale) {
@@ -853,6 +1766,13 @@ std::string stable_asset_id(const std::string& type, const std::string& canonica
     return stream.str();
 }
 
+Runtime::Runtime() : job_system_(std::make_unique<JobSystem>()) {}
+Runtime::~Runtime() = default;
+
+void Runtime::configure_job_system(std::size_t worker_count, std::size_t queue_capacity) {
+    job_system_ = std::make_unique<JobSystem>(worker_count, queue_capacity);
+}
+
 bool Runtime::load_manifest(const std::filesystem::path& path, std::string& error) {
     try {
         std::ifstream stream(path, std::ios::binary);
@@ -865,9 +1785,67 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
         debug_trace_.clear();
         debug_trace_start_index_ = 0;
         input_axis_ = {};
+        aim_axis_ = {0.0F, 1.0F};
+        cursor_axis_ = {0.0F, 1.0F};
         jump_pressed_ = false;
         crouch_pressed_ = false;
         crawl_pressed_ = false;
+        walk_pressed_ = false;
+        sprint_pressed_ = false;
+        melee_pressed_ = false;
+        melee_was_pressed_ = false;
+        fighting_attack_pressed_ = false;
+        fighting_attack_was_pressed_ = false;
+        fighting_guard_pressed_ = false;
+        fighting_throw_pressed_ = false;
+        fighting_throw_was_pressed_ = false;
+        fighting_opponent_move_x_ = 0.0F;
+        fighting_opponent_jump_pressed_ = false;
+        fighting_opponent_jump_was_pressed_ = false;
+        fighting_opponent_attack_pressed_ = false;
+        fighting_opponent_attack_was_pressed_ = false;
+        fighting_opponent_guard_pressed_ = false;
+        fighting_opponent_throw_pressed_ = false;
+        fighting_opponent_throw_was_pressed_ = false;
+        fighting_opponent_controls_active_ = false;
+        vehicle_throttle_ = 0.0F;
+        vehicle_brake_ = 0.0F;
+        vehicle_steering_ = 0.0F;
+        vehicle_controls_explicit_ = false;
+        vehicle_handbrake_pressed_ = false;
+        vehicle_headlights_pressed_ = false;
+        vehicle_headlights_was_pressed_ = false;
+        vehicle_reset_pressed_ = false;
+        vehicle_reset_was_pressed_ = false;
+        xr_teleport_pressed_ = false;
+        xr_teleport_was_pressed_ = false;
+        xr_grab_pressed_ = false;
+        xr_grab_was_pressed_ = false;
+        ar_place_pressed_ = false;
+        ar_place_was_pressed_ = false;
+        ar_reset_pressed_ = false;
+        ar_reset_was_pressed_ = false;
+        primary_action_pressed_ = false;
+        primary_action_was_pressed_ = false;
+        reload_pressed_ = false;
+        reload_was_pressed_ = false;
+        combat_aim_pressed_ = false;
+        flashlight_pressed_ = false;
+        flashlight_was_pressed_ = false;
+        interact_pressed_ = false;
+        interact_was_pressed_ = false;
+        sprint_allowed_ = true;
+        target_lock_pressed_ = false;
+        target_lock_was_pressed_ = false;
+        dodge_pressed_ = false;
+        dodge_was_pressed_ = false;
+        dash_pressed_ = false;
+        dash_was_pressed_ = false;
+        drop_through_pressed_ = false;
+        drop_through_was_pressed_ = false;
+        secondary_action_pressed_ = false;
+        secondary_action_was_pressed_ = false;
+        strategy_zoom_delta_ = 0.0F;
         jump_was_pressed_ = false;
         character_ground_grace_seconds_.clear();
         terrain_characters_.clear();foot_placement_=FootPlacementState{};foot_contacts_.clear();
@@ -876,16 +1854,78 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
         character_land_seconds_.clear();
         character_landing_grace_seconds_.clear();
         character_jump_start_seconds_.clear();
+        character_melee_seconds_.clear();
+        character_locomotion_grace_seconds_.clear();
+        character_locomotion_moving_.clear();
         motion_frames_.clear();motion_frame_indices_by_family_.clear();motion_frame_index_by_clip_.clear();motion_intents_.clear();motion_match_searches_=0;
         camera_orbit_yaw_degrees_=0.0;camera_orbit_pitch_degrees_=0.0;
         character_standing_capsules_.clear();character_standing_capsule_offsets_.clear();character_effective_stance_.clear();character_base_yaw_degrees_.clear();
+        vehicle_suspension_lengths_.clear();
+        xr_grabbed_entities_.clear();
+        combat_fire_cooldown_seconds_.clear();
+        combat_magazine_ammo_.clear();
+        combat_reserve_ammo_.clear();
+        combat_reserve_capacity_.clear();
+        combat_reload_seconds_.clear();
+        combat_reload_duration_seconds_.clear();
+        combat_managed_weapons_.clear();
+        combat_spread_degrees_.clear();
+        combat_shot_sequences_.clear();
+        combat_was_aiming_.clear();
+        combat_weapon_slots_.clear();
+        combat_weapon_magazines_.clear();
+        combat_weapon_reserves_.clear();
+        combat_active_weapon_indices_.clear();
+        combat_weapon_switch_direction_ = 0;
+        combat_projectiles_.clear();
+        combat_projectile_sequence_ = 0;
+        enemy_respawn_elapsed_seconds_.clear();
+        arena_match_elapsed_seconds_.clear();
+        arena_match_restart_elapsed_seconds_.clear();
+        arena_match_over_.clear();
+        player_respawn_dead_.clear();
+        player_respawn_elapsed_seconds_.clear();
+        player_respawn_invulnerability_seconds_.clear();
+        survival_stamina_exhausted_.clear();
+        automatic_door_closed_positions_.clear();
+        combat_locked_targets_.clear();
+        combat_combo_counts_.clear();
+        combat_combo_seconds_.clear();
+        combat_dodge_cooldowns_.clear();
+        combat_ai_attack_cooldowns_.clear();
+        combat_ai_ranged_cooldowns_.clear();
+        ai_perception_memory_seconds_.clear();
+        ai_perception_known_.clear();
+        fighting_start_positions_.clear();
+        fighting_attack_cooldowns_.clear();
+        fighting_hitstun_seconds_.clear();
+        fighting_hitstop_seconds_.clear();
+        platform_dash_cooldowns_.clear();
+        platform_wall_jump_cooldowns_.clear();
+        platform_drop_through_seconds_.clear();
+        platform_original_collision_masks_.clear();
+        navigation_destinations_.clear();
+        navigation_paths_.clear();
+        navigation_grid_caches_.clear();
+        ai_patrol_indices_.clear();
+        ai_patrol_wait_seconds_.clear();
+        ai_investigation_goals_.clear();
+        ai_behavior_actions_.clear();
+        strategy_camera_heights_.clear();
+        strategy_selected_units_.clear();
+        strategy_selection_anchors_.clear();
+        for (auto& group : strategy_control_groups_) group.clear();
+        strategy_control_group_pressed_ = 0;
+        strategy_control_group_assign_ = false;
         broadphase_pairs_ = 0;
         collision_contacts_ = 0;
         solver_islands_ = 0;
         physics_contacts_.clear();
         physics_joint_diagnostics_.clear();
         simulation_step_index_ = 0;
-        active_animation_id_.clear();previous_animation_id_.clear();locomotion_heading_joint_.clear();locomotion_heading_degrees_=previous_locomotion_heading_degrees_=0.0;animation_time_seconds_=0.0;previous_animation_time_seconds_=0.0;animation_blend_duration_seconds_=0.0;animation_blend_elapsed_seconds_=0.0;animation_playback_speed_=1.0;animation_playing_=true;
+        previous_streaming_sources_.clear();
+        streaming_load_jobs_.clear();
+        active_animation_id_.clear();previous_animation_id_.clear();locomotion_heading_joint_.clear();directional_blend_animation_id_.clear();directional_blend_weight_=0.0;directional_blend_target_animation_id_.clear();directional_blend_target_weight_=0.0;locomotion_heading_degrees_=previous_locomotion_heading_degrees_=0.0;animation_time_seconds_=0.0;previous_animation_time_seconds_=0.0;animation_blend_duration_seconds_=0.0;animation_blend_elapsed_seconds_=0.0;animation_playback_speed_=1.0;animation_playing_=true;
         std::string line;
         if (!std::getline(stream, line)) {
             error = "TC runtime manifest is empty";
@@ -910,10 +1950,282 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
             }
             const std::string& type = row[0];
             if (type == "ASSET" && row.size() >= 5) {
-                std::filesystem::path source=path_from_utf8(decode(row[3]));if(source.is_relative())source=path.parent_path()/source;
-                world_.assets[row[1]] = AssetRecord{row[1], row[2],std::move(source), row[4]};
+                const auto source_text=decode(row[3]);
+                const bool builtin=source_text.rfind("builtin:",0)==0;
+                std::filesystem::path source=path_from_utf8(source_text);
+                if(source.is_relative()){
+                    const auto manifest_relative=path.parent_path()/source;
+                    const auto package_relative=path.parent_path().parent_path()/source;
+                    std::error_code manifest_error,package_error;
+                    const bool manifest_exists=std::filesystem::exists(manifest_relative,manifest_error);
+                    const bool package_exists=std::filesystem::exists(package_relative,package_error);
+                    source=!manifest_error&&manifest_exists?manifest_relative:
+                        (!package_error&&package_exists?package_relative:manifest_relative);
+                }
+                world_.assets[row[1]] = AssetRecord{row[1], row[2],std::move(source), row[4],builtin};
             } else if (type == "ENTITY" && row.size() >= 2) {
                 world_.create_entity(decode(row[1]));
+            } else if (type == "ROLE" && row.size() >= 3) {
+                const auto id = world_.create_entity(decode(row[1]));
+                world_.roles[id] = decode(row[2]);
+            } else if (type == "BEHAVIORTREE" && row.size() == 4) {
+                BehaviorTree tree;
+                tree.id = decode(row[1]);
+                tree.actor = decode(row[2]);
+                tree.root = decode(row[3]);
+                if (tree.id.empty() || tree.actor.empty() || tree.root.empty() ||
+                    world_.find_entity(tree.actor) == 0U || world_.behavior_trees.size() >= 128U ||
+                    !world_.behavior_trees.emplace(tree.id, std::move(tree)).second)
+                    throw std::runtime_error("invalid or duplicate behavior tree");
+            } else if (type == "BEHAVIORNODE" && row.size() >= 6) {
+                const auto tree = world_.behavior_trees.find(decode(row[1]));
+                if (tree == world_.behavior_trees.end() || tree->second.nodes.size() >= 256U)
+                    throw std::runtime_error("behavior node references an invalid tree");
+                BehaviorNode node;
+                node.id = decode(row[2]);
+                node.kind = row[3];
+                node.action = real_number(row, 4, 0.0);
+                node.utility = real_number(row, 5, 0.0);
+                for (std::size_t index = 6U; index < row.size(); ++index)
+                    node.children.push_back(decode(row[index]));
+                if (node.id.empty() ||
+                    (node.kind != "selector" && node.kind != "sequence" &&
+                     node.kind != "utility_selector" && node.kind != "action") ||
+                    !tree->second.nodes.emplace(node.id, std::move(node)).second)
+                    throw std::runtime_error("invalid or duplicate behavior node");
+            } else if (type == "BEHAVIORCOND" && row.size() == 6) {
+                const auto tree = world_.behavior_trees.find(decode(row[1]));
+                if (tree == world_.behavior_trees.end())
+                    throw std::runtime_error("behavior condition references an invalid tree");
+                const auto node = tree->second.nodes.find(decode(row[2]));
+                if (node == tree->second.nodes.end() || node->second.conditions.size() >= 32U)
+                    throw std::runtime_error("behavior condition references an invalid node");
+                BehaviorCondition condition{decode(row[3]), row[4], real_number(row, 5, 0.0)};
+                if (condition.variable.empty() ||
+                    (condition.comparison != "equal" && condition.comparison != "not_equal" &&
+                     condition.comparison != "greater" && condition.comparison != "greater_equal" &&
+                     condition.comparison != "less" && condition.comparison != "less_equal"))
+                    throw std::runtime_error("invalid behavior condition");
+                node->second.conditions.push_back(std::move(condition));
+            } else if (type == "EQS" && row.size() == 5) {
+                EnvironmentQuery query;
+                query.id = decode(row[1]);
+                query.actor = decode(row[2]);
+                query.target = decode(row[3]);
+                query.result_mode = row[4];
+                if (query.id.empty() || world_.find_entity(query.actor) == 0U ||
+                    (!query.target.empty() && world_.find_entity(query.target) == 0U) ||
+                    (query.result_mode != "best" && query.result_mode != "all") ||
+                    world_.environment_queries.size() >= 128U ||
+                    !world_.environment_queries.emplace(query.id, std::move(query)).second)
+                    throw std::runtime_error("invalid or duplicate environment query");
+            } else if (type == "EQSGEN" && row.size() == 6) {
+                const auto query = world_.environment_queries.find(decode(row[1]));
+                if (query == world_.environment_queries.end() || query->second.generators.size() >= 16U)
+                    throw std::runtime_error("environment query generator references an invalid query");
+                EnvironmentQueryGenerator generator;
+                generator.kind = row[2];
+                generator.radius = real_number(row, 3, 12.0);
+                std::size_t count_characters = 0U;
+                generator.count = std::stoull(row[4], &count_characters);
+                generator.offset = real_number(row, 5, 0.75);
+                if ((generator.kind != "navigation_obstacle_edges" && generator.kind != "circle") ||
+                    generator.radius <= 0.0 || generator.radius > 1000.0 || generator.count < 1U ||
+                    generator.count > 256U || count_characters != row[4].size() ||
+                    generator.offset < 0.0 || generator.offset > 100.0)
+                    throw std::runtime_error("invalid environment query generator");
+                query->second.generators.push_back(std::move(generator));
+            } else if (type == "EQSTEST" && row.size() == 7) {
+                const auto query = world_.environment_queries.find(decode(row[1]));
+                if (query == world_.environment_queries.end() || query->second.tests.size() >= 32U)
+                    throw std::runtime_error("environment query test references an invalid query");
+                EnvironmentQueryTest test;
+                test.kind = row[2];
+                test.reference = decode(row[3]);
+                test.weight = real_number(row, 4, 1.0);
+                test.ideal = real_number(row, 5, 0.0);
+                test.require = flag(row, 6, false);
+                if ((test.kind != "cover" && test.kind != "distance" && test.kind != "reachable") ||
+                    (!test.reference.empty() && world_.find_entity(test.reference) == 0U))
+                    throw std::runtime_error("invalid environment query test");
+                query->second.tests.push_back(std::move(test));
+            } else if (type == "NAVIGATION" && row.size() >= 7) {
+                if (row.size() > 8U)
+                    throw std::runtime_error("navigation settings have unexpected fields");
+                auto& navigation = world_.navigation_settings;
+                navigation.enabled = true;
+                navigation.minimum_x = real_number(row, 1);
+                navigation.minimum_z = real_number(row, 2);
+                navigation.maximum_x = real_number(row, 3);
+                navigation.maximum_z = real_number(row, 4);
+                navigation.cell_size = real_number(row, 5, 0.5);
+                navigation.agent_radius = real_number(row, 6, 0.35);
+                if (row.size() >= 8) {
+                    std::size_t tile_characters = 0U;
+                    navigation.tile_size_cells = std::stoull(row[7], &tile_characters);
+                    if (tile_characters != row[7].size())
+                        throw std::runtime_error("invalid navigation tile size");
+                }
+                if (navigation.maximum_x <= navigation.minimum_x ||
+                    navigation.maximum_z <= navigation.minimum_z ||
+                    navigation.cell_size < 0.1 || navigation.cell_size > 10.0 ||
+                    navigation.agent_radius < 0.0 || navigation.agent_radius > 10.0 ||
+                    navigation.tile_size_cells < 4U || navigation.tile_size_cells > 128U)
+                    throw std::runtime_error("invalid navigation settings");
+                const double column_count = std::ceil(
+                    (navigation.maximum_x - navigation.minimum_x) / navigation.cell_size);
+                const double row_count = std::ceil(
+                    (navigation.maximum_z - navigation.minimum_z) / navigation.cell_size);
+                if (!std::isfinite(column_count) || !std::isfinite(row_count) ||
+                    column_count < 1.0 || row_count < 1.0 ||
+                    column_count > 262144.0 || row_count > 262144.0)
+                    throw std::runtime_error("navigation grid exceeds safety limit");
+                const auto columns = static_cast<std::size_t>(column_count);
+                const auto rows = static_cast<std::size_t>(row_count);
+                if (columns * rows > 262144U)
+                    throw std::runtime_error("navigation grid exceeds safety limit");
+            } else if (type == "NAVAREA" && row.size() >= 8) {
+                if (!world_.navigation_settings.enabled)
+                    throw std::runtime_error("navigation area requires navigation settings");
+                NavigationArea area;
+                area.name = decode(row[1]);
+                area.minimum_x = real_number(row, 2);
+                area.minimum_z = real_number(row, 3);
+                area.maximum_x = real_number(row, 4);
+                area.maximum_z = real_number(row, 5);
+                area.traversal_cost = real_number(row, 6, 1.0);
+                std::size_t priority_characters = 0U;
+                area.priority = std::stoi(row[7], &priority_characters);
+                if (area.name.empty() || area.maximum_x <= area.minimum_x ||
+                    area.maximum_z <= area.minimum_z || area.traversal_cost < 1.0 ||
+                    area.traversal_cost > 1000.0 || area.priority < -10000 ||
+                    area.priority > 10000 || priority_characters != row[7].size())
+                    throw std::runtime_error("invalid navigation area: " + area.name);
+                const auto& navigation = world_.navigation_settings;
+                if (area.maximum_x <= navigation.minimum_x || area.minimum_x >= navigation.maximum_x ||
+                    area.maximum_z <= navigation.minimum_z || area.minimum_z >= navigation.maximum_z)
+                    throw std::runtime_error("navigation area does not intersect navigation bounds: " + area.name);
+                if (std::any_of(
+                        world_.navigation_areas.begin(), world_.navigation_areas.end(),
+                        [&](const NavigationArea& existing) { return existing.name == area.name; }))
+                    throw std::runtime_error("duplicate navigation area: " + area.name);
+                if (world_.navigation_areas.size() >= 256U)
+                    throw std::runtime_error("navigation area count exceeds safety limit");
+                world_.navigation_areas.push_back(std::move(area));
+            } else if (type == "NAVLINK" && row.size() >= 8) {
+                if (!world_.navigation_settings.enabled)
+                    throw std::runtime_error("navigation link requires navigation settings");
+                if (row.size() > 14U)
+                    throw std::runtime_error("navigation link has unexpected fields");
+                NavigationLink link;
+                link.name = decode(row[1]);
+                link.start = {real_number(row, 2), 0.0, real_number(row, 3)};
+                link.end = {real_number(row, 4), 0.0, real_number(row, 5)};
+                link.traversal_cost = real_number(row, 6, 1.0);
+                link.bidirectional = flag(row, 7, true);
+                if (row.size() >= 9) link.traversal_mode = row[8];
+                if (row.size() >= 10) link.traversal_impulse = real_number(row, 9, 0.0);
+                if (row.size() >= 11) link.start.y = real_number(row, 10, 0.0);
+                if (row.size() >= 12) link.end.y = real_number(row, 11, 0.0);
+                if (row.size() >= 13) link.traversal_duration = real_number(row, 12, 0.0);
+                if (row.size() >= 14) link.traversal_height = real_number(row, 13, 0.0);
+                const auto& navigation = world_.navigation_settings;
+                const auto in_bounds = [&](const WorldVector3& point) {
+                    return point.x >= navigation.minimum_x && point.x <= navigation.maximum_x &&
+                        point.z >= navigation.minimum_z && point.z <= navigation.maximum_z;
+                };
+                if (link.name.empty() || !in_bounds(link.start) || !in_bounds(link.end) ||
+                    std::hypot(link.end.x - link.start.x, link.end.z - link.start.z) < 1.0e-6 ||
+                    link.traversal_cost < 0.01 || link.traversal_cost > 1000.0 ||
+                    (link.traversal_mode != "walk" && link.traversal_mode != "jump" &&
+                     link.traversal_mode != "teleport" && link.traversal_mode != "climb" &&
+                     link.traversal_mode != "vault") || link.traversal_impulse < 0.0 ||
+                    link.traversal_impulse > 100.0 ||
+                    link.traversal_duration < 0.0 || link.traversal_duration > 60.0 ||
+                    link.traversal_height < 0.0 || link.traversal_height > 100.0 ||
+                    (link.traversal_mode == "jump" && link.traversal_impulse <= 0.0) ||
+                    ((link.traversal_mode == "climb" || link.traversal_mode == "vault") &&
+                     link.traversal_duration <= 0.0) ||
+                    (link.traversal_mode == "vault" && link.traversal_height <= 0.0))
+                    throw std::runtime_error("invalid navigation link: " + link.name);
+                if (std::any_of(
+                        world_.navigation_links.begin(), world_.navigation_links.end(),
+                        [&](const NavigationLink& existing) { return existing.name == link.name; }))
+                    throw std::runtime_error("duplicate navigation link: " + link.name);
+                if (world_.navigation_links.size() >= 256U)
+                    throw std::runtime_error("navigation link count exceeds safety limit");
+                world_.navigation_links.push_back(std::move(link));
+            } else if (type == "NAVAGENT" && row.size() >= 8) {
+                if (!world_.navigation_settings.enabled)
+                    throw std::runtime_error("navigation agent requires navigation settings");
+                const auto name = decode(row[1]);
+                const auto id = world_.find_entity(name);
+                if (id == 0U || !world_.transforms.contains(id))
+                    throw std::runtime_error("navigation agent is incomplete: " + name);
+                NavigationAgentProfile profile;
+                profile.radius = real_number(row, 2, world_.navigation_settings.agent_radius);
+                profile.allow_walk_links = flag(row, 3, true);
+                profile.allow_jump_links = flag(row, 4, true);
+                profile.allow_teleport_links = flag(row, 5, true);
+                std::size_t count_characters = 0U;
+                const auto excluded_count = std::stoull(row[6], &count_characters);
+                if (count_characters != row[6].size() || excluded_count > 256U ||
+                    profile.radius < 0.0 || profile.radius > 10.0 ||
+                    row.size() < 8U + excluded_count)
+                    throw std::runtime_error("invalid navigation agent: " + name);
+                std::size_t cursor = 7U;
+                for (std::size_t index = 0U; index < excluded_count; ++index) {
+                    const auto area_name = decode(row[cursor++]);
+                    if (area_name.empty() || !std::any_of(
+                            world_.navigation_areas.begin(), world_.navigation_areas.end(),
+                            [&](const NavigationArea& area) { return area.name == area_name; }) ||
+                        !profile.excluded_areas.insert(area_name).second)
+                        throw std::runtime_error("invalid navigation agent excluded area: " + name);
+                }
+                count_characters = 0U;
+                const auto cost_count = std::stoull(row[cursor++], &count_characters);
+                if (count_characters != row[cursor - 1U].size() || cost_count > 256U ||
+                    (row.size() != cursor + cost_count * 2U &&
+                     row.size() != cursor + cost_count * 2U + 2U &&
+                     row.size() != cursor + cost_count * 2U + 7U))
+                    throw std::runtime_error("invalid navigation agent area costs: " + name);
+                for (std::size_t index = 0U; index < cost_count; ++index) {
+                    const auto area_name = decode(row[cursor++]);
+                    const auto cost = real_number(row, cursor++, 0.0);
+                    if (cost < 0.01 || cost > 1000.0 || !std::any_of(
+                            world_.navigation_areas.begin(), world_.navigation_areas.end(),
+                            [&](const NavigationArea& area) { return area.name == area_name; }) ||
+                        !profile.area_costs.emplace(area_name, cost).second)
+                        throw std::runtime_error("invalid navigation agent area cost: " + name);
+                }
+                if (row.size() == cursor + 2U || row.size() == cursor + 7U) {
+                    profile.allow_climb_links = flag(row, cursor, true);
+                    profile.allow_vault_links = flag(row, cursor + 1U, true);
+                }
+                if (row.size() == cursor + 7U) {
+                    profile.avoidance_enabled = flag(row, cursor + 2U, true);
+                    profile.avoidance_horizon = real_number(row, cursor + 3U, 1.5);
+                    profile.avoidance_weight = real_number(row, cursor + 4U, 1.0);
+                    count_characters = 0U;
+                    profile.avoidance_priority = std::stoi(row[cursor + 5U], &count_characters);
+                    profile.avoidance_radius_multiplier = real_number(row, cursor + 6U, 1.0);
+                    if (count_characters != row[cursor + 5U].size() ||
+                        profile.avoidance_horizon < 0.1 || profile.avoidance_horizon > 10.0 ||
+                        profile.avoidance_weight < 0.0 || profile.avoidance_weight > 5.0 ||
+                        profile.avoidance_priority < 0 || profile.avoidance_priority > 100 ||
+                        profile.avoidance_radius_multiplier < 0.1 ||
+                        profile.avoidance_radius_multiplier > 5.0)
+                        throw std::runtime_error("invalid navigation agent avoidance settings: " + name);
+                }
+                if (!world_.navigation_agents.emplace(id, std::move(profile)).second)
+                    throw std::runtime_error("duplicate navigation agent: " + name);
+            } else if (type == "NAVOBSTACLE" && row.size() >= 2) {
+                const auto name = decode(row[1]);
+                const auto id = world_.find_entity(name);
+                if (id == 0U || !world_.transforms.contains(id) || !world_.colliders.contains(id))
+                    throw std::runtime_error("navigation obstacle is incomplete: " + name);
+                if (!world_.navigation_obstacles.insert(id).second)
+                    throw std::runtime_error("duplicate navigation obstacle: " + name);
             } else if (type == "TRANSFORM" && row.size() >= 11) {
                 const auto id = world_.create_entity(decode(row[1]));
                 world_.transforms[id] = Transform{
@@ -966,9 +2278,13 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
                 }
             } else if (type == "COLLIDER" && row.size() >= 6) {
                 const auto id = world_.create_entity(decode(row[1]));
-                world_.colliders[id] = Collider{
-                    {real_number(row, 2, 0.5), real_number(row, 3, 0.5), real_number(row, 4, 0.5)}, flag(row, 5),
+                Collider parsed_collider;
+                parsed_collider.half_extents = {
+                    real_number(row, 2, 0.5), real_number(row, 3, 0.5),
+                    real_number(row, 4, 0.5),
                 };
+                parsed_collider.trigger = flag(row, 5);
+                world_.colliders[id] = std::move(parsed_collider);
                 if (row.size() >= 13) {
                     auto& collider = world_.colliders[id];
                     const auto shape = decode(row[6]);
@@ -1074,13 +2390,54 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
                 const auto id = world_.create_entity(decode(row[1]));
                 world_.cameras[id] = Camera{number(row, 2, 55.0F), number(row, 3, 0.05F), number(row, 4, 5000.0F), flag(row, 5, true)};
                 if (row.size() >= 9) world_.cameras[id].look_at = {real_number(row, 6), real_number(row, 7, 1.0), real_number(row, 8)};
-            } else if (type == "LIGHT" && row.size() >= 10) {
+            } else if (type == "LIGHT" && (row.size() == 11 || row.size() == 16)) {
                 const auto id = world_.create_entity(decode(row[1]));
-                world_.lights[id] = DirectionalLight{
-                    {number(row, 2), number(row, 3), number(row, 4)},
-                    {number(row, 5, 1.0F), number(row, 6, 1.0F), number(row, 7, 1.0F)},
-                    number(row, 8, 4.0F), flag(row, 9, true), number(row, 10, 0.266F),
+                DirectionalLight light;
+                light.direction = {number(row, 2), number(row, 3), number(row, 4)};
+                light.color = {
+                    number(row, 5, 1.0F), number(row, 6, 1.0F), number(row, 7, 1.0F),
                 };
+                light.intensity = number(row, 8, 4.0F);
+                light.casts_shadow = flag(row, 9, true);
+                light.angular_radius_degrees = number(row, 10, 0.266F);
+                if (row.size() == 16) {
+                    if (row[11] == "point") light.type = LightType::point;
+                    else if (row[11] == "spot") light.type = LightType::spot;
+                    else if (row[11] != "directional")
+                        throw std::runtime_error("invalid light type: " + row[11]);
+                    light.range = number(row, 12, 10.0F);
+                    light.inner_cone_degrees = number(row, 13, 24.0F);
+                    light.outer_cone_degrees = number(row, 14, 36.0F);
+                    light.enabled = flag(row, 15, true);
+                }
+                if (light.intensity < 0.0F || light.intensity > 100000.0F ||
+                    light.range < 0.01F || light.range > 100000.0F ||
+                    light.inner_cone_degrees < 0.0F ||
+                    light.inner_cone_degrees > light.outer_cone_degrees ||
+                    light.outer_cone_degrees > 179.0F ||
+                    ((light.type == LightType::directional || light.type == LightType::spot) &&
+                     std::hypot(light.direction.x, light.direction.y, light.direction.z) < 1.0e-6F))
+                    throw std::runtime_error("invalid light settings: " + decode(row[1]));
+                world_.lights[id] = light;
+            } else if (type == "ATTACH" && row.size() == 10) {
+                const auto child_name = decode(row[1]);
+                const auto parent_name = decode(row[2]);
+                const auto child = world_.find_entity(child_name);
+                const auto parent = world_.find_entity(parent_name);
+                if (child == 0U || parent == 0U || child == parent ||
+                    !world_.transforms.contains(child) || !world_.transforms.contains(parent))
+                    throw std::runtime_error("invalid runtime attachment: " + child_name);
+                EntityAttachment attachment;
+                attachment.parent = parent;
+                attachment.local_position = {
+                    real_number(row, 3), real_number(row, 4), real_number(row, 5),
+                };
+                attachment.local_rotation = {
+                    number(row, 6), number(row, 7), number(row, 8),
+                };
+                attachment.inherit_rotation = flag(row, 9, true);
+                if (!world_.attachments.emplace(child, attachment).second)
+                    throw std::runtime_error("duplicate runtime attachment: " + child_name);
             } else if (type == "PROBE" && row.size() >= 8) {
                 const auto id = world_.create_entity(decode(row[1]));
                 world_.reflection_probes[id] = ReflectionProbe{
@@ -1101,24 +2458,38 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
             } else if (type == "UIWIDGET" && row.size() >= 10) {
                 if (row.size() > 11 && row.size() < 20)
                     throw std::invalid_argument("Incomplete responsive UI widget: " + decode(row[1]));
-                world_.ui_widgets.push_back({
-                    decode(row[1]), decode(row[2]), decode(row[7]), decode(row[8]), decode(row[9]),
-                    number(row, 3), number(row, 4), number(row, 5), number(row, 6),
-                    row.size() >= 11 ? decode(row[10]) : std::string{},
-                });
+                world_.ui_widgets.emplace_back();
+                auto& widget = world_.ui_widgets.back();
+                widget.id = decode(row[1]); widget.type = decode(row[2]);
+                widget.x = number(row, 3); widget.y = number(row, 4);
+                widget.width = number(row, 5); widget.height = number(row, 6);
+                widget.text = decode(row[7]); widget.accessible_name = decode(row[8]);
+                widget.on_activate = decode(row[9]);
+                if (row.size() >= 11) widget.image_asset_id = decode(row[10]);
                 if (row.size() >= 20) {
-                    auto& widget = world_.ui_widgets.back();
                     widget.parent_id = decode(row[11]);
                     widget.anchor_x = number(row, 12); widget.anchor_y = number(row, 13);
                     widget.pivot_x = number(row, 14); widget.pivot_y = number(row, 15);
                     widget.offset_x = number(row, 16); widget.offset_y = number(row, 17);
                     widget.layout_width = number(row, 18); widget.layout_height = number(row, 19);
                     if (row.size() >= 21) widget.min_viewport_width = std::max(0.0F, number(row, 20));
+                    if (row.size() >= 25) {
+                        widget.binding = decode(row[21]);
+                        widget.binding_prefix = decode(row[22]);
+                        widget.binding_suffix = decode(row[23]);
+                        widget.binding_precision = std::clamp(static_cast<int>(number(row, 24)), 0, 6);
+                        if (row.size() >= 27) {
+                            widget.secondary_binding = decode(row[25]);
+                            widget.binding_separator = decode(row[26]);
+                        }
+                        if (row.size() >= 28) widget.binding_value_format = decode(row[27]);
+                    }
                     widget.responsive_layout = true;
                 }
             } else if (type == "INPUTBIND" && row.size() >= 3) {
                 const int key = static_cast<int>(number(row, 2));
-                if (key >= 32 && key <= 90) world_.input_bindings[row[1]] = key;
+                if ((key >= 32 && key <= 90) || key == 8 || key == 16 || key == 17 || key == 18)
+                    world_.input_bindings[row[1]] = key;
             } else if (type == "GAMEPADBIND" && row.size() == 3) {
                 if (!set_gamepad_binding(world_.gamepad_bindings, row[1], gamepad_button_mask(row[2]))) {
                     throw std::invalid_argument("Invalid gamepad binding: " + row[1] + "=" + row[2]);
@@ -1148,6 +2519,10 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
                     static_cast<int>(number(row, 26, 8.0F)),
                     flag(row, 27, true), number(row, 28, 1.0F), number(row, 29, 1.0F),
                     number(row, 30, 4.0F),
+                    std::max(1, static_cast<int>(number(row, 31, 1920.0F))),
+                    std::max(1, static_cast<int>(number(row, 32, 1080.0F))),
+                    row.size() > 33 ? decode(row[33]) : "linear",
+                    flag(row, 34), flag(row, 35, true),
                 };
             } else if (type == "SIMULATION" && row.size() >= 12) {
                 world_.simulation_settings = SimulationSettings{
@@ -1223,7 +2598,10 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
             } else if(type=="MOTIONFRAME"&&row.size()==19){
                 MotionFrame feature;feature.clip_id=decode(row[1]);feature.frame=static_cast<std::size_t>(std::stoull(row[2]));feature.family=decode(row[3]);
                 const auto clip=world_.animation_clips.find(feature.clip_id);
-                if(clip==world_.animation_clips.end()||clip->second.pose_frames.empty()||feature.frame>=clip->second.pose_frames.size()||
+                const std::size_t clip_frame_count=clip==world_.animation_clips.end()?0U:
+                    (!clip->second.pose_frames.empty()?clip->second.pose_frames.size():
+                     static_cast<std::size_t>(std::max(1.0,std::floor(clip->second.end_frame-clip->second.start_frame+1.0))));
+                if(clip==world_.animation_clips.end()||feature.frame>=clip_frame_count||
                    (feature.family!="stand"&&feature.family!="crouch"&&feature.family!="crawl"&&feature.family!="start"&&feature.family!="air"&&feature.family!="land")||
                    motion_frames_.size()>=1000000U)throw std::runtime_error("invalid motion-search frame: "+feature.clip_id);
                 feature.velocity_x=real_number(row,4);feature.velocity_z=real_number(row,5);feature.pelvis_height=real_number(row,6);
@@ -1233,8 +2611,8 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
                 const auto& stored=motion_frames_.back();
                 motion_frame_indices_by_family_[stored.family].push_back(motion_index);
                 auto& clip_frames=motion_frame_index_by_clip_[stored.clip_id];
-                if(clip_frames.size()<clip->second.pose_frames.size())
-                    clip_frames.resize(clip->second.pose_frames.size(),std::numeric_limits<std::size_t>::max());
+                if(clip_frames.size()<clip_frame_count)
+                    clip_frames.resize(clip_frame_count,std::numeric_limits<std::size_t>::max());
                 if(clip_frames[stored.frame]==std::numeric_limits<std::size_t>::max())
                     clip_frames[stored.frame]=motion_index;
             } else if(type=="ANIMEVENT"&&row.size()>=4){
@@ -1246,9 +2624,60 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
             } else if(type=="ANIMCURVE"&&row.size()>=10){const std::string clip_id=decode(row[1]);auto found=world_.animation_clips.find(clip_id);if(found==world_.animation_clips.end())throw std::runtime_error("curve references unknown animation: "+clip_id);AnimationCurve curve;curve.joint_id=decode(row[2]);curve.attribute=decode(row[3]);curve.layer_weight=real_number(row,4,1.0);curve.additive=flag(row,5);const std::size_t count=static_cast<std::size_t>(std::stoull(row[6]));if(count>1000000U||row.size()<7+count*3)throw std::runtime_error("invalid animation key count");for(std::size_t index=0;index<count;++index)curve.keys.push_back({real_number(row,7+index*3),real_number(row,8+index*3),decode(row[9+index*3])});found->second.curves.push_back(std::move(curve));
             } else if(type=="SKIN"&&row.size()>=13){SkinBinding skin;skin.id=decode(row[1]);if(world_.skin_bindings.contains(skin.id))throw std::runtime_error("duplicate skin binding: "+skin.id);skin.mesh_id=decode(row[2]);skin.skeleton_id=decode(row[3]);skin.deformation_mode=decode(row[4]);skin.vertex_count=static_cast<std::size_t>(std::stoull(row[5]));skin.maximum_influences=static_cast<std::size_t>(std::stoull(row[6]));const std::size_t joint_count=static_cast<std::size_t>(std::stoull(row[7]));if(joint_count==0||joint_count>65535U||row.size()<8+joint_count+5)throw std::runtime_error("invalid skin joint map: "+skin.id);for(std::size_t index=0;index<joint_count;++index)skin.joint_ids.push_back(decode(row[8+index]));const std::size_t asset_start=8+joint_count;skin.inverse_bind_asset=row[asset_start];skin.rest_positions_asset=row[asset_start+1];skin.influence_offsets_asset=row[asset_start+2];skin.joint_indices_asset=row[asset_start+3];skin.weights_asset=row[asset_start+4];if(skin.vertex_count==0||skin.vertex_count>10000000U||skin.maximum_influences>32U)throw std::runtime_error("invalid skin binding dimensions: "+skin.id);world_.skin_bindings[skin.id]=std::move(skin);
             } else if(type=="PHYSANIM"&&row.size()>=9){PhysicalAnimationBinding binding;binding.skeleton_id=decode(row[1]);binding.joint_id=decode(row[2]);binding.body=world_.find_entity(decode(row[3]));binding.pose_drive_strength=std::clamp(real_number(row,4,0.8),0.0,1.0);binding.damping=std::max(0.0,real_number(row,5,0.5));binding.maximum_force=std::max(0.0,real_number(row,6,10000.0));binding.physics_blend=std::clamp(real_number(row,7,1.0),0.0,1.0);binding.muscle_strength=std::clamp(real_number(row,8,1.0),0.0,1.0);binding.ragdoll_weight=std::clamp(real_number(row,9,1.0),0.0,1.0);if(binding.body==0U||!world_.rigid_bodies.contains(binding.body))throw std::runtime_error("physical animation references invalid rigid body");const auto skeleton=world_.skeletons.find(binding.skeleton_id);if(skeleton==world_.skeletons.end()||!skeleton->second.joint_indices.contains(binding.joint_id))throw std::runtime_error("physical animation references invalid skeleton joint: "+binding.joint_id);world_.physical_animation_bindings.push_back(std::move(binding));
+            } else if(type=="STREAMSETTINGS"&&row.size()>=7){
+                world_.streaming_settings.maximum_loaded_cells=static_cast<std::size_t>(std::max(1.0F,number(row,1,256.0F)));
+                world_.streaming_settings.memory_budget_mb=std::max(1.0,real_number(row,2,2048.0));
+                world_.streaming_settings.maximum_requests_per_frame=static_cast<std::size_t>(std::max(1.0F,number(row,3,16.0F)));
+                world_.streaming_settings.unload_hysteresis_frames=static_cast<std::size_t>(std::max(0.0F,number(row,4,8.0F)));
+                world_.streaming_settings.preload_seconds=std::max(0.0,real_number(row,5,0.35));
+                world_.streaming_loading_range=std::max(0.0,real_number(row,6,100.0));
+            } else if(type=="STREAMSOURCE"&&row.size()>=4){
+                const auto entity=world_.find_entity(decode(row[1]));
+                if(entity==0U||!world_.transforms.contains(entity))throw std::runtime_error("streaming source references unknown entity: "+decode(row[1]));
+                const auto duplicate=std::find_if(world_.streaming_sources.begin(),world_.streaming_sources.end(),[entity](const auto& source){return source.entity==entity;});
+                if(duplicate!=world_.streaming_sources.end())throw std::runtime_error("duplicate streaming source: "+decode(row[1]));
+                world_.streaming_sources.push_back({entity,std::max(0.0,real_number(row,2,world_.streaming_loading_range)),static_cast<int>(real_number(row,3,0.0))});
+            } else if(type=="STREAMDATALAYER"&&row.size()>=3){
+                const auto id=decode(row[1]);
+                const auto state=decode(row[2]);
+                if(id.empty()||world_.streaming_data_layers.contains(id))throw std::runtime_error("duplicate or empty streaming data layer: "+id);
+                if(state!="unloaded"&&state!="loaded"&&state!="activated")throw std::runtime_error("invalid streaming data-layer state: "+state);
+                world_.streaming_data_layers[id]=state=="activated"?StreamingDataLayerState::activated:state=="loaded"?StreamingDataLayerState::loaded:StreamingDataLayerState::unloaded;
+            } else if(type=="STREAMCELL"&&row.size()>=7){
+                StreamingCell cell;cell.id=decode(row[1]);
+                if(cell.id.empty()||world_.streaming_cell_residency.contains(cell.id))throw std::runtime_error("duplicate or empty streaming cell");
+                cell.bounds={real_number(row,2),real_number(row,3),real_number(row,4),real_number(row,5)};
+                cell.memory_mb=std::max(0.001,real_number(row,6,1.0));
+                for(std::size_t index=7;index<row.size();++index){const auto entity=world_.find_entity(decode(row[index]));if(entity==0U)throw std::runtime_error("streaming cell references unknown entity: "+decode(row[index]));if(world_.streaming_cell_by_entity.contains(entity))throw std::runtime_error("entity belongs to multiple streaming cells: "+decode(row[index]));cell.members.push_back(entity);world_.streaming_cell_by_entity[entity]=cell.id;}
+                world_.streaming_cell_residency[cell.id]=false;world_.streaming_cell_activation[cell.id]=false;world_.streaming_cell_layers_loaded[cell.id]=true;world_.streaming_cells.push_back(std::move(cell));
+            } else if(type=="STREAMCELLLAYER"&&row.size()>=3){
+                const auto cell_id=decode(row[1]);
+                const auto cell=std::find_if(world_.streaming_cells.begin(),world_.streaming_cells.end(),[&cell_id](const auto& candidate){return candidate.id==cell_id;});
+                if(cell==world_.streaming_cells.end())throw std::runtime_error("data-layer assignment references unknown streaming cell: "+cell_id);
+                for(std::size_t index=2;index<row.size();++index){const auto layer=decode(row[index]);if(!world_.streaming_data_layers.contains(layer))throw std::runtime_error("streaming cell references unknown data layer: "+layer);if(std::find(cell->data_layers.begin(),cell->data_layers.end(),layer)!=cell->data_layers.end())throw std::runtime_error("duplicate streaming cell data layer: "+layer);cell->data_layers.push_back(layer);}
+            } else if(type=="STREAMHLOD"&&row.size()>=3){
+                const auto cell_id=decode(row[1]);
+                if(!world_.streaming_cell_residency.contains(cell_id))throw std::runtime_error("HLOD references unknown streaming cell: "+cell_id);
+                const auto entity=world_.find_entity(decode(row[2]));
+                if(entity==0U)throw std::runtime_error("HLOD references unknown entity: "+decode(row[2]));
+                if(world_.streaming_cell_by_entity.contains(entity)||world_.streaming_hlod_cell_by_entity.contains(entity))throw std::runtime_error("HLOD entity has conflicting streaming membership: "+decode(row[2]));
+                world_.streaming_hlod_cell_by_entity[entity]=cell_id;
             } else {
                 throw std::runtime_error("Invalid runtime record at line " +
                     std::to_string(line_number) + ": " + type);
+            }
+        }
+        for (const auto& [child, attachment] : world_.attachments) {
+            static_cast<void>(attachment);
+            std::unordered_set<EntityId> visited;
+            EntityId current = child;
+            while (world_.attachments.contains(current)) {
+                if (!visited.insert(current).second)
+                    throw std::runtime_error(
+                        "runtime attachment hierarchy contains a cycle: " + world_.name(child));
+                if (visited.size() > 128U)
+                    throw std::runtime_error("runtime attachment hierarchy exceeds 128 levels");
+                current = world_.attachments.at(current).parent;
             }
         }
         std::unordered_map<std::string, std::size_t> ui_indices;
@@ -1298,6 +2727,41 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
             }
         }
         for(const auto& [id,skin]:world_.skin_bindings){const auto skeleton=world_.skeletons.find(skin.skeleton_id);if(skeleton==world_.skeletons.end())throw std::runtime_error("skin references unknown skeleton: "+id);for(const auto& joint_id:skin.joint_ids)if(!skeleton->second.joint_indices.contains(joint_id))throw std::runtime_error("skin references unknown joint: "+joint_id);for(const auto* asset:{&skin.inverse_bind_asset,&skin.rest_positions_asset,&skin.influence_offsets_asset,&skin.joint_indices_asset,&skin.weights_asset})if(!world_.assets.contains(*asset))throw std::runtime_error("skin references unknown asset: "+*asset);}
+        for(const auto& [entity,cell]:world_.streaming_hlod_cell_by_entity){
+            static_cast<void>(cell);
+            if(world_.rigid_bodies.contains(entity)||world_.colliders.contains(entity)||world_.particles.contains(entity)||world_.cameras.contains(entity)||world_.lights.contains(entity)||world_.roles.contains(entity))
+                throw std::runtime_error("HLOD entities must be render-only: "+world_.name(entity));
+        }
+        for(auto& cell:world_.streaming_cells){
+            const auto append_asset=[&cell](const std::string& id){if(!id.empty()&&std::find(cell.asset_ids.begin(),cell.asset_ids.end(),id)==cell.asset_ids.end())cell.asset_ids.push_back(id);};
+            for(const auto entity:cell.members){
+                if(const auto renderable=world_.renderables.find(entity);renderable!=world_.renderables.end()){
+                    append_asset(renderable->second.mesh_asset);append_asset(renderable->second.material_asset);
+                    append_asset(renderable->second.base_color_texture);append_asset(renderable->second.normal_texture);
+                    append_asset(renderable->second.roughness_texture);append_asset(renderable->second.metallic_texture);append_asset(renderable->second.emission_texture);
+                    if(const auto skin=world_.skin_bindings.find(renderable->second.skin_binding);skin!=world_.skin_bindings.end()){
+                        append_asset(skin->second.inverse_bind_asset);append_asset(skin->second.rest_positions_asset);append_asset(skin->second.influence_offsets_asset);append_asset(skin->second.joint_indices_asset);append_asset(skin->second.weights_asset);
+                    }
+                }
+                if(const auto collider=world_.colliders.find(entity);collider!=world_.colliders.end())append_asset(collider->second.collision_asset);
+            }
+            std::sort(cell.asset_ids.begin(),cell.asset_ids.end());
+        }
+        for (const auto& [tree_id, tree] : world_.behavior_trees) {
+            if (!tree.nodes.contains(tree.root))
+                throw std::runtime_error("behavior tree root is missing: " + tree_id);
+            for (const auto& [node_id, node] : tree.nodes)
+                for (const auto& child : node.children)
+                    if (!tree.nodes.contains(child))
+                        throw std::runtime_error(
+                            "behavior node references missing child: " + node_id + ":" + child);
+        }
+        for (const auto& [query_id, query] : world_.environment_queries)
+            if (query.generators.empty())
+                throw std::runtime_error("environment query has no generators: " + query_id);
+        streaming_runtime_.set_settings(world_.streaming_settings);
+        streaming_runtime_.set_cells(world_.streaming_cells);
+        update_entity_attachments(world_);
         error.clear();
         return true;
     } catch (const std::exception& exception) {
@@ -1310,11 +2774,20 @@ bool Runtime::load_manifest(const std::filesystem::path& path, std::string& erro
         motion_frame_index_by_clip_.clear();
         active_animation_id_.clear();
         previous_animation_id_.clear();
+        streaming_runtime_.set_settings(StreamingSettings{});
+        streaming_runtime_.set_cells({});
         return false;
     }
 }
 
-void Runtime::begin_play() { animation_time_seconds_=0.0;execute(world_.begin_play, 0.0F);previous_animation_id_.clear();evaluate_animation(0.0); }
+void Runtime::begin_play() {
+    spawn_transforms_.clear();
+    trigger_overlaps_.clear();
+    for (const auto& [id, role] : world_.roles)
+        if ((role == "player" || role == "player_vehicle") && world_.transforms.contains(id))
+            spawn_transforms_[id] = world_.transforms.at(id);
+    animation_time_seconds_=0.0;execute(world_.begin_play, 0.0F);previous_animation_id_.clear();evaluate_animation(0.0);
+}
 
 void Runtime::set_input_axis(float x, float y) noexcept {
     input_axis_.x = std::isfinite(x) ? std::clamp(x, -1.0F, 1.0F) : 0.0F;
@@ -1331,42 +2804,317 @@ void Runtime::set_stance_pressed(bool crouch, bool crawl) noexcept {
     crouch_pressed_ = crouch;
     crawl_pressed_ = crawl;
 }
+void Runtime::set_gait_pressed(bool walk, bool sprint) noexcept {
+    walk_pressed_ = walk;
+    sprint_pressed_ = sprint;
+}
+void Runtime::set_melee_pressed(bool pressed) noexcept { melee_pressed_ = pressed; }
+void Runtime::set_fighting_actions(bool attack, bool guard, bool throw_action) noexcept {
+    fighting_attack_pressed_ = attack;
+    fighting_guard_pressed_ = guard;
+    fighting_throw_pressed_ = throw_action;
+}
+void Runtime::set_fighting_opponent_controls(float move_x, bool jump, bool attack, bool guard,
+                                             bool throw_action, bool active) noexcept {
+    fighting_opponent_move_x_ = std::isfinite(move_x) ? std::clamp(move_x, -1.0F, 1.0F) : 0.0F;
+    fighting_opponent_jump_pressed_ = jump;
+    fighting_opponent_attack_pressed_ = attack;
+    fighting_opponent_guard_pressed_ = guard;
+    fighting_opponent_throw_pressed_ = throw_action;
+    fighting_opponent_controls_active_ = active;
+}
+void Runtime::set_vehicle_controls(float throttle, float brake, float steering) noexcept {
+    vehicle_throttle_ = std::isfinite(throttle) ? std::clamp(throttle, 0.0F, 1.0F) : 0.0F;
+    vehicle_brake_ = std::isfinite(brake) ? std::clamp(brake, 0.0F, 1.0F) : 0.0F;
+    vehicle_steering_ = std::isfinite(steering) ? std::clamp(steering, -1.0F, 1.0F) : 0.0F;
+    vehicle_controls_explicit_ = true;
+}
+void Runtime::set_vehicle_actions(bool handbrake, bool headlights, bool reset) noexcept {
+    vehicle_handbrake_pressed_ = handbrake;
+    vehicle_headlights_pressed_ = headlights;
+    vehicle_reset_pressed_ = reset;
+}
+void Runtime::set_xr_actions(bool teleport, bool grab) noexcept {
+    xr_teleport_pressed_ = teleport;
+    xr_grab_pressed_ = grab;
+}
+void Runtime::set_ar_actions(bool place, bool reset) noexcept {
+    ar_place_pressed_ = place;
+    ar_reset_pressed_ = reset;
+}
+void Runtime::set_combat_actions(bool primary, bool reload, bool aim) noexcept {
+    primary_action_pressed_ = primary;
+    reload_pressed_ = reload;
+    combat_aim_pressed_ = aim;
+}
+void Runtime::set_combat_weapon_switch(int direction) noexcept {
+    combat_weapon_switch_direction_ = direction > 0 ? 1 : (direction < 0 ? -1 : 0);
+}
+void Runtime::set_aim_axis(float x, float y) noexcept {
+    cursor_axis_.x = std::isfinite(x) ? std::clamp(x, -1.0F, 1.0F) : 0.0F;
+    cursor_axis_.y = std::isfinite(y) ? std::clamp(y, -1.0F, 1.0F) : 0.0F;
+    aim_axis_ = cursor_axis_;
+    const float length = std::hypot(aim_axis_.x, aim_axis_.y);
+    if (length > 1.0e-5F) { aim_axis_.x /= length; aim_axis_.y /= length; }
+}
+void Runtime::set_interaction_actions(bool flashlight, bool interact) noexcept {
+    flashlight_pressed_ = flashlight;
+    interact_pressed_ = interact;
+}
+void Runtime::set_combat_mobility_actions(bool target_lock, bool dodge) noexcept {
+    target_lock_pressed_ = target_lock;
+    dodge_pressed_ = dodge;
+}
+void Runtime::set_platforming_actions(bool dash, bool drop_through) noexcept {
+    dash_pressed_ = dash;
+    drop_through_pressed_ = drop_through;
+}
+void Runtime::set_strategy_actions(bool secondary, float zoom_delta) noexcept {
+    secondary_action_pressed_ = secondary;
+    strategy_zoom_delta_ = std::isfinite(zoom_delta) ? zoom_delta : 0.0F;
+}
+void Runtime::set_strategy_control_group(int group, bool assign) noexcept {
+    strategy_control_group_pressed_ = group >= 1 && group <= 9 ? group : 0;
+    strategy_control_group_assign_ = strategy_control_group_pressed_ != 0 && assign;
+}
 
 void Runtime::set_camera_orbit(float yaw_degrees, float pitch_degrees) noexcept {
     if(std::isfinite(yaw_degrees))camera_orbit_yaw_degrees_=std::remainder(static_cast<double>(yaw_degrees),360.0);
     if(std::isfinite(pitch_degrees))camera_orbit_pitch_degrees_=std::clamp(static_cast<double>(pitch_degrees),-60.0,60.0);
 }
 
+bool Runtime::set_data_layer_state(const std::string& id, StreamingDataLayerState state) {
+    const auto found=world_.streaming_data_layers.find(id);
+    if(found==world_.streaming_data_layers.end())return false;
+    found->second=state;
+    world_.events.push_back("StreamingDataLayerStateChanged:"+id);
+    return true;
+}
+
+void Runtime::update_world_streaming(double delta_seconds) {
+    const auto started=Clock::now();
+    profile_.streaming_loaded_cells=profile_.streaming_unloaded_cells=0;
+    profile_.streaming_queued_cells=profile_.streaming_dropped_requests=0;
+    profile_.streaming_resident_cells=0;
+    profile_.streaming_resident_memory_mb=0.0;
+    profile_.streaming_io_completed=profile_.streaming_io_failed=profile_.streaming_io_cancelled=0;
+    profile_.streaming_io_bytes=0;
+    if(world_.streaming_cells.empty()){
+        profile_.streaming_ms=0.0;
+        return;
+    }
+    std::vector<StreamingSource> sources;
+    const auto append_source=[&](EntityId entity,double loading_range,int priority){
+        if(entity==0U||!world_.transforms.contains(entity))return;
+        const auto& position=world_.transforms.at(entity).position;
+        WorldVector3 velocity{};
+        const auto previous=previous_streaming_sources_.find(entity);
+        if(previous!=previous_streaming_sources_.end()&&delta_seconds>1.0e-9){
+            velocity.x=(position.x-previous->second.x)/delta_seconds;
+            velocity.z=(position.z-previous->second.z)/delta_seconds;
+        }
+        sources.push_back({world_.name(entity),position.x,position.z,loading_range,priority,velocity.x,velocity.z});
+        previous_streaming_sources_[entity]=position;
+    };
+    if(!world_.streaming_sources.empty()){
+        for(const auto& source:world_.streaming_sources)
+            append_source(source.entity,source.loading_range,source.priority);
+    }else{
+        EntityId source_entity=0U;
+        for(const auto& [entity,camera]:world_.cameras){
+            if(camera.active&&world_.transforms.contains(entity)){source_entity=entity;break;}
+        }
+        if(source_entity==0U){
+            for(const auto& [entity,role]:world_.roles){
+                if((role=="player"||role=="player_vehicle")&&world_.transforms.contains(entity)){source_entity=entity;break;}
+            }
+        }
+        append_source(source_entity,world_.streaming_loading_range,0);
+    }
+    const auto receipt=streaming_runtime_.tick(sources,world_.streaming_data_layers);
+    for(const auto& id:receipt.loaded){
+        const auto& cell=streaming_runtime_.cells().at(id);
+        std::vector<std::filesystem::path> paths;
+        for(const auto& asset_id:cell.asset_ids){
+            const auto asset=world_.assets.find(asset_id);
+            if(asset!=world_.assets.end()&&!asset->second.builtin)
+                paths.push_back(asset->second.source);
+        }
+        if(paths.empty()){
+            world_.streaming_cell_residency[id]=true;
+            world_.events.push_back("StreamingCellLoaded:"+id);
+            ++profile_.streaming_loaded_cells;
+        }else{
+            world_.streaming_cell_residency[id]=false;
+            auto bytes=std::make_shared<std::uint64_t>(0U);
+            auto cancelled=std::make_shared<std::atomic_bool>(false);
+            auto future=job_system_->submit([paths=std::move(paths),bytes,cancelled]{
+                std::array<char,65536> buffer{};
+                for(const auto& path:paths){
+                    if(cancelled->load(std::memory_order_relaxed))return;
+                    std::ifstream stream(path,std::ios::binary);
+                    if(!stream)throw std::runtime_error("Could not prefetch streaming asset: "+path.string());
+                    while(stream&&!cancelled->load(std::memory_order_relaxed)){stream.read(buffer.data(),static_cast<std::streamsize>(buffer.size()));*bytes+=static_cast<std::uint64_t>(stream.gcount());}
+                    if(cancelled->load(std::memory_order_relaxed))return;
+                    if(!stream.eof())throw std::runtime_error("Streaming asset prefetch failed: "+path.string());
+                }
+            },receipt.load_priorities.contains(id)?receipt.load_priorities.at(id):0);
+            streaming_load_jobs_.insert_or_assign(id,PendingStreamingLoad{std::move(future),bytes,cancelled,receipt.frame});
+            world_.events.push_back("StreamingCellLoadStarted:"+id);
+        }
+    }
+    for(const auto& id:receipt.unloaded){
+        world_.streaming_cell_residency[id]=false;
+        if(const auto pending=streaming_load_jobs_.find(id);pending!=streaming_load_jobs_.end())pending->second.cancelled->store(true,std::memory_order_relaxed);
+        world_.events.push_back("StreamingCellUnloaded:"+id);
+    }
+    for(auto iterator=streaming_load_jobs_.begin();iterator!=streaming_load_jobs_.end();){
+        auto& [id,load]=*iterator;
+        if(load.submitted_frame>=receipt.frame||load.future.wait_for(std::chrono::seconds(0))!=std::future_status::ready){++iterator;continue;}
+        const bool still_requested=streaming_runtime_.resident(id);
+        try{
+            load.future.get();
+            if(load.cancelled->load(std::memory_order_relaxed)||!still_requested){++profile_.streaming_io_cancelled;world_.events.push_back("StreamingCellLoadCancelled:"+id);iterator=streaming_load_jobs_.erase(iterator);continue;}
+            profile_.streaming_io_bytes+=*load.bytes;++profile_.streaming_io_completed;
+            if(still_requested){world_.streaming_cell_residency[id]=true;world_.events.push_back("StreamingCellLoaded:"+id);++profile_.streaming_loaded_cells;}
+        }catch(const std::exception& exception){
+            ++profile_.streaming_io_failed;world_.streaming_cell_residency[id]=false;
+            world_.events.push_back("StreamingCellLoadFailed:"+id+":"+exception.what());
+            streaming_runtime_.invalidate(id);
+        }
+        iterator=streaming_load_jobs_.erase(iterator);
+    }
+    for(const auto& [id,cell]:streaming_runtime_.cells()){
+        if(!cell.resident)world_.streaming_cell_residency[id]=false;
+        const bool layers_loaded=std::all_of(cell.data_layers.begin(),cell.data_layers.end(),[this](const std::string& layer){const auto found=world_.streaming_data_layers.find(layer);return found!=world_.streaming_data_layers.end()&&found->second!=StreamingDataLayerState::unloaded;});
+        world_.streaming_cell_layers_loaded[id]=layers_loaded;
+        const bool active=world_.streaming_cell_residency[id]&&std::all_of(cell.data_layers.begin(),cell.data_layers.end(),[this](const std::string& layer){const auto found=world_.streaming_data_layers.find(layer);return found!=world_.streaming_data_layers.end()&&found->second==StreamingDataLayerState::activated;});
+        const bool was_active=world_.streaming_cell_activation[id];
+        world_.streaming_cell_activation[id]=active;
+        if(active&&!was_active)world_.events.push_back("StreamingCellActivated:"+id);
+        if(!active&&was_active)world_.events.push_back("StreamingCellDeactivated:"+id);
+    }
+    profile_.streaming_unloaded_cells=receipt.unloaded.size();
+    for(const auto& [id,resident]:world_.streaming_cell_residency)if(resident){++profile_.streaming_resident_cells;profile_.streaming_resident_memory_mb+=streaming_runtime_.cells().at(id).memory_mb;}
+    profile_.streaming_queued_cells=receipt.queued.size();
+    profile_.streaming_dropped_requests=receipt.dropped_requests;
+    profile_.streaming_io_pending=streaming_load_jobs_.size();
+    profile_.streaming_ms=milliseconds(started,Clock::now());
+}
+
 void Runtime::tick(float delta_seconds) {
+    const auto run_phase=[](const char* name,auto&& operation){
+        try{operation();}
+        catch(const std::exception& exception){throw std::runtime_error(std::string("Runtime ")+name+" phase failed: "+exception.what());}
+        catch(...){throw std::runtime_error(std::string("Runtime ")+name+" phase failed with an unknown exception.");}
+    };
     const auto frame_start = Clock::now();
     const auto graph_start = Clock::now();
     profile_.character_sweep_queries = 0;
     profile_.character_sweep_hits = 0;
+    update_world_streaming(delta_seconds);
     locomotion_entity_=0U;
-    execute(world_.tick, delta_seconds);
-    update_ragdoll_lifecycle(std::max(0.0F, delta_seconds));
+    run_phase("graph",[&]{execute(world_.tick, delta_seconds);});
+    run_phase("ragdoll",[&]{update_ragdoll_lifecycle(std::max(0.0F, delta_seconds));});
     const auto clip=world_.animation_clips.find(active_animation_id_);
     const bool travel_matched=locomotion_entity_!=0U&&world_.transforms.contains(locomotion_entity_)&&clip!=world_.animation_clips.end()&&clip->second.reference_speed>0.0;
     const WorldVector3 start=travel_matched?world_.transforms.at(locomotion_entity_).position:WorldVector3{};
-    evaluate_animation(travel_matched?0.0:delta_seconds);
-    apply_physical_animation_drives(delta_seconds);
+    run_phase("animation",[&]{evaluate_animation(travel_matched?0.0:delta_seconds);});
+    run_phase("physical animation",[&]{apply_physical_animation_drives(delta_seconds);});
     const auto graph_end = Clock::now();
-    simulate(static_cast<double>(delta_seconds) * std::max(0.0, world_.simulation_settings.time_scale));
+    run_phase("simulation",[&]{simulate(static_cast<double>(delta_seconds) * std::max(0.0, world_.simulation_settings.time_scale));});
+    run_phase("trigger overlaps",[&]{update_trigger_overlaps();});
+    for (const auto& [volume_id, role] : world_.roles) {
+        if (role != "reset_volume" || !world_.transforms.contains(volume_id) || !world_.colliders.contains(volume_id)) continue;
+        for (const auto& [player_id, spawn] : spawn_transforms_) {
+            if (!world_.transforms.contains(player_id) || !world_.colliders.contains(player_id)) continue;
+            if (!trigger_overlaps_.contains({volume_id, player_id})) continue;
+            world_.transforms.at(player_id) = spawn;
+            if (auto body = world_.rigid_bodies.find(player_id); body != world_.rigid_bodies.end()) {
+                body->second.velocity = {};
+                body->second.angular_velocity = {};
+                body->second.sleeping = false;
+            }
+            character_was_grounded_[player_id] = true;
+            character_jump_start_seconds_[player_id] = 0.0;
+            character_land_seconds_[player_id] = 0.0;
+            character_landing_grace_seconds_[player_id] = 0.0;
+            character_melee_seconds_[player_id] = 0.0;
+            if (world_.animation_clips.contains("tc_idle")) {
+                previous_animation_id_.clear();
+                active_animation_id_ = "tc_idle";
+                animation_time_seconds_ = 0.0;
+                animation_blend_elapsed_seconds_ = animation_blend_duration_seconds_ = 0.0;
+            }
+            world_.events.push_back("CharacterReset:" + world_.name(player_id));
+        }
+    }
+    run_phase("attachments", [&]{ update_entity_attachments(world_); });
     double deferred_animation_ms=0.0;
     if(travel_matched){
         const auto animation_start=Clock::now();
         const auto& finish=world_.transforms.at(locomotion_entity_).position;
         const double speed=delta_seconds>0.0F?std::hypot(finish.x-start.x,finish.z-start.z)/delta_seconds:0.0;
         animation_playback_speed_=std::clamp(speed/clip->second.reference_speed/(terrain_characters_.contains(locomotion_entity_)?terrain_characters_.at(locomotion_entity_).stride_scale:1.0),0.0,terrain_characters_.contains(locomotion_entity_)?6.0:3.0);
+        // Directional clips already describe forward, diagonal, backward and
+        // lateral footwork. Keep the body aligned with the camera-facing
+        // character transform; turning it toward the velocity vector changes
+        // a correct A/D strafe back into a forward-looking run.
         if(speed>1.0e-6&&!locomotion_heading_joint_.empty())
-            locomotion_heading_degrees_=std::atan2(finish.x-start.x,finish.z-start.z)*180.0/3.14159265358979323846;
-        evaluate_animation(delta_seconds);
+            locomotion_heading_degrees_=world_.transforms.at(locomotion_entity_).rotation.y;
+        run_phase("deferred animation",[&]{evaluate_animation(delta_seconds);});
         deferred_animation_ms=milliseconds(animation_start,Clock::now());
     }
+    for (auto& widget : world_.ui_widgets) {
+        if (widget.binding.empty()) continue;
+        const auto value = world_.variables.find(widget.binding);
+        if (value == world_.variables.end()) continue;
+        std::ostringstream text;
+        text.imbue(std::locale::classic());
+        text << widget.binding_prefix;
+        if (widget.binding_value_format == "clock") {
+            const double seconds = std::max(0.0, value->second);
+            const auto minutes = static_cast<long long>(seconds / 60.0);
+            const double remainder = seconds - static_cast<double>(minutes) * 60.0;
+            text << minutes << ':' << std::setw(2 + (widget.binding_precision > 0 ? widget.binding_precision + 1 : 0))
+                 << std::setfill('0') << std::fixed << std::setprecision(widget.binding_precision) << remainder;
+        } else {
+            text << std::fixed << std::setprecision(widget.binding_precision) << value->second;
+        }
+        if (!widget.secondary_binding.empty()) {
+            const auto secondary = world_.variables.find(widget.secondary_binding);
+            if (secondary != world_.variables.end()) text << widget.binding_separator << secondary->second;
+        }
+        text << widget.binding_suffix;
+        widget.text = text.str();
+    }
     jump_was_pressed_ = jump_pressed_;
-    blend_physical_animation_pose();
+    melee_was_pressed_ = melee_pressed_;
+    fighting_attack_was_pressed_ = fighting_attack_pressed_;
+    fighting_throw_was_pressed_ = fighting_throw_pressed_;
+    fighting_opponent_jump_was_pressed_ = fighting_opponent_jump_pressed_;
+    fighting_opponent_attack_was_pressed_ = fighting_opponent_attack_pressed_;
+    fighting_opponent_throw_was_pressed_ = fighting_opponent_throw_pressed_;
+    vehicle_headlights_was_pressed_ = vehicle_headlights_pressed_;
+    vehicle_reset_was_pressed_ = vehicle_reset_pressed_;
+    xr_teleport_was_pressed_ = xr_teleport_pressed_;
+    xr_grab_was_pressed_ = xr_grab_pressed_;
+    ar_place_was_pressed_ = ar_place_pressed_;
+    ar_reset_was_pressed_ = ar_reset_pressed_;
+    reload_was_pressed_ = reload_pressed_;
+    flashlight_was_pressed_ = flashlight_pressed_;
+    interact_was_pressed_ = interact_pressed_;
+    primary_action_was_pressed_ = primary_action_pressed_;
+    target_lock_was_pressed_ = target_lock_pressed_;
+    dodge_was_pressed_ = dodge_pressed_;
+    dash_was_pressed_ = dash_pressed_;
+    drop_through_was_pressed_ = drop_through_pressed_;
+    secondary_action_was_pressed_ = secondary_action_pressed_;
+    combat_weapon_switch_direction_ = 0;
+    strategy_zoom_delta_ = 0.0F;
+    run_phase("physical pose blend",[&]{blend_physical_animation_pose();});
     const auto foot_start=Clock::now();
-    place_locomotion_feet(delta_seconds);
+    run_phase("foot placement",[&]{place_locomotion_feet(delta_seconds);});
     profile_.foot_placement_ms=milliseconds(foot_start,Clock::now());
     const auto physics_end = Clock::now();
     profile_.frame_ms = milliseconds(frame_start, physics_end);
@@ -1407,6 +3155,14 @@ void Runtime::evaluate_animation(double delta_seconds){
         }
     }
     if(!clip.pose_frames.empty()){
+        // Keyboard direction changes are discontinuous, but the character pose
+        // must not be. Inertialize this channel separately from clip changes.
+        const double directional_alpha=1.0-std::exp(-std::max(0.0,delta_seconds)/0.055);
+        directional_blend_weight_+=(directional_blend_target_weight_-directional_blend_weight_)*directional_alpha;
+        if(directional_blend_target_weight_<=1.0e-6&&directional_blend_weight_<1.0e-3){
+            directional_blend_weight_=0.0;
+            if(directional_blend_target_animation_id_.empty())directional_blend_animation_id_.clear();
+        }
         struct PoseSample{const std::vector<Matrix4>* first;const std::vector<Matrix4>* second;double alpha;};
         const auto pose_sample=[](const AnimationClip& source,double seconds)->PoseSample{
             const double maximum=static_cast<double>(source.pose_frames.size()-1U);
@@ -1427,6 +3183,32 @@ void Runtime::evaluate_animation(double delta_seconds){
             return interpolate_pose_matrix((*sample.first)[joint],(*sample.second)[joint],sample.alpha);
         };
         const auto current=pose_sample(clip,animation_time_seconds_);
+        const AnimationClip* directional_blend_clip=nullptr;
+        PoseSample directional_blend_sample=current;
+        if(directional_blend_weight_>1.0e-6&&!directional_blend_animation_id_.empty()){
+            const auto secondary=world_.animation_clips.find(directional_blend_animation_id_);
+            if(secondary!=world_.animation_clips.end()&&secondary->second.skeleton_id==clip.skeleton_id&&
+               !secondary->second.pose_frames.empty()){
+                directional_blend_clip=&secondary->second;
+                const double primary_duration=static_cast<double>(clip.pose_frames.size())/std::max(1.0e-6,clip.frame_rate);
+                const double secondary_duration=static_cast<double>(secondary->second.pose_frames.size())/
+                    std::max(1.0e-6,secondary->second.frame_rate);
+                double phase=primary_duration>1.0e-9?std::fmod(animation_time_seconds_,primary_duration)/primary_duration:0.0;
+                if(phase<0.0)phase+=1.0;
+                // The forward jog and retimed lateral cycle begin on
+                // different support feet. Their measured contact curves align
+                // with the lateral clip about one fifth of a cycle ahead.
+                if(clip.reference_speed>3.0&&secondary->second.reference_speed<2.0&&
+                   clip.pose_frames.size()==23U&&secondary->second.pose_frames.size()==23U)
+                    phase=std::fmod(phase+0.20,1.0);
+                directional_blend_sample=pose_sample(secondary->second,phase*secondary_duration);
+            }
+        }
+        const auto current_joint_pose=[&](std::size_t joint){
+            const auto primary=joint_pose(current,joint);
+            return directional_blend_clip?
+                interpolate_pose_matrix(primary,joint_pose(directional_blend_sample,joint),directional_blend_weight_):primary;
+        };
         const AnimationClip* previous_clip=nullptr;
         double blend_alpha=1.0;
         if(!previous_animation_id_.empty()&&animation_blend_duration_seconds_>0.0){
@@ -1435,16 +3217,19 @@ void Runtime::evaluate_animation(double delta_seconds){
                !previous->second.pose_frames.empty()){
                 animation_blend_elapsed_seconds_+=std::max(0.0,delta_seconds);
                 blend_alpha=std::clamp(animation_blend_elapsed_seconds_/animation_blend_duration_seconds_,0.0,1.0);
-                if(blend_alpha<1.0)previous_clip=&previous->second;
+                if(blend_alpha<1.0){
+                    blend_alpha=blend_alpha*blend_alpha*(3.0-2.0*blend_alpha);
+                    previous_clip=&previous->second;
+                }
                 else previous_animation_id_.clear();
             }else previous_animation_id_.clear();
         }
         if(previous_clip){
             const auto previous=pose_sample(*previous_clip,previous_animation_time_seconds_);
             for(std::size_t joint=0;joint<skeleton.joints.size();++joint)
-                skeleton.joints[joint].world=interpolate_pose_matrix(joint_pose(previous,joint),joint_pose(current,joint),blend_alpha);
+                skeleton.joints[joint].world=interpolate_pose_matrix(joint_pose(previous,joint),current_joint_pose(joint),blend_alpha);
         }else for(std::size_t joint=0;joint<skeleton.joints.size();++joint)
-            skeleton.joints[joint].world=joint_pose(current,joint);
+            skeleton.joints[joint].world=current_joint_pose(joint);
         return;
     }
     channels=sample_clip(clip,animation_time_seconds_);
@@ -1453,7 +3238,7 @@ void Runtime::evaluate_animation(double delta_seconds){
     }
     double blend_alpha=1.0;
     std::unordered_map<std::string,Channels> previous_channels;
-    if(!previous_animation_id_.empty()&&animation_blend_duration_seconds_>0.0){const auto previous=world_.animation_clips.find(previous_animation_id_);if(previous!=world_.animation_clips.end()&&previous->second.skeleton_id==clip.skeleton_id){animation_blend_elapsed_seconds_+=std::max(0.0,delta_seconds);blend_alpha=std::clamp(animation_blend_elapsed_seconds_/animation_blend_duration_seconds_,0.0,1.0);previous_channels=sample_clip(previous->second,previous_animation_time_seconds_);}else blend_alpha=1.0;}
+    if(!previous_animation_id_.empty()&&animation_blend_duration_seconds_>0.0){const auto previous=world_.animation_clips.find(previous_animation_id_);if(previous!=world_.animation_clips.end()&&previous->second.skeleton_id==clip.skeleton_id){animation_blend_elapsed_seconds_+=std::max(0.0,delta_seconds);blend_alpha=std::clamp(animation_blend_elapsed_seconds_/animation_blend_duration_seconds_,0.0,1.0);if(blend_alpha<1.0)blend_alpha=blend_alpha*blend_alpha*(3.0-2.0*blend_alpha);previous_channels=sample_clip(previous->second,previous_animation_time_seconds_);}else blend_alpha=1.0;}
     if(locomotion_entity_!=0U&&!locomotion_heading_joint_.empty()&&!previous_animation_id_.empty()){
         const auto previous=world_.animation_clips.find(previous_animation_id_);
         if(previous!=world_.animation_clips.end()){
@@ -1719,6 +3504,296 @@ void Runtime::update_ragdoll_lifecycle(double step_seconds) {
     }
 }
 
+Runtime::NavigationMoveResult Runtime::navigate_actor_to_position(
+    EntityId actor, const WorldVector3& destination, double speed,
+    double stop_distance, double repath_distance, float delta_seconds,
+    const std::string& destination_label) {
+    if (actor == 0U || !world_.transforms.contains(actor))
+        return NavigationMoveResult::failed;
+    auto& actor_transform = world_.transforms.at(actor);
+    auto target_delta = subtract(destination, actor_transform.position);
+    target_delta.y = 0.0;
+    const double target_distance = vector_length(target_delta);
+    const std::string actor_name = world_.name(actor);
+    const std::string prefix = actor_name + ".";
+    world_.variables[prefix + "navigation_target_distance"] = target_distance;
+    if (target_distance <= stop_distance) {
+        if (auto path = navigation_paths_.find(actor); path != navigation_paths_.end()) {
+            if (auto body = world_.rigid_bodies.find(actor); body != world_.rigid_bodies.end())
+                cancel_navigation_link_traversal(world_, actor, path->second, body->second);
+            navigation_paths_.erase(path);
+        }
+        navigation_destinations_.erase(actor);
+        if (auto body = world_.rigid_bodies.find(actor); body != world_.rigid_bodies.end()) {
+            body->second.velocity.x = 0.0;
+            body->second.velocity.z = 0.0;
+        }
+        world_.variables[prefix + "navigation_path_active"] = 0.0;
+        world_.variables[prefix + "navigation_arrived"] = 1.0;
+        return NavigationMoveResult::arrived;
+    }
+    auto& cache = navigation_grid_caches_[actor];
+    const bool tiles_changed = refresh_navigation_grid_cache(world_, actor, cache) > 0U;
+    const auto previous_destination = navigation_destinations_.find(actor);
+    const bool target_moved = previous_destination == navigation_destinations_.end() ||
+        vector_length(subtract(destination, previous_destination->second)) >= repath_distance;
+    const auto existing_path = navigation_paths_.find(actor);
+    const bool next_waypoint_blocked = existing_path != navigation_paths_.end() &&
+        !existing_path->second.empty() &&
+        navigation_point_is_blocked(world_, actor, existing_path->second.front().point);
+    const bool needs_path = previous_destination == navigation_destinations_.end() ||
+        existing_path == navigation_paths_.end() || existing_path->second.empty() ||
+        target_moved || tiles_changed || next_waypoint_blocked;
+    if (needs_path) {
+        auto path = plan_navigation_path(world_, actor, destination, cache);
+        if (path.empty()) {
+            navigation_destinations_.erase(actor);
+            navigation_paths_.erase(actor);
+            if (auto body = world_.rigid_bodies.find(actor); body != world_.rigid_bodies.end()) {
+                body->second.velocity.x = 0.0;
+                body->second.velocity.z = 0.0;
+            }
+            world_.variables[prefix + "navigation_path_active"] = 0.0;
+            world_.variables[prefix + "navigation_path_failed"] = 1.0;
+            world_.events.push_back(
+                "AINavigationPathFailed:" + actor_name + ":" + destination_label);
+            return NavigationMoveResult::failed;
+        }
+        const bool replanned = previous_destination != navigation_destinations_.end();
+        navigation_destinations_[actor] = destination;
+        navigation_paths_[actor] = std::move(path);
+        world_.variables[prefix + "navigation_path_failed"] = 0.0;
+        world_.variables[prefix + "navigation_replans"] += replanned ? 1.0 : 0.0;
+        world_.events.push_back(std::string(replanned ? "AINavigationPathReplanned:" :
+            "AINavigationPathSet:") + actor_name + ":" + destination_label);
+    }
+    auto& path = navigation_paths_[actor];
+    auto* body = world_.rigid_bodies.contains(actor) ? &world_.rigid_bodies.at(actor) : nullptr;
+    const double waypoint_tolerance = std::max(
+        0.15, world_.navigation_settings.enabled
+            ? world_.navigation_settings.cell_size * 0.35 : 0.15);
+    bool link_active = false;
+    while (!path.empty()) {
+        auto& waypoint = path.front();
+        if (body != nullptr) {
+            const auto traversal = advance_navigation_link_traversal(
+                world_, actor, waypoint, *body, delta_seconds);
+            if (traversal == NavigationLinkTraversalState::completed) {
+                world_.events.push_back(
+                    "NavigationLinkCompleted:" + actor_name + ":" + waypoint.link_name);
+                path.erase(path.begin());
+                continue;
+            }
+            if (traversal == NavigationLinkTraversalState::active) {
+                link_active = true;
+                break;
+            }
+        }
+        const auto waypoint_delta = subtract(waypoint.point, actor_transform.position);
+        if (std::hypot(waypoint_delta.x, waypoint_delta.z) > waypoint_tolerance) break;
+        path.erase(path.begin());
+    }
+    if (link_active) {
+        world_.variables[prefix + "navigation_path_active"] = 1.0;
+        world_.variables[prefix + "navigation_arrived"] = 0.0;
+        return NavigationMoveResult::moving;
+    }
+    WorldVector3 desired{};
+    if (!path.empty()) {
+        auto waypoint_delta = subtract(path.front().point, actor_transform.position);
+        waypoint_delta.y = 0.0;
+        const double distance = vector_length(waypoint_delta);
+        if (distance > 1.0e-9) desired = scale(waypoint_delta, speed / distance);
+    }
+    if (vector_length(desired) > 1.0e-9)
+        actor_transform.rotation.y = static_cast<float>(
+            std::atan2(desired.x, desired.z) * 57.29577951308232);
+    if (body != nullptr) {
+        body->velocity.x = desired.x;
+        body->velocity.z = desired.z;
+        body->sleeping = false;
+    } else if (delta_seconds > 0.0F) {
+        actor_transform.position = add(actor_transform.position, scale(desired, delta_seconds));
+    }
+    world_.variables[prefix + "navigation_path_active"] = path.empty() ? 0.0 : 1.0;
+    world_.variables[prefix + "navigation_arrived"] = 0.0;
+    world_.variables[prefix + "navigation_remaining_waypoints"] =
+        static_cast<double>(path.size());
+    return NavigationMoveResult::moving;
+}
+
+Runtime::NavigationMoveResult Runtime::patrol_actor(
+    EntityId actor, const std::vector<WorldVector3>& points, double speed,
+    double arrival_tolerance, double repath_distance, double wait_seconds,
+    bool loop, float delta_seconds) {
+    if (actor == 0U || points.empty() || !world_.transforms.contains(actor))
+        return NavigationMoveResult::failed;
+    auto& index = ai_patrol_indices_[actor];
+    const std::string actor_name = world_.name(actor);
+    const std::string prefix = actor_name + ".";
+    if (!loop && index >= points.size()) {
+        world_.variables[prefix + "patrol_state"] = 3.0;
+        world_.variables[prefix + "patrol_complete"] = 1.0;
+        return NavigationMoveResult::arrived;
+    }
+    index %= points.size();
+    auto& remaining_wait = ai_patrol_wait_seconds_[actor];
+    if (remaining_wait > 0.0) {
+        remaining_wait = std::max(0.0, remaining_wait - std::max(0.0F, delta_seconds));
+        if (auto body = world_.rigid_bodies.find(actor); body != world_.rigid_bodies.end()) {
+            body->second.velocity.x = 0.0;
+            body->second.velocity.z = 0.0;
+        }
+        world_.variables[prefix + "patrol_state"] = 2.0;
+        world_.variables[prefix + "patrol_wait_seconds"] = remaining_wait;
+        world_.variables[prefix + "patrol_index"] = static_cast<double>(index);
+        return NavigationMoveResult::moving;
+    }
+    const auto result = navigate_actor_to_position(
+        actor, points[index], speed, arrival_tolerance, repath_distance,
+        delta_seconds, "Patrol" + std::to_string(index));
+    world_.variables[prefix + "patrol_index"] = static_cast<double>(index);
+    world_.variables[prefix + "patrol_state"] = result == NavigationMoveResult::failed ? -1.0 : 1.0;
+    if (result != NavigationMoveResult::arrived) return result;
+    world_.events.push_back(
+        "PatrolWaypointReached:" + actor_name + ":" + std::to_string(index));
+    const bool last = index + 1U >= points.size();
+    if (last && !loop) {
+        index = points.size();
+        world_.variables[prefix + "patrol_state"] = 3.0;
+        world_.variables[prefix + "patrol_complete"] = 1.0;
+        world_.events.push_back("PatrolCompleted:" + actor_name);
+        return NavigationMoveResult::arrived;
+    }
+    index = last ? 0U : index + 1U;
+    remaining_wait = std::max(0.0, wait_seconds);
+    world_.variables[prefix + "patrol_wait_seconds"] = remaining_wait;
+    world_.variables[prefix + "patrol_state"] = remaining_wait > 0.0 ? 2.0 : 1.0;
+    world_.variables[prefix + "patrol_complete"] = 0.0;
+    if (last) world_.events.push_back("PatrolLooped:" + actor_name);
+    return NavigationMoveResult::moving;
+}
+
+Runtime::EnvironmentQueryResult Runtime::evaluate_environment_query(
+    const EnvironmentQuery& query) {
+    EnvironmentQueryResult result;
+    const auto actor = world_.find_entity(query.actor);
+    if (actor == 0U || !world_.transforms.contains(actor)) return result;
+    const auto actor_position = world_.transforms.at(actor).position;
+    std::vector<WorldVector3> candidates;
+    for (const auto& generator : query.generators) {
+        if (generator.kind == "circle") {
+            for (std::size_t index = 0U; index < generator.count; ++index) {
+                const double angle = 6.2831853071795864769 * static_cast<double>(index) /
+                    static_cast<double>(generator.count);
+                candidates.push_back({
+                    actor_position.x + std::cos(angle) * generator.radius,
+                    actor_position.y,
+                    actor_position.z + std::sin(angle) * generator.radius,
+                });
+            }
+            continue;
+        }
+        const auto reference = world_.find_entity(query.target);
+        const WorldVector3 reference_position = reference != 0U && world_.transforms.contains(reference)
+            ? world_.transforms.at(reference).position : actor_position;
+        for (const auto obstacle : world_.navigation_obstacles) {
+            if (!world_.transforms.contains(obstacle) || !world_.colliders.contains(obstacle)) continue;
+            const auto& transform = world_.transforms.at(obstacle);
+            if (std::hypot(transform.position.x - actor_position.x,
+                           transform.position.z - actor_position.z) > generator.radius) continue;
+            const auto& collider = world_.colliders.at(obstacle);
+            const auto effective_transform =
+                effective_primitive_collider(transform, collider).first;
+            const auto obstacle_extents = collider_world_half_extents(transform, collider);
+            const double extent_x = obstacle_extents.x +
+                navigation_agent_radius(world_, actor) + generator.offset;
+            const double extent_z = obstacle_extents.z +
+                navigation_agent_radius(world_, actor) + generator.offset;
+            const std::size_t sample_count = std::max<std::size_t>(1U, generator.count);
+            // Start directly behind the obstacle relative to the query target. This guarantees
+            // that a bounded edge sample can represent cover instead of depending on a lucky
+            // alignment with the world's cardinal axes. The remaining samples proceed in a
+            // stable clockwise order around the collision shape.
+            const double start_angle = std::atan2(
+                effective_transform.position.z - reference_position.z,
+                effective_transform.position.x - reference_position.x);
+            for (std::size_t index = 0U; index < sample_count; ++index) {
+                const double angle = start_angle + 6.2831853071795864769 *
+                    static_cast<double>(index) / static_cast<double>(sample_count);
+                candidates.push_back({
+                    effective_transform.position.x + std::cos(angle) * extent_x,
+                    actor_position.y,
+                    effective_transform.position.z + std::sin(angle) * extent_z,
+                });
+            }
+        }
+    }
+    std::sort(candidates.begin(), candidates.end(), [](const auto& first, const auto& second) {
+        if (std::abs(first.x - second.x) > 1.0e-9) return first.x < second.x;
+        if (std::abs(first.z - second.z) > 1.0e-9) return first.z < second.z;
+        return first.y < second.y;
+    });
+    candidates.erase(std::unique(candidates.begin(), candidates.end(), [](const auto& first, const auto& second) {
+        return vector_length(subtract(first, second)) <= 1.0e-6;
+    }), candidates.end());
+    result.candidates = candidates.size();
+    for (const auto& candidate : candidates) {
+        bool passes = true;
+        double score = 0.0;
+        for (const auto& test : query.tests) {
+            bool test_passes = true;
+            double test_score = 0.0;
+            if (test.kind == "reachable") {
+                test_passes = !navigation_point_is_blocked(world_, actor, candidate);
+                test_score = test_passes ? test.weight : 0.0;
+            } else if (test.kind == "cover") {
+                const auto reference = world_.find_entity(
+                    test.reference.empty() ? query.target : test.reference);
+                if (reference == 0U || !world_.transforms.contains(reference)) {
+                    test_passes = false;
+                } else {
+                    const auto origin = add(world_.transforms.at(reference).position, {0.0, 0.8, 0.0});
+                    const auto destination = add(candidate, {0.0, 0.8, 0.0});
+                    const auto line = subtract(destination, origin);
+                    const double distance = vector_length(line);
+                    PhysicsRayHit hit{};
+                    test_passes = distance > 1.0e-8 && raycast(
+                        origin, line, distance, hit, 0xFFFFFFFFU, reference, true) &&
+                        hit.entity != actor;
+                    test_score = test_passes ? test.weight : 0.0;
+                }
+            } else if (test.kind == "distance") {
+                const auto reference = world_.find_entity(
+                    test.reference.empty() ? query.actor : test.reference);
+                if (reference == 0U || !world_.transforms.contains(reference)) {
+                    test_passes = false;
+                } else {
+                    const double distance = vector_length(subtract(
+                        candidate, world_.transforms.at(reference).position));
+                    test_score = test.weight / (1.0 + std::abs(distance - test.ideal));
+                }
+            }
+            if (test.require && !test_passes) {
+                passes = false;
+                break;
+            }
+            score += test_score;
+        }
+        if (!passes) continue;
+        ++result.passing;
+        if (!result.found || score > result.score + 1.0e-9 ||
+            (std::abs(score - result.score) <= 1.0e-9 &&
+             (candidate.x < result.point.x - 1.0e-9 ||
+              (std::abs(candidate.x - result.point.x) <= 1.0e-9 && candidate.z < result.point.z)))) {
+            result.found = true;
+            result.point = candidate;
+            result.score = score;
+        }
+    }
+    return result;
+}
+
 void Runtime::execute(const std::vector<GraphInstruction>& instructions, float delta_seconds) {
     motion_intents_.clear();
     const auto graph_value_key = [](const GraphInstruction& instruction, const std::string& output) {
@@ -1752,6 +3827,10 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
             const auto& args = item.arguments;
             if (item.operation == "variable.set" && args.size() >= 2) {
                 world_.variables[args[0]] = argument_number(item, 1);
+            } else if (item.operation == "world.set_data_layer_state" && args.size() >= 2) {
+                const auto state=args[1]=="activated"?StreamingDataLayerState::activated:args[1]=="loaded"?StreamingDataLayerState::loaded:StreamingDataLayerState::unloaded;
+                if(args[1]!="activated"&&args[1]!="loaded"&&args[1]!="unloaded")throw std::runtime_error("invalid data-layer state: "+args[1]);
+                if(!set_data_layer_state(args[0],state))throw std::runtime_error("data layer not found: "+args[0]);
             } else if (item.operation == "variable.add" && args.size() >= 2) {
                 world_.variables[args[0]] += argument_number(item, 1);
             } else if (item.operation == "branch.greater" && args.size() >= 3) {
@@ -1783,6 +3862,1235 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                 body.velocity.z = input_axis_.y * speed;
             } else if (item.operation == "input.read_axis" && !args.empty()) {
                 store_vector(graph_value_key(item, "value"), {input_axis_.x, input_axis_.y, 0.0});
+            } else if (item.operation == "character.aim" && !args.empty()) {
+                const auto id = resolve_entity(args[0]);
+                if (id == 0U || !world_.transforms.contains(id))
+                    throw std::runtime_error("aim target not found: " + args[0]);
+                if (std::hypot(aim_axis_.x, aim_axis_.y) > 1.0e-5F) {
+                    world_.transforms.at(id).rotation.y = static_cast<float>(
+                        std::atan2(static_cast<double>(aim_axis_.x), static_cast<double>(aim_axis_.y)) *
+                        57.29577951308232);
+                    world_.variables[args[0] + ".aim_x"] = aim_axis_.x;
+                    world_.variables[args[0] + ".aim_y"] = aim_axis_.y;
+                }
+            } else if (item.operation == "survival.stamina" && args.size() >= 5) {
+                const auto id = resolve_entity(args[0]);
+                if (id == 0U) throw std::runtime_error("stamina target not found: " + args[0]);
+                const double maximum = std::max(1.0, argument_real(item, 1, 100.0));
+                const double drain = std::max(0.0, argument_real(item, 2, 24.0));
+                const double regeneration = std::max(0.0, argument_real(item, 3, 18.0));
+                const double threshold = std::clamp(argument_real(item, 4, 20.0), 0.0, maximum);
+                auto stamina = world_.variables.try_emplace(args[0] + ".stamina", maximum).first;
+                auto& exhausted = survival_stamina_exhausted_[id];
+                const bool moving = std::hypot(input_axis_.x, input_axis_.y) > 0.1F;
+                const double step = std::max(0.0F, delta_seconds);
+                if (sprint_pressed_ && moving && !exhausted) {
+                    stamina->second = std::max(0.0, stamina->second - drain * step);
+                    if (stamina->second <= 0.0) {
+                        exhausted = true;
+                        world_.events.push_back("StaminaExhausted:" + args[0]);
+                    }
+                } else {
+                    stamina->second = std::min(maximum, stamina->second + regeneration * step);
+                    if (exhausted && stamina->second >= threshold) {
+                        exhausted = false;
+                        world_.events.push_back("StaminaRecovered:" + args[0]);
+                    }
+                }
+                sprint_allowed_ = !exhausted && stamina->second > 0.0;
+                world_.variables[args[0] + ".sprint_allowed"] = sprint_allowed_ ? 1.0 : 0.0;
+            } else if (item.operation == "light.toggle" && !args.empty()) {
+                const auto light_id = resolve_entity(args[0]);
+                if (light_id == 0U || !world_.lights.contains(light_id))
+                    throw std::runtime_error("toggle light not found: " + args[0]);
+                auto& light = world_.lights.at(light_id);
+                if (flashlight_pressed_ && !flashlight_was_pressed_)
+                    light.enabled = !light.enabled;
+                world_.variables[args[0] + ".enabled"] = light.enabled ? 1.0 : 0.0;
+            } else if (item.operation == "interaction.automatic_doors" && args.size() >= 4) {
+                const auto target = resolve_entity(args[0]);
+                if (target == 0U || !world_.transforms.contains(target))
+                    throw std::runtime_error("door target not found: " + args[0]);
+                const auto target_position = world_.transforms.at(target).position;
+                const double radius = std::max(0.0, argument_real(item, 1, 2.5));
+                const double open_height = std::max(0.0, argument_real(item, 2, 3.0));
+                const double speed = std::max(0.0, argument_real(item, 3, 5.0));
+                const double maximum_change = speed * std::max(0.0F, delta_seconds);
+                for (const auto& [door, role] : world_.roles) {
+                    if (role != "automatic_door" || !world_.transforms.contains(door)) continue;
+                    auto& transform = world_.transforms.at(door);
+                    const auto closed = automatic_door_closed_positions_.try_emplace(door, transform.position).first;
+                    const double distance = vector_length(subtract(target_position, closed->second));
+                    const bool open = distance <= radius || (interact_pressed_ && distance <= radius * 1.5);
+                    const double desired_y = closed->second.y + (open ? open_height : 0.0);
+                    transform.position.y += std::clamp(desired_y - transform.position.y, -maximum_change, maximum_change);
+                    world_.variables[world_.name(door) + ".open"] = open ? 1.0 : 0.0;
+                }
+            } else if (item.operation == "combat.target_lock" && args.size() >= 2) {
+                const auto player = resolve_entity(args[0]);
+                if (player == 0U || !world_.transforms.contains(player))
+                    throw std::runtime_error("target-lock player not found: " + args[0]);
+                const double radius = std::max(0.0, argument_real(item, 1, 18.0));
+                if (target_lock_pressed_ && !target_lock_was_pressed_) {
+                    if (combat_locked_targets_.contains(player)) {
+                        combat_locked_targets_.erase(player);
+                        world_.events.push_back("TargetUnlocked:" + args[0]);
+                    } else {
+                        EntityId closest = 0U;
+                        double closest_distance = radius;
+                        for (const auto& [entity, role] : world_.roles) {
+                            if (role != "enemy" || !world_.transforms.contains(entity)) continue;
+                            const double distance = vector_length(subtract(
+                                world_.transforms.at(entity).position, world_.transforms.at(player).position));
+                            if (distance <= closest_distance) { closest = entity; closest_distance = distance; }
+                        }
+                        if (closest != 0U) {
+                            combat_locked_targets_[player] = closest;
+                            world_.events.push_back("TargetLocked:" + world_.name(closest));
+                        }
+                    }
+                }
+                auto locked = combat_locked_targets_.find(player);
+                if (locked != combat_locked_targets_.end()) {
+                    if (!world_.transforms.contains(locked->second) || vector_length(subtract(
+                            world_.transforms.at(locked->second).position,
+                            world_.transforms.at(player).position)) > radius) {
+                        combat_locked_targets_.erase(locked);
+                    } else {
+                        const auto delta = subtract(
+                            world_.transforms.at(locked->second).position, world_.transforms.at(player).position);
+                        world_.transforms.at(player).rotation.y = static_cast<float>(
+                            std::atan2(delta.x, delta.z) * 57.29577951308232);
+                    }
+                }
+                world_.variables[args[0] + ".target_locked"] =
+                    combat_locked_targets_.contains(player) ? 1.0 : 0.0;
+            } else if (item.operation == "combat.melee_combo" && args.size() >= 4) {
+                const auto attacker = resolve_entity(args[0]);
+                if (attacker == 0U || !world_.transforms.contains(attacker))
+                    throw std::runtime_error("melee attacker not found: " + args[0]);
+                auto& combo_seconds = combat_combo_seconds_[attacker];
+                combo_seconds = std::max(0.0, combo_seconds - std::max(0.0F, delta_seconds));
+                if (combo_seconds <= 0.0) combat_combo_counts_[attacker] = 0;
+                if (primary_action_pressed_ && !primary_action_was_pressed_) {
+                    const double range = std::max(0.0, argument_real(item, 2, 2.4));
+                    EntityId target = combat_locked_targets_.contains(attacker) ? combat_locked_targets_.at(attacker) : 0U;
+                    if (target == 0U || !world_.transforms.contains(target) || vector_length(subtract(
+                            world_.transforms.at(target).position, world_.transforms.at(attacker).position)) > range) {
+                        target = 0U;
+                        double closest_distance = range;
+                        for (const auto& [entity, role] : world_.roles) {
+                            if (role != "enemy" || !world_.transforms.contains(entity)) continue;
+                            const double distance = vector_length(subtract(
+                                world_.transforms.at(entity).position, world_.transforms.at(attacker).position));
+                            if (distance <= closest_distance) { target = entity; closest_distance = distance; }
+                        }
+                    }
+                    auto& combo = combat_combo_counts_[attacker];
+                    combo = combo % 3 + 1;
+                    combo_seconds = std::max(0.05, argument_real(item, 3, 0.8));
+                    world_.variables[args[0] + ".combo_count"] = combo;
+                    world_.events.push_back("MeleeCombo:" + std::to_string(combo));
+                    if (target != 0U && world_.transforms.contains(target)) {
+                        const std::string enemy_name = world_.name(target);
+                        auto health = world_.variables.try_emplace(enemy_name + ".health", 100.0).first;
+                        health->second -= std::max(0.0, argument_real(item, 1, 38.0));
+                        world_.events.push_back("EnemyHit:" + enemy_name);
+                        if (health->second <= 0.0) {
+                            world_.variables[args[0] + ".score"] += 100.0;
+                            world_.events.push_back("EnemyDefeated:" + enemy_name);
+                            combat_locked_targets_.erase(attacker);
+                            world_.destroy_entity(target);
+                        }
+                    }
+                }
+            } else if (item.operation == "combat.dodge" && args.size() >= 3) {
+                const auto player = resolve_entity(args[0]);
+                if (player == 0U || !world_.rigid_bodies.contains(player))
+                    throw std::runtime_error("dodge player not found: " + args[0]);
+                auto& cooldown = combat_dodge_cooldowns_[player];
+                cooldown = std::max(0.0, cooldown - std::max(0.0F, delta_seconds));
+                if (dodge_pressed_ && !dodge_was_pressed_ && cooldown <= 0.0) {
+                    double x = input_axis_.x, z = input_axis_.y;
+                    if (std::hypot(x, z) <= 1.0e-5) z = -1.0;
+                    const double length = std::max(1.0, std::hypot(x, z));
+                    x /= length; z /= length;
+                    const double yaw = camera_orbit_yaw_degrees_ * 0.017453292519943295;
+                    const WorldVector3 direction{x * std::cos(yaw) - z * std::sin(yaw), 0.0,
+                                                 x * std::sin(yaw) + z * std::cos(yaw)};
+                    auto& body = world_.rigid_bodies.at(player);
+                    const double speed = std::max(0.0, argument_real(item, 1, 11.0));
+                    body.velocity.x = direction.x * speed;
+                    body.velocity.z = direction.z * speed;
+                    body.sleeping = false;
+                    cooldown = std::max(0.0, argument_real(item, 2, 0.65));
+                    world_.events.push_back("CombatDodge:" + args[0]);
+                }
+                world_.variables[args[0] + ".dodge_cooldown"] = cooldown;
+            } else if (item.operation == "character.dash" && args.size() >= 3) {
+                const auto player = resolve_entity(args[0]);
+                if (player == 0U || !world_.rigid_bodies.contains(player) || !world_.transforms.contains(player))
+                    throw std::runtime_error("dash player not found: " + args[0]);
+                auto& cooldown = platform_dash_cooldowns_[player];
+                cooldown = std::max(0.0, cooldown - std::max(0.0F, delta_seconds));
+                if (dash_pressed_ && !dash_was_pressed_ && cooldown <= 0.0) {
+                    double x = input_axis_.x, z = input_axis_.y;
+                    if (std::hypot(x, z) <= 1.0e-5) z = 1.0;
+                    const double length = std::max(1.0, std::hypot(x, z));
+                    x /= length; z /= length;
+                    const double yaw = camera_orbit_yaw_degrees_ * 0.017453292519943295;
+                    const WorldVector3 direction{x * std::cos(yaw) - z * std::sin(yaw), 0.0,
+                                                 x * std::sin(yaw) + z * std::cos(yaw)};
+                    auto& body = world_.rigid_bodies.at(player);
+                    const double speed = std::max(0.0, argument_real(item, 1, 14.0));
+                    body.velocity.x = direction.x * speed;
+                    body.velocity.z = direction.z * speed;
+                    body.sleeping = false;
+                    cooldown = std::max(0.0, argument_real(item, 2, 0.55));
+                    world_.events.push_back("CharacterDash:" + args[0]);
+                }
+                world_.variables[args[0] + ".dash_cooldown"] = cooldown;
+            } else if (item.operation == "character.wall_jump" && args.size() >= 4) {
+                const auto player = resolve_entity(args[0]);
+                if (player == 0U || !world_.rigid_bodies.contains(player))
+                    throw std::runtime_error("wall-jump player not found: " + args[0]);
+                auto& cooldown = platform_wall_jump_cooldowns_[player];
+                cooldown = std::max(0.0, cooldown - std::max(0.0F, delta_seconds));
+                WorldVector3 wall_away{};
+                bool touching_wall = false;
+                for (const auto& contact : physics_contacts_) {
+                    if (contact.trigger || std::fabs(contact.normal.y) > 0.55) continue;
+                    if (contact.first == player) {
+                        wall_away = scale(contact.normal, -1.0);
+                        touching_wall = true;
+                        break;
+                    }
+                    if (contact.second == player) {
+                        wall_away = contact.normal;
+                        touching_wall = true;
+                        break;
+                    }
+                }
+                if (jump_pressed_ && !jump_was_pressed_ && touching_wall && cooldown <= 0.0) {
+                    const double horizontal = std::max(0.0, argument_real(item, 1, 7.5));
+                    const double vertical = std::max(0.0, argument_real(item, 2, 7.5));
+                    auto& body = world_.rigid_bodies.at(player);
+                    const double horizontal_length = std::hypot(wall_away.x, wall_away.z);
+                    if (horizontal_length > 1.0e-5) {
+                        body.velocity.x = wall_away.x / horizontal_length * horizontal;
+                        body.velocity.z = wall_away.z / horizontal_length * horizontal;
+                    }
+                    body.velocity.y = vertical;
+                    body.sleeping = false;
+                    cooldown = std::max(0.0, argument_real(item, 3, 0.2));
+                    world_.events.push_back("CharacterWallJump:" + args[0]);
+                }
+                world_.variables[args[0] + ".wall_jump_available"] = touching_wall ? 1.0 : 0.0;
+            } else if (item.operation == "gameplay.collect_pickups" && args.size() >= 2) {
+                const auto player = resolve_entity(args[0]);
+                if (player == 0U || !world_.transforms.contains(player))
+                    throw std::runtime_error("pickup collector not found: " + args[0]);
+                const double radius = std::max(0.0, argument_real(item, 1, 1.5));
+                std::vector<EntityId> collected;
+                for (const auto& [entity, role] : world_.roles) {
+                    if (role != "pickup" || !world_.transforms.contains(entity)) continue;
+                    const double distance = vector_length(subtract(
+                        world_.transforms.at(entity).position, world_.transforms.at(player).position));
+                    if (distance <= radius) collected.push_back(entity);
+                }
+                for (const auto entity : collected) {
+                    const std::string pickup_name = world_.name(entity);
+                    world_.variables[args[0] + ".pickups_collected"] += 1.0;
+                    world_.events.push_back("PickupCollected:" + pickup_name);
+                    world_.destroy_entity(entity);
+                }
+            } else if (item.operation == "platform.drop_through" && args.size() >= 2) {
+                const auto player = resolve_entity(args[0]);
+                if (player == 0U || !world_.colliders.contains(player))
+                    throw std::runtime_error("drop-through player collider not found: " + args[0]);
+                auto& remaining = platform_drop_through_seconds_[player];
+                remaining = std::max(0.0, remaining - std::max(0.0F, delta_seconds));
+                auto& collider = world_.colliders.at(player);
+                if (drop_through_pressed_ && !drop_through_was_pressed_) {
+                    platform_original_collision_masks_.try_emplace(player, collider.mask);
+                    collider.mask &= ~2U;
+                    remaining = std::max(0.0, argument_real(item, 1, 0.35));
+                    world_.events.push_back("PlatformDropThrough:" + args[0]);
+                }
+                if (remaining <= 0.0) {
+                    const auto original = platform_original_collision_masks_.find(player);
+                    if (original != platform_original_collision_masks_.end()) {
+                        collider.mask = original->second;
+                        platform_original_collision_masks_.erase(original);
+                    }
+                }
+                world_.variables[args[0] + ".drop_through_seconds"] = remaining;
+            } else if (item.operation == "navigation.project_point" && args.size() >= 6) {
+                const auto actor = resolve_entity(args[0]);
+                if (actor == 0U) throw std::runtime_error("navigation projection actor not found: " + args[0]);
+                const WorldVector3 requested{
+                    argument_real(item, 1, 0.0), argument_real(item, 2, 0.0),
+                    argument_real(item, 3, 0.0),
+                };
+                WorldVector3 projected{};
+                const bool success = project_navigation_point(
+                    actor, requested, std::max(0.0, argument_real(item, 4, 0.0)), projected);
+                const std::string prefix = args[5].empty()
+                    ? args[0] + ".navigation_projection" : args[5];
+                world_.variables[prefix + ".success"] = success ? 1.0 : 0.0;
+                world_.variables[prefix + ".x"] = projected.x;
+                world_.variables[prefix + ".y"] = projected.y;
+                world_.variables[prefix + ".z"] = projected.z;
+            } else if (item.operation == "navigation.click_move" && args.size() >= 4) {
+                const auto actor = resolve_entity(args[0]);
+                if (actor == 0U || !world_.transforms.contains(actor) || !world_.rigid_bodies.contains(actor))
+                    throw std::runtime_error("click-move actor not found: " + args[0]);
+                const double projection = std::max(0.0, argument_real(item, 3, 18.0));
+                if (primary_action_pressed_ && !primary_action_was_pressed_) {
+                    const auto existing_path = navigation_paths_.find(actor);
+                    if (existing_path != navigation_paths_.end())
+                        cancel_navigation_link_traversal(
+                            world_, actor, existing_path->second, world_.rigid_bodies.at(actor));
+                    const auto& position = world_.transforms.at(actor).position;
+                    const WorldVector3 requested{
+                        position.x + static_cast<double>(cursor_axis_.x) * projection,
+                        position.y,
+                        position.z + static_cast<double>(cursor_axis_.y) * projection,
+                    };
+                    auto path = plan_navigation_path(
+                        world_, actor, requested, navigation_grid_caches_[actor]);
+                    if (path.empty()) {
+                        navigation_destinations_.erase(actor);
+                        navigation_paths_.erase(actor);
+                        world_.events.push_back("NavigationPathFailed:" + args[0]);
+                    } else {
+                        navigation_destinations_[actor] = requested;
+                        navigation_paths_[actor] = std::move(path);
+                        world_.events.push_back("NavigationTargetSet:" + args[0]);
+                        world_.events.push_back(
+                            "NavigationPathSet:" + args[0] + ":" +
+                            std::to_string(navigation_paths_.at(actor).size()));
+                    }
+                }
+                const auto destination = navigation_destinations_.find(actor);
+                if (destination != navigation_destinations_.end()) {
+                    auto& body = world_.rigid_bodies.at(actor);
+                    const double stop = std::max(0.0, argument_real(item, 2, 0.25));
+                    auto& path = navigation_paths_[actor];
+                    const bool navigation_tiles_changed = refresh_navigation_grid_cache(
+                        world_, actor, navigation_grid_caches_[actor]) > 0U;
+                    bool route_failed = false;
+                    if (!path.empty() &&
+                        !(path.front().traversal_started &&
+                          (path.front().traversal_mode == "climb" ||
+                           path.front().traversal_mode == "vault")) &&
+                        (navigation_tiles_changed ||
+                         navigation_point_is_blocked(world_, actor, path.front().point))) {
+                        auto replanned = plan_navigation_path(
+                            world_, actor, destination->second, navigation_grid_caches_[actor]);
+                        if (replanned.empty()) {
+                            body.velocity.x = body.velocity.z = 0.0;
+                            navigation_destinations_.erase(destination);
+                            navigation_paths_.erase(actor);
+                            world_.events.push_back("NavigationPathFailed:" + args[0]);
+                            route_failed = true;
+                        } else {
+                            path = std::move(replanned);
+                            world_.events.push_back("NavigationPathReplanned:" + args[0]);
+                        }
+                    }
+                    bool link_traversal_active = false;
+                    while (!route_failed && !path.empty()) {
+                        auto& waypoint = path.front();
+                        const auto traversal = advance_navigation_link_traversal(
+                            world_, actor, waypoint, body, delta_seconds);
+                        if (traversal == NavigationLinkTraversalState::completed) {
+                            world_.events.push_back(
+                                "NavigationLinkCompleted:" + args[0] + ":" + waypoint.link_name);
+                            path.erase(path.begin());
+                            continue;
+                        }
+                        if (traversal == NavigationLinkTraversalState::active) {
+                            link_traversal_active = true;
+                            break;
+                        }
+                        const auto waypoint_delta = subtract(
+                            waypoint.point, world_.transforms.at(actor).position);
+                        if (std::hypot(waypoint_delta.x, waypoint_delta.z) > stop) break;
+                        if (!waypoint.link_name.empty())
+                            world_.events.push_back(
+                                "NavigationLinkCompleted:" + args[0] + ":" + waypoint.link_name);
+                        path.erase(path.begin());
+                    }
+                    if (!route_failed && path.empty()) {
+                        body.velocity.x = body.velocity.z = 0.0;
+                        navigation_destinations_.erase(destination);
+                        navigation_paths_.erase(actor);
+                        world_.events.push_back("NavigationArrived:" + args[0]);
+                    } else if (!route_failed && !link_traversal_active) {
+                        const auto delta = subtract(
+                            path.front().point, world_.transforms.at(actor).position);
+                        const double distance = std::hypot(delta.x, delta.z);
+                        const double requested_speed = std::max(0.0, argument_real(item, 1, 7.4));
+                        const double speed = delta_seconds > 0.0F
+                            ? std::min(requested_speed, distance / static_cast<double>(delta_seconds))
+                            : 0.0;
+                        body.velocity.x = delta.x / distance * speed;
+                        body.velocity.z = delta.z / distance * speed;
+                        body.sleeping = false;
+                    }
+                }
+            } else if (item.operation == "strategy.select_units" && args.size() >= 3) {
+                const auto origin = resolve_entity(args[0]);
+                if (origin == 0U || !world_.transforms.contains(origin))
+                    throw std::runtime_error("strategy selection origin not found: " + args[0]);
+                const double projection = std::max(0.0, argument_real(item, 2, 18.0));
+                const auto& origin_position = world_.transforms.at(origin).position;
+                const WorldVector3 point{
+                    origin_position.x + static_cast<double>(cursor_axis_.x) * projection,
+                    origin_position.y,
+                    origin_position.z + static_cast<double>(cursor_axis_.y) * projection,
+                };
+                world_.variables[args[0] + ".selection_cursor_x"] = point.x;
+                world_.variables[args[0] + ".selection_cursor_z"] = point.z;
+                const auto apply_selection = [&](std::set<EntityId> selected, const char* event_name) {
+                    for (const auto unit : strategy_selected_units_)
+                        if (world_.transforms.contains(unit))
+                            world_.variables[world_.name(unit) + ".selected"] = 0.0;
+                    strategy_selected_units_ = std::move(selected);
+                    for (const auto unit : strategy_selected_units_) {
+                        world_.variables[world_.name(unit) + ".selected"] = 1.0;
+                        world_.events.push_back("StrategyUnitSelected:" + world_.name(unit));
+                    }
+                    world_.variables[args[0] + ".selected_unit_count"] =
+                        static_cast<double>(strategy_selected_units_.size());
+                    world_.events.push_back(
+                        "StrategySelectionChanged:" + std::to_string(strategy_selected_units_.size()));
+                    world_.events.push_back(
+                        std::string(event_name) + ":" + std::to_string(strategy_selected_units_.size()));
+                };
+                if (primary_action_pressed_ && !primary_action_was_pressed_) {
+                    strategy_selection_anchors_[origin] = point;
+                    const double selection_radius = std::max(0.0, argument_real(item, 1, 2.0));
+                    std::set<EntityId> selected;
+                    for (const auto& [unit, role] : world_.roles) {
+                        if (role != "strategy_unit" || !world_.transforms.contains(unit)) continue;
+                        const auto delta = subtract(world_.transforms.at(unit).position, point);
+                        const double distance = std::hypot(delta.x, delta.z);
+                        if (distance <= selection_radius) selected.insert(unit);
+                    }
+                    apply_selection(std::move(selected), "StrategyPointSelected");
+                    world_.events.push_back("StrategySelectionStarted");
+                } else if (!primary_action_pressed_ && primary_action_was_pressed_) {
+                    const auto anchor = strategy_selection_anchors_.find(origin);
+                    if (anchor != strategy_selection_anchors_.end()) {
+                        const double drag_distance = std::hypot(
+                            point.x - anchor->second.x, point.z - anchor->second.z);
+                        const double drag_threshold = std::max(
+                            0.1, std::max(0.0, argument_real(item, 1, 2.0)) * 0.25);
+                        if (drag_distance >= drag_threshold) {
+                            constexpr double boundary_epsilon = 1.0e-6;
+                            const double minimum_x = std::min(anchor->second.x, point.x) - boundary_epsilon;
+                            const double maximum_x = std::max(anchor->second.x, point.x) + boundary_epsilon;
+                            const double minimum_z = std::min(anchor->second.z, point.z) - boundary_epsilon;
+                            const double maximum_z = std::max(anchor->second.z, point.z) + boundary_epsilon;
+                            std::set<EntityId> selected;
+                            for (const auto& [unit, role] : world_.roles) {
+                                if (role != "strategy_unit" || !world_.transforms.contains(unit)) continue;
+                                const auto& position = world_.transforms.at(unit).position;
+                                if (position.x >= minimum_x && position.x <= maximum_x &&
+                                    position.z >= minimum_z && position.z <= maximum_z)
+                                    selected.insert(unit);
+                            }
+                            apply_selection(std::move(selected), "StrategyMarqueeSelected");
+                        }
+                        strategy_selection_anchors_.erase(anchor);
+                    }
+                }
+            } else if (item.operation == "strategy.control_groups" && !args.empty()) {
+                const auto origin = resolve_entity(args[0]);
+                if (origin == 0U)
+                    throw std::runtime_error("strategy control-group origin not found: " + args[0]);
+                const int group = strategy_control_group_pressed_;
+                if (group >= 1 && group <= 9) {
+                    auto& members = strategy_control_groups_[static_cast<std::size_t>(group)];
+                    if (strategy_control_group_assign_) {
+                        members.clear();
+                        for (const auto unit : strategy_selected_units_) {
+                            const auto role = world_.roles.find(unit);
+                            if (world_.transforms.contains(unit) && role != world_.roles.end() &&
+                                role->second == "strategy_unit") members.insert(unit);
+                        }
+                        world_.variables[args[0] + ".control_group_" + std::to_string(group) + "_count"] =
+                            static_cast<double>(members.size());
+                        world_.events.push_back(
+                            "StrategyControlGroupAssigned:" + std::to_string(group) + ":" +
+                            std::to_string(members.size()));
+                    } else {
+                        for (const auto unit : strategy_selected_units_)
+                            if (world_.transforms.contains(unit))
+                                world_.variables[world_.name(unit) + ".selected"] = 0.0;
+                        strategy_selected_units_.clear();
+                        for (auto member = members.begin(); member != members.end();) {
+                            const auto role = world_.roles.find(*member);
+                            if (!world_.transforms.contains(*member) || role == world_.roles.end() ||
+                                role->second != "strategy_unit") {
+                                member = members.erase(member);
+                                continue;
+                            }
+                            strategy_selected_units_.insert(*member);
+                            world_.variables[world_.name(*member) + ".selected"] = 1.0;
+                            ++member;
+                        }
+                        world_.variables[args[0] + ".control_group_" + std::to_string(group) + "_count"] =
+                            static_cast<double>(members.size());
+                        world_.variables[args[0] + ".selected_unit_count"] =
+                            static_cast<double>(strategy_selected_units_.size());
+                        world_.variables[args[0] + ".active_control_group"] = static_cast<double>(group);
+                        world_.events.push_back(
+                            "StrategyControlGroupRecalled:" + std::to_string(group) + ":" +
+                            std::to_string(strategy_selected_units_.size()));
+                    }
+                    strategy_control_group_pressed_ = 0;
+                    strategy_control_group_assign_ = false;
+                }
+            } else if (item.operation == "strategy.command_move" && args.size() >= 3) {
+                if (secondary_action_pressed_ && !secondary_action_was_pressed_) {
+                    const double projection = std::max(0.0, argument_real(item, 2, 18.0));
+                    WorldVector3 center{};
+                    if (!strategy_selected_units_.empty()) {
+                        const auto unit = *strategy_selected_units_.begin();
+                        if (world_.transforms.contains(unit)) center = world_.transforms.at(unit).position;
+                    }
+                    const WorldVector3 destination{
+                        center.x + static_cast<double>(cursor_axis_.x) * projection,
+                        center.y,
+                        center.z + static_cast<double>(cursor_axis_.y) * projection,
+                    };
+                    const auto unit_count = strategy_selected_units_.size();
+                    const auto formation_columns = static_cast<std::size_t>(std::ceil(
+                        std::sqrt(static_cast<double>(std::max<std::size_t>(1U, unit_count)))));
+                    const auto formation_rows = (unit_count + formation_columns - 1U) / formation_columns;
+                    const double formation_spacing = std::max(
+                        1.5, world_.navigation_settings.agent_radius * 2.0 + 0.5);
+                    std::size_t formation_index = 0U;
+                    for (const auto unit : strategy_selected_units_) {
+                        const auto existing_path = navigation_paths_.find(unit);
+                        if (existing_path != navigation_paths_.end() && world_.rigid_bodies.contains(unit))
+                            cancel_navigation_link_traversal(
+                                world_, unit, existing_path->second, world_.rigid_bodies.at(unit));
+                        const auto column = formation_index % formation_columns;
+                        const auto row = formation_index / formation_columns;
+                        const WorldVector3 unit_destination{
+                            destination.x + (static_cast<double>(column) -
+                                static_cast<double>(formation_columns - 1U) * 0.5) * formation_spacing,
+                            destination.y,
+                            destination.z + (static_cast<double>(row) -
+                                static_cast<double>(formation_rows - 1U) * 0.5) * formation_spacing,
+                        };
+                        ++formation_index;
+                        auto path = plan_navigation_path(
+                            world_, unit, unit_destination, navigation_grid_caches_[unit]);
+                        if (path.empty()) {
+                            navigation_destinations_.erase(unit);
+                            navigation_paths_.erase(unit);
+                            world_.events.push_back("NavigationPathFailed:" + world_.name(unit));
+                        } else {
+                            navigation_destinations_[unit] = unit_destination;
+                            navigation_paths_[unit] = std::move(path);
+                            world_.events.push_back("StrategyMoveCommand:" + world_.name(unit));
+                        }
+                    }
+                }
+                for (const auto unit : strategy_selected_units_) {
+                    if (!world_.transforms.contains(unit) || !world_.rigid_bodies.contains(unit)) continue;
+                    const auto destination = navigation_destinations_.find(unit);
+                    if (destination == navigation_destinations_.end()) continue;
+                    auto& body = world_.rigid_bodies.at(unit);
+                    const double stop = std::max(0.0, argument_real(item, 1, 0.2));
+                    auto& path = navigation_paths_[unit];
+                    const bool navigation_tiles_changed = refresh_navigation_grid_cache(
+                        world_, unit, navigation_grid_caches_[unit]) > 0U;
+                    if (!path.empty() &&
+                        !(path.front().traversal_started &&
+                          (path.front().traversal_mode == "climb" ||
+                           path.front().traversal_mode == "vault")) &&
+                        (navigation_tiles_changed ||
+                         navigation_point_is_blocked(world_, unit, path.front().point))) {
+                        auto replanned = plan_navigation_path(
+                            world_, unit, destination->second, navigation_grid_caches_[unit]);
+                        if (replanned.empty()) {
+                            body.velocity.x = body.velocity.z = 0.0;
+                            navigation_destinations_.erase(destination);
+                            navigation_paths_.erase(unit);
+                            world_.events.push_back("NavigationPathFailed:" + world_.name(unit));
+                            continue;
+                        }
+                        path = std::move(replanned);
+                        world_.events.push_back("NavigationPathReplanned:" + world_.name(unit));
+                    }
+                    bool link_traversal_active = false;
+                    while (!path.empty()) {
+                        auto& waypoint = path.front();
+                        const auto traversal = advance_navigation_link_traversal(
+                            world_, unit, waypoint, body, delta_seconds);
+                        if (traversal == NavigationLinkTraversalState::completed) {
+                            world_.events.push_back(
+                                "NavigationLinkCompleted:" + world_.name(unit) + ":" + waypoint.link_name);
+                            path.erase(path.begin());
+                            continue;
+                        }
+                        if (traversal == NavigationLinkTraversalState::active) {
+                            link_traversal_active = true;
+                            break;
+                        }
+                        const auto waypoint_delta = subtract(
+                            waypoint.point, world_.transforms.at(unit).position);
+                        if (std::hypot(waypoint_delta.x, waypoint_delta.z) > stop) break;
+                        if (!waypoint.link_name.empty())
+                            world_.events.push_back(
+                                "NavigationLinkCompleted:" + world_.name(unit) + ":" + waypoint.link_name);
+                        path.erase(path.begin());
+                    }
+                    if (path.empty()) {
+                        body.velocity.x = body.velocity.z = 0.0;
+                        navigation_destinations_.erase(destination);
+                        navigation_paths_.erase(unit);
+                        world_.events.push_back("NavigationArrived:" + world_.name(unit));
+                    } else if (!link_traversal_active) {
+                        const auto delta = subtract(
+                            path.front().point, world_.transforms.at(unit).position);
+                        const double distance = std::hypot(delta.x, delta.z);
+                        const double requested_speed = std::max(0.0, argument_real(item, 0, 6.0));
+                        const double speed = delta_seconds > 0.0F
+                            ? std::min(requested_speed, distance / static_cast<double>(delta_seconds))
+                            : 0.0;
+                        double velocity_x = delta.x / distance * speed;
+                        double velocity_z = delta.z / distance * speed;
+                        const double preferred_velocity_x = velocity_x;
+                        const double preferred_velocity_z = velocity_z;
+                        std::size_t avoidance_neighbors = 0U;
+                        double minimum_time_to_collision = -1.0;
+                        const auto& unit_position = world_.transforms.at(unit).position;
+                        const auto* unit_profile = navigation_agent_profile(world_, unit);
+                        const bool avoidance_enabled =
+                            unit_profile == nullptr || unit_profile->avoidance_enabled;
+                        const double horizon = unit_profile == nullptr
+                            ? 1.5 : unit_profile->avoidance_horizon;
+                        const double avoidance_weight = unit_profile == nullptr
+                            ? 1.0 : unit_profile->avoidance_weight;
+                        const int unit_priority = unit_profile == nullptr
+                            ? 50 : unit_profile->avoidance_priority;
+                        const double unit_avoidance_radius = navigation_agent_radius(world_, unit) *
+                            (unit_profile == nullptr ? 1.0 : unit_profile->avoidance_radius_multiplier);
+                        for (const auto other : world_.entities()) {
+                            if (!avoidance_enabled) break;
+                            if (other == unit || !world_.transforms.contains(other)) continue;
+                            const auto role = world_.roles.find(other);
+                            if (role == world_.roles.end() || role->second != "strategy_unit") continue;
+                            const auto* other_profile = navigation_agent_profile(world_, other);
+                            const double other_avoidance_radius = navigation_agent_radius(world_, other) *
+                                (other_profile == nullptr
+                                    ? 1.0 : other_profile->avoidance_radius_multiplier);
+                            const double combined_radius = std::max(
+                                0.05, unit_avoidance_radius + other_avoidance_radius);
+                            const auto relative_position = subtract(
+                                world_.transforms.at(other).position, unit_position);
+                            const double separation = std::hypot(
+                                relative_position.x, relative_position.z);
+                            if (separation > requested_speed * horizon + combined_radius) continue;
+                            double other_velocity_x = 0.0;
+                            double other_velocity_z = 0.0;
+                            const auto other_path = navigation_paths_.find(other);
+                            if (other_path != navigation_paths_.end() && !other_path->second.empty()) {
+                                const auto other_delta = subtract(
+                                    other_path->second.front().point,
+                                    world_.transforms.at(other).position);
+                                const double other_distance = std::hypot(other_delta.x, other_delta.z);
+                                if (other_distance > 1.0e-8) {
+                                    const double other_speed = delta_seconds > 0.0F
+                                        ? std::min(
+                                            requested_speed,
+                                            other_distance / static_cast<double>(delta_seconds))
+                                        : 0.0;
+                                    other_velocity_x = other_delta.x / other_distance * other_speed;
+                                    other_velocity_z = other_delta.z / other_distance * other_speed;
+                                }
+                            } else if (world_.rigid_bodies.contains(other)) {
+                                other_velocity_x = world_.rigid_bodies.at(other).velocity.x;
+                                other_velocity_z = world_.rigid_bodies.at(other).velocity.z;
+                            }
+                            const double relative_velocity_x =
+                                other_velocity_x - preferred_velocity_x;
+                            const double relative_velocity_z =
+                                other_velocity_z - preferred_velocity_z;
+                            const double relative_speed_squared =
+                                relative_velocity_x * relative_velocity_x +
+                                relative_velocity_z * relative_velocity_z;
+                            double time_to_collision = 0.0;
+                            if (relative_speed_squared > 1.0e-10) {
+                                time_to_collision = std::clamp(
+                                    -(relative_position.x * relative_velocity_x +
+                                      relative_position.z * relative_velocity_z) /
+                                        relative_speed_squared,
+                                    0.0, horizon);
+                            }
+                            const double predicted_x =
+                                relative_position.x + relative_velocity_x * time_to_collision;
+                            const double predicted_z =
+                                relative_position.z + relative_velocity_z * time_to_collision;
+                            const double predicted_separation = std::hypot(predicted_x, predicted_z);
+                            if (predicted_separation >= combined_radius) continue;
+                            ++avoidance_neighbors;
+                            if (minimum_time_to_collision < 0.0 ||
+                                time_to_collision < minimum_time_to_collision)
+                                minimum_time_to_collision = time_to_collision;
+                            double direction_x = 0.0;
+                            double direction_z = 0.0;
+                            if (separation < combined_radius && separation > 1.0e-8) {
+                                direction_x = -relative_position.x / separation;
+                                direction_z = -relative_position.z / separation;
+                            } else if (predicted_separation > 1.0e-8) {
+                                direction_x = -predicted_x / predicted_separation;
+                                direction_z = -predicted_z / predicted_separation;
+                            } else {
+                                const bool unit_is_pair_leader = unit < other;
+                                const double leader_x = unit_is_pair_leader
+                                    ? preferred_velocity_x : other_velocity_x;
+                                const double leader_z = unit_is_pair_leader
+                                    ? preferred_velocity_z : other_velocity_z;
+                                const double leader_length = std::hypot(leader_x, leader_z);
+                                const double side = unit_is_pair_leader ? -1.0 : 1.0;
+                                direction_x = leader_length > 1.0e-8
+                                    ? -leader_z / leader_length * side : 0.0;
+                                direction_z = leader_length > 1.0e-8
+                                    ? leader_x / leader_length * side : side;
+                            }
+                            const int other_priority = other_profile == nullptr
+                                ? 50 : other_profile->avoidance_priority;
+                            const double priority_total = static_cast<double>(
+                                unit_priority + other_priority);
+                            const double responsibility = priority_total > 0.0
+                                ? static_cast<double>(other_priority) / priority_total : 0.5;
+                            const double collision_weight =
+                                (combined_radius - predicted_separation) / combined_radius;
+                            const double urgency = 1.0 +
+                                (horizon - time_to_collision) / std::max(0.1, horizon);
+                            const double adjustment = speed * avoidance_weight * responsibility *
+                                collision_weight * urgency;
+                            velocity_x += direction_x * adjustment;
+                            velocity_z += direction_z * adjustment;
+                        }
+                        const double steered_speed = std::hypot(velocity_x, velocity_z);
+                        if (steered_speed > speed && steered_speed > 1.0e-8) {
+                            velocity_x *= speed / steered_speed;
+                            velocity_z *= speed / steered_speed;
+                        }
+                        body.velocity.x = velocity_x;
+                        body.velocity.z = velocity_z;
+                        world_.variables[world_.name(unit) + ".avoidance_neighbors"] =
+                            static_cast<double>(avoidance_neighbors);
+                        world_.variables[world_.name(unit) + ".avoidance_time_to_collision"] =
+                            minimum_time_to_collision;
+                        world_.variables[world_.name(unit) + ".avoidance_enabled"] =
+                            avoidance_enabled ? 1.0 : 0.0;
+                        body.sleeping = false;
+                    }
+                }
+            } else if (item.operation == "strategy.camera_zoom" && args.size() >= 4) {
+                const auto camera = resolve_entity(args[0]);
+                if (camera == 0U || !world_.transforms.contains(camera))
+                    throw std::runtime_error("strategy camera not found: " + args[0]);
+                auto [height, inserted] = strategy_camera_heights_.try_emplace(
+                    camera, world_.transforms.at(camera).position.y);
+                static_cast<void>(inserted);
+                const double minimum = argument_real(item, 1, 8.0);
+                const double maximum = std::max(minimum, argument_real(item, 2, 28.0));
+                const double step = std::max(0.0, argument_real(item, 3, 2.0));
+                height->second = std::clamp(height->second - static_cast<double>(strategy_zoom_delta_) * step,
+                                            minimum, maximum);
+                world_.transforms.at(camera).position.y = height->second;
+                world_.variables[args[0] + ".zoom_height"] = height->second;
+            } else if (item.operation == "fighting.versus" && args.size() >= 8) {
+                const auto player = resolve_entity(args[0]);
+                const auto opponent = resolve_entity(args[1]);
+                if (player == 0U || opponent == 0U || !world_.transforms.contains(player) ||
+                    !world_.transforms.contains(opponent) || !world_.rigid_bodies.contains(player) ||
+                    !world_.rigid_bodies.contains(opponent))
+                    throw std::runtime_error("fighting versus participants are incomplete");
+                const double round_seconds = std::max(1.0, argument_real(item, 2, 90.0));
+                const int rounds_to_win = std::max(1, static_cast<int>(argument_number(item, 3, 2.0F)));
+                const double attack_damage = std::max(0.0, argument_real(item, 4, 12.0));
+                const double throw_damage = std::max(0.0, argument_real(item, 5, 20.0));
+                const double attack_range = std::max(0.1, argument_real(item, 6, 1.8));
+                const double opponent_attack_delay = std::max(0.05, argument_real(item, 7, 1.0));
+                fighting_start_positions_.try_emplace(player, world_.transforms.at(player).position);
+                fighting_start_positions_.try_emplace(opponent, world_.transforms.at(opponent).position);
+                auto player_health = world_.variables.try_emplace(args[0] + ".health", 100.0).first;
+                auto opponent_health = world_.variables.try_emplace(args[1] + ".health", 100.0).first;
+                auto player_rounds = world_.variables.try_emplace(args[0] + ".rounds", 0.0).first;
+                auto opponent_rounds = world_.variables.try_emplace(args[1] + ".rounds", 0.0).first;
+                auto round_time = world_.variables.try_emplace("Fighting.round_time", round_seconds).first;
+                auto match_complete = world_.variables.try_emplace("Fighting.match_complete", 0.0).first;
+                auto& player_cooldown = fighting_attack_cooldowns_[player];
+                auto& opponent_cooldown = fighting_attack_cooldowns_[opponent];
+                auto& player_hitstun = fighting_hitstun_seconds_[player];
+                auto& opponent_hitstun = fighting_hitstun_seconds_[opponent];
+                auto& player_hitstop = fighting_hitstop_seconds_[player];
+                auto& opponent_hitstop = fighting_hitstop_seconds_[opponent];
+                const double step = std::max(0.0F, delta_seconds);
+                player_cooldown = std::max(0.0, player_cooldown - step);
+                opponent_cooldown = std::max(0.0, opponent_cooldown - step);
+                player_hitstun = std::max(0.0, player_hitstun - step);
+                opponent_hitstun = std::max(0.0, opponent_hitstun - step);
+                player_hitstop = std::max(0.0, player_hitstop - step);
+                opponent_hitstop = std::max(0.0, opponent_hitstop - step);
+                const bool opponent_was_reacting = opponent_hitstun > 0.0 || opponent_hitstop > 0.0;
+                auto& player_transform = world_.transforms.at(player);
+                auto& opponent_transform = world_.transforms.at(opponent);
+                WorldVector3 delta = subtract(player_transform.position, opponent_transform.position);
+                delta.y = 0.0;
+                const double distance = vector_length(delta);
+                if (distance > 1.0e-8) {
+                    player_transform.rotation.y = static_cast<float>(
+                        std::atan2(-delta.x, -delta.z) * 57.29577951308232);
+                    opponent_transform.rotation.y = static_cast<float>(
+                        std::atan2(delta.x, delta.z) * 57.29577951308232);
+                }
+                if (distance > 1.0e-8 && distance < 0.9) {
+                    const auto correction = scale(delta, (0.9 - distance) * 0.5 / distance);
+                    player_transform.position = add(player_transform.position, correction);
+                    opponent_transform.position = subtract(opponent_transform.position, correction);
+                }
+                player_transform.position.x = std::clamp(player_transform.position.x, -6.35, 6.35);
+                opponent_transform.position.x = std::clamp(opponent_transform.position.x, -6.35, 6.35);
+                player_transform.position.z = opponent_transform.position.z = 0.0;
+                // Dedicated fighting actions keep the template's named controls
+                // independent. Generic action aliases remain as a compatibility
+                // fallback for older manifests and embedding clients.
+                const bool attacking = fighting_attack_pressed_ || primary_action_pressed_;
+                const bool attack_was_pressed = fighting_attack_was_pressed_ || primary_action_was_pressed_;
+                const bool guarding = fighting_guard_pressed_ || secondary_action_pressed_;
+                const bool throwing = fighting_throw_pressed_ || interact_pressed_;
+                const bool throw_was_pressed = fighting_throw_was_pressed_ || interact_was_pressed_;
+                world_.variables[args[0] + ".guarding"] = guarding ? 1.0 : 0.0;
+                const bool opponent_guarding = fighting_opponent_controls_active_ &&
+                    fighting_opponent_guard_pressed_;
+                world_.variables[args[1] + ".guarding"] = opponent_guarding ? 1.0 : 0.0;
+                world_.variables["Fighting.local_player_2"] =
+                    fighting_opponent_controls_active_ ? 1.0 : 0.0;
+                if (match_complete->second <= 0.0) {
+                    round_time->second = std::max(0.0, round_time->second - step);
+                    auto& player_body = world_.rigid_bodies.at(player);
+                    auto& opponent_body = world_.rigid_bodies.at(opponent);
+                    if (player_hitstop > 0.0 || player_hitstun > 0.0) {
+                        player_body.velocity.x = player_body.velocity.z = 0.0;
+                    }
+                    if (opponent_hitstop > 0.0) {
+                        opponent_body.velocity.x = opponent_body.velocity.z = 0.0;
+                    }
+                    if (attacking && !attack_was_pressed &&
+                        player_cooldown <= 0.0 && distance <= attack_range * 1.75) {
+                        const double received = opponent_guarding ? attack_damage * 0.2 : attack_damage;
+                        opponent_health->second = std::max(0.0, opponent_health->second - received);
+                        player_cooldown = 0.28;
+                        player_hitstop = opponent_hitstop = opponent_guarding ? 0.035 : 0.065;
+                        opponent_hitstun = opponent_guarding ? 0.09 : 0.32;
+                        if (!opponent_guarding && distance > 1.0e-8) {
+                            opponent_body.velocity = scale(delta, -3.1 / distance);
+                            opponent_body.velocity.y = 0.65;
+                            opponent_body.sleeping = false;
+                        }
+                        world_.events.push_back(opponent_guarding ? "FightingGuard:" + args[1] :
+                                                "FightingHit:" + args[0] + ":" + args[1]);
+                    }
+                    if (throwing && !throw_was_pressed && player_cooldown <= 0.0 &&
+                        distance <= attack_range * 1.5) {
+                        opponent_health->second = std::max(0.0, opponent_health->second - throw_damage);
+                        player_cooldown = 0.65;
+                        if (distance > 1.0e-8) {
+                            opponent_transform.position = add(
+                                player_transform.position, scale(delta, -0.9 / distance));
+                            auto& body = world_.rigid_bodies.at(opponent);
+                            body.velocity = scale(delta, -0.5 / distance);
+                            body.velocity.y = 0.5;
+                            body.sleeping = false;
+                        }
+                        world_.events.push_back("FightingThrow:" + args[0] + ":" + args[1]);
+                    }
+                    if (fighting_opponent_controls_active_) {
+                        if (opponent_hitstun <= 0.0 && opponent_hitstop <= 0.0) {
+                            const double target_velocity = static_cast<double>(fighting_opponent_move_x_) * 6.8;
+                            const double response = 1.0 - std::exp(-18.0 * step);
+                            opponent_body.velocity.x += (target_velocity - opponent_body.velocity.x) * response;
+                            opponent_body.velocity.z = 0.0;
+                            opponent_body.sleeping = false;
+                        }
+                        bool opponent_grounded = false;
+                        for (const auto& contact : physics_contacts_) {
+                            if (contact.trigger) continue;
+                            const EntityId other = contact.first == opponent ? contact.second :
+                                (contact.second == opponent ? contact.first : 0U);
+                            if (other != 0U && world_.transforms.contains(other) &&
+                                world_.transforms.at(other).position.y < opponent_transform.position.y - 0.05) {
+                                opponent_grounded = true;
+                                break;
+                            }
+                        }
+                        if (fighting_opponent_jump_pressed_ && !fighting_opponent_jump_was_pressed_ &&
+                            (opponent_grounded || std::abs(opponent_body.velocity.y) < 0.05)) {
+                            opponent_body.velocity.y = 6.5;
+                            world_.events.push_back("CharacterJump:" + args[1]);
+                        }
+                        if (fighting_opponent_attack_pressed_ && !fighting_opponent_attack_was_pressed_ &&
+                            opponent_cooldown <= 0.0 && opponent_hitstun <= 0.0 && distance <= attack_range * 1.75) {
+                            const double received = guarding ? attack_damage * 0.2 : attack_damage;
+                            player_health->second = std::max(0.0, player_health->second - received);
+                            opponent_cooldown = 0.28;
+                            player_hitstop = opponent_hitstop = guarding ? 0.035 : 0.065;
+                            player_hitstun = guarding ? 0.09 : 0.32;
+                            if (!guarding && distance > 1.0e-8) {
+                                player_body.velocity = scale(delta, 3.1 / distance);
+                                player_body.velocity.y = 0.65;
+                                player_body.sleeping = false;
+                            }
+                            world_.events.push_back(guarding ? "FightingGuard:" + args[0] :
+                                                    "FightingHit:" + args[1] + ":" + args[0]);
+                        }
+                        if (fighting_opponent_throw_pressed_ && !fighting_opponent_throw_was_pressed_ &&
+                            opponent_cooldown <= 0.0 && distance <= attack_range * 1.5) {
+                            player_health->second = std::max(0.0, player_health->second - throw_damage);
+                            opponent_cooldown = 0.65;
+                            if (distance > 1.0e-8) {
+                                player_transform.position = add(
+                                    opponent_transform.position, scale(delta, 0.9 / distance));
+                                player_body.velocity = scale(delta, 0.5 / distance);
+                                player_body.velocity.y = 0.5;
+                                player_body.sleeping = false;
+                            }
+                            world_.events.push_back("FightingThrow:" + args[1] + ":" + args[0]);
+                        }
+                    } else {
+                        if (opponent_was_reacting) {
+                            // Reaction physics owns velocity during hit stun.
+                        } else if (distance > attack_range * 0.82 && distance > 1.0e-8) {
+                            const auto direction = scale(delta, 1.0 / distance);
+                            opponent_body.velocity.x = direction.x * 3.2;
+                            opponent_body.velocity.z = direction.z * 3.2;
+                            opponent_body.sleeping = false;
+                        } else {
+                            opponent_body.velocity.x = opponent_body.velocity.z = 0.0;
+                            if (opponent_cooldown <= 0.0) {
+                                const double received = guarding ? attack_damage * 0.2 : attack_damage * 0.75;
+                                player_health->second = std::max(0.0, player_health->second - received);
+                                opponent_cooldown = opponent_attack_delay;
+                                player_hitstop = opponent_hitstop = guarding ? 0.035 : 0.065;
+                                player_hitstun = guarding ? 0.09 : 0.32;
+                                if (!guarding && distance > 1.0e-8) {
+                                    player_body.velocity = scale(delta, 3.1 / distance);
+                                    player_body.velocity.y = 0.65;
+                                    player_body.sleeping = false;
+                                }
+                                world_.events.push_back(guarding ? "FightingGuard:" + args[0] :
+                                                        "FightingHit:" + args[1] + ":" + args[0]);
+                            }
+                        }
+                    }
+                    if (player_health->second <= 0.0 || opponent_health->second <= 0.0 ||
+                        round_time->second <= 0.0) {
+                        const bool player_won = player_health->second > opponent_health->second;
+                        auto winner_rounds = player_won ? player_rounds : opponent_rounds;
+                        winner_rounds->second += 1.0;
+                        world_.events.push_back(std::string("FightingRoundWon:") +
+                                                (player_won ? args[0] : args[1]));
+                        if (winner_rounds->second >= rounds_to_win) {
+                            match_complete->second = 1.0;
+                            world_.events.push_back(std::string("FightingMatchWon:") +
+                                                    (player_won ? args[0] : args[1]));
+                        } else {
+                            player_health->second = opponent_health->second = 100.0;
+                            round_time->second = round_seconds;
+                            player_transform.position = fighting_start_positions_.at(player);
+                            opponent_transform.position = fighting_start_positions_.at(opponent);
+                            world_.rigid_bodies.at(player).velocity = {};
+                            opponent_body.velocity = {};
+                            world_.events.push_back("FightingRoundStarted");
+                        }
+                    }
+                }
+            } else if (item.operation == "camera.frame_pair" && args.size() >= 7) {
+                const auto camera = resolve_entity(args[0]);
+                const auto first = resolve_entity(args[1]);
+                const auto second = resolve_entity(args[2]);
+                if (camera == 0U || first == 0U || second == 0U || !world_.cameras.contains(camera) ||
+                    !world_.transforms.contains(camera) || !world_.transforms.contains(first) ||
+                    !world_.transforms.contains(second))
+                    throw std::runtime_error("pair-framing camera or target not found");
+                const auto& first_position = world_.transforms.at(first).position;
+                const auto& second_position = world_.transforms.at(second).position;
+                const WorldVector3 midpoint = scale(add(first_position, second_position), 0.5);
+                const double separation = vector_length(subtract(first_position, second_position));
+                const double height = argument_real(item, 3, 2.4);
+                const double base_depth = argument_real(item, 4, -13.0);
+                const double minimum_width = std::max(0.1, argument_real(item, 5, 7.0));
+                const double depth = base_depth - std::max(0.0, separation - minimum_width) * 0.65;
+                const WorldVector3 desired{midpoint.x, midpoint.y + height, midpoint.z + depth};
+                auto& camera_transform = world_.transforms.at(camera);
+                const double smoothing = std::max(0.0, argument_real(item, 6, 12.0));
+                const double weight = smoothing <= 0.0 ? 1.0 :
+                    1.0 - std::exp(-smoothing * std::max(0.0F, delta_seconds));
+                camera_transform.position = add(
+                    camera_transform.position, scale(subtract(desired, camera_transform.position), weight));
+                world_.cameras.at(camera).look_at = {midpoint.x, midpoint.y + 1.0, midpoint.z};
+                world_.variables[args[0] + ".framed_separation"] = separation;
+            } else if (item.operation == "ai.melee_attack" && args.size() >= 4) {
+                const auto target = resolve_entity(args[0]);
+                if (target == 0U || !world_.transforms.contains(target))
+                    throw std::runtime_error("AI melee target not found: " + args[0]);
+                auto health = world_.variables.try_emplace(args[0] + ".health", 100.0).first;
+                const bool target_alive = world_.variables.find(args[0] + ".alive") == world_.variables.end() ||
+                    world_.variables[args[0] + ".alive"] > 0.5;
+                const bool target_vulnerable = world_.variables[args[0] + ".respawn_invulnerability"] <= 0.0;
+                if (!target_alive || !target_vulnerable) continue;
+                for (const auto& [enemy, role] : world_.roles) {
+                    if (role != "enemy" || !world_.transforms.contains(enemy)) continue;
+                    auto& cooldown = combat_ai_attack_cooldowns_[enemy];
+                    cooldown = std::max(0.0, cooldown - std::max(0.0F, delta_seconds));
+                    const double distance = vector_length(subtract(
+                        world_.transforms.at(enemy).position, world_.transforms.at(target).position));
+                    if (distance <= std::max(0.0, argument_real(item, 1, 1.8)) && cooldown <= 0.0) {
+                        health->second = std::max(0.0, health->second - std::max(0.0, argument_real(item, 2, 12.0)));
+                        cooldown = std::max(0.0, argument_real(item, 3, 1.0));
+                        world_.events.push_back("PlayerDamaged:" + args[0]);
+                    }
+                }
+            } else if (item.operation == "ai.ranged_attack" && args.size() >= 5) {
+                const auto attacker = resolve_entity(args[0]);
+                const auto target = resolve_entity(args[1]);
+                if (attacker == 0U || target == 0U || !world_.transforms.contains(attacker) ||
+                    !world_.transforms.contains(target)) continue;
+                auto& cooldown = combat_ai_ranged_cooldowns_[attacker];
+                cooldown = std::max(0.0, cooldown - std::max(0.0F, delta_seconds));
+                world_.variables[args[0] + ".ranged_cooldown"] = cooldown;
+                const bool target_alive = world_.variables.find(args[1] + ".alive") == world_.variables.end() ||
+                    world_.variables[args[1] + ".alive"] > 0.5;
+                const bool target_vulnerable = world_.variables[args[1] + ".respawn_invulnerability"] <= 0.0;
+                const auto visible_state = world_.variables.find(args[0] + ".target_visible");
+                const bool perception_allows_attack = visible_state == world_.variables.end() ||
+                    visible_state->second > 0.5;
+                if (!target_alive || !target_vulnerable || !perception_allows_attack || cooldown > 0.0) continue;
+                const auto attacker_position = world_.transforms.at(attacker).position;
+                const auto target_position = world_.transforms.at(target).position;
+                const auto sight_line = subtract(target_position, attacker_position);
+                const double distance = vector_length(sight_line);
+                const double maximum_range = std::max(0.0, argument_real(item, 2, 30.0));
+                if (distance > maximum_range) continue;
+                PhysicsRayHit hit{};
+                const bool obstruction = distance > 1.0e-8 && raycast(
+                    add(attacker_position, {0.0, 1.2, 0.0}), sight_line, distance,
+                    hit, 0xFFFFFFFFU, attacker, true) && hit.entity != target;
+                world_.variables[args[0] + ".has_line_of_sight"] = obstruction ? 0.0 : 1.0;
+                if (obstruction) continue;
+                cooldown = std::max(0.01, argument_real(item, 4, 1.25));
+                world_.variables[args[0] + ".ranged_cooldown"] = cooldown;
+                const double projectile_speed = std::max(0.1, argument_real(item, 5, 18.0));
+                const WorldVector3 target_velocity = world_.rigid_bodies.contains(target)
+                    ? world_.rigid_bodies.at(target).velocity : WorldVector3{};
+                const double intercept_a = dot(target_velocity, target_velocity) -
+                    projectile_speed * projectile_speed;
+                const double intercept_b = 2.0 * dot(sight_line, target_velocity);
+                const double intercept_c = dot(sight_line, sight_line);
+                double lead_seconds = 0.0;
+                if (std::abs(intercept_a) <= 1.0e-9) {
+                    if (std::abs(intercept_b) > 1.0e-9) {
+                        const double candidate = -intercept_c / intercept_b;
+                        if (candidate > 0.0) lead_seconds = candidate;
+                    }
+                } else {
+                    const double discriminant = intercept_b * intercept_b -
+                        4.0 * intercept_a * intercept_c;
+                    if (discriminant >= 0.0) {
+                        const double root = std::sqrt(discriminant);
+                        const double first = (-intercept_b - root) / (2.0 * intercept_a);
+                        const double second = (-intercept_b + root) / (2.0 * intercept_a);
+                        if (first > 0.0 && second > 0.0) lead_seconds = std::min(first, second);
+                        else if (first > 0.0) lead_seconds = first;
+                        else if (second > 0.0) lead_seconds = second;
+                    }
+                }
+                lead_seconds = std::clamp(lead_seconds, 0.0, maximum_range / projectile_speed);
+                const WorldVector3 predicted_line = add(sight_line, scale(target_velocity, lead_seconds));
+                world_.variables[args[0] + ".lead_seconds"] = lead_seconds;
+                const std::string projectile_name = "EnemyProjectile_" +
+                    std::to_string(++combat_projectile_sequence_);
+                const auto projectile = world_.create_entity(projectile_name);
+                world_.transforms[projectile].position = add(attacker_position, {0.0, 0.4, 0.0});
+                RigidBody projectile_body{};
+                projectile_body.mass = 0.05;
+                projectile_body.gravity_scale = 0.0F;
+                projectile_body.continuous_collision = true;
+                projectile_body.allow_sleep = false;
+                projectile_body.velocity = scale(normalize(predicted_line, {0.0, 0.0, 1.0}), projectile_speed);
+                world_.rigid_bodies[projectile] = projectile_body;
+                Collider projectile_collider{};
+                projectile_collider.shape = ColliderShape::sphere;
+                projectile_collider.radius = 0.1;
+                projectile_collider.half_extents = {0.1, 0.1, 0.1};
+                projectile_collider.trigger = true;
+                world_.colliders[projectile] = projectile_collider;
+                world_.roles[projectile] = "enemy_projectile";
+                combat_projectiles_[projectile] = ProjectileState{
+                    attacker, target, std::max(0.0, argument_real(item, 3, 15.0)), 3.0,
+                };
+                world_.events.push_back("EnemyRangedAttack:" + args[0] + ":" + args[1]);
+                world_.events.push_back("EnemyProjectileSpawned:" + projectile_name);
+            } else if (item.operation == "ai.keep_range" && args.size() >= 5) {
+                const auto attacker = resolve_entity(args[0]);
+                const auto target = resolve_entity(args[1]);
+                if (attacker == 0U || target == 0U || !world_.transforms.contains(attacker) ||
+                    !world_.transforms.contains(target)) continue;
+                const double minimum_range = std::max(0.0, argument_real(item, 2, 6.0));
+                const double maximum_range = std::max(minimum_range, argument_real(item, 3, 10.0));
+                const double speed = std::max(0.0, argument_real(item, 4, 3.0));
+                const auto known_state = world_.variables.find(args[0] + ".target_known");
+                if (known_state != world_.variables.end() && known_state->second <= 0.5) {
+                    if (world_.rigid_bodies.contains(attacker)) {
+                        world_.rigid_bodies[attacker].velocity.x = 0.0;
+                        world_.rigid_bodies[attacker].velocity.z = 0.0;
+                    }
+                    world_.variables[args[0] + ".range_state"] = 3.0;
+                    world_.variables[args[0] + ".avoidance_active"] = 0.0;
+                    continue;
+                }
+                auto target_position = world_.transforms.at(target).position;
+                const auto visible_state = world_.variables.find(args[0] + ".target_visible");
+                if (visible_state != world_.variables.end() && visible_state->second <= 0.5) {
+                    const auto last_x = world_.variables.find(args[0] + ".last_known_target_x");
+                    const auto last_y = world_.variables.find(args[0] + ".last_known_target_y");
+                    const auto last_z = world_.variables.find(args[0] + ".last_known_target_z");
+                    if (last_x != world_.variables.end() && last_y != world_.variables.end() &&
+                        last_z != world_.variables.end())
+                        target_position = {last_x->second, last_y->second, last_z->second};
+                }
+                auto offset = subtract(target_position, world_.transforms.at(attacker).position);
+                offset.y = 0.0;
+                const double distance = vector_length(offset);
+                const auto direction = normalize(offset, {0.0, 0.0, 1.0});
+                double range_state = 0.0;
+                WorldVector3 desired_velocity{};
+                if (distance > maximum_range) {
+                    desired_velocity = scale(direction, speed);
+                    range_state = 1.0;
+                } else if (distance < minimum_range) {
+                    desired_velocity = scale(direction, -speed);
+                    range_state = -1.0;
+                }
+                bool avoiding = false;
+                if (vector_length(desired_velocity) > 1.0e-8) {
+                    const double avoidance_distance = std::max(0.1, argument_real(item, 5, 1.5));
+                    const WorldVector3 probe_origin = add(
+                        world_.transforms.at(attacker).position, {0.0, 0.5, 0.0});
+                    PhysicsRayHit forward_hit{};
+                    const bool forward_blocked = raycast(
+                        probe_origin, desired_velocity, avoidance_distance,
+                        forward_hit, 0xFFFFFFFFU, attacker, true) && forward_hit.entity != target;
+                    if (forward_blocked) {
+                        const auto travel_direction = normalize(desired_velocity, {});
+                        const WorldVector3 left{-travel_direction.z, 0.0, travel_direction.x};
+                        const WorldVector3 right{travel_direction.z, 0.0, -travel_direction.x};
+                        PhysicsRayHit left_hit{};
+                        PhysicsRayHit right_hit{};
+                        const bool left_blocked = raycast(
+                            probe_origin, left, avoidance_distance,
+                            left_hit, 0xFFFFFFFFU, attacker, true) && left_hit.entity != target;
+                        const bool right_blocked = raycast(
+                            probe_origin, right, avoidance_distance,
+                            right_hit, 0xFFFFFFFFU, attacker, true) && right_hit.entity != target;
+                        if (!left_blocked) desired_velocity = scale(left, speed);
+                        else if (!right_blocked) desired_velocity = scale(right, speed);
+                        else desired_velocity = {};
+                        avoiding = true;
+                        range_state = 2.0;
+                    }
+                }
+                if (world_.rigid_bodies.contains(attacker)) {
+                    auto& body = world_.rigid_bodies[attacker];
+                    body.velocity.x = desired_velocity.x;
+                    body.velocity.z = desired_velocity.z;
+                    body.sleeping = false;
+                } else {
+                    world_.transforms[attacker].position = add(
+                        world_.transforms.at(attacker).position,
+                        scale(desired_velocity, std::max(0.0F, delta_seconds)));
+                }
+                world_.variables[args[0] + ".range_state"] = range_state;
+                world_.variables[args[0] + ".target_distance"] = distance;
+                world_.variables[args[0] + ".avoidance_active"] = avoiding ? 1.0 : 0.0;
+            } else if (item.operation == "ai.perception" && args.size() >= 4) {
+                const auto observer = resolve_entity(args[0]);
+                const auto target = resolve_entity(args[1]);
+                if (observer == 0U || target == 0U || !world_.transforms.contains(observer) ||
+                    !world_.transforms.contains(target)) continue;
+                const double sight_range = std::max(0.0, argument_real(item, 2, 30.0));
+                const double memory_duration = std::max(0.0, argument_real(item, 3, 2.0));
+                const double field_of_view = std::clamp(argument_real(item, 4, 360.0), 0.0, 360.0);
+                const double hearing_range = std::max(0.0, argument_real(item, 5, 0.0));
+                const double hearing_threshold = std::max(0.0, argument_real(item, 6, 0.75));
+                const auto observer_position = world_.transforms.at(observer).position;
+                const auto target_position = world_.transforms.at(target).position;
+                const auto sight_line = subtract(target_position, observer_position);
+                const double distance = vector_length(sight_line);
+                auto planar_sight_line = sight_line;
+                planar_sight_line.y = 0.0;
+                const auto direction_to_target = normalize(planar_sight_line, {0.0, 0.0, 1.0});
+                const double yaw = static_cast<double>(world_.transforms.at(observer).rotation.y) *
+                    0.017453292519943295;
+                const WorldVector3 forward{std::sin(yaw), 0.0, std::cos(yaw)};
+                const double half_fov_cos = std::cos(
+                    std::min(180.0, field_of_view * 0.5) * 0.017453292519943295);
+                const bool within_field_of_view = field_of_view >= 359.999 ||
+                    dot(forward, direction_to_target) >= half_fov_cos;
+                PhysicsRayHit hit{};
+                const bool occluded = distance > 1.0e-8 && raycast(
+                    add(observer_position, {0.0, 0.8, 0.0}), sight_line, distance,
+                    hit, 0xFFFFFFFFU, observer, true) && hit.entity != target;
+                const bool visible = distance <= sight_range && within_field_of_view && !occluded;
+                double noise_level = 0.0;
+                if (const auto explicit_noise = world_.variables.find(args[1] + ".noise_level");
+                    explicit_noise != world_.variables.end())
+                    noise_level = std::max(0.0, explicit_noise->second);
+                if (const auto body = world_.rigid_bodies.find(target); body != world_.rigid_bodies.end()) {
+                    const auto velocity = body->second.velocity;
+                    noise_level = std::max(noise_level, std::sqrt(
+                        velocity.x * velocity.x + velocity.z * velocity.z));
+                }
+                const bool heard = !visible && hearing_range > 0.0 && distance <= hearing_range &&
+                    noise_level >= hearing_threshold;
+                const std::string memory_key = args[0] + "->" + args[1];
+                auto& memory = ai_perception_memory_seconds_[memory_key];
+                auto& was_known = ai_perception_known_[memory_key];
+                if (visible || heard) memory = memory_duration;
+                else memory = std::max(0.0, memory - std::max(0.0F, delta_seconds));
+                const bool known = visible || heard || memory > 0.0;
+                if (visible || heard) {
+                    world_.variables[args[0] + ".last_known_target_x"] = target_position.x;
+                    world_.variables[args[0] + ".last_known_target_y"] = target_position.y;
+                    world_.variables[args[0] + ".last_known_target_z"] = target_position.z;
+                    world_.variables[args[0] + ".has_last_known_target"] = 1.0;
+                }
+                world_.variables[args[0] + ".target_visible"] = visible ? 1.0 : 0.0;
+                world_.variables[args[0] + ".target_heard"] = heard ? 1.0 : 0.0;
+                world_.variables[args[0] + ".target_known"] = known ? 1.0 : 0.0;
+                world_.variables[args[0] + ".perception_state"] = visible ? 2.0 : (known ? 1.0 : 0.0);
+                world_.variables[args[0] + ".perception_stimulus"] = visible ? 2.0 : (heard ? 1.0 : 0.0);
+                world_.variables[args[0] + ".perception_memory"] = memory;
+                world_.variables[args[0] + ".perceived_distance"] = distance;
+                world_.variables[args[0] + ".target_noise"] = noise_level;
+                if (known && !was_known)
+                    world_.events.push_back("TargetDetected:" + args[0] + ":" + args[1]);
+                else if (!known && was_known)
+                    world_.events.push_back("TargetLost:" + args[0] + ":" + args[1]);
+                was_known = known;
             } else if (item.operation == "character.ragdoll" && args.size() >= 2) {
                 const auto id = resolve_entity(args[0]);
                 if (!enter_ragdoll(args[1], id, argument_real(item, 2, 0.15),
@@ -1842,11 +5150,40 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                     terrain.snap_distance=std::clamp(argument_real(item,7,0.25),0.0,0.5);
                     terrain.maximum_slope=std::clamp(argument_real(item,8,45.0),0.0,60.0);
                 }
-                const double stance_scale = effective_stance==2 ? 0.15 : (effective_stance==1 ? 0.32 : 1.0);
                 // Preserve requested travel speed along an incline, rather than
                 // increasing total speed by treating its vertical rise as free.
                 const double terrain_speed=terrain_characters_.contains(id)&&terrain_characters_.at(id).grounded?terrain_characters_.at(id).ground_normal.y:1.0;
-                const double speed = std::max(0.0, argument_real(item, 1, 5.5)) * stance_scale * terrain_speed;
+                const double maximum_speed=std::max(0.0,argument_real(item,1,5.5));
+                // Match controller travel to the capture's real gait speed.
+                // Driving every direction at one generic speed made lateral
+                // walk play more than three times faster than lateral run.
+                double captured_speed=0.0;
+                if(const auto active=world_.animation_clips.find(active_animation_id_);
+                   active!=world_.animation_clips.end()){
+                    captured_speed=active->second.reference_speed;
+                    if(captured_speed>0.0&&directional_blend_weight_>1.0e-6&&
+                       !directional_blend_animation_id_.empty()){
+                        const auto secondary=world_.animation_clips.find(directional_blend_animation_id_);
+                        if(secondary!=world_.animation_clips.end()&&secondary->second.reference_speed>0.0)
+                            captured_speed+=(secondary->second.reference_speed-captured_speed)*directional_blend_weight_;
+                    }
+                }
+                const bool captured_crawl=active_animation_id_.rfind("tc_crawl",0)==0;
+                const bool captured_crouch=active_animation_id_.rfind("tc_crouch",0)==0;
+                double requested_gait_speed=0.0;
+                if(effective_stance==2)
+                    requested_gait_speed=captured_crawl&&captured_speed>0.0?captured_speed:0.39;
+                else if(effective_stance==1)
+                    requested_gait_speed=captured_crouch&&captured_speed>0.0?captured_speed:0.68;
+                else if(sprint_pressed_&&sprint_allowed_)
+                    // Force entry into the high gait from a walk, then lock to
+                    // the chosen run/sprint capture once it is active.
+                    requested_gait_speed=(active_animation_id_.rfind("tc_run",0)==0||
+                                          active_animation_id_.rfind("tc_sprint",0)==0)&&captured_speed>0.0?
+                        captured_speed:maximum_speed;
+                else
+                    requested_gait_speed=captured_speed>0.0&&captured_speed<2.4?captured_speed:std::min(2.2,maximum_speed);
+                const double speed=std::min(maximum_speed,requested_gait_speed)*terrain_speed;
                 double acceleration = std::max(0.0, argument_real(item, 2, 30.0));
                 const double deceleration = std::max(0.0, argument_real(item, 3, 38.0));
                 const double air_control = std::clamp(argument_real(item, 4, 0.35), 0.0, 1.0);
@@ -1905,15 +5242,20 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                         const WorldVector3 proposed{
                             body.velocity.x * delta_seconds, 0.0, body.velocity.z * delta_seconds,
                         };
+                        const WorldVector3 capsule_offset = collider->second.world_up
+                            ? collider->second.center_offset
+                            : rotate_local_vector(collider->second.center_offset, world_.transforms.at(id).rotation);
+                        const WorldVector3 capsule_center = add(world_.transforms.at(id).position, capsule_offset);
                         const CharacterMoveResult safe_move = move_capsule(
-                            world_.transforms.at(id).position, proposed,
+                            capsule_center, proposed,
                             collider->second.radius, collider->second.half_height,
                             0.005, 4, collider->second.mask, id);
                         ++profile_.character_sweep_queries;
                         profile_.character_sweep_hits += safe_move.hits.size();
-                        body.velocity.x = (safe_move.position.x - world_.transforms.at(id).position.x) /
+                        const WorldVector3 safe_entity_position = subtract(safe_move.position, capsule_offset);
+                        body.velocity.x = (safe_entity_position.x - world_.transforms.at(id).position.x) /
                             static_cast<double>(delta_seconds);
-                        body.velocity.z = (safe_move.position.z - world_.transforms.at(id).position.z) /
+                        body.velocity.z = (safe_entity_position.z - world_.transforms.at(id).position.z) /
                             static_cast<double>(delta_seconds);
                     }
                 }
@@ -1957,6 +5299,1034 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                     character_landing_grace_seconds_[id] = 0.0;
                     world_.events.push_back("CharacterJump:" + args[0]);
                 }
+            } else if (item.operation == "vehicle.drive" && args.size() >= 7) {
+                const auto id = resolve_entity(args[0]);
+                if (id == 0U || !world_.rigid_bodies.contains(id) || !world_.transforms.contains(id))
+                    throw std::runtime_error("vehicle rigid body not found: " + args[0]);
+                auto& body = world_.rigid_bodies.at(id);
+                auto& transform = world_.transforms.at(id);
+                const double maximum_speed = std::max(0.0, argument_real(item, 1, 32.0));
+                const double acceleration = std::max(0.0, argument_real(item, 2, 14.0));
+                const double braking = std::max(0.0, argument_real(item, 3, 22.0));
+                const double steering_rate = std::max(0.0, argument_real(item, 4, 85.0));
+                const double drag = std::max(0.0, argument_real(item, 5, 1.2));
+                const double handbrake = std::max(0.0, argument_real(item, 6, 40.0));
+                const double yaw = static_cast<double>(transform.rotation.y) * 0.017453292519943295;
+                WorldVector3 forward{std::sin(yaw), 0.0, std::cos(yaw)};
+                double speed = dot(body.velocity, forward);
+                const double throttle = vehicle_controls_explicit_ ?
+                    static_cast<double>(vehicle_throttle_ - vehicle_brake_) :
+                    static_cast<double>(input_axis_.y);
+                const double steering = vehicle_controls_explicit_ ?
+                    static_cast<double>(vehicle_steering_) : static_cast<double>(input_axis_.x);
+                world_.variables[args[0] + ".throttle"] = vehicle_controls_explicit_ ? vehicle_throttle_ :
+                    std::max(0.0, throttle);
+                world_.variables[args[0] + ".brake"] = vehicle_controls_explicit_ ? vehicle_brake_ :
+                    std::max(0.0, -throttle);
+                world_.variables[args[0] + ".steering"] = steering;
+                const double step = std::max(0.0F, delta_seconds);
+                if (vehicle_reset_pressed_ && !vehicle_reset_was_pressed_ && spawn_transforms_.contains(id)) {
+                    transform = spawn_transforms_.at(id);
+                    body.velocity = {};
+                    body.angular_velocity = {};
+                    speed = 0.0;
+                    world_.events.push_back("VehicleReset:" + args[0]);
+                }
+                if (vehicle_headlights_pressed_ && !vehicle_headlights_was_pressed_) {
+                    const std::string headlights_key = args[0] + ".headlights";
+                    world_.variables[headlights_key] = world_.variables[headlights_key] > 0.5 ? 0.0 : 1.0;
+                    const bool enabled = world_.variables[headlights_key] > 0.5;
+                    std::size_t affected_lights = 0U;
+                    for (auto& [light_entity, light] : world_.lights) {
+                        const auto role = world_.roles.find(light_entity);
+                        const auto attachment = world_.attachments.find(light_entity);
+                        if (role == world_.roles.end() || role->second != "vehicle_headlight" ||
+                            attachment == world_.attachments.end() || attachment->second.parent != id)
+                            continue;
+                        light.enabled = enabled;
+                        ++affected_lights;
+                    }
+                    world_.variables[args[0] + ".headlight_count"] =
+                        static_cast<double>(affected_lights);
+                    world_.events.push_back("VehicleHeadlights:" + args[0]);
+                }
+                const double target_speed = throttle * maximum_speed;
+                const double rate = (jump_pressed_ || vehicle_handbrake_pressed_) ? handbrake :
+                    (std::fabs(target_speed) > std::fabs(speed) ? acceleration : braking);
+                const double maximum_change = rate * step;
+                speed += std::clamp(target_speed - speed, -maximum_change, maximum_change);
+                if (std::fabs(throttle) < 1.0e-4)
+                    speed *= std::exp(-drag * step);
+                const double speed_ratio = maximum_speed > 1.0e-6 ?
+                    std::clamp(std::fabs(speed) / maximum_speed, 0.0, 1.0) : 0.0;
+                const double travel_direction = speed < 0.0 ? -1.0 : 1.0;
+                transform.rotation.y += static_cast<float>(steering * steering_rate *
+                    (0.18 + 0.82 * speed_ratio) * travel_direction * step);
+                const double updated_yaw = static_cast<double>(transform.rotation.y) * 0.017453292519943295;
+                forward = {std::sin(updated_yaw), 0.0, std::cos(updated_yaw)};
+                body.velocity.x = forward.x * speed;
+                body.velocity.z = forward.z * speed;
+                body.sleeping = false;
+                world_.variables[args[0] + ".speed"] = speed;
+                world_.variables[args[0] + ".speed_kph"] = std::fabs(speed) * 3.6;
+            } else if (item.operation == "vehicle.suspension" && args.size() >= 7) {
+                const auto id = resolve_entity(args[0]);
+                if (id == 0U || !world_.rigid_bodies.contains(id) || !world_.transforms.contains(id) ||
+                    !world_.colliders.contains(id))
+                    throw std::runtime_error("vehicle suspension target not found: " + args[0]);
+                auto& body = world_.rigid_bodies.at(id);
+                const auto& transform = world_.transforms.at(id);
+                const auto& collider = world_.colliders.at(id);
+                const double radius = std::max(0.01, argument_real(item, 1, 0.34));
+                const double rest_length = std::max(0.0, argument_real(item, 2, 0.32));
+                const double travel = std::max(0.0, argument_real(item, 3, 0.18));
+                const double stiffness = std::max(0.0, argument_real(item, 4, 32000.0));
+                const double damping = std::max(0.0, argument_real(item, 5, 4200.0));
+                const double anti_roll = std::max(0.0, argument_real(item, 6, 7500.0));
+                const double step = std::max(1.0e-6F, delta_seconds);
+                const double ray_length = radius + rest_length + travel;
+                const WorldVector3 center = add(
+                    transform.position, rotate_local_vector(collider.center_offset, transform.rotation));
+                const double half_width = std::max(0.2, collider.half_extents.x * 0.82);
+                const double half_length = std::max(0.3, collider.half_extents.z * 0.68);
+                const std::array<WorldVector3, 4> local_mounts{{
+                    {-half_width, 0.0, half_length}, {half_width, 0.0, half_length},
+                    {-half_width, 0.0, -half_length}, {half_width, 0.0, -half_length},
+                }};
+                auto previous_it = vehicle_suspension_lengths_.try_emplace(
+                    id, std::array<double, 4>{rest_length, rest_length, rest_length, rest_length}).first;
+                auto& previous = previous_it->second;
+                std::array<double, 4> compressions{};
+                int grounded = 0;
+                double compression_sum = 0.0;
+                WorldVector3 torque{};
+                for (std::size_t wheel = 0; wheel < local_mounts.size(); ++wheel) {
+                    const WorldVector3 mount = add(center, rotate_local_vector(local_mounts[wheel], transform.rotation));
+                    PhysicsRayHit hit{};
+                    const bool on_ground = raycast(
+                        mount, {0.0, -1.0, 0.0}, ray_length, hit, 0xFFFFFFFFU, id, true);
+                    const double length = on_ground ?
+                        std::clamp(hit.distance - radius, 0.0, rest_length + travel) : rest_length + travel;
+                    const double compression = on_ground ? rest_length - length : -travel;
+                    const double damper_velocity = (previous[wheel] - length) / step;
+                    previous[wheel] = length;
+                    compressions[wheel] = compression;
+                    if (!on_ground) continue;
+                    ++grounded;
+                    compression_sum += compression;
+                    const double force_amount = std::max(0.0, stiffness * compression + damping * damper_velocity);
+                    const WorldVector3 force = scale(hit.normal, force_amount);
+                    body.velocity = add(body.velocity, scale(force, step / std::max(1.0, body.mass)));
+                    torque = add(torque, cross(subtract(mount, center), force));
+                }
+                const double front_roll = compressions[0] - compressions[1];
+                const double rear_roll = compressions[2] - compressions[3];
+                torque.z += (front_roll + rear_roll) * anti_roll;
+                const double angular_scale = step * 0.05;
+                body.angular_velocity.x += torque.x * angular_scale / std::max(body.inertia_diagonal.x, body.mass);
+                body.angular_velocity.y += torque.y * angular_scale / std::max(body.inertia_diagonal.y, body.mass);
+                body.angular_velocity.z += torque.z * angular_scale / std::max(body.inertia_diagonal.z, body.mass);
+                body.sleeping = false;
+                world_.variables[args[0] + ".grounded_wheels"] = grounded;
+                world_.variables[args[0] + ".suspension_compression"] =
+                    grounded > 0 ? compression_sum / grounded : -travel;
+            } else if (item.operation == "race.time_trial" && args.size() >= 2) {
+                const auto vehicle = resolve_entity(args[0]);
+                if (vehicle == 0U || !world_.transforms.contains(vehicle))
+                    throw std::runtime_error("time-trial vehicle not found: " + args[0]);
+                std::vector<EntityId> checkpoints;
+                for (const auto& [entity, role] : world_.roles)
+                    if (role == "race_checkpoint" && world_.transforms.contains(entity)) checkpoints.push_back(entity);
+                std::sort(checkpoints.begin(), checkpoints.end(), [this](EntityId first, EntityId second) {
+                    return world_.name(first) < world_.name(second);
+                });
+                if (checkpoints.empty()) throw std::runtime_error("time trial has no race checkpoints");
+                const std::string prefix = args[0] + ".time_trial.";
+                auto& elapsed = world_.variables[prefix + "lap_time"];
+                auto& current = world_.variables[prefix + "checkpoint"];
+                auto& best = world_.variables[prefix + "best_time"];
+                elapsed += std::max(0.0F, delta_seconds);
+                const std::size_t index = std::min(
+                    static_cast<std::size_t>(std::max(0.0, std::floor(current))), checkpoints.size() - 1U);
+                const auto delta = subtract(
+                    world_.transforms.at(vehicle).position, world_.transforms.at(checkpoints[index]).position);
+                const double radius = std::max(0.1, argument_real(item, 1, 2.5));
+                const auto checkpoint_collider = world_.colliders.find(checkpoints[index]);
+                const bool reached = checkpoint_collider != world_.colliders.end() &&
+                    checkpoint_collider->second.trigger
+                        ? trigger_overlaps_.contains({checkpoints[index], vehicle})
+                        : vector_length(delta) <= radius;
+                if (reached) {
+                    world_.events.push_back("RaceCheckpoint:" + std::to_string(index + 1U));
+                    if (index + 1U >= checkpoints.size()) {
+                        if (best <= 0.0 || elapsed < best) best = elapsed;
+                        world_.events.push_back("RaceLapComplete:" + args[0]);
+                        elapsed = 0.0;
+                        current = 0.0;
+                    } else {
+                        current = static_cast<double>(index + 1U);
+                    }
+                }
+            } else if (item.operation == "xr.teleport" && args.size() >= 2) {
+                const auto origin = resolve_entity(args[0]);
+                if (origin == 0U || !world_.transforms.contains(origin))
+                    throw std::runtime_error("XR origin not found: " + args[0]);
+                const bool teleport_pressed = xr_teleport_pressed_ || jump_pressed_;
+                const bool teleport_was_pressed = xr_teleport_was_pressed_ || jump_was_pressed_;
+                if (teleport_pressed && !teleport_was_pressed) {
+                    auto& transform = world_.transforms.at(origin);
+                    const double yaw = static_cast<double>(transform.rotation.y) * 0.017453292519943295;
+                    const double distance = std::max(0.0, argument_real(item, 1, 4.0));
+                    const WorldVector3 delta{std::sin(yaw) * distance, 0.0, std::cos(yaw) * distance};
+                    if (const auto collider = world_.colliders.find(origin); collider != world_.colliders.end() &&
+                        collider->second.shape == ColliderShape::capsule) {
+                        const auto& shape = collider->second;
+                        const WorldVector3 offset = shape.world_up ? shape.center_offset :
+                            rotate_local_vector(shape.center_offset, transform.rotation);
+                        const auto moved = move_capsule(
+                            add(transform.position, offset), delta, shape.radius, shape.half_height,
+                            0.01, 4, shape.mask, origin);
+                        transform.position = subtract(moved.position, offset);
+                    } else {
+                        transform.position = add(transform.position, delta);
+                    }
+                    if (auto body = world_.rigid_bodies.find(origin); body != world_.rigid_bodies.end())
+                        body->second.velocity = {};
+                    world_.events.push_back("XRTeleport:" + args[0]);
+                }
+            } else if (item.operation == "xr.grab" && args.size() >= 2) {
+                const auto origin = resolve_entity(args[0]);
+                if (origin == 0U || !world_.transforms.contains(origin))
+                    throw std::runtime_error("XR origin not found: " + args[0]);
+                const bool grab_pressed = xr_grab_pressed_ || melee_pressed_;
+                const bool grab_was_pressed = xr_grab_was_pressed_ || melee_was_pressed_;
+                if (grab_pressed && !grab_was_pressed) {
+                    const double radius = std::max(0.0, argument_real(item, 1, 2.0));
+                    EntityId closest = 0U;
+                    double closest_distance = radius;
+                    for (const auto& [entity, role] : world_.roles) {
+                        if (role != "grabbable" || !world_.transforms.contains(entity)) continue;
+                        const double distance = vector_length(subtract(
+                            world_.transforms.at(entity).position, world_.transforms.at(origin).position));
+                        if (distance <= closest_distance) { closest = entity; closest_distance = distance; }
+                    }
+                    if (closest != 0U) {
+                        xr_grabbed_entities_[origin] = closest;
+                        world_.events.push_back("XRGrab:" + world_.name(closest));
+                    }
+                }
+                if (!grab_pressed && grab_was_pressed) {
+                    if (const auto held = xr_grabbed_entities_.find(origin); held != xr_grabbed_entities_.end()) {
+                        world_.events.push_back("XRRelease:" + world_.name(held->second));
+                        xr_grabbed_entities_.erase(held);
+                    }
+                }
+                if (const auto held = xr_grabbed_entities_.find(origin);
+                    held != xr_grabbed_entities_.end() && world_.transforms.contains(held->second)) {
+                    const auto& origin_transform = world_.transforms.at(origin);
+                    const double yaw = static_cast<double>(origin_transform.rotation.y) * 0.017453292519943295;
+                    world_.transforms.at(held->second).position = add(
+                        origin_transform.position, {std::sin(yaw), 1.1, std::cos(yaw)});
+                    if (auto body = world_.rigid_bodies.find(held->second); body != world_.rigid_bodies.end()) {
+                        body->second.velocity = {};
+                        body->second.sleeping = false;
+                    }
+                }
+            } else if (item.operation == "ar.place" && args.size() >= 3) {
+                const auto session = resolve_entity(args[0]);
+                const auto placeable = resolve_entity(args[1]);
+                if (session == 0U || placeable == 0U || !world_.transforms.contains(session) ||
+                    !world_.transforms.contains(placeable))
+                    throw std::runtime_error("AR session or placeable not found");
+                const bool place_pressed = ar_place_pressed_ || jump_pressed_;
+                const bool place_was_pressed = ar_place_was_pressed_ || jump_was_pressed_;
+                if (place_pressed && !place_was_pressed) {
+                    const auto& session_transform = world_.transforms.at(session);
+                    const double yaw = static_cast<double>(session_transform.rotation.y) * 0.017453292519943295;
+                    const double distance = std::max(0.0, argument_real(item, 2, 2.0));
+                    world_.transforms.at(placeable).position = add(
+                        session_transform.position, {std::sin(yaw) * distance, 0.5, std::cos(yaw) * distance});
+                    world_.variables[args[0] + ".placements"] += 1.0;
+                    world_.events.push_back("ARPlace:" + args[1]);
+                }
+            } else if (item.operation == "ar.reset_session" && !args.empty()) {
+                const auto session = resolve_entity(args[0]);
+                if (session == 0U) throw std::runtime_error("AR session not found: " + args[0]);
+                const bool reset_pressed = ar_reset_pressed_ || melee_pressed_;
+                const bool reset_was_pressed = ar_reset_was_pressed_ || melee_was_pressed_;
+                if (reset_pressed && !reset_was_pressed) {
+                    world_.variables[args[0] + ".placements"] = 0.0;
+                    world_.events.push_back("ARSessionReset:" + args[0]);
+                }
+            } else if (item.operation == "combat.weapon_inventory" && args.size() >= 10) {
+                const auto shooter = resolve_entity(args[0]);
+                if (shooter == 0U || !world_.transforms.contains(shooter))
+                    throw std::runtime_error("weapon inventory shooter not found: " + args[0]);
+                auto [slots_it, inserted] = combat_weapon_slots_.try_emplace(shooter);
+                auto& slots = slots_it->second;
+                if (inserted || slots.empty()) {
+                    slots = {
+                        {args[1], std::max(1, static_cast<int>(argument_number(item, 2, 30.0F))),
+                         std::max(0, static_cast<int>(argument_number(item, 3, 120.0F))), 0.0, 0.0, 0.0, true},
+                        {args[4], std::max(1, static_cast<int>(argument_number(item, 5, 6.0F))),
+                         std::max(0, static_cast<int>(argument_number(item, 6, 18.0F))),
+                         std::max(0.0, argument_real(item, 7, 80.0)),
+                         std::max(0.1, argument_real(item, 8, 22.0)),
+                         std::max(0.01, argument_real(item, 9, 0.75)),
+                         args.size() <= 10 || argument_number(item, 10, 1.0F) > 0.5F},
+                    };
+                    combat_weapon_magazines_[shooter] = {
+                        slots[0].magazine_capacity, slots[1].magazine_capacity};
+                    combat_weapon_reserves_[shooter] = {
+                        slots[0].reserve_capacity, slots[1].reserve_capacity};
+                    combat_active_weapon_indices_[shooter] = 0U;
+                    combat_magazine_ammo_[shooter] = slots[0].magazine_capacity;
+                    combat_reserve_ammo_[shooter] = slots[0].reserve_capacity;
+                    world_.events.push_back("WeaponEquipped:" + args[0] + ":" + slots[0].id);
+                }
+                auto& active_index = combat_active_weapon_indices_[shooter];
+                auto& magazines = combat_weapon_magazines_[shooter];
+                auto& reserves = combat_weapon_reserves_[shooter];
+                active_index = std::min(active_index, slots.size() - 1U);
+                magazines[active_index] = combat_magazine_ammo_[shooter];
+                reserves[active_index] = combat_reserve_ammo_[shooter];
+                if (combat_weapon_switch_direction_ != 0 && slots.size() > 1U) {
+                    const auto count = static_cast<int>(slots.size());
+                    const auto previous_index = active_index;
+                    for (int attempt = 0; attempt < count; ++attempt) {
+                        active_index = static_cast<std::size_t>((static_cast<int>(active_index) +
+                            combat_weapon_switch_direction_ + count) % count);
+                        if (slots[active_index].unlocked) break;
+                    }
+                    if (active_index != previous_index && slots[active_index].unlocked) {
+                        combat_magazine_ammo_[shooter] = magazines[active_index];
+                        combat_reserve_ammo_[shooter] = reserves[active_index];
+                        combat_reload_seconds_[shooter] = 0.0;
+                        combat_fire_cooldown_seconds_[shooter] = 0.0;
+                        world_.events.push_back("WeaponSwitched:" + args[0] + ":" + slots[active_index].id);
+                    }
+                }
+                world_.variables[args[0] + ".weapon_index"] = static_cast<double>(active_index);
+                world_.variables[args[0] + ".weapon_number"] = static_cast<double>(active_index + 1U);
+                world_.variables[args[0] + ".weapon_count"] = static_cast<double>(std::count_if(
+                    slots.begin(), slots.end(), [](const CombatWeaponSlot& slot) { return slot.unlocked; }));
+            } else if (item.operation == "combat.weapon_pickup" && args.size() >= 4) {
+                const auto shooter = resolve_entity(args[0]);
+                if (shooter == 0U || !world_.transforms.contains(shooter))
+                    throw std::runtime_error("weapon pickup shooter not found: " + args[0]);
+                const auto pickup = resolve_entity(args[1]);
+                if (pickup == 0U || !world_.transforms.contains(pickup)) continue;
+                const double radius = std::max(0.0, argument_real(item, 3, 1.5));
+                if (vector_length(subtract(
+                        world_.transforms.at(pickup).position,
+                        world_.transforms.at(shooter).position)) > radius) continue;
+                const auto slots_it = combat_weapon_slots_.find(shooter);
+                if (slots_it == combat_weapon_slots_.end())
+                    throw std::runtime_error("weapon pickup requires an initialized inventory: " + args[0]);
+                auto& slots = slots_it->second;
+                const auto slot_it = std::find_if(slots.begin(), slots.end(), [&](const CombatWeaponSlot& slot) {
+                    return slot.id == args[2];
+                });
+                if (slot_it == slots.end())
+                    throw std::runtime_error("weapon pickup references an unknown weapon: " + args[2]);
+                const auto index = static_cast<std::size_t>(std::distance(slots.begin(), slot_it));
+                auto& magazines = combat_weapon_magazines_[shooter];
+                auto& reserves = combat_weapon_reserves_[shooter];
+                slot_it->unlocked = true;
+                magazines[index] = slot_it->magazine_capacity;
+                reserves[index] = slot_it->reserve_capacity;
+                combat_active_weapon_indices_[shooter] = index;
+                combat_magazine_ammo_[shooter] = magazines[index];
+                combat_reserve_ammo_[shooter] = reserves[index];
+                combat_reload_seconds_[shooter] = 0.0;
+                combat_fire_cooldown_seconds_[shooter] = 0.0;
+                world_.variables[args[0] + ".weapon_index"] = static_cast<double>(index);
+                world_.variables[args[0] + ".weapon_number"] = static_cast<double>(index + 1U);
+                world_.variables[args[0] + ".weapon_count"] = static_cast<double>(std::count_if(
+                    slots.begin(), slots.end(), [](const CombatWeaponSlot& slot) { return slot.unlocked; }));
+                world_.events.push_back("WeaponAcquired:" + args[0] + ":" + slot_it->id);
+                world_.events.push_back("WeaponEquipped:" + args[0] + ":" + slot_it->id);
+                world_.destroy_entity(pickup);
+            } else if (item.operation == "combat.weapon_state" && args.size() >= 5) {
+                const auto shooter = resolve_entity(args[0]);
+                if (shooter == 0U || !world_.transforms.contains(shooter))
+                    throw std::runtime_error("combat shooter not found: " + args[0]);
+                int capacity = std::max(1, static_cast<int>(argument_number(item, 1, 30.0F)));
+                int reserve_capacity = std::max(0, static_cast<int>(argument_number(item, 2, 120.0F)));
+                if (const auto slots = combat_weapon_slots_.find(shooter);
+                    slots != combat_weapon_slots_.end() && !slots->second.empty()) {
+                    const auto index = std::min(
+                        combat_active_weapon_indices_[shooter], slots->second.size() - 1U);
+                    capacity = slots->second[index].magazine_capacity;
+                    reserve_capacity = slots->second[index].reserve_capacity;
+                }
+                const double reload_duration = std::max(0.0, argument_real(item, 3, 1.5));
+                const bool auto_reload = argument_number(item, 4, 1.0F) > 0.5F;
+                auto& ammo = combat_magazine_ammo_.try_emplace(shooter, capacity).first->second;
+                auto& reserve = combat_reserve_ammo_.try_emplace(shooter, reserve_capacity).first->second;
+                ammo = std::clamp(ammo, 0, capacity);
+                reserve = std::clamp(reserve, 0, reserve_capacity);
+                combat_reserve_capacity_[shooter] = reserve_capacity;
+                combat_reload_duration_seconds_[shooter] = reload_duration;
+                combat_managed_weapons_.insert(shooter);
+                const double hip_fov = args.size() > 6 ?
+                    std::clamp(argument_real(item, 6, 58.0), 10.0, 150.0) : 58.0;
+                const double aim_fov = args.size() > 7 ?
+                    std::clamp(argument_real(item, 7, 42.0), 10.0, hip_fov) : hip_fov;
+                const double aim_speed = args.size() > 8 ?
+                    std::max(0.0, argument_real(item, 8, 72.0)) : 72.0;
+                const double hip_spread = args.size() > 9 ?
+                    std::max(0.0, argument_real(item, 9, 1.25)) : 0.0;
+                const double aim_spread = args.size() > 10 ?
+                    std::clamp(argument_real(item, 10, 0.18), 0.0, hip_spread) : hip_spread;
+                double aim_alpha = combat_aim_pressed_ ? 1.0 : 0.0;
+                if (args.size() > 5 && !args[5].empty()) {
+                    const auto camera_entity = resolve_entity(args[5]);
+                    if (camera_entity == 0U || !world_.cameras.contains(camera_entity))
+                        throw std::runtime_error("combat aim camera not found: " + args[5]);
+                    auto& field_of_view = world_.cameras.at(camera_entity).field_of_view_degrees;
+                    const double target_fov = combat_aim_pressed_ ? aim_fov : hip_fov;
+                    const double maximum_step = aim_speed * std::max(0.0F, delta_seconds);
+                    const double difference = target_fov - static_cast<double>(field_of_view);
+                    field_of_view = static_cast<float>(field_of_view +
+                        std::clamp(difference, -maximum_step, maximum_step));
+                    const double fov_range = std::max(1.0e-6, hip_fov - aim_fov);
+                    aim_alpha = std::clamp((hip_fov - field_of_view) / fov_range, 0.0, 1.0);
+                }
+                combat_spread_degrees_[shooter] = hip_spread + (aim_spread - hip_spread) * aim_alpha;
+                const bool was_aiming = combat_was_aiming_[shooter];
+                if (combat_aim_pressed_ != was_aiming)
+                    world_.events.push_back(std::string(combat_aim_pressed_ ? "WeaponAimStarted:" : "WeaponAimEnded:") + args[0]);
+                combat_was_aiming_[shooter] = combat_aim_pressed_;
+                auto& reload_remaining = combat_reload_seconds_[shooter];
+                const bool manual_request = reload_pressed_ && !reload_was_pressed_;
+                const bool automatic_request = auto_reload && ammo == 0 && reserve > 0 && primary_action_pressed_;
+                bool started_reload = false;
+                if (reload_remaining <= 0.0 && ammo < capacity && reserve > 0 &&
+                    (manual_request || automatic_request)) {
+                    reload_remaining = reload_duration;
+                    started_reload = true;
+                    world_.events.push_back("WeaponReloadStarted:" + args[0]);
+                }
+                if (reload_remaining > 0.0 && !started_reload)
+                    reload_remaining = std::max(0.0, reload_remaining - std::max(0.0F, delta_seconds));
+                if ((started_reload && reload_duration <= 0.0) ||
+                    (!started_reload && reload_remaining <= 0.0 &&
+                     world_.variables[args[0] + ".reloading"] > 0.5)) {
+                    const int transferred = std::min(capacity - ammo, reserve);
+                    ammo += transferred;
+                    reserve -= transferred;
+                    reload_remaining = 0.0;
+                    world_.events.push_back("WeaponReloaded:" + args[0]);
+                }
+                const bool reloading = reload_remaining > 0.0;
+                world_.variables[args[0] + ".ammo"] = ammo;
+                world_.variables[args[0] + ".reserve_ammo"] = reserve;
+                world_.variables[args[0] + ".reloading"] = reloading ? 1.0 : 0.0;
+                world_.variables[args[0] + ".reload_progress"] = reloading && reload_duration > 0.0 ?
+                    std::clamp(1.0 - reload_remaining / reload_duration, 0.0, 1.0) : 0.0;
+                world_.variables[args[0] + ".can_fire"] = !reloading && ammo > 0 ? 1.0 : 0.0;
+                world_.variables[args[0] + ".aiming"] = combat_aim_pressed_ ? 1.0 : 0.0;
+                world_.variables[args[0] + ".aim_alpha"] = aim_alpha;
+                world_.variables[args[0] + ".spread_degrees"] = combat_spread_degrees_[shooter];
+            } else if (item.operation == "combat.fire_hitscan" && args.size() >= 5) {
+                const auto shooter = resolve_entity(args[0]);
+                if (shooter == 0U || !world_.transforms.contains(shooter))
+                    throw std::runtime_error("combat shooter not found: " + args[0]);
+                const int capacity = std::max(1, static_cast<int>(argument_number(item, 3, 30.0F)));
+                auto ammo_it = combat_magazine_ammo_.try_emplace(shooter, capacity).first;
+                auto& cooldown = combat_fire_cooldown_seconds_[shooter];
+                cooldown = std::max(0.0, cooldown - std::max(0.0F, delta_seconds));
+                const bool managed_weapon = combat_managed_weapons_.contains(shooter);
+                if (!managed_weapon && reload_pressed_ && !reload_was_pressed_) {
+                    ammo_it->second = capacity;
+                    world_.events.push_back("WeaponReloaded:" + args[0]);
+                }
+                const bool reloading = managed_weapon && combat_reload_seconds_[shooter] > 0.0;
+                if (primary_action_pressed_ && !reloading && cooldown <= 0.0 && ammo_it->second > 0) {
+                    --ammo_it->second;
+                    cooldown = std::max(0.01, argument_real(item, 4, 0.12));
+                    const auto& shooter_transform = world_.transforms.at(shooter);
+                    const auto sequence = ++combat_shot_sequences_[shooter];
+                    const auto spread_sample = [](std::uint64_t value) {
+                        value ^= value >> 30U;value *= 0xbf58476d1ce4e5b9ULL;
+                        value ^= value >> 27U;value *= 0x94d049bb133111ebULL;value ^= value >> 31U;
+                        return (static_cast<double>(value & 0xFFFFU) / 32767.5) - 1.0;
+                    };
+                    const double spread_radians = combat_spread_degrees_[shooter] * 0.017453292519943295;
+                    const double yaw = static_cast<double>(shooter_transform.rotation.y) * 0.017453292519943295 +
+                        spread_sample(sequence * 2U) * spread_radians;
+                    const double pitch = camera_orbit_pitch_degrees_ * 0.017453292519943295 +
+                        spread_sample(sequence * 2U + 1U) * spread_radians;
+                    const WorldVector3 direction{
+                        std::sin(yaw) * std::cos(pitch), -std::sin(pitch), std::cos(yaw) * std::cos(pitch),
+                    };
+                    const WorldVector3 origin = add(shooter_transform.position, {0.0, 1.2, 0.0});
+                    PhysicsRayHit hit{};
+                    if (raycast(origin, direction, std::max(0.1, argument_real(item, 2, 120.0)),
+                                hit, 0xFFFFFFFFU, shooter, true)) {
+                        const auto role = world_.roles.find(hit.entity);
+                        if (role != world_.roles.end() && role->second == "enemy") {
+                            const std::string enemy_name = world_.name(hit.entity);
+                            const std::string health_key = enemy_name + ".health";
+                            auto health = world_.variables.try_emplace(health_key, 100.0).first;
+                            health->second -= std::max(0.0, argument_real(item, 1, 34.0));
+                            world_.events.push_back("EnemyHit:" + enemy_name);
+                            if (health->second <= 0.0) {
+                                world_.variables[args[0] + ".score"] += 100.0;
+                                world_.events.push_back("EnemyDefeated:" + enemy_name);
+                                world_.destroy_entity(hit.entity);
+                            }
+                        }
+                    }
+                    world_.events.push_back("WeaponFired:" + args[0]);
+                }
+                world_.variables[args[0] + ".ammo"] = ammo_it->second;
+            } else if (item.operation == "combat.fire_projectile" && args.size() >= 6) {
+                const auto shooter = resolve_entity(args[0]);
+                if (shooter == 0U || !world_.transforms.contains(shooter))
+                    throw std::runtime_error("projectile shooter not found: " + args[0]);
+                const double step = std::max(0.0F, delta_seconds);
+                std::vector<EntityId> spent_projectiles;
+                std::vector<EntityId> defeated_enemies;
+                for (auto& [projectile, state] : combat_projectiles_) {
+                    state.remaining_seconds -= step;
+                    if (!world_.transforms.contains(projectile) || !world_.rigid_bodies.contains(projectile) ||
+                        state.remaining_seconds <= 0.0) {
+                        spent_projectiles.push_back(projectile);
+                        continue;
+                    }
+                    const auto& body = world_.rigid_bodies.at(projectile);
+                    const double distance = vector_length(body.velocity) * step;
+                    PhysicsRayHit hit{};
+                    if (distance > 1.0e-8 && raycast(
+                            world_.transforms.at(projectile).position, body.velocity, distance,
+                            hit, 0xFFFFFFFFU, projectile, true)) {
+                        if (hit.entity != state.owner) {
+                            if (state.target != 0U && hit.entity == state.target) {
+                                const std::string target_name = world_.name(hit.entity);
+                                const bool target_alive = world_.variables.find(target_name + ".alive") ==
+                                    world_.variables.end() || world_.variables[target_name + ".alive"] > 0.5;
+                                const bool target_vulnerable =
+                                    world_.variables[target_name + ".respawn_invulnerability"] <= 0.0;
+                                if (target_alive && target_vulnerable) {
+                                    auto health = world_.variables.try_emplace(target_name + ".health", 100.0).first;
+                                    health->second = std::max(0.0, health->second - state.damage);
+                                    world_.events.push_back("PlayerDamaged:" + target_name);
+                                    world_.events.push_back("EnemyProjectileHit:" +
+                                        world_.name(state.owner) + ":" + target_name);
+                                }
+                            } else if (state.target == 0U) {
+                                const auto role = world_.roles.find(hit.entity);
+                                if (role != world_.roles.end() && role->second == "enemy") {
+                                const std::string enemy_name = world_.name(hit.entity);
+                                auto health = world_.variables.try_emplace(enemy_name + ".health", 100.0).first;
+                                health->second -= state.damage;
+                                world_.events.push_back("EnemyHit:" + enemy_name);
+                                if (health->second <= 0.0 &&
+                                    std::find(defeated_enemies.begin(), defeated_enemies.end(), hit.entity) == defeated_enemies.end()) {
+                                    world_.variables[world_.name(state.owner) + ".score"] += 100.0;
+                                    world_.events.push_back("EnemyDefeated:" + enemy_name);
+                                    defeated_enemies.push_back(hit.entity);
+                                }
+                                }
+                            }
+                            spent_projectiles.push_back(projectile);
+                        }
+                    }
+                }
+                for (const auto entity : defeated_enemies) world_.destroy_entity(entity);
+                for (const auto entity : spent_projectiles) {
+                    combat_projectiles_.erase(entity);
+                    world_.destroy_entity(entity);
+                }
+
+                int capacity = std::max(1, static_cast<int>(argument_number(item, 4, 30.0F)));
+                double shot_damage = std::max(0.0, argument_real(item, 1, 34.0));
+                double projectile_speed = std::max(0.1, argument_real(item, 2, 42.0));
+                double shot_cooldown = std::max(0.01, argument_real(item, 5, 0.12));
+                if (const auto slots = combat_weapon_slots_.find(shooter);
+                    slots != combat_weapon_slots_.end() && !slots->second.empty()) {
+                    const auto index = std::min(
+                        combat_active_weapon_indices_[shooter], slots->second.size() - 1U);
+                    const auto& slot = slots->second[index];
+                    capacity = slot.magazine_capacity;
+                    if (slot.damage_override > 0.0) shot_damage = slot.damage_override;
+                    if (slot.projectile_speed_override > 0.0) projectile_speed = slot.projectile_speed_override;
+                    if (slot.cooldown_override > 0.0) shot_cooldown = slot.cooldown_override;
+                }
+                auto ammo = combat_magazine_ammo_.try_emplace(shooter, capacity).first;
+                auto& cooldown = combat_fire_cooldown_seconds_[shooter];
+                cooldown = std::max(0.0, cooldown - step);
+                const bool managed_weapon = combat_managed_weapons_.contains(shooter);
+                if (!managed_weapon && reload_pressed_ && !reload_was_pressed_) {
+                    ammo->second = capacity;
+                    world_.events.push_back("WeaponReloaded:" + args[0]);
+                }
+                const bool reloading = managed_weapon && combat_reload_seconds_[shooter] > 0.0;
+                if (primary_action_pressed_ && !reloading && cooldown <= 0.0 && ammo->second > 0) {
+                    --ammo->second;
+                    cooldown = shot_cooldown;
+                    const auto& shooter_transform = world_.transforms.at(shooter);
+                    const auto sequence = ++combat_shot_sequences_[shooter];
+                    const auto spread_sample = [](std::uint64_t value) {
+                        value ^= value >> 30U;value *= 0xbf58476d1ce4e5b9ULL;
+                        value ^= value >> 27U;value *= 0x94d049bb133111ebULL;value ^= value >> 31U;
+                        return (static_cast<double>(value & 0xFFFFU) / 32767.5) - 1.0;
+                    };
+                    const double spread_radians = combat_spread_degrees_[shooter] * 0.017453292519943295;
+                    const double yaw = static_cast<double>(shooter_transform.rotation.y) * 0.017453292519943295 +
+                        spread_sample(sequence * 2U) * spread_radians;
+                    const double pitch = camera_orbit_pitch_degrees_ * 0.017453292519943295 +
+                        spread_sample(sequence * 2U + 1U) * spread_radians;
+                    const WorldVector3 direction{
+                        std::sin(yaw) * std::cos(pitch), -std::sin(pitch), std::cos(yaw) * std::cos(pitch),
+                    };
+                    const std::string projectile_name = "Projectile_" + std::to_string(++combat_projectile_sequence_);
+                    const auto projectile = world_.create_entity(projectile_name);
+                    world_.roles[projectile] = "projectile";
+                    world_.transforms[projectile].position = add(
+                        shooter_transform.position, add({0.0, 1.2, 0.0}, scale(direction, 0.8)));
+                    Renderable renderable{};
+                    renderable.mesh_asset = "builtin:sphere";
+                    renderable.base_color = {1.0F, 0.42F, 0.05F};
+                    renderable.roughness = 0.25F;
+                    world_.renderables[projectile] = renderable;
+                    RigidBody body{};
+                    body.mass = 0.05;
+                    body.velocity = scale(direction, projectile_speed);
+                    body.gravity_scale = 0.0F;
+                    body.continuous_collision = true;
+                    body.allow_sleep = false;
+                    world_.rigid_bodies[projectile] = body;
+                    Collider collider{};
+                    collider.shape = ColliderShape::sphere;
+                    collider.radius = 0.08;
+                    collider.half_extents = {0.08, 0.08, 0.08};
+                    collider.trigger = true;
+                    world_.colliders[projectile] = collider;
+                    combat_projectiles_[projectile] = ProjectileState{
+                        shooter, 0U, shot_damage,
+                        std::max(0.05, argument_real(item, 3, 3.0)),
+                    };
+                    world_.events.push_back("ProjectileSpawned:" + projectile_name);
+                }
+                world_.variables[args[0] + ".ammo"] = ammo->second;
+            } else if (item.operation == "ai.respawn_enemy" && args.size() >= 6) {
+                const std::string& enemy_name = args[0];
+                const double maximum_health = std::max(1.0, argument_real(item, 4, 100.0));
+                const double respawn_delay = std::max(0.0, argument_real(item, 5, 3.0));
+                const auto existing = resolve_entity(enemy_name);
+                if (existing != 0U) {
+                    enemy_respawn_elapsed_seconds_[enemy_name] = 0.0;
+                    world_.variables.try_emplace(enemy_name + ".health", maximum_health);
+                    continue;
+                }
+                auto& elapsed = enemy_respawn_elapsed_seconds_[enemy_name];
+                elapsed += std::max(0.0F, delta_seconds);
+                world_.variables[enemy_name + ".respawn_remaining"] =
+                    std::max(0.0, respawn_delay - elapsed);
+                if (elapsed + 1.0e-9 < respawn_delay) continue;
+                const auto enemy = world_.create_entity(enemy_name);
+                world_.roles[enemy] = "enemy";
+                world_.transforms[enemy].position = {
+                    argument_real(item, 1, 0.0), argument_real(item, 2, 1.0), argument_real(item, 3, 0.0),
+                };
+                RigidBody body{};
+                body.mass = 80.0;
+                body.linear_damping = 0.1F;
+                world_.rigid_bodies[enemy] = body;
+                Collider collider{};
+                collider.shape = ColliderShape::box;
+                collider.half_extents = {0.55, 0.9, 0.55};
+                world_.colliders[enemy] = collider;
+                world_.variables[enemy_name + ".health"] = maximum_health;
+                world_.variables[enemy_name + ".respawn_remaining"] = 0.0;
+                elapsed = 0.0;
+                world_.events.push_back("EnemyRespawned:" + enemy_name);
+            } else if (item.operation == "gameplay.arena_match" && args.size() >= 4) {
+                const auto player = resolve_entity(args[0]);
+                if (player == 0U)
+                    throw std::runtime_error("arena match player not found: " + args[0]);
+                const double duration = std::max(1.0, argument_real(item, 1, 180.0));
+                const double score_limit = std::max(1.0, argument_real(item, 2, 1000.0));
+                const double restart_delay = std::max(0.0, argument_real(item, 3, 5.0));
+                const double step = std::max(0.0F, delta_seconds);
+                auto& match_over = arena_match_over_[player];
+                auto& elapsed = arena_match_elapsed_seconds_[player];
+                auto& restart_elapsed = arena_match_restart_elapsed_seconds_[player];
+                if (!match_over) {
+                    elapsed = std::min(duration, elapsed + step);
+                    world_.variables[args[0] + ".match_remaining"] = std::max(0.0, duration - elapsed);
+                    world_.variables[args[0] + ".match_over"] = 0.0;
+                    const bool score_complete = world_.variables[args[0] + ".score"] >= score_limit;
+                    const bool time_complete = elapsed + 1.0e-9 >= duration;
+                    if (score_complete || time_complete) {
+                        match_over = true;
+                        restart_elapsed = 0.0;
+                        world_.variables[args[0] + ".match_over"] = 1.0;
+                        world_.events.push_back("MatchEnded:" + args[0] + ":" +
+                            (score_complete ? "score_limit" : "time_limit"));
+                    }
+                } else {
+                    restart_elapsed += step;
+                    world_.variables[args[0] + ".match_restart_remaining"] =
+                        std::max(0.0, restart_delay - restart_elapsed);
+                    if (restart_elapsed + 1.0e-9 >= restart_delay) {
+                        match_over = false;
+                        elapsed = 0.0;
+                        restart_elapsed = 0.0;
+                        world_.variables[args[0] + ".score"] = 0.0;
+                        world_.variables[args[0] + ".match_over"] = 0.0;
+                        world_.variables[args[0] + ".match_remaining"] = duration;
+                        world_.variables[args[0] + ".match_restart_remaining"] = 0.0;
+                        world_.events.push_back("MatchRestarted:" + args[0]);
+                    }
+                }
+            } else if (item.operation == "gameplay.player_respawn" && args.size() >= 7) {
+                const auto player = resolve_entity(args[0]);
+                if (player == 0U || !world_.transforms.contains(player))
+                    throw std::runtime_error("player respawn target not found: " + args[0]);
+                const double maximum_health = std::max(1.0, argument_real(item, 1, 100.0));
+                const double respawn_delay = std::max(0.0, argument_real(item, 2, 3.0));
+                const double invulnerability_duration = std::max(0.0, argument_real(item, 3, 1.5));
+                const double step = std::max(0.0F, delta_seconds);
+                auto& dead = player_respawn_dead_[player];
+                auto& elapsed = player_respawn_elapsed_seconds_[player];
+                auto& invulnerability = player_respawn_invulnerability_seconds_[player];
+                auto health = world_.variables.try_emplace(args[0] + ".health", maximum_health).first;
+                if (!dead && health->second <= 0.0) {
+                    dead = true;
+                    elapsed = 0.0;
+                    invulnerability = 0.0;
+                    world_.variables[args[0] + ".alive"] = 0.0;
+                    world_.variables[args[0] + ".deaths"] += 1.0;
+                    if (world_.rigid_bodies.contains(player)) world_.rigid_bodies[player].velocity = {};
+                    world_.events.push_back("PlayerDefeated:" + args[0]);
+                }
+                if (dead) {
+                    elapsed += step;
+                    world_.variables[args[0] + ".respawn_remaining"] =
+                        std::max(0.0, respawn_delay - elapsed);
+                    if (elapsed + 1.0e-9 >= respawn_delay) {
+                        WorldVector3 respawn_position{
+                            argument_real(item, 4, 0.0), argument_real(item, 5, 1.0), argument_real(item, 6, 0.0),
+                        };
+                        std::string selected_spawn = "fallback";
+                        double selected_safety = -1.0;
+                        int selected_visible_enemies = std::numeric_limits<int>::max();
+                        int blocked_candidates = 0;
+                        for (const auto& [spawn, role] : world_.roles) {
+                            if (role != "player_spawn" || !world_.transforms.contains(spawn)) continue;
+                            const auto spawn_position = world_.transforms.at(spawn).position;
+                            if (!overlap_capsule(spawn_position, 0.45, 0.45, 0xFFFFFFFFU, player, true).empty()) {
+                                ++blocked_candidates;
+                                continue;
+                            }
+                            double nearest_enemy = std::numeric_limits<double>::infinity();
+                            int visible_enemies = 0;
+                            for (const auto& [enemy, enemy_role] : world_.roles) {
+                                if (enemy_role != "enemy" || !world_.transforms.contains(enemy)) continue;
+                                const auto enemy_position = world_.transforms.at(enemy).position;
+                                nearest_enemy = std::min(nearest_enemy, vector_length(subtract(
+                                    spawn_position, enemy_position)));
+                                const WorldVector3 eye_offset{0.0, 0.8, 0.0};
+                                const auto sight_line = subtract(add(enemy_position, eye_offset), add(spawn_position, eye_offset));
+                                const double sight_distance = vector_length(sight_line);
+                                PhysicsRayHit sight_hit{};
+                                const bool hit = sight_distance > 1.0e-8 && raycast(
+                                    add(spawn_position, eye_offset), sight_line, sight_distance,
+                                    sight_hit, 0xFFFFFFFFU, player, true);
+                                if (!hit || sight_hit.entity == enemy) ++visible_enemies;
+                            }
+                            const std::string spawn_name = world_.name(spawn);
+                            if (visible_enemies < selected_visible_enemies ||
+                                (visible_enemies == selected_visible_enemies &&
+                                 (nearest_enemy > selected_safety + 1.0e-9 ||
+                                  (std::abs(nearest_enemy - selected_safety) <= 1.0e-9 &&
+                                   spawn_name < selected_spawn)))) {
+                                selected_safety = nearest_enemy;
+                                selected_visible_enemies = visible_enemies;
+                                selected_spawn = spawn_name;
+                                respawn_position = spawn_position;
+                            }
+                        }
+                        world_.transforms[player].position = respawn_position;
+                        if (world_.rigid_bodies.contains(player)) {
+                            auto& body = world_.rigid_bodies[player];
+                            body.velocity = {};
+                            body.angular_velocity = {};
+                            body.sleeping = false;
+                        }
+                        health->second = maximum_health;
+                        dead = false;
+                        elapsed = 0.0;
+                        invulnerability = invulnerability_duration;
+                        world_.variables[args[0] + ".alive"] = 1.0;
+                        world_.variables[args[0] + ".respawn_remaining"] = 0.0;
+                        world_.variables[args[0] + ".spawn_safety_distance"] =
+                            std::isfinite(selected_safety) ? selected_safety : -1.0;
+                        world_.variables[args[0] + ".spawn_visible_enemies"] =
+                            selected_visible_enemies == std::numeric_limits<int>::max() ? -1.0 : selected_visible_enemies;
+                        world_.variables[args[0] + ".spawn_blocked_candidates"] = blocked_candidates;
+                        world_.events.push_back("PlayerSpawnSelected:" + args[0] + ":" + selected_spawn);
+                        world_.events.push_back("PlayerRespawned:" + args[0]);
+                    }
+                } else {
+                    invulnerability = std::max(0.0, invulnerability - step);
+                    world_.variables[args[0] + ".alive"] = 1.0;
+                }
+                world_.variables[args[0] + ".respawn_invulnerability"] = invulnerability;
+            } else if (item.operation == "gameplay.proximity_interactions" && args.size() >= 5) {
+                const auto player = resolve_entity(args[0]);
+                if (player == 0U || !world_.transforms.contains(player))
+                    throw std::runtime_error("interaction player not found: " + args[0]);
+                const auto player_position = world_.transforms.at(player).position;
+                const double pickup_radius = std::max(0.0, argument_real(item, 1, 1.5));
+                const double pad_radius = std::max(0.0, argument_real(item, 2, 2.0));
+                const double jump_impulse = std::max(0.0, argument_real(item, 3, 12.0));
+                const int capacity = std::max(1, static_cast<int>(argument_number(item, 4, 30.0F)));
+                std::vector<EntityId> collected;
+                for (const auto& [entity, role] : world_.roles) {
+                    if (!world_.transforms.contains(entity)) continue;
+                    const double distance = vector_length(subtract(world_.transforms.at(entity).position, player_position));
+                    if (role == "weapon_pickup" && distance <= pickup_radius) {
+                        combat_magazine_ammo_[player] = capacity;
+                        world_.variables[args[0] + ".ammo"] = capacity;
+                        world_.events.push_back("WeaponPickup:" + world_.name(entity));
+                        collected.push_back(entity);
+                    } else if (role == "jump_pad" && distance <= pad_radius && world_.rigid_bodies.contains(player)) {
+                        auto& body = world_.rigid_bodies.at(player);
+                        if (body.velocity.y <= 0.5) {
+                            body.velocity.y = jump_impulse;
+                            body.sleeping = false;
+                            world_.events.push_back("JumpPadLaunch:" + world_.name(entity));
+                        }
+                    }
+                }
+                for (const auto entity : collected) world_.destroy_entity(entity);
+            } else if (item.operation == "gameplay.interact_nearby" && args.size() >= 2) {
+                const auto player = resolve_entity(args[0]);
+                if (player == 0U || !world_.transforms.contains(player))
+                    throw std::runtime_error("interaction player not found: " + args[0]);
+                if (interact_pressed_ && !interact_was_pressed_) {
+                    const double radius = std::max(0.0, argument_real(item, 1, 2.5));
+                    EntityId nearest = 0U;
+                    double nearest_distance = radius;
+                    for (const auto& [entity, role] : world_.roles) {
+                        if (role != "interactable" || !world_.transforms.contains(entity)) continue;
+                        const double distance = vector_length(subtract(
+                            world_.transforms.at(entity).position, world_.transforms.at(player).position));
+                        if (distance < nearest_distance - 1.0e-9 ||
+                            (std::fabs(distance - nearest_distance) <= 1.0e-9 &&
+                             (nearest == 0U || world_.name(entity) < world_.name(nearest)))) {
+                            nearest = entity;
+                            nearest_distance = distance;
+                        }
+                    }
+                    if (nearest != 0U) {
+                        const std::string key = world_.name(nearest) + ".active";
+                        const bool active = world_.variables[key] <= 0.5;
+                        world_.variables[key] = active ? 1.0 : 0.0;
+                        world_.variables[args[0] + ".interaction_available"] = 1.0;
+                        world_.events.push_back(std::string(active ? "InteractionActivated:" :
+                                                            "InteractionDeactivated:") + world_.name(nearest));
+                    } else {
+                        world_.variables[args[0] + ".interaction_available"] = 0.0;
+                        world_.events.push_back("InteractionMiss:" + args[0]);
+                    }
+                }
+            } else if (item.operation == "ai.navigate_to" && args.size() >= 4) {
+                const auto actor = resolve_entity(args[0]);
+                const auto target = resolve_entity(args[1]);
+                if (actor == 0U || target == 0U || !world_.transforms.contains(actor) ||
+                    !world_.transforms.contains(target))
+                    throw std::runtime_error("AI navigation actor or target not found");
+                navigate_actor_to_position(
+                    actor, world_.transforms.at(target).position,
+                    std::max(0.0, argument_real(item, 2, 2.4)),
+                    std::max(0.0, argument_real(item, 3, 1.8)),
+                    std::max(0.05, argument_real(item, 4, 0.75)),
+                    delta_seconds, args[1]);
+            } else if (item.operation == "ai.evaluate_environment_query" && !args.empty()) {
+                const auto query = world_.environment_queries.find(args[0]);
+                if (query == world_.environment_queries.end())
+                    throw std::runtime_error("AI environment query not found: " + args[0]);
+                const auto result = evaluate_environment_query(query->second);
+                const std::string prefix = query->second.actor + ".";
+                const auto previous = ai_environment_query_results_.find(args[0]);
+                const bool changed = previous == ai_environment_query_results_.end() ||
+                    previous->second.found != result.found ||
+                    (result.found &&
+                     (std::abs(previous->second.point.x - result.point.x) > 1.0e-6 ||
+                      std::abs(previous->second.point.y - result.point.y) > 1.0e-6 ||
+                      std::abs(previous->second.point.z - result.point.z) > 1.0e-6));
+                world_.variables[prefix + "query_found"] = result.found ? 1.0 : 0.0;
+                world_.variables[prefix + "query_score"] = result.score;
+                world_.variables[prefix + "query_candidates"] = static_cast<double>(result.candidates);
+                world_.variables[prefix + "query_passing"] = static_cast<double>(result.passing);
+                if (result.found) {
+                    world_.variables[prefix + "query_result_x"] = result.point.x;
+                    world_.variables[prefix + "query_result_y"] = result.point.y;
+                    world_.variables[prefix + "query_result_z"] = result.point.z;
+                }
+                if (changed) {
+                    world_.variables[prefix + "query_revision"] += 1.0;
+                    world_.events.push_back(
+                        std::string(result.found ? "EnvironmentQuerySelected:" :
+                                                   "EnvironmentQueryFailed:") +
+                        query->second.actor + ":" + args[0]);
+                }
+                ai_environment_query_results_[args[0]] = result;
+            } else if (item.operation == "ai.move_to_environment_query" && args.size() >= 4) {
+                const auto query = world_.environment_queries.find(args[0]);
+                if (query == world_.environment_queries.end())
+                    throw std::runtime_error("AI environment query not found: " + args[0]);
+                const auto selected = ai_environment_query_results_.find(args[0]);
+                const auto actor = world_.find_entity(query->second.actor);
+                const std::string prefix = query->second.actor + ".";
+                if (selected == ai_environment_query_results_.end() || !selected->second.found) {
+                    world_.variables[prefix + "query_move_active"] = 0.0;
+                    world_.variables[prefix + "query_move_arrived"] = 0.0;
+                    world_.variables[prefix + "query_move_failed"] = 1.0;
+                    continue;
+                }
+                const auto move = navigate_actor_to_position(
+                    actor, selected->second.point,
+                    std::max(0.0, argument_real(item, 1, 3.2)),
+                    std::max(0.0, argument_real(item, 2, 0.75)),
+                    std::max(0.05, argument_real(item, 3, 0.75)),
+                    delta_seconds, args[0]);
+                world_.variables[prefix + "query_move_active"] =
+                    move == NavigationMoveResult::moving ? 1.0 : 0.0;
+                world_.variables[prefix + "query_move_arrived"] =
+                    move == NavigationMoveResult::arrived ? 1.0 : 0.0;
+                world_.variables[prefix + "query_move_failed"] =
+                    move == NavigationMoveResult::failed ? 1.0 : 0.0;
+            } else if (item.operation == "ai.evaluate_behavior" && !args.empty()) {
+                const auto tree = world_.behavior_trees.find(args[0]);
+                if (tree == world_.behavior_trees.end())
+                    throw std::runtime_error("AI behavior tree not found: " + args[0]);
+                const auto actor = resolve_entity(tree->second.actor);
+                if (actor == 0U) throw std::runtime_error("AI behavior actor not found");
+                const auto result = evaluate_behavior_tree(world_, tree->second);
+                const std::string prefix = tree->second.actor + ".";
+                world_.variables[prefix + "behavior_action"] = result.success ? result.action : 0.0;
+                world_.variables[prefix + "behavior_score"] = result.score;
+                world_.variables[prefix + "behavior_success"] = result.success ? 1.0 : 0.0;
+                world_.variables[prefix + "behavior_nodes_visited"] = static_cast<double>(result.visited);
+                auto& previous = ai_behavior_actions_[args[0]];
+                if (std::abs(previous - world_.variables[prefix + "behavior_action"]) > 1.0e-9) {
+                    previous = world_.variables[prefix + "behavior_action"];
+                    world_.variables[prefix + "behavior_decision_revision"] += 1.0;
+                    world_.events.push_back(
+                        "BehaviorDecisionChanged:" + tree->second.actor + ":" + args[0] + ":" +
+                        std::to_string(previous));
+                }
+            } else if (item.operation == "ai.patrol" && args.size() >= 8) {
+                const auto actor = resolve_entity(args[0]);
+                if (actor == 0U || !world_.transforms.contains(actor))
+                    throw std::runtime_error("AI patrol actor not found: " + args[0]);
+                std::vector<WorldVector3> points;
+                for (std::size_t index = 5U; index + 2U < args.size(); index += 3U)
+                    points.push_back({
+                        argument_real(item, index, 0.0),
+                        argument_real(item, index + 1U, world_.transforms.at(actor).position.y),
+                        argument_real(item, index + 2U, 0.0),
+                    });
+                patrol_actor(
+                    actor, points,
+                    std::max(0.0, argument_real(item, 1, 2.0)),
+                    std::max(0.05, argument_real(item, 2, 0.3)), 0.5,
+                    std::max(0.0, argument_real(item, 3, 1.0)),
+                    argument_real(item, 4, 1.0) > 0.5, delta_seconds);
+            } else if (item.operation == "ai.guard_behavior" && args.size() >= 9) {
+                const auto actor = resolve_entity(args[0]);
+                const auto target = resolve_entity(args[1]);
+                if (actor == 0U || target == 0U || !world_.transforms.contains(actor) ||
+                    !world_.transforms.contains(target))
+                    throw std::runtime_error("AI guard actor or target not found");
+                const double speed = std::max(0.0, argument_real(item, 2, 2.0));
+                const double stop_distance = std::max(0.05, argument_real(item, 3, 1.5));
+                const double repath_distance = std::max(0.05, argument_real(item, 4, 0.75));
+                const double patrol_wait = std::max(0.0, argument_real(item, 5, 1.0));
+                std::vector<WorldVector3> points;
+                for (std::size_t index = 6U; index + 2U < args.size(); index += 3U)
+                    points.push_back({
+                        argument_real(item, index, 0.0),
+                        argument_real(item, index + 1U, world_.transforms.at(actor).position.y),
+                        argument_real(item, index + 2U, 0.0),
+                    });
+                const std::string prefix = args[0] + ".";
+                const bool visible = world_.variables[prefix + "target_visible"] > 0.5;
+                const auto authored_action = world_.variables.find(prefix + "behavior_action");
+                const int desired_action = authored_action == world_.variables.end()
+                    ? 0 : static_cast<int>(std::llround(authored_action->second));
+                if ((desired_action == 3) || (desired_action == 0 && visible)) {
+                    ai_investigation_goals_.erase(actor);
+                    world_.variables[prefix + "investigation_arrived"] = 0.0;
+                    world_.variables[prefix + "behavior_state"] = 3.0;
+                    navigate_actor_to_position(
+                        actor, world_.transforms.at(target).position, speed,
+                        stop_distance, repath_distance, delta_seconds, args[1]);
+                    continue;
+                }
+                const auto last_x = world_.variables.find(prefix + "last_known_target_x");
+                const auto last_y = world_.variables.find(prefix + "last_known_target_y");
+                const auto last_z = world_.variables.find(prefix + "last_known_target_z");
+                if (last_x != world_.variables.end() && last_y != world_.variables.end() &&
+                    last_z != world_.variables.end()) {
+                    const WorldVector3 perceived{last_x->second, last_y->second, last_z->second};
+                    const auto previous = ai_investigation_goals_.find(actor);
+                    if (previous == ai_investigation_goals_.end() ||
+                        vector_length(subtract(previous->second, perceived)) > 0.05) {
+                        ai_investigation_goals_[actor] = perceived;
+                        world_.variables[prefix + "investigation_arrived"] = 0.0;
+                        world_.events.push_back("InvestigationStarted:" + args[0]);
+                    }
+                }
+                const auto investigation = ai_investigation_goals_.find(actor);
+                if ((desired_action == 2 || desired_action == 0) &&
+                    investigation != ai_investigation_goals_.end() &&
+                    world_.variables[prefix + "investigation_arrived"] <= 0.5) {
+                    world_.variables[prefix + "behavior_state"] = 2.0;
+                    const auto result = navigate_actor_to_position(
+                        actor, investigation->second, speed, stop_distance,
+                        repath_distance, delta_seconds, "LastKnownTarget");
+                    if (result == NavigationMoveResult::arrived) {
+                        world_.variables[prefix + "investigation_arrived"] = 1.0;
+                        world_.events.push_back("InvestigationCompleted:" + args[0]);
+                    }
+                    continue;
+                }
+                world_.variables[prefix + "behavior_state"] = 1.0;
+                patrol_actor(
+                    actor, points, speed, std::max(0.15, stop_distance * 0.25),
+                    repath_distance, patrol_wait, true, delta_seconds);
+            } else if (item.operation == "ai.chase" && args.size() >= 3) {
+                const auto target = resolve_entity(args[0]);
+                if (target == 0U || !world_.transforms.contains(target))
+                    throw std::runtime_error("AI chase target not found: " + args[0]);
+                const auto target_position = world_.transforms.at(target).position;
+                const double speed = std::max(0.0, argument_real(item, 1, 2.4));
+                const double stop_distance = std::max(0.0, argument_real(item, 2, 1.8));
+                for (const auto& [entity, role] : world_.roles) {
+                    if (role != "enemy" || !world_.transforms.contains(entity)) continue;
+                    auto& enemy = world_.transforms.at(entity);
+                    WorldVector3 delta = subtract(target_position, enemy.position);
+                    delta.y = 0.0;
+                    const double distance = vector_length(delta);
+                    const WorldVector3 direction = distance > 1.0e-9 ? scale(delta, 1.0 / distance) : WorldVector3{};
+                    enemy.rotation.y = static_cast<float>(std::atan2(direction.x, direction.z) * 57.29577951308232);
+                    const WorldVector3 desired = distance > stop_distance ? scale(direction, speed) : WorldVector3{};
+                    if (auto body = world_.rigid_bodies.find(entity); body != world_.rigid_bodies.end()) {
+                        body->second.velocity.x = desired.x;
+                        body->second.velocity.z = desired.z;
+                        body->second.sleeping = false;
+                    } else if (delta_seconds > 0.0F) {
+                        enemy.position = add(enemy.position, scale(desired, delta_seconds));
+                    }
+                }
             } else if (item.operation == "camera.follow" && args.size() >= 8) {
                 const auto camera_id = resolve_entity(args[0]);
                 const auto target_id = resolve_entity(args[1]);
@@ -1987,6 +6357,9 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                 PhysicsRayHit camera_hit{};
                 const bool blocked=sight_distance>1.0e-6 &&
                     raycast(look_at,sight_line,sight_distance,camera_hit,0xFFFFFFFFU,target_id,true);
+                world_.variables[args[0] + ".camera_collision_blocked"] = blocked ? 1.0 : 0.0;
+                world_.variables[args[0] + ".camera_collision_distance"] = blocked ? camera_hit.distance : sight_distance;
+                world_.variables[args[0] + ".camera_collision_entity"] = blocked ? static_cast<double>(camera_hit.entity) : 0.0;
                 if(blocked)desired=add(look_at,scale(sight_line,
                     std::max(0.0,camera_hit.distance-0.25)/sight_distance));
                 const double smoothing = std::max(0.0, argument_real(item, 7, 14.0));
@@ -2031,7 +6404,7 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
             } else if (item.operation == "save.write") {
                 world_.events.push_back("SaveRequested");
             } else if(item.operation=="animation.play"&&!args.empty()){
-                locomotion_entity_=0U;
+                locomotion_entity_=0U;directional_blend_animation_id_.clear();directional_blend_weight_=0.0;directional_blend_target_animation_id_.clear();directional_blend_target_weight_=0.0;
                 if(!world_.animation_clips.contains(args[0]))throw std::runtime_error("animation clip not found: "+args[0]);
                 if(active_animation_id_!=args[0]){previous_animation_id_=active_animation_id_;previous_animation_time_seconds_=animation_time_seconds_;animation_blend_duration_seconds_=0.12;animation_blend_elapsed_seconds_=0.0;animation_time_seconds_=0.0;}active_animation_id_=args[0];animation_playing_=true;
                 if(args.size()>=2&&args[1]=="restart")animation_time_seconds_=0.0;
@@ -2052,6 +6425,15 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                 const auto& velocity=world_.rigid_bodies.at(id).velocity;
                 const double planar_speed=std::sqrt(velocity.x*velocity.x+velocity.z*velocity.z);
                 const double gait_speed=planar_speed/(terrain_characters_.contains(id)&&terrain_characters_.at(id).grounded?terrain_characters_.at(id).ground_normal.y:1.0);
+                const auto motion_intent=motion_intents_.find(id);
+                const double requested_speed=motion_intent==motion_intents_.end()?0.0:
+                    std::hypot(motion_intent->second.velocity_x,motion_intent->second.velocity_z);
+                auto& locomotion_grace=character_locomotion_grace_seconds_[id];
+                if(requested_speed>0.05)locomotion_grace=0.14;
+                else locomotion_grace=std::max(0.0,locomotion_grace-static_cast<double>(delta_seconds));
+                auto& locomotion_moving=character_locomotion_moving_[id];
+                if(requested_speed>0.05||planar_speed>0.18||locomotion_grace>0.0)locomotion_moving=true;
+                else if(planar_speed<0.08)locomotion_moving=false;
                 const double motion_yaw=camera_orbit_yaw_degrees_*0.017453292519943295;
                 const double motion_cosine=std::cos(motion_yaw),motion_sine=std::sin(motion_yaw);
                 const double local_velocity_x=velocity.x*motion_cosine+velocity.z*motion_sine;
@@ -2059,7 +6441,15 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                 const bool was_grounded=character_was_grounded_.contains(id)?character_was_grounded_.at(id):grounded;
                 const bool directional=args.size()>=16;
                 const std::size_t run_index=directional?10U:3U,jump_index=directional?11U:4U,land_index=directional?12U:5U;
-                const std::size_t walk_threshold_index=directional?13U:6U,run_threshold_index=directional?14U:7U;
+                const std::size_t run_threshold_index=directional?14U:7U;
+                auto& melee_seconds=character_melee_seconds_[id];
+                melee_seconds=std::max(0.0,melee_seconds-static_cast<double>(delta_seconds));
+                if(directional&&args.size()>=32U&&melee_pressed_&&!melee_was_pressed_&&grounded&&character_effective_stance_[id]==0){
+                    const auto attack=world_.animation_clips.find(args[31]);
+                    melee_seconds=attack==world_.animation_clips.end()?0.45:
+                        std::max(0.05,(attack->second.end_frame-attack->second.start_frame)/std::max(1.0e-6,attack->second.frame_rate));
+                    world_.events.push_back("CharacterMelee:"+args[0]);
+                }
                 auto& landing_grace_seconds=character_landing_grace_seconds_[id];
                 if(!was_grounded&&grounded&&landing_grace_seconds<=0.0&&character_jump_start_seconds_[id]<=0.0){
                     const auto land=world_.animation_clips.find(args[land_index]);
@@ -2070,16 +6460,30 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                 landing_grace_seconds=std::max(0.0,landing_grace_seconds-static_cast<double>(delta_seconds));
                 auto& jump_start_seconds=character_jump_start_seconds_[id];
                 jump_start_seconds=std::max(0.0,jump_start_seconds-static_cast<double>(delta_seconds));
+                const auto directional_stance_clip=[&](std::size_t forward_index,std::size_t directional_start){
+                    constexpr double pi=3.14159265358979323846;
+                    int sector=static_cast<int>(std::lround(std::atan2(local_velocity_x,local_velocity_z)*180.0/pi/45.0));
+                    if(sector>4)sector-=8;if(sector<-4)sector+=8;
+                    return sector==0?forward_index:
+                        sector==1?directional_start:sector==2?directional_start+1U:
+                        sector==3?directional_start+2U:(sector==4||sector==-4)?directional_start+3U:
+                        sector==-3?directional_start+4U:sector==-2?directional_start+5U:directional_start+6U;
+                };
                 std::string desired;
-                if(jump_start_seconds>0.0&&directional&&args.size()>=21U)desired=args[20];
+                if(melee_seconds>0.0&&directional&&args.size()>=32U)desired=args[31];
+                else if(jump_start_seconds>0.0&&directional&&args.size()>=21U)desired=args[20];
                 else if(landing_seconds>0.0)desired=args[land_index];
                 else if(landing_grace_seconds<=0.0&&(!grounded||velocity.y>0.5))
                     desired=(directional&&args.size()>=22U&&velocity.y<0.0&&!args[21].empty())?args[21]:args[jump_index];
                 else if(directional&&args.size()>=20&&character_effective_stance_[id]==2)
-                    desired=args[planar_speed>=argument_real(item,walk_threshold_index,0.15)?19U:18U];
+                    desired=args[locomotion_moving?(args.size()>=46U?directional_stance_clip(19U,39U):19U):18U];
                 else if(directional&&args.size()>=20&&character_effective_stance_[id]==1)
-                    desired=args[planar_speed>=argument_real(item,walk_threshold_index,0.15)?17U:16U];
-                else if(gait_speed>=argument_real(item,run_threshold_index,3.4)){
+                    desired=args[locomotion_moving?(args.size()>=46U?directional_stance_clip(17U,32U):17U):16U];
+                else if(directional&&args.size()>=31U&&locomotion_moving&&
+                        gait_speed>=argument_real(item,30U,6.25)&&local_velocity_z>0.0&&
+                        std::abs(local_velocity_x)<=std::abs(local_velocity_z)*0.5)
+                    desired=args[29U];
+                else if(locomotion_moving&&((sprint_pressed_&&sprint_allowed_)||gait_speed>=argument_real(item,run_threshold_index,3.4))){
                     desired=args[run_index];
                     if(directional&&args.size()>=29U){
                         const int sector=static_cast<int>(std::lround(std::atan2(local_velocity_x,local_velocity_z)*180.0/3.14159265358979323846/45.0));
@@ -2087,12 +6491,12 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                         desired=args[index];
                     }
                 }
-                else if(planar_speed>=argument_real(item,walk_threshold_index,0.15)){
+                else if(locomotion_moving){
                     if(!directional)desired=args[2];
                     else{constexpr double pi=3.14159265358979323846;const double angle=std::atan2(local_velocity_x,local_velocity_z)*180.0/pi;int sector=static_cast<int>(std::lround(angle/45.0));if(sector>4)sector-=8;if(sector<-4)sector+=8;const std::size_t directional_index=sector==0?2U:sector==1?3U:sector==2?4U:sector==3?5U:(sector==4||sector==-4)?6U:sector==-3?7U:sector==-2?8U:9U;desired=args[directional_index];}
                 }else desired=args[1];
                 const MotionFrame* selected_motion_frame=nullptr;
-                if(!motion_frames_.empty()){
+                if(!motion_frames_.empty()&&melee_seconds<=0.0){
                     const std::string family=(jump_start_seconds>0.0&&directional&&args.size()>=21U)?"start":
                         landing_seconds>0.0?"land":
                         (landing_grace_seconds<=0.0&&(!grounded||velocity.y>0.5))?"air":
@@ -2100,8 +6504,9 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                         (directional&&args.size()>=20U&&character_effective_stance_[id]==1)?"crouch":"stand";
                     const MotionFrame* current=nullptr;
                     const auto active=world_.animation_clips.find(active_animation_id_);
-                    if(active!=world_.animation_clips.end()&&!active->second.pose_frames.empty()){
-                        const std::size_t count=active->second.pose_frames.size();
+                    if(active!=world_.animation_clips.end()){
+                        const std::size_t count=!active->second.pose_frames.empty()?active->second.pose_frames.size():
+                            static_cast<std::size_t>(std::max(1.0,std::floor(active->second.end_frame-active->second.start_frame+1.0)));
                         const double elapsed_frames=std::max(0.0,std::floor(animation_time_seconds_*active->second.frame_rate));
                         const std::size_t frame=active->second.looping?
                             static_cast<std::size_t>(std::fmod(elapsed_frames,static_cast<double>(count))):
@@ -2127,6 +6532,25 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                     const auto family_frames=motion_frame_indices_by_family_.find(family);
                     if(family_frames!=motion_frame_indices_by_family_.end())for(const std::size_t candidate_index:family_frames->second){
                         const auto& candidate=motion_frames_[candidate_index];
+                        const auto candidate_clip=world_.animation_clips.find(candidate.clip_id);
+                        if(candidate_clip==world_.animation_clips.end())continue;
+                        if(family=="stand"||family=="crouch"||family=="crawl"){
+                            const bool moving=locomotion_moving;
+                            if(moving!=(candidate_clip->second.reference_speed>0.0))continue;
+                            const bool has_directional_family=family=="stand"||
+                                (args.size()>=46U&&(family=="crouch"||family=="crawl"));
+                            if(has_directional_family&&moving&&directional&&std::hypot(near_velocity.first,near_velocity.second)>1.0e-5){
+                                const double requested_heading=std::atan2(near_velocity.first,near_velocity.second)*
+                                    180.0/3.14159265358979323846;
+                                const double heading_error=std::abs(std::remainder(
+                                    candidate_clip->second.direction_degrees-requested_heading,360.0));
+                                // Pose matching may pick a nearby phase, but it must
+                                // never exchange a strafe or diagonal for a clip in
+                                // a different movement sector merely because that
+                                // clip's nominal speed is closer.
+                                if(heading_error>30.0)continue;
+                            }
+                        }
                         const double near_dx=near_velocity.first-candidate.velocity_x;
                         const double near_dz=near_velocity.second-candidate.velocity_z;
                         const double far_dx=far_velocity.first-candidate.velocity_x;
@@ -2147,7 +6571,8 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                             if(same_clip){
                                 cost-=0.06;
                                 const auto clip=world_.animation_clips.find(candidate.clip_id);
-                                const std::size_t count=clip->second.pose_frames.size();
+                                const std::size_t count=!clip->second.pose_frames.empty()?clip->second.pose_frames.size():
+                                    static_cast<std::size_t>(std::max(1.0,std::floor(clip->second.end_frame-clip->second.start_frame+1.0)));
                                 const std::size_t predicted=clip->second.looping?
                                     (current->frame+1U)%count:std::min(current->frame+1U,count-1U);
                                 const std::size_t distance=candidate.frame>predicted?candidate.frame-predicted:predicted-candidate.frame;
@@ -2158,6 +6583,54 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                     }
                     ++motion_match_searches_;
                     if(selected_motion_frame)desired=selected_motion_frame->clip_id;
+                }
+                directional_blend_target_animation_id_.clear();
+                directional_blend_target_weight_=0.0;
+                const bool cardinal_blend_ready=directional&&locomotion_moving&&grounded&&
+                    melee_seconds<=0.0&&jump_start_seconds<=0.0&&landing_seconds<=0.0&&
+                    !(args.size()>=31U&&desired==args[29U])&&
+                    (character_effective_stance_[id]==0?args.size()>=29U:args.size()>=46U);
+                if(cardinal_blend_ready){
+                    std::size_t forward=2U,right=4U,back=6U,left=8U;
+                    if(character_effective_stance_[id]==2){forward=19U;right=40U;back=42U;left=44U;}
+                    else if(character_effective_stance_[id]==1){forward=17U;right=33U;back=35U;left=37U;}
+                    else if((sprint_pressed_&&sprint_allowed_)||gait_speed>=argument_real(item,run_threshold_index,3.4)){
+                        forward=10U;right=23U;back=25U;left=27U;
+                    }
+                    // Drive the blend from the requested input, not the
+                    // post-collision rigid-body velocity. Tiny solver changes
+                    // around a 45-degree keyboard diagonal otherwise make the
+                    // primary clip flip every few frames.
+                    const double blend_x=motion_intent==motion_intents_.end()?local_velocity_x:motion_intent->second.velocity_x;
+                    const double blend_z=motion_intent==motion_intents_.end()?local_velocity_z:motion_intent->second.velocity_z;
+                    const double horizontal=std::abs(blend_x),vertical=std::abs(blend_z);
+                    const std::size_t horizontal_clip=blend_x>=0.0?right:left;
+                    const std::size_t vertical_clip=blend_z>=0.0?forward:back;
+                    // Forward/back is the stable phase master whenever that
+                    // input exists. The lateral pose can reach weight 1.0
+                    // without swapping clocks at the 50/50 boundary.
+                    const std::size_t primary=vertical>1.0e-5?vertical_clip:horizontal_clip;
+                    desired=args[primary];
+                    if(horizontal>1.0e-5&&vertical>1.0e-5){
+                        constexpr double half_pi=1.57079632679489661923;
+                        directional_blend_target_animation_id_=args[horizontal_clip];
+                        directional_blend_target_weight_=std::atan2(horizontal,vertical)/half_pi;
+                        // This continuous cardinal blend replaces the authored
+                        // diagonal, so its search frame is not phase-compatible.
+                        selected_motion_frame=nullptr;
+                    }else if(!selected_motion_frame||selected_motion_frame->clip_id!=desired){
+                        selected_motion_frame=nullptr;
+                    }
+                }
+                if(!directional_blend_target_animation_id_.empty()){
+                    if(directional_blend_animation_id_.empty()||
+                       directional_blend_animation_id_==directional_blend_target_animation_id_||
+                       directional_blend_weight_<=0.02){
+                        directional_blend_animation_id_=directional_blend_target_animation_id_;
+                    }else{
+                        // Fade the old lateral channel before switching sides.
+                        directional_blend_target_weight_=0.0;
+                    }
                 }
                 character_was_grounded_[id]=grounded;
                 if(!world_.animation_clips.contains(desired))throw std::runtime_error("locomotion clip not found: "+desired);
@@ -2186,10 +6659,16 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                     previous_animation_id_=active_animation_id_;previous_animation_time_seconds_=animation_time_seconds_;
                     active_animation_id_=desired;animation_time_seconds_=next_time;
                     animation_blend_duration_seconds_=directional?std::max(0.0,argument_real(item,15,0.16)):0.12;
+                    if(directional&&args.size()>=20U){
+                        const bool entering_prone=desired==args[18]||desired==args[19];
+                        const bool leaving_prone=previous_animation_id_==args[18]||previous_animation_id_==args[19];
+                        if(entering_prone)animation_blend_duration_seconds_=std::max(animation_blend_duration_seconds_,0.38);
+                        else if(leaving_prone)animation_blend_duration_seconds_=std::max(animation_blend_duration_seconds_,0.32);
+                    }
                     if(!locomotion_heading_joint_.empty()&&next_clip.reference_speed>0.0&&planar_speed>1.0e-6)
-                        animation_blend_duration_seconds_=std::max(animation_blend_duration_seconds_,std::min(0.35,std::abs(std::remainder(std::atan2(velocity.x,velocity.z)*180.0/3.14159265358979323846-locomotion_heading_degrees_,360.0))/540.0));
-                    if(jump_start_seconds>0.0)animation_blend_duration_seconds_=std::min(animation_blend_duration_seconds_,0.04);
-                    if(landing_seconds>0.0)animation_blend_duration_seconds_=std::min(animation_blend_duration_seconds_,0.06);
+                        animation_blend_duration_seconds_=std::max(animation_blend_duration_seconds_,std::min(0.35,std::abs(std::remainder(static_cast<double>(world_.transforms.at(id).rotation.y)-locomotion_heading_degrees_,360.0))/540.0));
+                    if(jump_start_seconds>0.0)animation_blend_duration_seconds_=std::min(animation_blend_duration_seconds_,0.10);
+                    if(landing_seconds>0.0)animation_blend_duration_seconds_=std::min(animation_blend_duration_seconds_,0.12);
                     animation_blend_elapsed_seconds_=0.0;animation_playing_=true;
                 }
                 if(locomotion_heading_joint_.empty()){
@@ -2210,10 +6689,18 @@ void Runtime::execute(const std::vector<GraphInstruction>& instructions, float d
                     }
                 }
                 if(next_clip.reference_speed>0.0&&!locomotion_heading_joint_.empty()&&planar_speed>1.0e-6)
-                    locomotion_heading_degrees_=std::atan2(velocity.x,velocity.z)*180.0/3.14159265358979323846;
-                animation_playback_speed_=next_clip.reference_speed>0.0?std::clamp(planar_speed/next_clip.reference_speed,0.05,3.0):1.0;
+                    locomotion_heading_degrees_=world_.transforms.at(id).rotation.y;
+                double synchronized_reference_speed=next_clip.reference_speed;
+                if(synchronized_reference_speed>0.0&&directional_blend_weight_>1.0e-6&&
+                   !directional_blend_animation_id_.empty()){
+                    const auto secondary=world_.animation_clips.find(directional_blend_animation_id_);
+                    if(secondary!=world_.animation_clips.end()&&secondary->second.reference_speed>0.0)
+                        synchronized_reference_speed+=(secondary->second.reference_speed-synchronized_reference_speed)*directional_blend_weight_;
+                }
+                animation_playback_speed_=synchronized_reference_speed>0.0?
+                    std::clamp(planar_speed/synchronized_reference_speed,0.05,4.5):1.0;
             } else if(item.operation=="animation.stop"){
-                animation_playing_=false;
+                animation_playing_=false;directional_blend_animation_id_.clear();directional_blend_weight_=0.0;directional_blend_target_animation_id_.clear();directional_blend_target_weight_=0.0;
             } else if(item.operation=="animation.set_speed"&&!args.empty()){
                 locomotion_entity_=0U;
                 animation_playback_speed_=std::clamp(argument_real(item,0,1.0),-8.0,8.0);
@@ -2251,6 +6738,59 @@ bool build_skin_matrix_palette(const World& world,const std::string& skin_id,std
     return build_skin_matrix_palette_from_values(world,skin_id,values,palette,error);
 }
 
+void Runtime::update_trigger_overlaps() {
+    std::set<std::pair<EntityId, EntityId>> current;
+    std::unordered_map<EntityId, std::size_t> counts;
+    std::vector<EntityId> colliders;
+    colliders.reserve(world_.colliders.size());
+    for (const auto& [entity, collider] : world_.colliders) {
+        if (world_.transforms.contains(entity) && world_.entity_active(entity))
+            colliders.push_back(entity);
+        if (collider.trigger) counts[entity] = 0U;
+    }
+    std::sort(colliders.begin(), colliders.end());
+    for (const auto trigger_entity : colliders) {
+        const auto& trigger = world_.colliders.at(trigger_entity);
+        if (!trigger.trigger) continue;
+        for (const auto other_entity : colliders) {
+            if (other_entity == trigger_entity) continue;
+            const auto& other = world_.colliders.at(other_entity);
+            if ((trigger.mask & other.layer) == 0U || (other.mask & trigger.layer) == 0U)
+                continue;
+            if (!collider_manifold(
+                    world_.transforms.at(trigger_entity), trigger,
+                    world_.transforms.at(other_entity), other).hit)
+                continue;
+            current.emplace(trigger_entity, other_entity);
+            ++counts[trigger_entity];
+        }
+    }
+    const auto display_name = [this](EntityId entity) {
+        const auto name = world_.name(entity);
+        return name.empty() ? "Entity" + std::to_string(entity) : name;
+    };
+    for (const auto& overlap : current) {
+        if (trigger_overlaps_.contains(overlap)) continue;
+        const auto trigger_name = display_name(overlap.first);
+        world_.variables[trigger_name + ".overlap_revision"] += 1.0;
+        world_.events.push_back(
+            "TriggerBeginOverlap:" + trigger_name + ":" + display_name(overlap.second));
+    }
+    for (const auto& overlap : trigger_overlaps_) {
+        if (current.contains(overlap)) continue;
+        const auto trigger_name = display_name(overlap.first);
+        world_.variables[trigger_name + ".overlap_revision"] += 1.0;
+        world_.events.push_back(
+            "TriggerEndOverlap:" + trigger_name + ":" + display_name(overlap.second));
+    }
+    for (const auto& [trigger, count] : counts) {
+        const auto trigger_name = display_name(trigger);
+        world_.variables[trigger_name + ".overlap_count"] = static_cast<double>(count);
+        world_.variables[trigger_name + ".overlapping"] = count > 0U ? 1.0 : 0.0;
+    }
+    trigger_overlaps_ = std::move(current);
+}
+
 void Runtime::simulate(double delta_seconds) {
     const double bounded = std::clamp(delta_seconds, 0.0, 1.0);
     const double fixed = std::max(1.0e-9, world_.simulation_settings.fixed_timestep_seconds);
@@ -2262,6 +6802,12 @@ void Runtime::simulate(double delta_seconds) {
     profile_.physics_joint_ms = 0.0;
     profile_.physics_collision_ms = 0.0;
     profile_.physics_joint_iterations = 0;
+    const auto job_stats = job_system_->stats();
+    profile_.job_worker_count = job_stats.worker_count;
+    profile_.job_tasks_submitted = job_stats.submitted;
+    profile_.job_tasks_completed = job_stats.completed;
+    profile_.job_peak_queued = job_stats.peak_queued;
+    profile_.parallel_collider_count = 0;
     physics_contacts_.clear();
     physics_joint_diagnostics_.clear();
     for (int index = 0; index < steps; ++index) simulate_step(step);
@@ -2722,7 +7268,7 @@ void Runtime::simulate_step(double step) {
     if (orbital) {
         constexpr double gravitational_constant = 6.67430e-11;
         std::vector<EntityId> bodies;
-        for (const auto& [entity, body] : world_.rigid_bodies) if (world_.transforms.contains(entity)) bodies.push_back(entity);
+        for (const auto& [entity, body] : world_.rigid_bodies) if (world_.transforms.contains(entity)&&world_.entity_active(entity)) bodies.push_back(entity);
         const double meters_per_unit = std::max(1.0e-30, simulation.meters_per_world_unit);
         const double softening_squared = simulation.gravity_softening_meters * simulation.gravity_softening_meters;
         if(bodies.size()>64U){
@@ -2746,7 +7292,7 @@ void Runtime::simulate_step(double step) {
         }
     }
     for (auto& [entity, body] : world_.rigid_bodies) {
-        if (!body.dynamic || body.kinematic || body.sleeping || !world_.transforms.contains(entity)) {
+        if (!body.dynamic || body.kinematic || body.sleeping || !world_.transforms.contains(entity) || !world_.entity_active(entity)) {
             continue;
         }
         const double meters_per_unit = std::max(1.0e-30, simulation.meters_per_world_unit);
@@ -2794,48 +7340,62 @@ void Runtime::simulate_step(double step) {
 
     const auto collision_start = Clock::now();
 
-    std::unordered_map<EntityId, WorldVector3> collider_extents;
-    collider_extents.reserve(world_.colliders.size());
-    std::unordered_map<EntityId, std::array<WorldVector3, 3>> box_bases;
-    box_bases.reserve(world_.colliders.size());
-    for (const auto& [entity, collider] : world_.colliders) {
-        const auto transform = world_.transforms.find(entity);
-        if (transform == world_.transforms.end()) continue;
-        WorldVector3 extents{};
-        if (collider.shape == ColliderShape::box) {
-            const auto basis = box_basis(transform->second);
-            box_bases.emplace(entity, basis);
-            extents = {
-                projected_box_radius(collider, basis, {1.0, 0.0, 0.0}),
-                projected_box_radius(collider, basis, {0.0, 1.0, 0.0}),
-                projected_box_radius(collider, basis, {0.0, 0.0, 1.0}),
-            };
-        } else {
-            extents = collider_world_half_extents(transform->second, collider);
-        }
-        collider_extents.emplace(entity, extents);
-    }
     struct BroadphaseProxy {
         EntityId entity;
         WorldVector3 minimum;
         WorldVector3 maximum;
     };
+    struct PreparedCollider {
+        EntityId entity{0};
+        WorldVector3 extents{};
+        BroadphaseProxy proxy{};
+    };
+    std::vector<EntityId> collider_ids;
+    collider_ids.reserve(world_.colliders.size());
+    for (const auto& [entity, collider] : world_.colliders) {
+        static_cast<void>(collider);
+        if (world_.transforms.contains(entity)&&world_.entity_active(entity)) collider_ids.push_back(entity);
+    }
+    std::sort(collider_ids.begin(), collider_ids.end());
+    std::vector<PreparedCollider> prepared(collider_ids.size());
+    const auto job_stats_before = job_system_->stats();
+    job_system_->parallel_for(collider_ids.size(), 32, [&](std::size_t begin, std::size_t end) {
+        for (std::size_t index = begin; index < end; ++index) {
+            const EntityId entity = collider_ids[index];
+            const auto& collider = world_.colliders.at(entity);
+            const auto& transform = world_.transforms.at(entity);
+            auto& output = prepared[index];
+            output.entity = entity;
+            output.extents = collider_world_half_extents(transform, collider);
+            const WorldVector3 position = collider_world_center(transform, collider);
+            const WorldVector3 offset = subtract(position, transform.position);
+            const WorldVector3 previous = previous_positions.contains(entity) ?
+                add(previous_positions.at(entity), offset) : position;
+            output.proxy = {
+                entity,
+                {std::min(position.x, previous.x) - output.extents.x,
+                 std::min(position.y, previous.y) - output.extents.y,
+                 std::min(position.z, previous.z) - output.extents.z},
+                {std::max(position.x, previous.x) + output.extents.x,
+                 std::max(position.y, previous.y) + output.extents.y,
+                 std::max(position.z, previous.z) + output.extents.z},
+            };
+        }
+    });
+    const auto job_stats_after = job_system_->stats();
+    profile_.job_worker_count = job_stats_after.worker_count;
+    profile_.job_tasks_submitted = job_stats_after.submitted;
+    profile_.job_tasks_completed = job_stats_after.completed;
+    profile_.job_peak_queued = job_stats_after.peak_queued;
+    profile_.parallel_collider_count = job_stats_after.submitted > job_stats_before.submitted
+        ? prepared.size() : 0U;
+    std::unordered_map<EntityId, WorldVector3> collider_extents;
+    collider_extents.reserve(prepared.size());
     std::vector<BroadphaseProxy> proxies;
-    proxies.reserve(collider_extents.size());
-    for (const auto& [entity, extents] : collider_extents) {
-        const auto& entity_transform=world_.transforms.at(entity);
-        const auto& entity_collider=world_.colliders.at(entity);
-        const WorldVector3 offset=entity_collider.world_up?entity_collider.center_offset:
-            rotate_local_vector(entity_collider.center_offset,entity_transform.rotation);
-        const WorldVector3 position = add(entity_transform.position,offset);
-        const WorldVector3 previous = previous_positions.contains(entity) ? add(previous_positions.at(entity),offset) : position;
-        proxies.push_back({
-            entity,
-            {std::min(position.x, previous.x) - extents.x, std::min(position.y, previous.y) - extents.y,
-             std::min(position.z, previous.z) - extents.z},
-            {std::max(position.x, previous.x) + extents.x, std::max(position.y, previous.y) + extents.y,
-             std::max(position.z, previous.z) + extents.z},
-        });
+    proxies.reserve(prepared.size());
+    for (const auto& collider : prepared) {
+        collider_extents.emplace(collider.entity, collider.extents);
+        proxies.push_back(collider.proxy);
     }
     std::sort(proxies.begin(), proxies.end(), [](const BroadphaseProxy& first, const BroadphaseProxy& second) {
         return first.minimum.x != second.minimum.x ? first.minimum.x < second.minimum.x : first.entity < second.entity;
@@ -2879,20 +7439,8 @@ void Runtime::simulate_step(double step) {
         if (disabled_collision_pairs.contains(encoded)) continue;
         if ((first_collider.mask & second_collider.layer) == 0U || (second_collider.mask & first_collider.layer) == 0U) continue;
         const bool continuous_pair = previous_positions.contains(first) || previous_positions.contains(second);
-        if (!continuous_pair) {
-            const WorldVector3 delta = subtract(second_transform.position, first_transform.position);
-            const WorldVector3 first_extents = collider_extents.at(first);
-            const WorldVector3 second_extents = collider_extents.at(second);
-            if (std::fabs(delta.x) > first_extents.x + second_extents.x ||
-                std::fabs(delta.y) > first_extents.y + second_extents.y ||
-                std::fabs(delta.z) > first_extents.z + second_extents.z) continue;
-        }
-        ContactManifold contact =
-            first_collider.shape == ColliderShape::box && second_collider.shape == ColliderShape::box
-            ? box_manifold_with_basis(
-                first_transform, first_collider, box_bases.at(first),
-                second_transform, second_collider, box_bases.at(second))
-            : collider_manifold(first_transform, first_collider, second_transform, second_collider);
+        ContactManifold contact = collider_manifold(
+            first_transform, first_collider, second_transform, second_collider);
         if (!contact.hit && continuous_pair) {
             const WorldVector3 first_previous = previous_positions.contains(first) ? previous_positions.at(first) : first_transform.position;
             const WorldVector3 second_previous = previous_positions.contains(second) ? previous_positions.at(second) : second_transform.position;
@@ -2986,6 +7534,65 @@ const std::vector<PhysicsJointDiagnostic>& Runtime::physics_joint_diagnostics() 
     return physics_joint_diagnostics_;
 }
 
+bool Runtime::navigation_point_blocked(EntityId actor, const WorldVector3& point) const {
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z))
+        throw std::invalid_argument("Navigation occupancy queries require a finite world point.");
+    return navigation_point_is_blocked(world_, actor, point);
+}
+
+bool Runtime::project_navigation_point(
+    EntityId actor, const WorldVector3& point, double search_radius,
+    WorldVector3& projected_point) const {
+    if (!std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z) ||
+        !std::isfinite(search_radius) || search_radius < 0.0)
+        throw std::invalid_argument(
+            "Navigation projection requires a finite world point and non-negative search radius.");
+    const auto& settings = world_.navigation_settings;
+    if (!settings.enabled || settings.cell_size <= 0.0) return false;
+    if (!navigation_point_is_blocked(world_, actor, point)) {
+        projected_point = point;
+        return true;
+    }
+    const std::size_t columns = static_cast<std::size_t>(std::max(
+        1.0, std::ceil((settings.maximum_x - settings.minimum_x) / settings.cell_size)));
+    const std::size_t rows = static_cast<std::size_t>(std::max(
+        1.0, std::ceil((settings.maximum_z - settings.minimum_z) / settings.cell_size)));
+    const auto minimum_cell = [](double value, double minimum, double cell_size) {
+        return static_cast<long long>(std::floor((value - minimum) / cell_size));
+    };
+    const long long minimum_x = std::max<long long>(
+        0, minimum_cell(point.x - search_radius, settings.minimum_x, settings.cell_size));
+    const long long maximum_x = std::min<long long>(
+        static_cast<long long>(columns) - 1,
+        minimum_cell(point.x + search_radius, settings.minimum_x, settings.cell_size));
+    const long long minimum_z = std::max<long long>(
+        0, minimum_cell(point.z - search_radius, settings.minimum_z, settings.cell_size));
+    const long long maximum_z = std::min<long long>(
+        static_cast<long long>(rows) - 1,
+        minimum_cell(point.z + search_radius, settings.minimum_z, settings.cell_size));
+    bool found = false;
+    double best_distance_squared = std::numeric_limits<double>::infinity();
+    for (long long z = minimum_z; z <= maximum_z; ++z)
+        for (long long x = minimum_x; x <= maximum_x; ++x) {
+            const WorldVector3 candidate{
+                settings.minimum_x + (static_cast<double>(x) + 0.5) * settings.cell_size,
+                point.y,
+                settings.minimum_z + (static_cast<double>(z) + 0.5) * settings.cell_size,
+            };
+            const double delta_x = candidate.x - point.x;
+            const double delta_z = candidate.z - point.z;
+            const double distance_squared = delta_x * delta_x + delta_z * delta_z;
+            if (distance_squared > search_radius * search_radius + 1.0e-12 ||
+                navigation_point_is_blocked(world_, actor, candidate) ||
+                distance_squared >= best_distance_squared)
+                continue;
+            projected_point = candidate;
+            best_distance_squared = distance_squared;
+            found = true;
+        }
+    return found;
+}
+
 std::vector<EntityId> Runtime::overlap_capsule(
     const WorldVector3& position, double radius, double half_height,
     std::uint32_t layer_mask, EntityId ignored_entity, bool ignore_triggers) const {
@@ -3004,13 +7611,10 @@ std::vector<EntityId> Runtime::overlap_capsule(
     std::vector<EntityId> result;
     for (const auto& [entity, collider] : world_.colliders) {
         if (entity == ignored_entity || (ignore_triggers && collider.trigger) ||
-            (collider.layer & layer_mask) == 0U || !world_.transforms.contains(entity)) continue;
+            (collider.layer & layer_mask) == 0U || !world_.transforms.contains(entity) ||
+            !world_.entity_active(entity)) continue;
         const Transform& obstacle_transform = world_.transforms.at(entity);
-        const WorldVector3 obstacle_center = add(
-            obstacle_transform.position,
-            collider.world_up
-                ? collider.center_offset
-                : rotate_local_vector(collider.center_offset, obstacle_transform.rotation));
+        const WorldVector3 obstacle_center = collider_world_center(obstacle_transform, collider);
         const WorldVector3 obstacle_extents = collider_world_half_extents(obstacle_transform, collider);
         if (std::fabs(position.x - obstacle_center.x) > query_extents.x + obstacle_extents.x ||
             std::fabs(position.y - obstacle_center.y) > query_extents.y + obstacle_extents.y ||
@@ -3053,14 +7657,11 @@ bool Runtime::sweep_capsule(
     candidates.reserve(world_.colliders.size());
     for (const auto& [entity, collider] : world_.colliders) {
         if (entity == ignored_entity || (ignore_triggers && collider.trigger) ||
-            (collider.layer & layer_mask) == 0U || !world_.transforms.contains(entity))
+            (collider.layer & layer_mask) == 0U || !world_.transforms.contains(entity) ||
+            !world_.entity_active(entity))
             continue;
         const Transform& obstacle_transform = world_.transforms.at(entity);
-        const WorldVector3 obstacle_center = add(
-            obstacle_transform.position,
-            collider.world_up
-                ? collider.center_offset
-                : rotate_local_vector(collider.center_offset, obstacle_transform.rotation));
+        const WorldVector3 obstacle_center = collider_world_center(obstacle_transform, collider);
         const WorldVector3 obstacle_extents = collider_world_half_extents(obstacle_transform, collider);
         if (obstacle_center.x + obstacle_extents.x < sweep_min.x ||
             obstacle_center.y + obstacle_extents.y < sweep_min.y ||
@@ -3183,20 +7784,22 @@ bool Runtime::raycast(const WorldVector3& origin, const WorldVector3& direction,
     for (const auto& [entity, collider] : world_.colliders) {
         if (entity == ignored_entity || (ignore_triggers && collider.trigger) ||
             (collider.layer & layer_mask) == 0U ||
-            !world_.transforms.contains(entity)) continue;
+            !world_.transforms.contains(entity) || !world_.entity_active(entity)) continue;
         const auto& transform = world_.transforms.at(entity);
-        const auto center = add(transform.position,collider.world_up?collider.center_offset:
-            rotate_local_vector(collider.center_offset,transform.rotation));
+        const auto [effective_transform, effective_collider] =
+            effective_primitive_collider(transform, collider);
+        const auto center = collider_world_center(transform, collider);
         double near_distance = 0.0;
         double far_distance = closest;
         WorldVector3 normal{};
-        const bool oriented=collider.shape==ColliderShape::box;
-        const auto basis=box_basis(transform);
+        const bool oriented=effective_collider.shape==ColliderShape::box;
+        const auto basis=box_basis(effective_transform);
         const auto relative=subtract(origin,center);
         const double origins[3] = {oriented?dot(relative,basis[0]):origin.x, oriented?dot(relative,basis[1]):origin.y, oriented?dot(relative,basis[2]):origin.z};
         const double directions[3] = {oriented?dot(ray,basis[0]):ray.x, oriented?dot(ray,basis[1]):ray.y, oriented?dot(ray,basis[2]):ray.z};
         const double centers[3] = {oriented?0.0:center.x, oriented?0.0:center.y, oriented?0.0:center.z};
-        const auto world_extents=oriented?collider.half_extents:collider_world_half_extents(transform,collider);
+        const auto world_extents=oriented ? effective_collider.half_extents :
+            collider_world_half_extents(transform, collider);
         const double extents[3] = {world_extents.x, world_extents.y, world_extents.z};
         bool intersects = true;
         int near_axis = -1;

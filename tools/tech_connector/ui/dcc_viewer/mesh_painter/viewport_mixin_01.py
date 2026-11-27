@@ -543,6 +543,11 @@ class ThreeDMeshPainterViewportMixin01:
 
     def showEvent(self, event) -> None:
         super().showEvent(event)
+        # Garden's opaque Home surface can cover this widget while Qt still
+        # considers it visible. Do not start native rendering or DCC polling
+        # until the user actually enters the level viewport.
+        if bool(getattr(self, "_viewport_rendering_suspended", False)):
+            return
         # QQuickWidget creates a native graphics surface.  Building it while
         # this viewport is still hidden and waiting to be inserted into the
         # Garden tab can make Windows briefly deactivate/minimize the main
@@ -2551,7 +2556,7 @@ class ThreeDMeshPainterViewportMixin01:
     def _finish_initial_gpu_viewport_install(self) -> None:
         """Attach Quick 3D only after Garden is visible in its final window."""
         self._initial_gpu_install_scheduled = False
-        if not self.isVisible():
+        if not self.isVisible() or bool(getattr(self, "_viewport_rendering_suspended", False)):
             return
         if self._install_gpu_viewport():
             QTimer.singleShot(0, lambda: self.sync_gpu_viewport(full=True))

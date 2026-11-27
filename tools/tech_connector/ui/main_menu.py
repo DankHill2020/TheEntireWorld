@@ -53,6 +53,7 @@ def _add_workspace_reopen_actions(menu: QMenu, window) -> dict[str, QAction]:
     actions: dict[str, QAction] = {}
     for label, method_name, shortcut in (
         ("Editor", "open_editor_workspace_tab", "Ctrl+Shift+E"),
+        ("User Tools", "open_user_tools_workspace_tab", "Ctrl+Shift+T"),
         ("Search / Symbols", "open_search_symbols_workspace_tab", ""),
         ("Pipelines", "open_pipelines_workspace_tab", ""),
     ):

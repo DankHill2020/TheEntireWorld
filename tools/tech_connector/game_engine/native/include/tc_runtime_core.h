@@ -3,13 +3,17 @@
 
 #include "tc_graph_runtime.h"
 #include "tc_gamepad_input.h"
+#include "tc_world_streaming.h"
+#include "tc_job_system.h"
 
 #include <cstdint>
 #include <array>
 #include <filesystem>
 #include <memory>
+#include <set>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -208,12 +212,26 @@ struct Camera {
     WorldVector3 look_at{0.0, 1.0, 0.0};
 };
 
+enum class LightType { directional, point, spot };
+
 struct DirectionalLight {
+    LightType type{LightType::directional};
     TcGraphVector3 direction{-0.4F, -1.0F, -0.25F};
     TcGraphVector3 color{1.0F, 0.95F, 0.85F};
     float intensity{4.0F};
     bool casts_shadow{true};
     float angular_radius_degrees{0.266F};
+    float range{10.0F};
+    float inner_cone_degrees{24.0F};
+    float outer_cone_degrees{36.0F};
+    bool enabled{true};
+};
+
+struct EntityAttachment {
+    EntityId parent{0U};
+    WorldVector3 local_position{};
+    TcGraphVector3 local_rotation{};
+    bool inherit_rotation{true};
 };
 
 struct ReflectionProbe {
@@ -228,6 +246,7 @@ struct AssetRecord {
     std::string type;
     std::filesystem::path source;
     std::string content_hash;
+    bool builtin{false};
 };
 
 struct GraphInstruction {
@@ -349,6 +368,23 @@ struct RuntimeProfile {
     std::size_t character_sweep_hits{0};
     std::size_t solver_islands{0};
     std::size_t sleeping_bodies{0};
+    std::size_t job_worker_count{0};
+    std::uint64_t job_tasks_submitted{0};
+    std::uint64_t job_tasks_completed{0};
+    std::size_t job_peak_queued{0};
+    std::size_t parallel_collider_count{0};
+    double streaming_ms{0.0};
+    std::size_t streaming_resident_cells{0};
+    std::size_t streaming_queued_cells{0};
+    std::size_t streaming_loaded_cells{0};
+    std::size_t streaming_unloaded_cells{0};
+    std::size_t streaming_dropped_requests{0};
+    double streaming_resident_memory_mb{0.0};
+    std::size_t streaming_io_pending{0};
+    std::size_t streaming_io_completed{0};
+    std::size_t streaming_io_failed{0};
+    std::size_t streaming_io_cancelled{0};
+    std::uint64_t streaming_io_bytes{0};
 };
 
 struct RenderSettings {
@@ -378,6 +414,11 @@ struct RenderSettings {
     float atmosphere_density{1.0F};
     float atmospheric_haze{1.0F};
     float horizon_falloff{4.0F};
+    int output_width{1920};
+    int output_height{1080};
+    std::string texture_filter{"linear"};
+    bool integer_scale{false};
+    bool motion_blur{true};
 };
 
 struct SimulationSettings {
@@ -403,6 +444,132 @@ struct SimulationSettings {
     double sleep_delay_seconds{0.5};
 };
 
+struct NavigationSettings {
+    bool enabled{false};
+    double minimum_x{-50.0};
+    double minimum_z{-50.0};
+    double maximum_x{50.0};
+    double maximum_z{50.0};
+    double cell_size{0.5};
+    double agent_radius{0.35};
+    std::size_t tile_size_cells{16U};
+};
+
+struct NavigationArea {
+    std::string name;
+    double minimum_x{};
+    double minimum_z{};
+    double maximum_x{};
+    double maximum_z{};
+    double traversal_cost{1.0};
+    int priority{};
+};
+
+struct NavigationLink {
+    std::string name;
+    WorldVector3 start{};
+    WorldVector3 end{};
+    double traversal_cost{1.0};
+    bool bidirectional{true};
+    std::string traversal_mode{"walk"};
+    double traversal_impulse{0.0};
+    double traversal_duration{0.0};
+    double traversal_height{0.0};
+};
+
+struct NavigationAgentProfile {
+    double radius{-1.0};
+    bool allow_walk_links{true};
+    bool allow_jump_links{true};
+    bool allow_teleport_links{true};
+    bool allow_climb_links{true};
+    bool allow_vault_links{true};
+    std::unordered_set<std::string> excluded_areas;
+    std::unordered_map<std::string, double> area_costs;
+    bool avoidance_enabled{true};
+    double avoidance_horizon{1.5};
+    double avoidance_weight{1.0};
+    int avoidance_priority{50};
+    double avoidance_radius_multiplier{1.0};
+};
+
+struct NavigationWaypoint {
+    WorldVector3 point{};
+    std::string link_name;
+    std::string traversal_mode{"walk"};
+    double traversal_impulse{0.0};
+    double traversal_duration{0.0};
+    double traversal_height{0.0};
+    double traversal_elapsed{0.0};
+    WorldVector3 traversal_start{};
+    bool traversal_original_kinematic{false};
+    bool traversal_started{false};
+};
+
+struct NavigationGridCache {
+    bool initialized{false};
+    double minimum_x{};
+    double minimum_z{};
+    double maximum_x{};
+    double maximum_z{};
+    double cell_size{};
+    double agent_radius{};
+    std::size_t columns{};
+    std::size_t rows{};
+    std::size_t tile_size_cells{16U};
+    std::vector<std::uint8_t> blocked;
+    std::unordered_map<EntityId, std::array<std::size_t, 4>> obstacle_cells;
+    std::unordered_map<EntityId, std::array<double, 18>> obstacle_geometry;
+    std::uint64_t revision{};
+    std::size_t last_rebuilt_tiles{};
+};
+
+struct BehaviorCondition {
+    std::string variable;
+    std::string comparison{"equal"};
+    double value{0.0};
+};
+
+struct BehaviorNode {
+    std::string id;
+    std::string kind{"action"};
+    double action{0.0};
+    double utility{0.0};
+    std::vector<std::string> children;
+    std::vector<BehaviorCondition> conditions;
+};
+
+struct BehaviorTree {
+    std::string id;
+    std::string actor;
+    std::string root;
+    std::unordered_map<std::string, BehaviorNode> nodes;
+};
+
+struct EnvironmentQueryGenerator {
+    std::string kind{"navigation_obstacle_edges"};
+    double radius{12.0};
+    std::size_t count{16U};
+    double offset{0.75};
+};
+
+struct EnvironmentQueryTest {
+    std::string kind{"cover"};
+    std::string reference;
+    double weight{1.0};
+    double ideal{0.0};
+    bool require{false};
+};
+
+struct EnvironmentQuery {
+    std::string id;
+    std::string actor;
+    std::string target;
+    std::string result_mode{"best"};
+    std::vector<EnvironmentQueryGenerator> generators;
+    std::vector<EnvironmentQueryTest> tests;
+};
+
 class World {
 public:
     EntityId create_entity(std::string stable_name);
@@ -410,6 +577,9 @@ public:
     [[nodiscard]] EntityId find_entity(const std::string& stable_name) const;
     [[nodiscard]] const std::vector<EntityId>& entities() const noexcept;
     [[nodiscard]] const std::string& name(EntityId entity) const;
+    [[nodiscard]] bool entity_resident(EntityId entity) const noexcept;
+    [[nodiscard]] bool entity_render_resident(EntityId entity) const noexcept;
+    [[nodiscard]] bool entity_active(EntityId entity) const noexcept;
 
     std::unordered_map<EntityId, Transform> transforms;
     std::unordered_map<EntityId, Renderable> renderables;
@@ -419,7 +589,9 @@ public:
     std::unordered_map<EntityId, ParticlePhysics> particles;
     std::unordered_map<EntityId, Camera> cameras;
     std::unordered_map<EntityId, DirectionalLight> lights;
+    std::unordered_map<EntityId, EntityAttachment> attachments;
     std::unordered_map<EntityId, ReflectionProbe> reflection_probes;
+    std::unordered_map<EntityId, std::string> roles;
     std::unordered_map<std::string, AssetRecord> assets;
     std::unordered_map<std::string, Skeleton> skeletons;
     std::unordered_map<std::string, AnimationClip> animation_clips;
@@ -440,18 +612,46 @@ public:
         float offset_x{}, offset_y{}, layout_width{}, layout_height{};
         float min_viewport_width{};
         bool responsive_layout{false};
+        std::string binding, binding_prefix, binding_suffix, secondary_binding, binding_separator;
+        std::string binding_value_format{"number"};
+        int binding_precision{};
     };
     std::vector<UiWidget> ui_widgets;
     float ui_canvas_width{1920.0F}, ui_canvas_height{1080.0F};
     float ui_safe_left{}, ui_safe_top{}, ui_safe_right{}, ui_safe_bottom{};
     std::unordered_map<std::string, int> input_bindings{{"move_right", 'D'}, {"move_left", 'A'},
         {"move_forward", 'W'}, {"move_backward", 'S'}, {"jump", 32},
-        {"crouch", 'C'}, {"crawl", 'V'}};
+        {"crouch", 'C'}, {"crawl", 'V'}, {"walk", 17}, {"sprint", 16}, {"melee", 'F'},
+        {"reload", 'R'}, {"flashlight", 'F'}, {"interact", 'E'}, {"dodge", 18},
+        {"dash", 16}, {"drop_through", 'S'}, {"guard", 16}, {"handbrake", 32}, {"headlights", 'L'},
+        {"reset_vehicle", 8}};
     GamepadBindings gamepad_bindings{};
     std::string scene_id;
     std::string save_slot{"autosave"};
     RenderSettings render_settings;
     SimulationSettings simulation_settings;
+    NavigationSettings navigation_settings;
+    std::unordered_set<EntityId> navigation_obstacles;
+    std::vector<NavigationArea> navigation_areas;
+    std::vector<NavigationLink> navigation_links;
+    std::unordered_map<EntityId, NavigationAgentProfile> navigation_agents;
+    std::unordered_map<std::string, BehaviorTree> behavior_trees;
+    std::unordered_map<std::string, EnvironmentQuery> environment_queries;
+    StreamingSettings streaming_settings{};
+    double streaming_loading_range{100.0};
+    struct StreamingSourceBinding {
+        EntityId entity{0U};
+        double loading_range{100.0};
+        int priority{0};
+    };
+    std::vector<StreamingSourceBinding> streaming_sources;
+    std::vector<StreamingCell> streaming_cells;
+    std::unordered_map<EntityId, std::string> streaming_cell_by_entity;
+    std::unordered_map<EntityId, std::string> streaming_hlod_cell_by_entity;
+    std::unordered_map<std::string, bool> streaming_cell_residency;
+    std::unordered_map<std::string, bool> streaming_cell_activation;
+    std::unordered_map<std::string, bool> streaming_cell_layers_loaded;
+    std::unordered_map<std::string, StreamingDataLayerState> streaming_data_layers;
 
 private:
     EntityId next_entity_{1};
@@ -476,13 +676,36 @@ struct FootContactDiagnostic {
 
 class Runtime {
 public:
+    Runtime();
+    ~Runtime();
+    Runtime(const Runtime&) = delete;
+    Runtime& operator=(const Runtime&) = delete;
     bool load_manifest(const std::filesystem::path& path, std::string& error);
     void begin_play();
     [[nodiscard]] const std::vector<FootContactDiagnostic>& foot_contacts() const noexcept { return foot_contacts_; }
     void set_input_axis(float x, float y) noexcept;
     void set_jump_pressed(bool pressed) noexcept;
     void set_stance_pressed(bool crouch, bool crawl) noexcept;
+    void set_gait_pressed(bool walk, bool sprint) noexcept;
+    void set_melee_pressed(bool pressed) noexcept;
+    void set_fighting_actions(bool attack, bool guard, bool throw_action) noexcept;
+    void set_fighting_opponent_controls(float move_x, bool jump, bool attack, bool guard,
+                                        bool throw_action, bool active = true) noexcept;
+    void set_vehicle_controls(float throttle, float brake, float steering) noexcept;
+    void set_vehicle_actions(bool handbrake, bool headlights, bool reset) noexcept;
+    void set_xr_actions(bool teleport, bool grab) noexcept;
+    void set_ar_actions(bool place, bool reset) noexcept;
+    void set_combat_actions(bool primary, bool reload, bool aim = false) noexcept;
+    void set_combat_weapon_switch(int direction) noexcept;
+    void set_aim_axis(float x, float y) noexcept;
+    void set_interaction_actions(bool flashlight, bool interact) noexcept;
+    void set_combat_mobility_actions(bool target_lock, bool dodge) noexcept;
+    void set_platforming_actions(bool dash, bool drop_through = false) noexcept;
+    void set_strategy_actions(bool secondary, float zoom_delta = 0.0F) noexcept;
+    void set_strategy_control_group(int group, bool assign) noexcept;
     void set_camera_orbit(float yaw_degrees, float pitch_degrees) noexcept;
+    bool set_data_layer_state(const std::string& id, StreamingDataLayerState state);
+    void configure_job_system(std::size_t worker_count, std::size_t queue_capacity = 1024);
     void set_success_trace_enabled(bool enabled) noexcept { success_trace_enabled_ = enabled; }
     void tick(float delta_seconds);
     bool save(const std::filesystem::path& path, std::string& error) const;
@@ -495,7 +718,13 @@ public:
     [[nodiscard]] std::size_t debug_trace_start_index() const noexcept { return debug_trace_start_index_; }
     [[nodiscard]] const std::vector<PhysicsContact>& physics_contacts() const noexcept;
     [[nodiscard]] const std::vector<PhysicsJointDiagnostic>& physics_joint_diagnostics() const noexcept;
+    [[nodiscard]] bool navigation_point_blocked(EntityId actor, const WorldVector3& point) const;
+    [[nodiscard]] bool project_navigation_point(
+        EntityId actor, const WorldVector3& point, double search_radius,
+        WorldVector3& projected_point) const;
     [[nodiscard]] double locomotion_heading_degrees() const noexcept { return locomotion_heading_degrees_; }
+    [[nodiscard]] const std::string& directional_blend_animation_id() const noexcept { return directional_blend_animation_id_; }
+    [[nodiscard]] double directional_blend_weight() const noexcept { return directional_blend_weight_; }
     [[nodiscard]] double animation_time_seconds() const noexcept { return animation_time_seconds_; }
     [[nodiscard]] double animation_playback_speed() const noexcept { return animation_playback_speed_; }
     [[nodiscard]] const std::string& active_animation_id() const noexcept { return active_animation_id_; }
@@ -547,9 +776,43 @@ private:
         double velocity_z{0.0};
         double acceleration{0.0};
     };
+    struct ProjectileState {
+        EntityId owner{0U};
+        EntityId target{0U};
+        double damage{0.0};
+        double remaining_seconds{0.0};
+    };
+    struct CombatWeaponSlot {
+        std::string id;
+        int magazine_capacity{1};
+        int reserve_capacity{0};
+        double damage_override{0.0};
+        double projectile_speed_override{0.0};
+        double cooldown_override{0.0};
+        bool unlocked{true};
+    };
+    enum class NavigationMoveResult { moving, arrived, failed };
+    NavigationMoveResult navigate_actor_to_position(
+        EntityId actor, const WorldVector3& destination, double speed,
+        double stop_distance, double repath_distance, float delta_seconds,
+        const std::string& destination_label);
+    NavigationMoveResult patrol_actor(
+        EntityId actor, const std::vector<WorldVector3>& points, double speed,
+        double arrival_tolerance, double repath_distance, double wait_seconds,
+        bool loop, float delta_seconds);
+    struct EnvironmentQueryResult {
+        bool found{false};
+        WorldVector3 point{};
+        double score{0.0};
+        std::size_t candidates{0U};
+        std::size_t passing{0U};
+    };
+    [[nodiscard]] EnvironmentQueryResult evaluate_environment_query(
+        const EnvironmentQuery& query);
     void execute(const std::vector<GraphInstruction>& instructions, float delta_seconds);
     void simulate(double delta_seconds);
     void simulate_step(double step_seconds);
+    void update_trigger_overlaps();
     void solve_physics_joints(double step_seconds);
     void simulate_microscopic_forces(double step_seconds, bool molecular);
     void simulate_fluid_forces(double step_seconds);
@@ -558,6 +821,7 @@ private:
     void apply_physical_animation_drives(double step_seconds);
     void blend_physical_animation_pose();
     void update_ragdoll_lifecycle(double step_seconds);
+    void update_world_streaming(double delta_seconds);
     [[nodiscard]] bool ragdoll_locks_character(EntityId entity) const noexcept;
 
     struct RagdollState {
@@ -606,17 +870,89 @@ private:
     std::vector<FootContactDiagnostic> foot_contacts_;
     EntityId locomotion_entity_{0};
     std::string locomotion_heading_joint_;
+    std::string directional_blend_animation_id_;
+    double directional_blend_weight_{0.0};
+    std::string directional_blend_target_animation_id_;
+    double directional_blend_target_weight_{0.0};
     double locomotion_heading_degrees_{0.0};
     double previous_locomotion_heading_degrees_{0.0};
     World world_;
+    std::unique_ptr<JobSystem> job_system_;
+    WorldStreamingRuntime streaming_runtime_;
+    struct PendingStreamingLoad {
+        std::future<void> future;
+        std::shared_ptr<std::uint64_t> bytes;
+        std::shared_ptr<std::atomic_bool> cancelled;
+        std::uint64_t submitted_frame{0};
+    };
+    std::unordered_map<std::string, PendingStreamingLoad> streaming_load_jobs_;
+    std::unordered_map<EntityId, WorldVector3> previous_streaming_sources_;
     RuntimeProfile profile_;
     std::vector<std::string> debug_trace_;
     std::size_t debug_trace_start_index_{0};
     bool success_trace_enabled_{true};
     TcGraphVector2 input_axis_{};
+    TcGraphVector2 aim_axis_{0.0F, 1.0F};
+    TcGraphVector2 cursor_axis_{0.0F, 1.0F};
     bool jump_pressed_{false};
     bool crouch_pressed_{false};
     bool crawl_pressed_{false};
+    bool walk_pressed_{false};
+    bool sprint_pressed_{false};
+    bool melee_pressed_{false};
+    bool melee_was_pressed_{false};
+    bool fighting_attack_pressed_{false};
+    bool fighting_attack_was_pressed_{false};
+    bool fighting_guard_pressed_{false};
+    bool fighting_throw_pressed_{false};
+    bool fighting_throw_was_pressed_{false};
+    float fighting_opponent_move_x_{0.0F};
+    bool fighting_opponent_jump_pressed_{false};
+    bool fighting_opponent_jump_was_pressed_{false};
+    bool fighting_opponent_attack_pressed_{false};
+    bool fighting_opponent_attack_was_pressed_{false};
+    bool fighting_opponent_guard_pressed_{false};
+    bool fighting_opponent_throw_pressed_{false};
+    bool fighting_opponent_throw_was_pressed_{false};
+    bool fighting_opponent_controls_active_{false};
+    float vehicle_throttle_{0.0F};
+    float vehicle_brake_{0.0F};
+    float vehicle_steering_{0.0F};
+    bool vehicle_controls_explicit_{false};
+    bool vehicle_handbrake_pressed_{false};
+    bool vehicle_headlights_pressed_{false};
+    bool vehicle_headlights_was_pressed_{false};
+    bool vehicle_reset_pressed_{false};
+    bool vehicle_reset_was_pressed_{false};
+    bool xr_teleport_pressed_{false};
+    bool xr_teleport_was_pressed_{false};
+    bool xr_grab_pressed_{false};
+    bool xr_grab_was_pressed_{false};
+    bool ar_place_pressed_{false};
+    bool ar_place_was_pressed_{false};
+    bool ar_reset_pressed_{false};
+    bool ar_reset_was_pressed_{false};
+    bool primary_action_pressed_{false};
+    bool primary_action_was_pressed_{false};
+    bool reload_pressed_{false};
+    bool reload_was_pressed_{false};
+    bool combat_aim_pressed_{false};
+    bool flashlight_pressed_{false};
+    bool flashlight_was_pressed_{false};
+    bool interact_pressed_{false};
+    bool interact_was_pressed_{false};
+    bool sprint_allowed_{true};
+    bool target_lock_pressed_{false};
+    bool target_lock_was_pressed_{false};
+    bool dodge_pressed_{false};
+    bool dodge_was_pressed_{false};
+    bool dash_pressed_{false};
+    bool dash_was_pressed_{false};
+    bool drop_through_pressed_{false};
+    bool drop_through_was_pressed_{false};
+    bool secondary_action_pressed_{false};
+    bool secondary_action_was_pressed_{false};
+    float strategy_zoom_delta_{0.0F};
     bool jump_was_pressed_{false};
     std::unordered_map<EntityId, double> character_ground_grace_seconds_;
     std::unordered_map<EntityId, double> character_jump_buffer_seconds_;
@@ -624,13 +960,76 @@ private:
     std::unordered_map<EntityId, double> character_land_seconds_;
     std::unordered_map<EntityId, double> character_landing_grace_seconds_;
     std::unordered_map<EntityId, double> character_jump_start_seconds_;
+    std::unordered_map<EntityId, double> character_melee_seconds_;
+    std::unordered_map<EntityId, double> character_locomotion_grace_seconds_;
+    std::unordered_map<EntityId, bool> character_locomotion_moving_;
     std::unordered_map<EntityId, std::pair<double, double>> character_standing_capsules_;
     std::unordered_map<EntityId, WorldVector3> character_standing_capsule_offsets_;
     std::unordered_map<EntityId, int> character_effective_stance_;
     std::unordered_map<EntityId, double> character_base_yaw_degrees_;
+    std::unordered_map<EntityId, std::array<double, 4>> vehicle_suspension_lengths_;
+    std::unordered_map<EntityId, EntityId> xr_grabbed_entities_;
+    std::unordered_map<EntityId, double> combat_fire_cooldown_seconds_;
+    std::unordered_map<EntityId, int> combat_magazine_ammo_;
+    std::unordered_map<EntityId, int> combat_reserve_ammo_;
+    std::unordered_map<EntityId, int> combat_reserve_capacity_;
+    std::unordered_map<EntityId, double> combat_reload_seconds_;
+    std::unordered_map<EntityId, double> combat_reload_duration_seconds_;
+    std::unordered_set<EntityId> combat_managed_weapons_;
+    std::unordered_map<EntityId, double> combat_spread_degrees_;
+    std::unordered_map<EntityId, std::uint64_t> combat_shot_sequences_;
+    std::unordered_map<EntityId, bool> combat_was_aiming_;
+    std::unordered_map<EntityId, std::vector<CombatWeaponSlot>> combat_weapon_slots_;
+    std::unordered_map<EntityId, std::vector<int>> combat_weapon_magazines_;
+    std::unordered_map<EntityId, std::vector<int>> combat_weapon_reserves_;
+    std::unordered_map<EntityId, std::size_t> combat_active_weapon_indices_;
+    int combat_weapon_switch_direction_{0};
+    std::unordered_map<EntityId, ProjectileState> combat_projectiles_;
+    std::uint64_t combat_projectile_sequence_{0};
+    std::unordered_map<std::string, double> enemy_respawn_elapsed_seconds_;
+    std::unordered_map<EntityId, double> arena_match_elapsed_seconds_;
+    std::unordered_map<EntityId, double> arena_match_restart_elapsed_seconds_;
+    std::unordered_map<EntityId, bool> arena_match_over_;
+    std::unordered_map<EntityId, bool> player_respawn_dead_;
+    std::unordered_map<EntityId, double> player_respawn_elapsed_seconds_;
+    std::unordered_map<EntityId, double> player_respawn_invulnerability_seconds_;
+    std::unordered_map<EntityId, bool> survival_stamina_exhausted_;
+    std::unordered_map<EntityId, WorldVector3> automatic_door_closed_positions_;
+    std::unordered_map<EntityId, EntityId> combat_locked_targets_;
+    std::unordered_map<EntityId, int> combat_combo_counts_;
+    std::unordered_map<EntityId, double> combat_combo_seconds_;
+    std::unordered_map<EntityId, double> combat_dodge_cooldowns_;
+    std::unordered_map<EntityId, double> combat_ai_attack_cooldowns_;
+    std::unordered_map<EntityId, double> combat_ai_ranged_cooldowns_;
+    std::unordered_map<std::string, double> ai_perception_memory_seconds_;
+    std::unordered_map<std::string, bool> ai_perception_known_;
+    std::unordered_map<EntityId, WorldVector3> fighting_start_positions_;
+    std::unordered_map<EntityId, double> fighting_attack_cooldowns_;
+    std::unordered_map<EntityId, double> fighting_hitstun_seconds_;
+    std::unordered_map<EntityId, double> fighting_hitstop_seconds_;
+    std::unordered_map<EntityId, double> platform_dash_cooldowns_;
+    std::unordered_map<EntityId, double> platform_wall_jump_cooldowns_;
+    std::unordered_map<EntityId, double> platform_drop_through_seconds_;
+    std::unordered_map<EntityId, std::uint32_t> platform_original_collision_masks_;
+    std::unordered_map<EntityId, WorldVector3> navigation_destinations_;
+    std::unordered_map<EntityId, std::vector<NavigationWaypoint>> navigation_paths_;
+    std::unordered_map<EntityId, NavigationGridCache> navigation_grid_caches_;
+    std::unordered_map<EntityId, std::size_t> ai_patrol_indices_;
+    std::unordered_map<EntityId, double> ai_patrol_wait_seconds_;
+    std::unordered_map<EntityId, WorldVector3> ai_investigation_goals_;
+    std::unordered_map<std::string, double> ai_behavior_actions_;
+    std::unordered_map<std::string, EnvironmentQueryResult> ai_environment_query_results_;
+    std::unordered_map<EntityId, double> strategy_camera_heights_;
+    std::set<EntityId> strategy_selected_units_;
+    std::unordered_map<EntityId, WorldVector3> strategy_selection_anchors_;
+    std::array<std::set<EntityId>, 10> strategy_control_groups_{};
+    int strategy_control_group_pressed_{0};
+    bool strategy_control_group_assign_{false};
     std::unordered_map<std::string, RagdollState> ragdoll_states_;
     std::vector<MotionFrame> motion_frames_;
     std::unordered_map<EntityId, MotionIntent> motion_intents_;
+    std::unordered_map<EntityId, Transform> spawn_transforms_;
+    std::set<std::pair<EntityId, EntityId>> trigger_overlaps_;
     std::unordered_map<std::string, std::vector<std::size_t>> motion_frame_indices_by_family_;
     std::unordered_map<std::string, std::vector<std::size_t>> motion_frame_index_by_clip_;
     std::uint64_t motion_match_searches_{0};

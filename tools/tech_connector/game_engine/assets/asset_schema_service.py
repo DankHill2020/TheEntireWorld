@@ -1148,10 +1148,18 @@ _SCHEMAS: dict[str, tuple[AssetPropertyDescriptor, ...]] = {
         AssetPropertyDescriptor("base_asset_id", "Base Pose / Animation", "", "Reference used to compute deltas."),
         AssetPropertyDescriptor("space", "Additive Space", "local", "Local, mesh, or component space."),
     ),
+    "tc.motion_matching_schema": (
+        AssetPropertyDescriptor("skeleton_asset_id", "Skeleton", "", "Optional search skeleton used to validate bone channels."),
+        AssetPropertyDescriptor("channels", "Feature Channels", [{"type": "trajectory", "weight": 1.0}], "Trajectory and pose feature channels indexed for search."),
+        AssetPropertyDescriptor("sample_rate", "Sample Rate", 30.0, "Feature sampling rate in samples per second."),
+    ),
     "tc.motion_matching_database": (
         AssetPropertyDescriptor("skeleton_asset_id", "Skeleton", "", "Search skeleton."),
+        AssetPropertyDescriptor("schema_asset_id", "Motion Schema", "", "Feature-channel schema used to build the search index."),
         AssetPropertyDescriptor("clip_asset_ids", "Animation Clips", [], "Searchable animation clips and takes."),
         AssetPropertyDescriptor("features", "Feature Schema", ["trajectory", "feet", "hips"], "Pose and trajectory features indexed for search."),
+        AssetPropertyDescriptor("state_tags", "State Tags", {}, "Named state groups and their animation members."),
+        AssetPropertyDescriptor("sample_rate", "Sample Rate", 30.0, "Pose sampling rate used to build the search index."),
     ),
     "tc.motion_trajectory": (
         AssetPropertyDescriptor("source_asset_id", "Source Animation", "", "Animation or gameplay recording that generated the path."),

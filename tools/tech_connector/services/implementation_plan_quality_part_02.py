@@ -658,6 +658,13 @@ def enrich_implementation_plan(
         for symbol in item.get("public_symbols") or []
         if isinstance(symbol, Mapping) and _public_symbol_name(symbol)
     }
+    selected_existing_owners = {
+        str(chunk.get("owner") or "")
+        for chunk in chunks
+        if isinstance(chunk, Mapping)
+        and bool(chunk.get("existing_declaration"))
+        and str(chunk.get("owner") or "")
+    }
     expected_declarations = [
         {
             "file": str(item.get("absolute_path") or item.get("path") or ""),
@@ -667,6 +674,11 @@ def enrich_implementation_plan(
         if isinstance(item, Mapping) and not bool(item.get("is_test"))
         for symbol in item.get("public_symbols") or []
         if _public_symbol_name(symbol)
+        and (
+            not isinstance(symbol, Mapping)
+            or not bool(symbol.get("existing_declaration"))
+            or _public_symbol_name(symbol) in selected_existing_owners
+        )
     ]
     plan["expected_declarations"] = expected_declarations
     complete_text = ". ".join(
@@ -694,6 +706,13 @@ def enrich_implementation_plan(
             str(value).strip()
             for value in manifest_symbol.get(
                 "inferred_private_callable_signatures", []
+            )
+            if str(value).strip()
+        ]
+        verified_existing_signatures = [
+            str(value).strip()
+            for value in manifest_symbol.get(
+                "verified_callable_signatures", []
             )
             if str(value).strip()
         ]
@@ -843,10 +862,80 @@ def enrich_implementation_plan(
             text,
             flags=re.IGNORECASE,
         ))
-        raw_callable_signatures = list(dict.fromkeys([
+        parameter_renames = {
+            old_name: new_name
+            for old_name, new_name in re.findall(
+                r"(?:\brename\b|,|\band\b)\s*"
+                r"([A-Za-z_]\w*)\s+to\s+([A-Za-z_]\w*)",
+                text,
+                flags=re.IGNORECASE,
+            )
+        }
+
+        def apply_approved_parameter_renames(signature: str) -> str:
+            if not parameter_renames:
+                return signature
+            normalized = str(signature).strip().rstrip(":")
+            try:
+                parsed = ast.parse(normalized + ":\n    pass")
+            except SyntaxError:
+                return signature
+            if len(parsed.body) != 1 or not isinstance(
+                parsed.body[0], (ast.FunctionDef, ast.AsyncFunctionDef)
+            ):
+                return signature
+            function = parsed.body[0]
+            for argument in [
+                *function.args.posonlyargs,
+                *function.args.args,
+                *function.args.kwonlyargs,
+                *([function.args.vararg] if function.args.vararg else []),
+                *([function.args.kwarg] if function.args.kwarg else []),
+            ]:
+                argument.arg = parameter_renames.get(argument.arg, argument.arg)
+            rendered = ast.unparse(function).split(":\n", 1)[0]
+            return rendered.rstrip(":")
+
+        approved_existing_signatures = [
+            apply_approved_parameter_renames(signature)
+            for signature in verified_existing_signatures
+        ]
+        approved_existing_names = {
+            match.group(1)
+            for signature in approved_existing_signatures
+            if (
+                match := re.match(
+                    r"^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(",
+                    str(signature).strip(),
+                )
+            )
+        }
+        inferred_signatures = [
             *_callable_signatures(owner, kind, text),
             *inferred_public_signatures,
             *inferred_private_signatures,
+        ]
+        # An exact signature read from an existing declaration is authoritative.
+        # When the request explicitly renames one of its parameters, retain only
+        # that approved renamed form for the callable.  Otherwise an inferred
+        # copy of the old signature can appear first and make the repair safety
+        # check reject the user-authorized API change.
+        inferred_signatures = [
+            signature
+            for signature in inferred_signatures
+            if not (
+                (
+                    match := re.match(
+                        r"^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(",
+                        str(signature).strip(),
+                    )
+                )
+                and match.group(1) in approved_existing_names
+            )
+        ]
+        raw_callable_signatures = list(dict.fromkeys([
+            *approved_existing_signatures,
+            *inferred_signatures,
         ]))
 
         def parsed_signature_name(signature: str) -> str:
@@ -914,6 +1003,25 @@ def enrich_implementation_plan(
                 if str(item.get("method_name") or "")
             ],
         ]))
+        required_methods = [
+            name
+            for name in required_methods
+            if not (
+                re.search(
+                    rf"\.[ \t]*{re.escape(name)}\s*\(",
+                    text,
+                )
+                and not re.search(
+                    rf"\b{re.escape(owner)}\s*\.\s*{re.escape(name)}\s*\("
+                    rf"|\b(?:method|classmethod|staticmethod)\s+"
+                    rf"(?:named\s+)?{re.escape(name)}\b"
+                    rf"|\b{re.escape(name)}\s+"
+                    r"(?:method|classmethod|staticmethod)\b",
+                    text,
+                    flags=re.IGNORECASE,
+                )
+            )
+        ]
         existing_data_class = (
             _existing_dataclass(str(chunk.get("path") or ""), owner)
             if kind == "class"
@@ -945,11 +1053,40 @@ def enrich_implementation_plan(
                 if (name := parsed_signature_name(signature))
                 and (name == "__init__" or name in required_methods)
             ]
+        inferred_attribute_contracts = _attribute_contracts(text)
+        inferred_attribute_names = {
+            str(item.get("name") or "")
+            for item in inferred_attribute_contracts
+            if isinstance(item, Mapping)
+        }
+        explicit_removed_attributes: set[str] = set()
+        for removed_group in re.findall(
+            r"\bremove\s+(?:the\s+)?"
+            r"(?:(?:obsolete|unused|dead|legacy)\s+)?"
+            r"([A-Za-z_]\w*(?:\s*(?:,|and)\s*[A-Za-z_]\w*)*)",
+            text,
+            flags=re.IGNORECASE,
+        ):
+            explicit_removed_attributes.update(
+                re.findall(r"[A-Za-z_]\w*", removed_group)
+            )
+        verified_attribute_contracts = [
+            {
+                "name": str(attribute_name),
+                "type": "object",
+                "existing_declaration": True,
+            }
+            for attribute_name in manifest_symbol.get("verified_attributes", [])
+            if str(attribute_name)
+            and str(attribute_name) not in inferred_attribute_names
+            and str(attribute_name) not in explicit_removed_attributes
+        ]
         chunk["declaration_contract"] = {
             "owner": owner,
             "kind": kind,
             "base": base,
             "callable_signatures": callable_signatures,
+            "verified_existing_callable_signatures": verified_existing_signatures,
             "inferred_callable_proposals": [
                 *manifest_symbol.get("inferred_callable_proposals", []),
                 *manifest_symbol.get(
@@ -964,7 +1101,10 @@ def enrich_implementation_plan(
             ),
             "required_methods": required_methods,
             "properties": _property_names(text) if kind == "class" else [],
-            "attributes": _attribute_contracts(text),
+            "attributes": [
+                *inferred_attribute_contracts,
+                *verified_attribute_contracts,
+            ],
             "signals": (
                 signal_contracts
                 if not worker_base or owner_signals_explicit
@@ -2723,6 +2863,7 @@ def validate_implementation_plan_completeness(
         for chunk in implementation_plan.get("chunks") or []
         if isinstance(chunk, Mapping)
         and str(chunk.get("owner") or "") != "<module>"
+        and not bool(chunk.get("is_test"))
     }
     planned_declarations.update({
         canonical_declaration(
@@ -2731,6 +2872,7 @@ def validate_implementation_plan_completeness(
         )
         for chunk in implementation_plan.get("chunks") or []
         if isinstance(chunk, Mapping)
+        and not bool(chunk.get("is_test"))
         for declaration_contract in [chunk.get("declaration_contract") or {}]
         if isinstance(declaration_contract, Mapping)
         for helper in declaration_contract.get("helper_declarations") or []
@@ -3266,6 +3408,7 @@ def validate_implementation_plan_completeness(
         callable_signatures = list(
             contract.get("callable_signatures") or []
         )
+        retained_callable_signatures: list[str] = []
         for signature_index, signature in enumerate(callable_signatures):
             signature_text = str(signature).strip()
             signature_text = re.sub(
@@ -3277,6 +3420,25 @@ def validate_implementation_plan_completeness(
             try:
                 parsed = ast.parse(signature_text + ":\n    pass")
             except SyntaxError as exc:
+                signature_name_match = re.match(
+                    r"^(?:async\s+)?def\s+([A-Za-z_]\w*)\s*\(",
+                    signature_text,
+                )
+                signature_name = (
+                    signature_name_match.group(1)
+                    if signature_name_match
+                    else ""
+                )
+                if signature_name and re.search(
+                    rf"\.[ \t]*{re.escape(signature_name)}\s*\(",
+                    original_prompt,
+                ):
+                    # A qualified dependency/API call such as
+                    # ``os.path.expanduser('...')`` is executable evidence, not
+                    # a declaration request.  Local-model plan review can
+                    # otherwise turn its literal arguments into an impossible
+                    # class method signature.
+                    continue
                 errors.append(
                     f"Plan-feasibility failure: `{owner}` has an invalid or "
                     f"truncated callable signature `{signature_text}`: {exc}."
@@ -3313,8 +3475,9 @@ def validate_implementation_plan_completeness(
                     f"Prompt-faithfulness failure: function owner `{owner}` "
                     f"declares unrelated callable `{signature_name}`."
                 )
+            retained_callable_signatures.append(signature_text)
         if isinstance(contract, dict):
-            contract["callable_signatures"] = callable_signatures
+            contract["callable_signatures"] = retained_callable_signatures
 
     for handler in sorted(explicit_signal_handlers):
         if not any(

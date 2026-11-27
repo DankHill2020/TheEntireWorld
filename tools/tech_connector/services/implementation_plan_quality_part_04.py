@@ -46,6 +46,17 @@ _MODULE_CALLABLES = {
 }
 
 
+def expression_path(node: ast.AST) -> str:
+    """Return a dotted path for a simple name/attribute expression."""
+
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        parent = expression_path(node.value)
+        return f"{parent}.{node.attr}" if parent else node.attr
+    return ""
+
+
 from tech_connector.services.implementation_plan_quality_contract import (
     APPROVED_PLAN_SCHEMA,
     APPROVED_PLAN_VALIDATOR_VERSION,
@@ -4510,7 +4521,10 @@ def validate_generated_files_against_implementation_plan(
                 errors.append(
                     f"{path}:{owner}: frozen dataclass mutates `self` directly."
                 )
-            if bool(contract.get("public_surface_locked")):
+            if (
+                bool(contract.get("public_surface_locked"))
+                and not Path(path).name.startswith("test_")
+            ):
                 approved_public_methods = {
                     str(method_name)
                     for method_name in contract.get("required_methods") or []
@@ -4701,31 +4715,32 @@ def validate_generated_files_against_implementation_plan(
                 expected_type = str(attribute.get("type") or "").rsplit(".", 1)[-1]
                 if not attribute_name:
                     continue
-                for method_name, method_node in methods.items():
-                    if method_name == "__init__":
-                        continue
-                    misplaced_construction = any(
-                        isinstance(assignment, (ast.Assign, ast.AnnAssign))
-                        and any(
-                            isinstance(target, ast.Attribute)
-                            and isinstance(target.value, ast.Name)
-                            and target.value.id == "self"
-                            and target.attr == attribute_name
-                            for target in (
-                                assignment.targets
-                                if isinstance(assignment, ast.Assign)
-                                else [assignment.target]
+                if expected_type.startswith("Q"):
+                    for method_name, method_node in methods.items():
+                        if method_name == "__init__":
+                            continue
+                        misplaced_construction = any(
+                            isinstance(assignment, (ast.Assign, ast.AnnAssign))
+                            and any(
+                                isinstance(target, ast.Attribute)
+                                and isinstance(target.value, ast.Name)
+                                and target.value.id == "self"
+                                and target.attr == attribute_name
+                                for target in (
+                                    assignment.targets
+                                    if isinstance(assignment, ast.Assign)
+                                    else [assignment.target]
+                                )
                             )
+                            and isinstance(assignment.value, ast.Call)
+                            for assignment in ast.walk(method_node)
                         )
-                        and isinstance(assignment.value, ast.Call)
-                        for assignment in ast.walk(method_node)
-                    )
-                    if misplaced_construction:
-                        errors.append(
-                            f"{path}:{owner}.{method_name}: approved UI attribute "
-                            f"`{attribute_name}` is reconstructed outside "
-                            "`__init__`; consume the existing widget instead."
-                        )
+                        if misplaced_construction:
+                            errors.append(
+                                f"{path}:{owner}.{method_name}: approved UI attribute "
+                                f"`{attribute_name}` is reconstructed outside "
+                                "`__init__`; consume the existing widget instead."
+                            )
                 constructed = False
                 for method_node in reachable_nodes:
                     for assignment in ast.walk(method_node):

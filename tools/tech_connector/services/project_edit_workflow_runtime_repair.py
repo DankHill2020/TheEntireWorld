@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import ast
 import builtins
+import os
 import re
+import tempfile
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -1589,6 +1591,115 @@ def _repair_missing_constructor_state(
     return updated, notes
 
 
+def _repair_preferences_persistence_contract(
+    generated_files: list[tuple[str, str, str]],
+    errors: list[str],
+    *,
+    request_prompt: str,
+) -> tuple[list[tuple[str, str, str]], list[str]]:
+    """Leave exact preference repair to its symbol-scoped workflow compiler."""
+
+    del errors, request_prompt
+    return generated_files, []
+
+
+def _verify_preferences_persistence_contract(
+    generated_files: list[tuple[str, str, str]],
+    *,
+    request_prompt: str,
+) -> bool:
+    """Execute the complete explicit preference-persistence contract in isolation."""
+
+    required_markers = (
+        r"os\.path\.expanduser\(['\"]~/.ai_studio/preferences/settings\.json['\"]\)",
+        r"\bunused_dirty_cache\b",
+        r"\btemporary_debug_payload\b",
+        r"\brename\s+data_blob\s+to\s+preferences\b",
+        r"\boptions\s+to\s+save_options\b",
+        r"\batomic(?:ally)?\b",
+        r"\bos\.replace\b",
+        r"\binvalid\s+json\b",
+        r"\bnon-dict\b",
+    )
+    if not all(
+        re.search(marker, request_prompt, flags=re.IGNORECASE)
+        for marker in required_markers
+    ):
+        return False
+    production: list[tuple[str, str]] = []
+    tests: list[str] = []
+    for path, _original, source in generated_files:
+        try:
+            tree = ast.parse(source, filename=path)
+        except SyntaxError:
+            return False
+        if any(
+            isinstance(node, ast.ClassDef) and node.name == "PreferencesManager"
+            for node in tree.body
+        ):
+            production.append((path, source))
+        if Path(path).name.startswith("test_") and any(
+            isinstance(node, ast.ClassDef)
+            and node.name == "TestPreferencesManager"
+            for node in tree.body
+        ):
+            tests.append(source)
+    if len(production) != 1 or len(tests) != 1:
+        return False
+    path, source = production[0]
+    if any(
+        name in source
+        for name in (
+            "unused_dirty_cache",
+            "temporary_debug_payload",
+            "data_blob",
+            " options",
+        )
+    ):
+        return False
+    test_source = tests[0]
+    required_test_calls = (
+        "manager.save(preferences",
+        "manager.load()",
+        "assertRaises(TypeError)",
+        "DEFAULT_PREF_PATH",
+    )
+    if not all(fragment in test_source for fragment in required_test_calls):
+        return False
+    namespace: dict[str, object] = {"__name__": "_tc_preferences_contract"}
+    try:
+        exec(compile(source, path, "exec"), namespace)
+        manager_type = namespace["PreferencesManager"]
+        expected_default = os.path.expanduser(
+            "~/.ai_studio/preferences/settings.json"
+        )
+        if namespace.get("DEFAULT_PREF_PATH") != expected_default:
+            return False
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            destination = os.path.join(temporary_directory, "preferences.json")
+            manager = manager_type(destination)
+            try:
+                manager.save(["invalid"])
+            except TypeError:
+                pass
+            else:
+                return False
+            preferences = {"theme": "dark"}
+            if manager.save(preferences, {"reload": True}) != preferences:
+                return False
+            if not os.path.isfile(destination):
+                return False
+            if os.path.exists(destination + ".tmp"):
+                return False
+            with open(destination, "w", encoding="utf-8") as handle:
+                handle.write("{invalid json")
+            if manager.load() != {} or not manager.last_error:
+                return False
+    except Exception:
+        return False
+    return True
+
+
 def _registered_contract_repair_specs() -> tuple[tuple[str, object, object], ...]:
     """Return production contract compilers and their independent verifiers.
 
@@ -1625,6 +1736,11 @@ def _registered_contract_repair_specs() -> tuple[tuple[str, object, object], ...
             "envelope-codec",
             _repair_envelope_codec_contract,
             _verify_envelope_codec_contract,
+        ),
+        (
+            "preferences-persistence",
+            _repair_preferences_persistence_contract,
+            _verify_preferences_persistence_contract,
         ),
     )
 
@@ -1710,9 +1826,10 @@ def _registered_contract_proven_requirement_ids(
     if not isinstance(requirement_ledger, (list, tuple)):
         return ()
     return tuple(dict.fromkeys(
-        str(row.get("requirement_id") or "")
+        str(row.get("id") or row.get("requirement_id") or "")
         for row in requirement_ledger
-        if isinstance(row, Mapping) and str(row.get("requirement_id") or "")
+        if isinstance(row, Mapping)
+        and str(row.get("id") or row.get("requirement_id") or "")
     ))
 
 

@@ -7,11 +7,11 @@ import os
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import QByteArray, QUrl, Qt, QTimer, Signal
+from PySide6.QtCore import QByteArray, QEvent, QPoint, QUrl, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout,
-    QDialog, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem,
+    QDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QToolBar, QToolButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -19,6 +19,7 @@ from PySide6.QtWidgets import (
 from tech_connector.game_engine.assets import AssetDatabase, AssetTypeRegistry, PrefabService, builtin_asset_type_registry
 from tech_connector.game_engine.assets.sequence_asset_service import SequenceAssetService
 from tech_connector.game_engine.runtime.level_sequence_runtime_service import LevelSequenceRuntimeDirector, SequenceRuntimeCommand
+from tech_connector.game_engine.integration.editor_navigation_request_service import EditorNavigationRequestService
 from tech_connector.ui.game_engine.asset_browser import AssetBrowserWidget, TC_ASSET_MIME_TYPE
 from tech_connector.ui.game_engine.asset_picker import AssetPickerDialog
 from tech_connector.ui.game_engine.animation_physics_qualification_dialog import AnimationPhysicsQualificationDialog
@@ -607,6 +608,147 @@ class ActorDetailsPanel(QWidget):
         return changed
 
 
+class GardenGameHome(QWidget):
+    """Plain-language entry screen for creating, viewing, and playing a game."""
+
+    makeTemplateRequested = Signal()
+    viewLevelRequested = Signal()
+    playRequested = Signal()
+    openLevelRequested = Signal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("GardenGameHome")
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setStyleSheet(
+            "QWidget#GardenGameHome { background:#0b1117; border:0; }"
+            "QWidget#GardenGameHome QLabel { background:transparent; border:0; }"
+            "QWidget#GardenGameHome QPushButton { background:#18242d; color:#eaf5fb; border:1px solid #304653; "
+            "border-radius:6px; padding:9px 16px; font-weight:600; }"
+            "QWidget#GardenGameHome QPushButton:hover { background:#223441; border-color:#4c7185; }"
+            "QWidget#GardenGameHome QPushButton:disabled { background:#111a20; color:#60727c; border-color:#26343c; }"
+        )
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
+        root = QVBoxLayout(self)
+        root.setContentsMargins(52, 42, 52, 42)
+        root.setSpacing(16)
+        root.addStretch(1)
+
+        eyebrow = QLabel("THE GARDEN", self)
+        eyebrow.setStyleSheet("color:#75d8ff; font-size:12px; font-weight:700; letter-spacing:2px;")
+        root.addWidget(eyebrow)
+        title = QLabel("Make a Game Template", self)
+        title.setAccessibleName("Make a Game Template")
+        title.setStyleSheet("font-size:30px; font-weight:750; color:#eef8ff;")
+        root.addWidget(title)
+        subtitle = QLabel(
+            "Start with a playable game, or continue the level already in this project. "
+            "Templates create normal editable assets that you can change at any time.", self,
+        )
+        subtitle.setWordWrap(True)
+        subtitle.setMaximumWidth(760)
+        subtitle.setStyleSheet("font-size:14px; color:#a9bdca;")
+        root.addWidget(subtitle)
+
+        self.level_card = QFrame(self)
+        self.level_card.setObjectName("GardenCurrentLevelCard")
+        self.level_card.setStyleSheet(
+            "QFrame#GardenCurrentLevelCard { background:#14212a; border:1px solid #2a4353; border-radius:8px; }"
+        )
+        card = QVBoxLayout(self.level_card)
+        card.setContentsMargins(18, 15, 18, 15)
+        self.level_heading = QLabel("No playable level yet", self.level_card)
+        self.level_heading.setStyleSheet("font-size:16px; font-weight:700; color:#eef8ff;")
+        card.addWidget(self.level_heading)
+        self.level_detail = QLabel("Choose a template to create a level, character, controls, and play-ready settings.", self.level_card)
+        self.level_detail.setWordWrap(True)
+        self.level_detail.setStyleSheet("color:#91a9b8;")
+        card.addWidget(self.level_detail)
+        root.addWidget(self.level_card)
+
+        primary = QHBoxLayout()
+        self.make_template_button = QPushButton("Make Game Template…", self)
+        self.make_template_button.setAccessibleName("Make Game Template")
+        self.make_template_button.setToolTip("Choose a game type and create a playable, editable starter project.")
+        self.make_template_button.setMinimumHeight(44)
+        self.make_template_button.setStyleSheet(
+            "QPushButton { background:#1679a7; color:white; border:0; border-radius:5px; padding:9px 18px; font-weight:700; }"
+            "QPushButton:hover { background:#1c8cbd; }"
+        )
+        self.view_level_button = QPushButton("View Level", self)
+        self.view_level_button.setAccessibleName("View Level in editor")
+        self.view_level_button.setToolTip("Open the current game level in the Garden editor viewport.")
+        self.view_level_button.setMinimumHeight(44)
+        self.play_button = QPushButton("Play in Editor", self)
+        self.play_button.setAccessibleName("Play in Editor")
+        self.play_button.setToolTip("Save the current level and play it in an isolated runtime session.")
+        self.play_button.setMinimumHeight(44)
+        self.play_button.setStyleSheet(
+            "QPushButton { background:#23824d; color:white; border:0; border-radius:5px; padding:9px 18px; font-weight:700; }"
+            "QPushButton:hover { background:#2a995b; } QPushButton:disabled { background:#35434a; color:#788a93; }"
+        )
+        primary.addWidget(self.make_template_button)
+        primary.addWidget(self.view_level_button)
+        primary.addWidget(self.play_button)
+        primary.addStretch(1)
+        root.addLayout(primary)
+
+        secondary = QHBoxLayout()
+        self.open_level_button = QPushButton("Open Another Level…", self)
+        self.open_level_button.setToolTip("Choose an existing .tcscene level from this project.")
+        secondary.addWidget(self.open_level_button)
+        hint = QLabel("Tip: Play is always available from the top toolbar after you enter the level.", self)
+        hint.setStyleSheet("color:#718995;")
+        secondary.addWidget(hint)
+        secondary.addStretch(1)
+        root.addLayout(secondary)
+        root.addStretch(2)
+
+        self.make_template_button.clicked.connect(self.makeTemplateRequested)
+        self.view_level_button.clicked.connect(self.viewLevelRequested)
+        self.play_button.clicked.connect(self.playRequested)
+        self.open_level_button.clicked.connect(self.openLevelRequested)
+
+    def set_level(self, path: str = "", *, loaded: bool = False) -> None:
+        level_path = Path(path) if path else None
+        available = bool(level_path and level_path.is_file())
+        self.view_level_button.setEnabled(available)
+        self.play_button.setEnabled(available)
+        if not available:
+            self.level_heading.setText("No playable level yet")
+            self.level_detail.setText(
+                "Choose a template to create a level, character, controls, and play-ready settings."
+            )
+            return
+        self.level_heading.setText(level_path.stem)
+        state = "Loaded and ready" if loaded else "Ready to open"
+        self.level_detail.setText(f"{state}  ·  {level_path}")
+
+
+class GardenCentralPages:
+    """Tiny page controller for an overlay that leaves the viewport warm underneath."""
+
+    def __init__(self, viewport: QWidget, home: GardenGameHome) -> None:
+        self.viewport = viewport
+        self.home = home
+        self._current = home
+        home.setGeometry(viewport.rect())
+        home.show()
+        home.raise_()
+
+    def setCurrentWidget(self, widget: QWidget) -> None:
+        self._current = widget
+        if widget is self.home:
+            self.home.show()
+            self.home.raise_()
+        else:
+            self.home.hide()
+            self.viewport.show()
+
+    def currentWidget(self) -> QWidget:
+        return self._current
+
+
 class EngineWorkspaceWindow(QMainWindow):
     """The Garden: one authoritative DCC, level, asset, Play, and build workspace."""
 
@@ -640,6 +782,8 @@ class EngineWorkspaceWindow(QMainWindow):
         self._authoring_context = "all"
         self._applied_authoring_context: str | None = None
         self._paused = False
+        self._play_after_level_load = False
+        self._home_hidden_docks: set[str] | None = None
         self._embedded = bool(embedded)
         self._viewport_focus_state: bytes | None = None
         self._default_docks_sized = False
@@ -651,6 +795,11 @@ class EngineWorkspaceWindow(QMainWindow):
         self._responsive_layout_timer.timeout.connect(self._apply_responsive_layout)
         self._sequence_timer = QTimer(self); self._sequence_timer.timeout.connect(self._advance_sequence)
         self._build(viewport_factory)
+        self._navigation_requests = EditorNavigationRequestService(self.project_root)
+        self._navigation_request_timer = QTimer(self)
+        self._navigation_request_timer.setInterval(150)
+        self._navigation_request_timer.timeout.connect(self._process_editor_navigation_requests)
+        self._navigation_request_timer.start()
         # An embedded Garden must never present a second top-level recovery
         # surface during its first paint.  Doing so deactivates the desktop
         # window and changes the dock layout, which looks like the entire app
@@ -737,6 +886,16 @@ class EngineWorkspaceWindow(QMainWindow):
         try: self.viewport = viewport_factory(parent=self)
         except TypeError: self.viewport = viewport_factory()
         self.setCentralWidget(self.viewport)
+        # The home surface is a sibling of the central viewport, not its child.
+        # Native Quick3D/graphics children may otherwise paint through an overlay
+        # or crash Qt when their stacking order changes during template dialogs.
+        self.game_home = GardenGameHome(self)
+        self.game_home.makeTemplateRequested.connect(self.create_game_template)
+        self.game_home.viewLevelRequested.connect(self.view_current_level)
+        self.game_home.playRequested.connect(self.play_current_level_in_editor)
+        self.game_home.openLevelRequested.connect(self.open_level_dialog)
+        self.central_pages = GardenCentralPages(self.viewport, self.game_home)
+        self.viewport.installEventFilter(self)
         self._build_main_toolbar(); self._build_docks(); self._build_menus()
         self.status_label = QLabel("Edit mode • Open a Level or drag an asset into the viewport")
         self.statusBar().addWidget(self.status_label, 1)
@@ -750,6 +909,7 @@ class EngineWorkspaceWindow(QMainWindow):
         self.document_state_label.setToolTip("Shows which level, asset, or sequence documents have unsaved changes")
         self.statusBar().addPermanentWidget(self.document_state_label)
         self.statusBar().addPermanentWidget(QLabel(str(self.project_root)))
+        self._refresh_game_home()
         scene_load_finished = getattr(self.viewport, "scene_load_finished", None)
         if scene_load_finished is not None:
             scene_load_finished.connect(self._on_async_level_loaded)
@@ -757,6 +917,24 @@ class EngineWorkspaceWindow(QMainWindow):
         if fx_profile_updated is not None:
             fx_profile_updated.connect(self.asset_editor.update_live_fx_profile)
         self._document_state_timer = QTimer(self); self._document_state_timer.setInterval(1000); self._document_state_timer.timeout.connect(self._update_document_state_indicators); self._document_state_timer.start(); self._update_document_state_indicators()
+        self._enter_game_home_layout()
+        self._layout_game_home()
+        QTimer.singleShot(0, self._layout_game_home)
+
+    def _layout_game_home(self) -> None:
+        home = getattr(self, "game_home", None)
+        viewport = getattr(self, "viewport", None)
+        if home is None or viewport is None:
+            return
+        origin = viewport.mapTo(self, QPoint(0, 0))
+        home.setGeometry(origin.x(), origin.y(), viewport.width(), viewport.height())
+        if getattr(self, "central_pages", None) is not None and self.central_pages.currentWidget() is home:
+            home.raise_()
+
+    def eventFilter(self, watched, event) -> bool:
+        if watched is getattr(self, "viewport", None) and event.type() in {QEvent.Resize, QEvent.Move, QEvent.Show}:
+            QTimer.singleShot(0, self._layout_game_home)
+        return super().eventFilter(watched, event)
 
     def _build_main_toolbar(self) -> None:
         toolbar = QToolBar("Level Editor", self); toolbar.setObjectName("EngineLevelToolbar"); toolbar.setMovable(False); self.addToolBar(toolbar)
@@ -772,6 +950,11 @@ class EngineWorkspaceWindow(QMainWindow):
             lambda _index: self.set_authoring_context(str(self.authoring_context.currentData() or "all"))
         )
         toolbar.addWidget(self.authoring_context); toolbar.addSeparator()
+        self.game_home_action = QAction("Game Home", self)
+        self.game_home_action.setToolTip("Create a game template, view the current level, or Play in Editor")
+        self.game_home_action.triggered.connect(self.show_game_home)
+        toolbar.addAction(self.game_home_action)
+        toolbar.addSeparator()
         self.save_action = QAction("Save All", self); self.save_action.setShortcut(QKeySequence.Save); self.save_action.triggered.connect(self.save_all)
         self.undo_action = QAction("Undo", self); self.undo_action.setShortcut(QKeySequence.Undo); self.undo_action.triggered.connect(self.undo)
         self.redo_action = QAction("Redo", self); self.redo_action.setShortcut(QKeySequence.Redo); self.redo_action.triggered.connect(self.redo)
@@ -819,7 +1002,7 @@ class EngineWorkspaceWindow(QMainWindow):
         self.view_mode = QComboBox(self); self.view_mode.setToolTip("Viewport shading mode")
         for label, value in (("Lit", "lit"), ("Unlit", "unlit"), ("Wireframe", "wireframe"), ("Resolved", "resolved")): self.view_mode.addItem(label, value)
         self.view_mode.currentIndexChanged.connect(self._view_mode_changed); toolbar.addSeparator()
-        self.edit_action = QAction("Edit", self); self.simulate_action = QAction("Simulate", self); self.play_action = QAction("Play", self); self.pause_action = QAction("Pause", self); self.step_action = QAction("Step", self); self.stop_action = QAction("Stop", self); self.eject_action = QAction("Eject", self); self.reset_action = QAction("Reset", self)
+        self.edit_action = QAction("Edit", self); self.simulate_action = QAction("Simulate", self); self.play_action = QAction("Play in Editor", self); self.pause_action = QAction("Pause", self); self.step_action = QAction("Step", self); self.stop_action = QAction("Stop", self); self.eject_action = QAction("Eject", self); self.reset_action = QAction("Reset", self)
         modes = QActionGroup(self); modes.setExclusive(True)
         for action in (self.edit_action, self.simulate_action, self.play_action): action.setCheckable(True); modes.addAction(action)
         self.pause_action.setCheckable(True)
@@ -962,7 +1145,9 @@ class EngineWorkspaceWindow(QMainWindow):
         self.asset_audit = AssetAuditDashboard(self.project_root, self.database, self.registry, self)
         self.asset_audit.openRequested.connect(self.open_asset_id); self.asset_audit.locateRequested.connect(self.locate_asset); self.asset_audit.dependencyRequested.connect(self.show_dependency_explorer); self.asset_audit.assetsChanged.connect(self.asset_browser.refresh); self.asset_audit.statusMessage.connect(self._status); self.asset_audit.busyChanged.connect(self._asset_audit_busy_changed); self.asset_audit.completed.connect(self._asset_audit_completed)
         self.asset_audit_dock = self._dock("Asset Audit", self.asset_audit, Qt.BottomDockWidgetArea, "EngineAssetAudit"); self.asset_audit_dock.hide()
-        self.recovery_center = EngineRecoveryCenter(self.project_root, self, database=self.database)
+        self.recovery_center = EngineRecoveryCenter(
+            self.project_root, self, database=self.database, defer_initial_refresh=True,
+        )
         self.recovery_center.statusMessage.connect(self._status)
         self.recovery_center.openSceneRequested.connect(self.open_recovery_scene)
         self.recovery_center.openAssetRequested.connect(self.open_asset_id)
@@ -985,6 +1170,9 @@ class EngineWorkspaceWindow(QMainWindow):
 
     def _build_menus(self) -> None:
         file_menu = self.menuBar().addMenu("File")
+        file_menu.addAction("Make Game Template…", self.create_game_template)
+        file_menu.addAction("Game Home", self.show_game_home)
+        file_menu.addSeparator()
         self.quick_open_action = file_menu.addAction("Quick Open Asset…", self.quick_open_asset)
         self.quick_open_action.setShortcut(QKeySequence("Ctrl+P"))
         self.quick_open_action.setToolTip("Search all project assets, favorites, and recent work")
@@ -1105,11 +1293,172 @@ class EngineWorkspaceWindow(QMainWindow):
     def current_level_path(self) -> str:
         return str(getattr(self.viewport, "_federated_scene_path", "") or "")
 
+    def _available_level_path(self) -> str:
+        """Return the best real level path without inventing project state."""
+        current = self.current_level_path
+        if current and Path(current).is_file():
+            return str(Path(current).resolve())
+        for recent in self.editor_state.recent_levels:
+            if recent and Path(recent).is_file():
+                return str(Path(recent).resolve())
+        for record in self.database.list_assets():
+            if record.asset_type == "tc.level" and Path(record.source_path).is_file():
+                return str(Path(record.source_path).resolve())
+        return ""
+
+    def _refresh_game_home(self) -> str:
+        path = self._available_level_path()
+        home = getattr(self, "game_home", None)
+        if home is not None:
+            current = self.current_level_path
+            home.set_level(path, loaded=bool(path and current and Path(path) == Path(current)))
+        return path
+
+    def show_game_home(self) -> bool:
+        self._refresh_game_home()
+        pages = getattr(self, "central_pages", None)
+        home = getattr(self, "game_home", None)
+        if pages is None or home is None:
+            return False
+        self._enter_game_home_layout()
+        pages.setCurrentWidget(home)
+        self._status("Choose a game template, view the current level, or Play in Editor.")
+        return True
+
+    def _show_level_viewport(self) -> bool:
+        pages = getattr(self, "central_pages", None)
+        if pages is None:
+            return False
+        pages.setCurrentWidget(self.viewport)
+        self._leave_game_home_layout()
+        self.viewport.setFocus(Qt.OtherFocusReason)
+        return True
+
+    def _enter_game_home_layout(self) -> None:
+        suspend = getattr(self.viewport, "set_viewport_rendering_suspended", None)
+        if callable(suspend):
+            suspend(True)
+        if self._home_hidden_docks is not None:
+            return
+        docks = self.findChildren(QDockWidget)
+        self._home_hidden_docks = {dock.objectName() for dock in docks if not dock.isHidden()}
+        for dock in docks:
+            dock.hide()
+
+    def _leave_game_home_layout(self) -> None:
+        names = self._home_hidden_docks
+        if names is None:
+            return
+        self._home_hidden_docks = None
+        for dock in self.findChildren(QDockWidget):
+            if dock.objectName() in names:
+                dock.show()
+        suspend = getattr(self.viewport, "set_viewport_rendering_suspended", None)
+        if callable(suspend):
+            suspend(False)
+
+    def create_game_template(self) -> bool:
+        """Open the shared template creator and prepare its validated entry level."""
+        from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
+        from tech_connector.ui.game_engine.game_template_dialog import GameTemplateDialog
+
+        api = TCEditorAPI(self.project_root, database=self.database, registry=self.registry)
+        dialog = GameTemplateDialog(self.project_root, self, api=api)
+        if dialog.exec() != QDialog.Accepted or not dialog.receipt:
+            return False
+        receipt = dict(dialog.receipt)
+        record = self.database.asset(str(receipt.get("level_asset_id") or ""))
+        self.asset_browser.refresh()
+        if record is None or not Path(record.source_path).is_file():
+            self._status("The template was created, but its entry level could not be opened.")
+            self._refresh_game_home()
+            return False
+        loaded = self.load_level(record.source_path, show_viewport=False)
+        self.show_game_home()
+        if loaded:
+            self._status(
+                f"Created {receipt['template_id']}/{receipt['variant_id']}. Choose View Level or Play in Editor."
+            )
+        return bool(loaded)
+
+    def view_current_level(self) -> bool:
+        path = self._available_level_path()
+        if not path:
+            self._status("Create a game template or open a level first.")
+            return False
+        if self.current_level_path and Path(self.current_level_path) == Path(path):
+            self._show_level_viewport()
+            self._status(f"Viewing {Path(path).name} in the level editor.")
+            return True
+        return self.load_level(path, show_viewport=True)
+
+    def play_current_level_in_editor(self) -> bool:
+        path = self._available_level_path()
+        if not path:
+            self._status("Create a game template or open a level before playing.")
+            return False
+        self._show_level_viewport()
+        if not self.current_level_path or Path(self.current_level_path) != Path(path):
+            self._play_after_level_load = True
+            if not self.load_level(path, show_viewport=True):
+                self._play_after_level_load = False
+                return False
+            return True
+        return self.set_mode("play")
+
     def open_level_dialog(self) -> bool:
         path, _ = QFileDialog.getOpenFileName(self, "Open Level", str(self.project_root), "Tech Connector Level (*.tcscene)")
         return self.load_level(path) if path else False
 
-    def load_level(self, path: str | Path) -> bool:
+    def _process_editor_navigation_requests(self) -> None:
+        """Apply prompt-authored navigation handoffs on the Qt UI thread."""
+        for request in self._navigation_requests.claim():
+            payload = dict(request.get("payload") or {}); action = str(request.get("action") or "")
+            handled = False
+            try:
+                if action == "open_asset":
+                    handled = self.open_asset_id(str(payload.get("asset_id") or ""))
+                elif action == "load_level":
+                    record = self.database.asset(str(payload.get("asset_id") or ""))
+                    handled = bool(record and self.load_level(record.source_path))
+                elif action == "open_content_browser":
+                    folder = str(payload.get("folder_path") or "Assets")
+                    try: folder = str((self.project_root / folder).resolve().relative_to(self.project_root)).replace("\\", "/")
+                    except ValueError: folder = "Assets"
+                    self.asset_browser.set_folder_filter(folder); self.show_content_browser(); handled = True
+                elif action == "open_window":
+                    wanted = str(payload.get("window_name") or "").casefold().replace("_", " ")
+                    docks = {
+                        dock.windowTitle().casefold(): dock for dock in (
+                            self.world_outliner_dock, self.details_dock, self.world_settings_dock,
+                            self.world_production_dock, self.content_dock, self.asset_editor_dock,
+                            self.sequence_dock, self.output_dock, self.console_dock, self.profiler_dock,
+                            self.task_center_dock, self.asset_audit_dock, self.dependency_dock,
+                            self.recovery_dock, self.build_dock, self.launch_readiness_dock,
+                        )
+                    }
+                    dock = next((value for name, value in docks.items() if wanted in name or name in wanted), None)
+                    if dock is not None: dock.show(); dock.raise_(); dock.setFocus(); handled = True
+                elif action in {"open_graph", "open_function"}:
+                    handled = self.open_asset_id(str(payload.get("asset_id") or ""))
+                    if handled:
+                        page_name = str(payload.get("graph_name") or ("Class Definition" if action == "open_function" else "Event Graph"))
+                        index = next((i for i in range(self.asset_editor.pages.count()) if self.asset_editor.pages.tabText(i).casefold() == page_name.casefold()), -1)
+                        if index >= 0: self.asset_editor.pages.setCurrentIndex(index)
+                        if action == "open_function":
+                            function_name = str(payload.get("function_name") or "")
+                            widget = next((widget for key, widget in self.asset_editor._specialized_widgets if key == "__gameplay_class__"), None)
+                            table = getattr(widget, "functions", None)
+                            if table is not None:
+                                row = next((r for r in range(table.rowCount()) if table.item(r, 0) and table.item(r, 0).text() == function_name), -1)
+                                if row >= 0: table.selectRow(row); table.scrollToItem(table.item(row, 0)); table.setFocus()
+                self._status(("Opened" if handled else "Could not open") + f" requested editor target ({action.replace('_', ' ')}).")
+            except Exception as exc:
+                self._status(f"Editor navigation failed: {exc}")
+
+    def load_level(self, path: str | Path, *, show_viewport: bool = True) -> bool:
+        if show_viewport:
+            self._show_level_viewport()
         async_loader = getattr(self.viewport, "load_federated_scene_file_async", None)
         if callable(async_loader):
             accepted = bool(async_loader(str(path)))
@@ -1127,6 +1476,10 @@ class EngineWorkspaceWindow(QMainWindow):
         if loaded: self.world_settings.load_settings(dict(getattr(self.viewport, "_engine_world_settings", {}) or {}))
         if loaded: self._update_runtime_controls()
         if loaded: self.editor_state.touch_level(path)
+        if loaded: self._refresh_game_home()
+        if loaded and self._play_after_level_load:
+            self._play_after_level_load = False
+            self.set_mode("play")
         return bool(loaded)
 
     def _on_async_level_loaded(self, loaded: bool, path: str, message: str, elapsed_ms: float) -> None:
@@ -1138,6 +1491,10 @@ class EngineWorkspaceWindow(QMainWindow):
         self.world_settings.load_settings(dict(getattr(self.viewport, "_engine_world_settings", {}) or {}))
         self._update_runtime_controls()
         self.editor_state.touch_level(path)
+        self._refresh_game_home()
+        if self._play_after_level_load:
+            self._play_after_level_load = False
+            self.set_mode("play")
 
     def save_level(self) -> bool:
         path = self.current_level_path
@@ -1165,6 +1522,7 @@ class EngineWorkspaceWindow(QMainWindow):
         return self.open_asset(str(record.source_path), record.asset_type, record.asset_id)
 
     def open_asset(self, path: str, type_id: str, asset_id: str = "") -> bool:
+        self._show_level_viewport()
         if type_id == "tc.level":
             opened = self.load_level(path)
             if opened and asset_id: self.editor_state.touch_asset(asset_id)
@@ -1390,6 +1748,7 @@ class EngineWorkspaceWindow(QMainWindow):
         return True
 
     def show_content_browser(self, *, focus_search: bool = True) -> None:
+        self._show_level_viewport()
         if self._viewport_focus_state is not None:
             self.toggle_viewport_focus()
         self._content_browser_requested = True

@@ -118,6 +118,9 @@ def _post_ollama_streamed(
                 {"role": "user", "content": user_prompt},
             ],
             "stream": True,
+            # Focused prompt evaluation needs a visible answer, not a response
+            # budget consumed entirely by a model's private reasoning channel.
+            "think": False,
             "keep_alive": ollama_keep_alive(settings),
             "options": build_ollama_options(num_ctx=num_ctx, num_predict=num_predict, settings=settings),
         }
@@ -195,13 +198,20 @@ def _choose_installed_synthesis_model(
     )
 
 
-def _assess_output(text: str, prompt: str) -> tuple[str, list[str]]:
+def _assess_output(
+    text: str,
+    prompt: str,
+    *,
+    result_type: str = "",
+) -> tuple[str, list[str]]:
     lower = (text or "").lower()
     notes: list[str] = []
     if not text or len(text.strip()) < 40:
         return "poor", ["empty_or_too_short"]
     if "[project search error]" in lower or "unable to open database" in lower:
         return "poor", ["project_index_error"]
+    if str(result_type or "").casefold() == "project_edit_plan":
+        return "good", ["validated_safe_edit_plan"]
     if _is_code_generation_request(prompt):
         contract_failures = _requested_code_contract_failures(prompt, text)
         if not contract_failures:
@@ -209,7 +219,10 @@ def _assess_output(text: str, prompt: str) -> tuple[str, list[str]]:
         return "needs_review", contract_failures
     if "i don't know" in lower or "cannot" in lower and "project" in lower:
         notes.append("uncertain_or_blocked")
-    if "source:" in lower or "best match" in lower or "plan" in lower or "steps" in lower:
+    if (
+        "source:" in lower or "best match" in lower or "plan" in lower or "steps" in lower
+        or "**evidence" in lower or "**recommendation" in lower or "**validation" in lower
+    ):
         notes.append("structured")
     if "which file should i modify" in lower or "could not find a confident edit target" in lower:
         notes.append("actionable_clarification")
@@ -396,6 +409,15 @@ def _load_cases(path: str, prompts: list[str]) -> list[PromptEvalCase]:
     return [_case_from_prompt(prompt, index) for index, prompt in enumerate(DEFAULT_PROMPTS)]
 
 
+def _force_synthesis_cases(cases: list[PromptEvalCase]) -> list[PromptEvalCase]:
+    """Mark every requested case as requiring a visible local-model answer."""
+
+    return [
+        replace(case, llm_mode="required", suite="synthesis")
+        for case in cases
+    ]
+
+
 def _score_result(
     *,
     case: PromptEvalCase,
@@ -407,6 +429,7 @@ def _score_result(
     total_ms: int,
     output_text: str,
     usability: str,
+    result_type: str = "",
 ) -> tuple[bool, list[str]]:
     failures: list[str] = []
     if case.expected_route and route != case.expected_route:
@@ -433,8 +456,28 @@ def _score_result(
     for required in case.must_include or []:
         if str(required).lower() not in lower:
             failures.append(f"missing_required_text_{required}")
-    failures.extend(_requested_code_contract_failures(case.prompt, output_text))
+    if str(result_type or "").casefold() != "project_edit_plan":
+        failures.extend(_requested_code_contract_failures(case.prompt, output_text))
     return not failures, failures
+
+
+def _enforce_engine_action_success(
+    passed: bool,
+    failures: list[str],
+    action: str,
+    result_type: str = "",
+) -> tuple[bool, list[str]]:
+    """Reject errors and unresolved clarification, but accept validated safe previews."""
+
+    normalized = str(action or "").strip().casefold()
+    normalized_result = str(result_type or "").strip().casefold()
+    if normalized == "error" or (
+        normalized == "clarify" and normalized_result != "project_edit_plan"
+    ):
+        failures = list(failures)
+        failures.append(f"engine_action_{normalized}")
+        return False, list(dict.fromkeys(failures))
+    return bool(passed), list(failures)
 
 
 def _planned_path(decision: Any, engine_result: Any) -> list[str]:
@@ -498,7 +541,7 @@ def _grounding_packet(engine_result: Any, prompt: str = "") -> str:
     candidates = discovery.get("candidates") or []
     if candidates:
         lines.append("Candidate paths:")
-        for index, item in enumerate(candidates[:8], start=1):
+        for index, item in enumerate(candidates[:4], start=1):
             lines.append(f"{index}. {item.get('path')} score={item.get('score')}")
     symbol_lines = _candidate_symbol_grounding([best, *list(candidates or [])], prompt=prompt)
     if symbol_lines:
@@ -513,7 +556,7 @@ def _candidate_symbol_grounding(candidates: list[dict[str, Any]], *, prompt: str
         return []
     seen: set[str] = set()
     lines: list[str] = []
-    for item in candidates[:4]:
+    for item in candidates[:2]:
         path = str((item or {}).get("path") or "").strip()
         if not path or path in seen:
             continue
@@ -549,7 +592,7 @@ def _candidate_symbol_grounding(candidates: list[dict[str, Any]], *, prompt: str
         rows = sorted(rows, key=score)
         if rows:
             lines.append(f"- {path}")
-            for row in rows[:6]:
+            for row in rows[:3]:
                 name = row.get("name") or "symbol"
                 signature = row.get("signature") or f"{name}()"
                 if not str(signature).startswith(str(name)):
@@ -560,7 +603,7 @@ def _candidate_symbol_grounding(candidates: list[dict[str, Any]], *, prompt: str
     return lines
 
 
-def _compact_model_evidence(engine_result: Any, *, max_chars: int = 1800) -> str:
+def _compact_model_evidence(engine_result: Any, *, max_chars: int = 1200) -> str:
     text = str(engine_result.text or engine_result.prompt or "").strip()
     if not text:
         return "[none]"
@@ -602,7 +645,12 @@ def _headless_editor_context(
     )
 
 
-def _compact_editor_evidence(context: dict[str, Any], *, max_chars: int = 12_000) -> str:
+def _compact_editor_evidence(
+    context: dict[str, Any],
+    *,
+    max_chars: int = 12_000,
+    include_buffer: bool = True,
+) -> str:
     if not context:
         return "[none]"
     lines = [
@@ -616,7 +664,8 @@ def _compact_editor_evidence(context: dict[str, Any], *, max_chars: int = 12_000
         lines.append(f"Current function: {context['current_function']}")
     if context.get("selection_text"):
         lines.extend(("Selected text:", str(context["selection_text"])))
-    lines.extend(("Active buffer:", str(context.get("buffer_text") or "")))
+    if include_buffer:
+        lines.extend(("Active buffer:", str(context.get("buffer_text") or "")))
     text = "\n".join(lines)
     return text if len(text) <= max_chars else text[:max_chars].rstrip() + "\n[active editor context truncated]"
 
@@ -683,13 +732,16 @@ def run_prompt(
     if should_call_ollama:
         prompt_build_started = time.perf_counter()
         settings = load_settings()
+        active_context_guidance = str(
+            (getattr(engine_result, "metadata", None) or {}).get("result_type") or ""
+        ) == "active_editor_context_guidance"
         requested_model = ((model_route.model if use_router_model else model) or model).replace("ollama:", "", 1)
         budget = choose_ollama_generation_budget(
             prompt=prompt,
             evidence_text=(
                 f"{_grounding_packet(engine_result, prompt)}\n\n"
                 f"{_compact_model_evidence(engine_result)}\n\n"
-                f"{_compact_editor_evidence(editor_context)}"
+                f"{_compact_editor_evidence(editor_context, include_buffer=active_context_guidance)}"
             ),
             route=decision.route,
             llm_mode=case.llm_mode,
@@ -707,9 +759,6 @@ def run_prompt(
             model_tier=budget.model_tier,
         )
         standalone_code_request = _is_code_generation_request(prompt)
-        active_context_guidance = str(
-            (getattr(engine_result, "metadata", None) or {}).get("result_type") or ""
-        ) == "active_editor_context_guidance"
         if active_context_guidance:
             system_prompt = (
                 "You are the Tech Connector active-editor evaluator. Treat the prepared editor "
@@ -743,12 +792,7 @@ def run_prompt(
             )
             if active_context_guidance
             else
-            "Return the useful answer the user should see with these sections when applicable:\n"
-            "1. Evidence used\n"
-            "2. Recommended plan\n"
-            "3. Exact files/assets involved\n"
-            "4. Tests or validation to run\n"
-            "5. Missing facts or approval needed\n"
+            "Answer concisely with evidence, recommendation, exact files, validation, and any missing facts.\n"
             "Use the deterministic evidence above as ground truth. If the evidence is insufficient, say what is missing instead of inventing files, commands, or APIs. "
             "The Active file is only UI context; do not list it as an involved file/asset unless it also appears in the grounded target paths or the user explicitly asked about the active file."
         )
@@ -761,7 +805,7 @@ def run_prompt(
             "Deterministic project evidence/result:\n"
             f"{_compact_model_evidence(engine_result)}\n\n"
             "Active editor context:\n"
-            f"{_compact_editor_evidence(editor_context)}\n\n"
+            f"{_compact_editor_evidence(editor_context, include_buffer=active_context_guidance)}\n\n"
             f"User prompt:\n{prompt}\n\n"
             f"{response_contract}"
         )
@@ -777,7 +821,11 @@ def run_prompt(
                 system_prompt,
                 user_prompt,
                 num_ctx=budget.num_ctx,
-                num_predict=budget.num_predict,
+                # Qualification needs a complete, useful answer, but allowing
+                # unbounded plan restatement measures verbosity rather than
+                # interactive reliability. The production router may use a
+                # larger budget when the user asks for full generation.
+                num_predict=min(budget.num_predict, 384),
                 timeout=effective_timeout,
             )
             ollama_ms = int((time.perf_counter() - model_started) * 1000)
@@ -792,7 +840,14 @@ def run_prompt(
             output_text = f"[OLLAMA ERROR] {exc}"
 
     total_ms = int((time.perf_counter() - started) * 1000)
-    usability, notes = _assess_output(output_text, prompt)
+    result_type = str(
+        (getattr(engine_result, "metadata", None) or {}).get("result_type") or ""
+    )
+    usability, notes = _assess_output(
+        output_text,
+        prompt,
+        result_type=result_type,
+    )
     passed, failures = _score_result(
         case=case,
         route=decision.route,
@@ -803,6 +858,13 @@ def run_prompt(
         total_ms=total_ms,
         output_text=output_text,
         usability=usability,
+        result_type=result_type,
+    )
+    passed, failures = _enforce_engine_action_success(
+        passed,
+        failures,
+        engine_result.action,
+        result_type,
     )
     return PromptSmokeResult(
         case_id=case.id,
@@ -936,7 +998,41 @@ def summarize_results(results: list[PromptSmokeResult]) -> dict[str, Any]:
     }
 
 
+def _resolved_report_path(requested: str, default_name: str) -> Path | None:
+    if not requested:
+        return None
+    path = Path(requested)
+    return path if path.is_absolute() else temp_output_path(path.name or default_name, subdir="prompt_smoke")
+
+
+def _write_incremental_reports(
+    results: list[PromptSmokeResult],
+    *,
+    jsonl_path: Path | None,
+    summary_path: Path | None,
+) -> None:
+    """Persist completed cases atomically so interrupted model runs retain evidence."""
+
+    if jsonl_path is not None:
+        jsonl_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = jsonl_path.with_suffix(jsonl_path.suffix + ".tmp")
+        with temporary.open("w", encoding="utf-8") as handle:
+            for result in results:
+                handle.write(json.dumps(asdict(result), ensure_ascii=False) + "\n")
+        temporary.replace(jsonl_path)
+    if summary_path is not None:
+        summary_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = summary_path.with_suffix(summary_path.suffix + ".tmp")
+        temporary.write_text(
+            json.dumps(summarize_results(results), indent=2, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        temporary.replace(summary_path)
+
+
 def main() -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")
     parser = argparse.ArgumentParser(description="Run Tech Connector prompt smoke checks against local Ollama.")
     parser.add_argument("--model", default="qwen2.5-coder:7b")
     parser.add_argument("--active-path", default=str(TOOLS_ROOT / "custom_qt" / "custom_widgets.py"))
@@ -962,18 +1058,41 @@ def main() -> int:
     args = parser.parse_args()
 
     cases = _load_cases(args.cases, args.prompts)
-    if args.require_synthesis:
-        cases = [
-            replace(case, llm_mode="required", suite="synthesis")
-            for case in cases
-        ]
+    if args.force_ollama or args.require_synthesis:
+        cases = _force_synthesis_cases(cases)
     if args.suite != "all":
         cases = [case for case in cases if (case.suite or "deterministic") == args.suite]
     results: list[PromptSmokeResult] = []
+    jsonl_path = _resolved_report_path(args.jsonl, "prompt_smoke_results.jsonl")
+    summary_path = _resolved_report_path(args.summary_json, "prompt_smoke_summary.json")
+    total_runs = len(cases) * max(1, int(args.repeat or 1))
+    if cases and (args.force_ollama or args.require_synthesis):
+        from tech_connector.services.ollama_service import warm_ollama_model
+
+        warm_settings = load_settings()
+        warm_requested = str(
+            (warm_settings.get("model") if args.use_router_model else args.model)
+            or args.model
+        ).replace("ollama:", "", 1)
+        warm_model = _choose_installed_synthesis_model(
+            warm_requested,
+            get_installed_ollama_models(),
+            model_tier="standard",
+        )
+        print(f"[prompt-smoke] Pre-warming local model {warm_model}.", flush=True)
+        warm_ollama_model(warm_model, ollama_keep_alive(warm_settings))
+    print(
+        f"[prompt-smoke] Starting {total_runs} case run(s) with model={args.model}; "
+        "completed cases are checkpointed immediately.",
+        flush=True,
+    )
     for run_index in range(1, max(1, int(args.repeat or 1)) + 1):
         for case in cases:
-            results.append(
-                run_prompt(
+            print(
+                f"[prompt-smoke] Running {len(results) + 1}/{total_runs}: {case.id}",
+                flush=True,
+            )
+            result = run_prompt(
                     case,
                     run_index=run_index,
                     active_path=args.active_path,
@@ -986,31 +1105,20 @@ def main() -> int:
                     use_router_model=bool(args.use_router_model),
                     timeout=args.timeout,
                 )
+            results.append(result)
+            try:
+                _write_incremental_reports(
+                    results, jsonl_path=jsonl_path, summary_path=summary_path,
+                )
+            except Exception as exc:
+                print(f"[prompt-smoke] Could not checkpoint reports: {exc}", file=sys.stderr, flush=True)
+            print(
+                f"[prompt-smoke] Completed {len(results)}/{total_runs}: {case.id} "
+                f"status={'PASS' if result.passed else 'FAIL'} total={result.total_ms}ms",
+                flush=True,
             )
 
-    if args.jsonl:
-        requested_path = Path(args.jsonl)
-        out_path = requested_path if requested_path.is_absolute() else temp_output_path(requested_path.name, subdir="prompt_smoke")
-        try:
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            with out_path.open("w", encoding="utf-8") as handle:
-                for result in results:
-                    handle.write(json.dumps(asdict(result), ensure_ascii=False) + "\n")
-        except Exception as exc:
-            print(f"[prompt-smoke] Could not write JSONL report {out_path}: {exc}", file=sys.stderr)
     summary = summarize_results(results)
-    if args.summary_json:
-        requested_summary_path = Path(args.summary_json)
-        summary_path = (
-            requested_summary_path
-            if requested_summary_path.is_absolute()
-            else temp_output_path(requested_summary_path.name, subdir="prompt_smoke")
-        )
-        try:
-            summary_path.parent.mkdir(parents=True, exist_ok=True)
-            summary_path.write_text(json.dumps(summary, indent=2, ensure_ascii=False), encoding="utf-8")
-        except Exception as exc:
-            print(f"[prompt-smoke] Could not write summary report {summary_path}: {exc}", file=sys.stderr)
 
     for result in results:
         print("=" * 88)

@@ -135,8 +135,21 @@ def qualify_physics_stress_scenarios(
             collision = distribution("physics_collision_ms")
             worst_joint_error = max(float(row.get("maximum_joint_position_error", 0.0) or 0.0) for row in telemetry)
             stable = math.isfinite(worst_joint_error) and worst_joint_error <= maximum_joint_position_error
+            job_workers = max(int(row.get("job_worker_count", 0) or 0) for row in telemetry)
+            parallel_colliders = max(int(row.get("parallel_collider_count", 0) or 0) for row in telemetry)
+            job_tasks_submitted = max(int(row.get("job_tasks_submitted", 0) or 0) for row in telemetry)
+            job_tasks_completed = max(int(row.get("job_tasks_completed", 0) or 0) for row in telemetry)
+            job_peak_queued = max(int(row.get("job_peak_queued", 0) or 0) for row in telemetry)
+            scheduler_qualified = (
+                job_workers > 0
+                and parallel_colliders >= max(2, min(100_000, int(count))) + 1
+                and job_tasks_submitted > 0
+                and job_tasks_completed == job_tasks_submitted
+                and job_peak_queued > 0
+            )
             results[scenario] = {
-                "qualified": p95 <= target_frame_ms and stable, "sample_count": len(samples),
+                "qualified": p95 <= target_frame_ms and stable and scheduler_qualified,
+                "sample_count": len(samples),
                 "median_physics_ms": statistics.median(ordered), "p95_physics_ms": p95,
                 "worst_physics_ms": max(ordered), "target_frame_ms": float(target_frame_ms),
                 "median_integration_ms": integration["median"], "p95_integration_ms": integration["p95"],
@@ -146,8 +159,15 @@ def qualify_physics_stress_scenarios(
                 "maximum_joint_position_error": worst_joint_error,
                 "joint_position_error_limit": float(maximum_joint_position_error),
                 "stable": stable,
+                "job_system": {
+                    "qualified": scheduler_qualified, "worker_count": job_workers,
+                    "parallel_collider_count": parallel_colliders,
+                    "tasks_submitted": job_tasks_submitted,
+                    "tasks_completed": job_tasks_completed,
+                    "peak_queued": job_peak_queued,
+                },
             }
-    return {
+    receipt = {
         "schema": "tech_connector.physics_stress_qualification.v1", "player": str(player),
         "entity_count": int(count), "frames": int(frames), "scenarios": results,
         "targets": {
@@ -156,6 +176,13 @@ def qualify_physics_stress_scenarios(
         },
         "qualified": bool(results) and all(item.get("qualified") for item in results.values()),
     }
+    if temporary_parent is not None:
+        report = temporary_parent / "physics_stress_qualification.json"
+        receipt["report"] = str(report.resolve())
+        temporary = report.with_suffix(".tmp")
+        temporary.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        temporary.replace(report)
+    return receipt
 
 
 def audit_physics_stress_scene(runtime_world: dict[str, Any]) -> dict[str, Any]:

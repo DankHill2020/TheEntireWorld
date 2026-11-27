@@ -197,6 +197,18 @@ class GraphDebugSession:
             self._publish_external_context(); self.revision += 1
             return self.snapshot()
 
+    def inject_input(self, action_name: str, value: Any = 1.0) -> GraphDebugSnapshot:
+        """Inject one public input action into the isolated preview context."""
+        with self._lock:
+            action = str(action_name).strip()
+            if not action:
+                raise ValueError("Input action name is required.")
+            self.context.input_actions[action] = deepcopy(value)
+            self.context.events.append({"type": "input", "action": action, "value": deepcopy(value)})
+            self.context.metadata["last_input_action"] = action
+            self._publish_external_context(); self.revision += 1
+            return self.snapshot()
+
     def snapshot(self) -> GraphDebugSnapshot:
         return GraphDebugSnapshot(
             self.session_id, self.instance_id, self.program_id, self.status, self.pause_reason,

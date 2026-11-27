@@ -2093,13 +2093,36 @@ def _validate_candidate_changes(
                 if name.rsplit(".", 1)[-1].startswith("test_")
                 and any(isinstance(child, ast.Pass) for child in ast.walk(node))
             )
+            empty_test_classes = sorted(
+                name
+                for name, node in after_defs.items()
+                if isinstance(node, ast.ClassDef)
+                and (
+                    node.name.startswith("Test")
+                    or any(
+                        ast.unparse(base).endswith("TestCase")
+                        for base in node.bases
+                    )
+                )
+                and not any(
+                    isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                    and child.name.startswith("test_")
+                    for child in node.body
+                )
+            )
+            placeholder_tests.extend(empty_test_classes)
+            placeholder_tests = sorted(set(placeholder_tests))
             results.append(_quality_result(
                 not placeholder_tests,
                 path,
                 "placeholder_tests",
                 "Focused tests contain substantive assertions."
                 if not placeholder_tests
-                else "Generated test methods are placeholders: " + ", ".join(placeholder_tests),
+                else (
+                    f"{path}:{placeholder_tests[0].split('.', 1)[0]}: "
+                    "generated test owner has no substantive test methods: "
+                    + ", ".join(placeholder_tests)
+                ),
             ))
             proof_issues: list[str] = []
             proof_details: list[str] = []
@@ -2115,6 +2138,19 @@ def _validate_candidate_changes(
                 if isinstance(node, ast.Import)
                 for alias in node.names
             )
+            generated_class_members = {
+                class_node.name: {
+                    child.name
+                    for child in class_node.body
+                    if isinstance(
+                        child,
+                        (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef),
+                    )
+                }
+                for candidate_tree in candidate_module_trees.values()
+                for class_node in candidate_tree.body
+                if isinstance(class_node, ast.ClassDef)
+            }
             for name, node in after_defs.items():
                 test_name = name.rsplit(".", 1)[-1].lower()
                 if not test_name.startswith("test_"):
@@ -2187,6 +2223,43 @@ def _validate_candidate_changes(
                     proof_details.append(
                         f"{name}: mocks production method under test: "
                         + ", ".join(mocked_owner_methods)
+                    )
+                invalid_object_patches: list[str] = []
+                for child in ast.walk(node):
+                    if not (
+                        isinstance(child, ast.Call)
+                        and isinstance(child.func, ast.Attribute)
+                        and isinstance(child.func.value, ast.Name)
+                        and child.func.value.id == "patch"
+                        and child.func.attr == "object"
+                        and len(child.args) >= 2
+                        and isinstance(child.args[1], ast.Constant)
+                        and isinstance(child.args[1].value, str)
+                    ):
+                        continue
+                    target = child.args[0]
+                    owner_name = (
+                        target.attr
+                        if isinstance(target, ast.Attribute)
+                        else target.id
+                        if isinstance(target, ast.Name)
+                        else ""
+                    )
+                    member_name = str(child.args[1].value)
+                    if (
+                        owner_name in generated_class_members
+                        and member_name
+                        not in generated_class_members[owner_name]
+                    ):
+                        invalid_object_patches.append(
+                            f"{owner_name}.{member_name}"
+                        )
+                if invalid_object_patches:
+                    proof_issues.append(name)
+                    proof_details.append(
+                        f"{name}: patch.object targets do not exist on generated "
+                        "production owners: "
+                        + ", ".join(sorted(set(invalid_object_patches)))
                     )
                 command_fixtures = [
                     child

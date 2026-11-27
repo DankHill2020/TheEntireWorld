@@ -8,6 +8,8 @@ from PySide6.QtWidgets import QApplication,QWidget
 from PySide6.QtTest import QTest
 from tech_connector.ui.game_engine.asset_browser import AssetBrowserWidget,ASSET_ID_ROLE,ASSET_PATH_ROLE
 from tech_connector.ui.game_engine.engine_workspace import EngineWorkspaceWindow
+from tech_connector.game_engine.integration.editor_navigation_request_service import EditorNavigationRequestService
+from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
 
 class EditorNavigationTests(unittest.TestCase):
     @classmethod
@@ -83,3 +85,17 @@ class EditorNavigationTests(unittest.TestCase):
         self.wait_until(lambda:b.asset_grid.currentItem() is not None and Path(str(b.asset_grid.currentItem().data(ASSET_PATH_ROLE))).resolve()==expected)
         self.assertFalse(b.asset_grid.currentItem().isHidden())
         self.assertFalse(b.asset_tree.currentItem().isHidden())
+    def test_prompt_navigation_queue_opens_asset_graph_function_and_window(self):
+        w=self.window();target=w.asset_browser.operations.create_asset('tc.gameplay_class','PromptHero',folder='Assets/Gameplay')
+        w.asset_browser.refresh();TCEditorAPI(self.root,database=w.database).gameplay_classes.update(target.asset_id,{'functions':[{'name':'UseTimeAbility','authority':'any','inputs':[],'outputs':[]}]})
+        requests=EditorNavigationRequestService(self.root)
+        requests.enqueue('open_graph',{'asset_id':target.asset_id,'graph_name':'Event Graph'})
+        w._process_editor_navigation_requests();self.app.processEvents()
+        self.assertEqual(target.asset_id,w.asset_editor.asset_id);self.assertEqual('Event Graph',w.asset_editor.pages.tabText(w.asset_editor.pages.currentIndex()))
+        requests.enqueue('open_function',{'asset_id':target.asset_id,'function_name':'UseTimeAbility'})
+        w._process_editor_navigation_requests();self.app.processEvents()
+        self.assertEqual('Class Definition',w.asset_editor.pages.tabText(w.asset_editor.pages.currentIndex()))
+        function_editor=next(widget for key,widget in w.asset_editor._specialized_widgets if key=='__gameplay_class__')
+        self.assertEqual('UseTimeAbility',function_editor.functions.item(function_editor.functions.currentRow(),0).text())
+        requests.enqueue('open_window',{'window_name':'Output Log'})
+        w._process_editor_navigation_requests();self.app.processEvents();self.assertTrue(w.output_dock.isVisible())

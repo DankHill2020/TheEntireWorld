@@ -31,6 +31,14 @@ def _connect_index_readonly(db_path: Path, timeout: int | float = 5):
 
 def _active_project_roots(active_path: str | None = None) -> list[str]:
     roots: list[str] = []
+    configured_root = str(os.environ.get("TECH_CONNECTOR_PROJECT_ROOT") or "").strip()
+    if configured_root:
+        try:
+            resolved_configured_root = Path(configured_root).expanduser().resolve()
+            if resolved_configured_root.is_dir():
+                roots.append(str(resolved_configured_root))
+        except (OSError, RuntimeError, ValueError):
+            pass
     try:
         from tech_connector.services.settings_service import load_settings
         from tech_connector.models.project import project_roots
@@ -1761,9 +1769,9 @@ def _explicit_caller_target(question: str) -> str:
     """Return the exact callable named by a callers/called-by request."""
     text = question or ""
     patterns = (
-        r"\b(?:find\s+)?(?:all\s+)?callers?\s+(?:of|for)\s+([A-Za-z_][A-Za-z0-9_.]*)",
-        r"\b(?:what|who)\s+calls\s+([A-Za-z_][A-Za-z0-9_.]*)",
-        r"\b([A-Za-z_][A-Za-z0-9_.]*)\s+is\s+called\s+by\b",
+        r"\b(?:(?:find|list|show)\s+)?(?:all\s+)?callers?\s+(?:of|for)\s+([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)",
+        r"\b(?:what|who)\s+calls\s+([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)",
+        r"\b([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*)\s+is\s+called\s+by\b",
     )
     for pattern in patterns:
         match = re.search(pattern, text, re.IGNORECASE)
@@ -3474,6 +3482,7 @@ def gather_project_search_context(
         search_index_call_names,
         search_index_calls,
         search_index_classes,
+        search_index_chunks,
         search_index_imports,
         search_index_symbols,
         search_index_usages,
@@ -3657,6 +3666,54 @@ def gather_project_search_context(
             # Reuse usage formatter by doing a full usage search; it includes source snippets.
             results = search_index_usages(_clean_index_query(question), limit=limit, active_path=active_path, scope=scope, project_roots=project_roots)
             return "\n".join(header) + format_index_search_context(_filter_index_usage_results(results))
+
+        if re.search(
+            r"\binspect\b[^.!?\n]{0,80}\b(?:project|repo|codebase)\b|"
+            r"\b(?:project|repo|codebase)\b[^.!?\n]{0,80}\binspect\b",
+            question or "",
+            flags=re.IGNORECASE,
+        ):
+            focused_terms = extract_code_search_terms(_clean_index_query(question))[:8]
+            symbol_rows = search_index_symbols(
+                focused_terms,
+                limit=min(limit, 30),
+                active_path=active_path,
+                class_bias=False,
+                scope=scope,
+                project_roots=project_roots,
+            )
+            chunk_rows = search_index_chunks(
+                focused_terms,
+                limit=min(limit, 30),
+                active_path=active_path,
+                scope=scope,
+                project_roots=project_roots,
+            )
+            body = ["Focused project inspection matches:"]
+            seen: set[tuple[str, str, int]] = set()
+            for row in [*symbol_rows, *chunk_rows]:
+                path = str(row.get("path") or "")
+                owner = str(row.get("qualname") or row.get("name") or "<module>")
+                line = int(row.get("start_line") or row.get("line") or 0)
+                key = (path.casefold(), owner.casefold(), line)
+                if not path or key in seen:
+                    continue
+                seen.add(key)
+                excerpt = _compact_text(
+                    str(row.get("source") or row.get("text") or ""),
+                    420,
+                )
+                body.append(
+                    f"[{len(seen)}] `{owner}` in `{path}`"
+                    + (f" at line {line}" if line else "")
+                    + (f"\n   {excerpt}" if excerpt else "")
+                )
+                if len(seen) >= min(limit, 30):
+                    break
+            if not seen:
+                body.append("No matching first-party source was found in the project index.")
+            body.append("\nSource: focused local symbol and source-chunk index; no files were edited.")
+            return "\n".join(header + body)
 
         # Default: usage/text/architecture searches should not be class-only.
         if "qfiledialog" in (question or "").lower() and re.search(r"\b(class|classes)\b", (question or "").lower()):
