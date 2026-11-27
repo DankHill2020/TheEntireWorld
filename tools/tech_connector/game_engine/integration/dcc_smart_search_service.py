@@ -666,6 +666,19 @@ def smart_search_suggestions(
             limit=limit,
         )
 
+    if ":" in text:
+        owner, action_query = text.split(":", 1)
+        host = _host_for_name(owner)
+        if host:
+            return _application_candidates(
+                host,
+                action_query,
+                package_dirs=packages,
+                db_path=Path(db_path),
+                limit=limit,
+            )
+        return []
+
     if "." in text:
         owner, action_query = text.split(".", 1)
         host = _host_for_name(owner)

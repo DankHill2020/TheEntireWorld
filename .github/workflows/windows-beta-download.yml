@@ -32,6 +32,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: windows-beta-download-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   RELEASE_VERSION: ${{ github.event.inputs.version || '6.7-beta.19' }}
 

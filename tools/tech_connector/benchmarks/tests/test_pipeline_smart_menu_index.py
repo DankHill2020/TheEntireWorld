@@ -45,6 +45,43 @@ class PipelineSmartMenuIndexTest(unittest.TestCase):
                 matches[0].value,
             )
 
+    def test_colon_host_scope_does_not_fall_back_to_global_package_search(self):
+        with tempfile.TemporaryDirectory() as folder:
+            started = __import__("time").perf_counter()
+            matches = smart_search_suggestions(
+                "Maya:Rigging",
+                package_dirs=[],
+                db_path=Path(folder) / "missing.sqlite",
+            )
+            elapsed = __import__("time").perf_counter() - started
+
+        self.assertLess(elapsed, 1.0)
+        self.assertIsInstance(matches, list)
+
+    def test_autocomplete_asset_candidates_do_not_probe_live_bridges(self):
+        from tech_connector.app.main_window_chat_capability_mixin import (
+            MainWindowChatCapabilityMixin,
+        )
+
+        class FailOnBridgeAccess:
+            def __getattr__(self, name):
+                raise AssertionError(f"autocomplete accessed live bridge through {name}")
+
+        window = SimpleNamespace(
+            current_session=None,
+            unreal_project_snapshot="",
+            command_router=FailOnBridgeAccess(),
+        )
+        matches = MainWindowChatCapabilityMixin._asset_mention_candidates(
+            window,
+            "Maya:Rigging",
+            include_index=False,
+            include_live_dcc=False,
+            text_context="@Maya:Rigging",
+        )
+
+        self.assertEqual([], matches)
+
     def test_search_cache_includes_every_addable_package_function(self):
         symbols = [
             {

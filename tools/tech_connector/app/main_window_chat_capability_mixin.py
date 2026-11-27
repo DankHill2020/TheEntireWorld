@@ -2679,7 +2679,15 @@ class MainWindowChatCapabilityMixin:
             )
         return "\n".join(lines)
 
-    def _asset_mention_candidates(self, query_str: str = "", *, include_index: bool = True, limit: int = 20, text_context: str = ""):
+    def _asset_mention_candidates(
+        self,
+        query_str: str = "",
+        *,
+        include_index: bool = True,
+        include_live_dcc: bool = True,
+        limit: int = 20,
+        text_context: str = "",
+    ):
         from tech_connector.services.asset_mention_service import (
             candidates_from_index,
             candidates_from_selected_assets,
@@ -2706,8 +2714,15 @@ class MainWindowChatCapabilityMixin:
             candidates_from_selected_assets(selected_assets),
             candidates_from_thread(session),
             candidates_from_unreal_snapshot(snapshot),
-            candidates_from_dcc_scene(query_str, getattr(self, "command_router", None), text_context),
         ]
+        if include_live_dcc:
+            groups.append(
+                candidates_from_dcc_scene(
+                    query_str,
+                    getattr(self, "command_router", None),
+                    text_context,
+                )
+            )
         if include_index:
             groups.append(candidates_from_index(query_str, limit=12))
         return merge_candidates(*groups, query=query_str, limit=limit)
@@ -2999,13 +3014,14 @@ class MainWindowChatCapabilityMixin:
             limit=16,
             settings=getattr(self, "settings", {}) or {},
         )
-        structured = any(marker in (query_str or "") for marker in (".", "/", "!"))
+        structured = any(marker in (query_str or "") for marker in (".", "/", "!", ":"))
         if structured:
             return smart_candidates
         try:
             asset_candidates = self._asset_mention_candidates(
                 query_str,
                 include_index=include_index,
+                include_live_dcc=False,
                 limit=10,
                 text_context=text_context,
             )
