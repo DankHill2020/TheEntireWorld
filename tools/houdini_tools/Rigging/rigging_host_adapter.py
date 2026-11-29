@@ -14,6 +14,7 @@ from typing import Any
 
 from tech_connector.services.dcc.rigging_workspace_service import (
     CharacterDefinition,
+    FINGER_SLOTS,
     RiggingOperationResult,
     auto_map_character,
     mirror_character_slots,
@@ -23,7 +24,7 @@ from tech_connector.services.dcc.rigging_workspace_service import (
 
 
 HOST = "houdini"
-RIG_BEHAVIOR_REVISION = 2
+RIG_BEHAVIOR_REVISION = 3
 
 
 def _hou():
@@ -104,6 +105,58 @@ def _control(name: str, target: str = "", module: str = "custom"):
     return control
 
 
+def _setup_fk_finger_control_visibility(
+    definition: CharacterDefinition,
+    controls_by_side: dict[str, list[Any]],
+) -> list[str]:
+    """Create persistent Houdini hand toggles for FK finger controls."""
+    hou = _hou()
+    created = []
+    callback = (
+        "import json, hou; "
+        "node=kwargs['node']; show=bool(kwargs['parm'].eval()); "
+        "[(hou.node(path).setDisplayFlag(show) if hou.node(path) else None) "
+        "for path in json.loads(node.userData('tc_fk_controls') or '[]')]"
+    )
+    for side, hand_slot, prefix in (
+        ("left", "LeftHand", "l"),
+        ("right", "RightHand", "r"),
+    ):
+        hand_target = definition.slots.get(hand_slot)
+        controls = controls_by_side.get(side) or []
+        if not hand_target or not controls:
+            continue
+        switch_control = _control(
+            f"{prefix}_hand_switch_ctrl", hand_target, "fingers"
+        )
+        switch_control.setUserData(
+            "tc_fk_controls",
+            json.dumps([control.path() for control in controls]),
+        )
+        switch_control.setUserData("tc_finger_switch", "1")
+        switch_control.setUserData("tc_rig_side", side)
+        if switch_control.parm("show_fk_controls") is None:
+            group = switch_control.parmTemplateGroup()
+            toggle = hou.ToggleParmTemplate(
+                "show_fk_controls",
+                "Show FK Controls",
+                default_value=False,
+                tags={
+                    "script_callback": callback,
+                    "script_callback_language": "python",
+                },
+            )
+            group.append(toggle)
+            switch_control.setParmTemplateGroup(group)
+        switch_control.parm("show_fk_controls").set(False)
+        for control in controls:
+            control.setUserData("tc_finger_fk", "1")
+            control.setUserData("tc_rig_side", side)
+            control.setDisplayFlag(False)
+        created.append(switch_control.path())
+    return created
+
+
 def _record(kind: str, payload: dict[str, Any], *, record_id: str = "") -> str:
     state = _state()
     records = state.setdefault("records", {})
@@ -115,14 +168,14 @@ def _record(kind: str, payload: dict[str, Any], *, record_id: str = "") -> str:
 
 def reload_dependencies() -> int:
     """Refresh the shared portable contract used by this live Houdini host."""
-    global CharacterDefinition, RiggingOperationResult
+    global CharacterDefinition, FINGER_SLOTS, RiggingOperationResult
     global auto_map_character, mirror_character_slots, twist_driver_contract
     global validate_character_definition
     contract = importlib.reload(importlib.import_module(
         "tech_connector.services.dcc.rigging_workspace_service"
     ))
     for name in (
-        "CharacterDefinition", "RiggingOperationResult", "auto_map_character",
+        "CharacterDefinition", "FINGER_SLOTS", "RiggingOperationResult", "auto_map_character",
         "mirror_character_slots", "twist_driver_contract", "validate_character_definition",
     ):
         globals()[name] = getattr(contract, name)
@@ -361,13 +414,41 @@ def _op_rig_build_module(payload: dict[str, Any]) -> dict[str, Any]:
     module = str(payload["module"]).lower()
     definition = _definition(payload["definition"])
     created = []
-    for slot, target in definition.slots.items():
-        if module not in slot.lower() and not (module == "spine" and slot.lower() in {"hips", "spine", "chest"}):
+    controls_by_side = {"left": [], "right": []}
+    slots = (
+        (
+            (slot, definition.slots.get(slot))
+            for slot in FINGER_SLOTS
+        )
+        if module == "fingers"
+        else definition.slots.items()
+    )
+    for slot, target in slots:
+        if not target:
+            continue
+        if (
+            module != "fingers"
+            and module not in slot.lower()
+            and not (
+                module == "spine"
+                and slot.lower() in {"hips", "spine", "chest"}
+            )
+        ):
             continue
         try:
-            created.append(_control(f"{slot}_ctrl", target, module).path())
+            control = _control(f"{slot}_ctrl", target, module)
+            created.append(control.path())
+            if module == "fingers":
+                side = "left" if slot.startswith("Left") else "right"
+                controls_by_side[side].append(control)
         except ValueError:
             continue
+    if module == "fingers":
+        created.extend(
+            _setup_fk_finger_control_visibility(
+                definition, controls_by_side
+            )
+        )
     _record("module", payload, record_id=f"module_{module}")
     return _result(True, "rig.build_module", f"Built Houdini module {module}.", created_ids=created)
 
@@ -522,3 +603,4 @@ def _op_retarget_transfer_take(payload: dict[str, Any]) -> dict[str, Any]:
     state["retarget_take"] = payload["take"]
     _save_state(state)
     return _result(True, "retarget.transfer_take", "Stored Houdini retarget take metadata.", data={"take": payload["take"]})
+
