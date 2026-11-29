@@ -26,7 +26,7 @@ from tech_connector.game_engine.authoring.rigging_workspace_service import (
 )
 
 
-RIG_BEHAVIOR_REVISION = 8
+RIG_BEHAVIOR_REVISION = 9
 
 
 def _stable_ribbon_grid(
@@ -1286,6 +1286,8 @@ class TCRiggingHostAdapter:
                             "control_shape": "cube",
                             "rig_module": module,
                             "thumb_role": "fk",
+                            "finger_fk": True,
+                            "rig_side": contract["side"],
                             "channels_locked": False,
                             "thumb_contract_revision": contract["revision"],
                         },
@@ -1437,6 +1439,61 @@ class TCRiggingHostAdapter:
             self.graph.constraints[solver] = solver_constraint
         return created
 
+    def _setup_fk_finger_control_visibility(
+        self,
+        definition: CharacterDefinition,
+    ) -> list[str]:
+        """Add portable per-hand FK visibility switches to the TC rig graph."""
+        created = []
+        for side, hand_slot, prefix in (
+            ("left", "LeftHand", "l"),
+            ("right", "RightHand", "r"),
+        ):
+            hand_joint = definition.slots.get(hand_slot, "")
+            if hand_joint not in self.graph.joints:
+                continue
+            switch_id = f"{prefix}_hand_switch_ctrl"
+            if switch_id not in self.graph.nodes:
+                self.graph.add_node(
+                    switch_id,
+                    "dag.control",
+                    node_id=switch_id,
+                    attributes={
+                        "matrix": self._joint_world_matrix(hand_joint),
+                        "control_shape": "circle",
+                        "rig_module": "fingers",
+                        "finger_switch": True,
+                        "rig_side": side,
+                        "show_fk_controls": False,
+                    },
+                )
+                created.append(switch_id)
+            switch_node = self.graph.nodes[switch_id]
+            switch_node.setdefault("attributes", {}).setdefault(
+                "show_fk_controls", False
+            )
+            switch_node.setdefault("attribute_specs", {})[
+                "show_fk_controls"
+            ] = {
+                "type": "bool",
+                "label": "Show FK Controls",
+                "default": False,
+                "keyable": True,
+            }
+            for control_id, node in self.graph.nodes.items():
+                attributes = node.setdefault("attributes", {})
+                if not bool(attributes.get("finger_fk", False)):
+                    continue
+                if str(attributes.get("rig_side") or "") != side:
+                    continue
+                attributes["visibility"] = False
+                attributes["visibility_driver"] = {
+                    "node": switch_id,
+                    "attribute": "show_fk_controls",
+                    "invert": False,
+                }
+        return created
+
     def _build_module(self, module: str, definition: CharacterDefinition, options: dict[str, Any]) -> RiggingOperationResult:
         module_key = module.strip().lower()
         limb_slots = {
@@ -1504,6 +1561,15 @@ class TCRiggingHostAdapter:
             module_joints.append(joint)
             module_controls.append(control)
             if control in self.graph.nodes:
+                if module_key == "fingers":
+                    self.graph.nodes[control].setdefault(
+                        "attributes", {}
+                    ).update({
+                        "finger_fk": True,
+                        "rig_side": (
+                            "left" if slot.startswith("Left") else "right"
+                        ),
+                    })
                 parent = control
                 continue
             use_spine_sub = module_key == "spine" and slot != resolved_slots[-1]
@@ -1517,6 +1583,15 @@ class TCRiggingHostAdapter:
                 "constrain": not use_spine_sub,
             })
             created.extend(result.created_ids)
+            if module_key == "fingers":
+                self.graph.nodes[control].setdefault(
+                    "attributes", {}
+                ).update({
+                    "finger_fk": True,
+                    "rig_side": (
+                        "left" if slot.startswith("Left") else "right"
+                    ),
+                })
             if use_spine_sub:
                 sub_control = control.removesuffix("_ctrl") + "_sub_ctrl"
                 sub_result = self._op_rig_create_control({
@@ -1534,6 +1609,10 @@ class TCRiggingHostAdapter:
                 })
                 created.extend(sub_result.created_ids)
             parent = control
+        if module_key == "fingers":
+            created.extend(
+                self._setup_fk_finger_control_visibility(definition)
+            )
         if module_key == "spine" and len(module_joints) >= 3:
             contiguous = all(
                 str(self.graph.joints.get(child, {}).get("parent_id") or "") == str(parent_joint)
@@ -1805,4 +1884,5 @@ class TCRiggingHostAdapter:
 
 
 __all__ = ["TC_NATIVE_CAPABILITY_STATUS", "TCRiggingHostAdapter"]
+
 
