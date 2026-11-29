@@ -4020,6 +4020,91 @@ def _zero_joint_orient_preserve_world(joints):
         cmds.xform(joint, worldSpace=True, matrix=world_matrix)
 
 
+def _hand_knuckle_dorsal_direction(side, hand_driver=None):
+    """Return the hand's dorsal normal from its four knuckle rows.
+
+    Thumb joint frames are intentionally opposed and mirrored, so a local
+    thumb axis is not a reliable hand-dorsal direction.  Derive the plane from
+    index-through-pinky knuckles instead and orient its normal toward the
+    character's spine/up direction.  This produces the same anatomical side
+    on both hands without relying on world axes.
+    """
+    knuckle_pairs = []
+    for finger in ("index", "middle", "ring", "pinky"):
+        knuckle = "{}_{}_{:02d}".format(side, finger, 2)
+        child = "{}_{}_{:02d}".format(side, finger, 3)
+        if cmds.objExists(knuckle) and cmds.objExists(child):
+            knuckle_pairs.append((knuckle, child))
+
+    up_direction = None
+    for lower, upper in (
+        ("pelvis", "spine5_Tip"),
+        ("pelvis", "head1"),
+        ("origin", "spine5_Tip"),
+    ):
+        if not cmds.objExists(lower) or not cmds.objExists(upper):
+            continue
+        candidate = (
+            om.MVector(*cmds.xform(
+                upper, query=True, worldSpace=True, translation=True
+            ))
+            - om.MVector(*cmds.xform(
+                lower, query=True, worldSpace=True, translation=True
+            ))
+        )
+        if candidate.length() > 1.0e-8:
+            up_direction = candidate.normal()
+            break
+    if up_direction is None:
+        up_direction = om.MVector(0.0, 1.0, 0.0)
+
+    if len(knuckle_pairs) >= 3:
+        across = (
+            om.MVector(*cmds.xform(
+                knuckle_pairs[-1][0], query=True,
+                worldSpace=True, translation=True,
+            ))
+            - om.MVector(*cmds.xform(
+                knuckle_pairs[0][0], query=True,
+                worldSpace=True, translation=True,
+            ))
+        )
+        forward = om.MVector()
+        for knuckle, child in knuckle_pairs:
+            segment = (
+                om.MVector(*cmds.xform(
+                    child, query=True, worldSpace=True, translation=True
+                ))
+                - om.MVector(*cmds.xform(
+                    knuckle, query=True, worldSpace=True, translation=True
+                ))
+            )
+            if segment.length() > 1.0e-8:
+                forward += segment.normal()
+        dorsal = forward ^ across
+        if dorsal.length() > 1.0e-8:
+            dorsal.normalize()
+            if dorsal * up_direction < 0.0:
+                dorsal *= -1.0
+            return dorsal
+
+    if hand_driver and cmds.objExists(hand_driver):
+        matrix = cmds.xform(
+            hand_driver, query=True, worldSpace=True, matrix=True
+        )
+        axes = (
+            om.MVector(*matrix[0:3]).normal(),
+            om.MVector(*matrix[4:7]).normal(),
+            om.MVector(*matrix[8:11]).normal(),
+        )
+        dorsal = max(axes, key=lambda axis: abs(axis * up_direction))
+        if dorsal * up_direction < 0.0:
+            dorsal *= -1.0
+        return dorsal
+
+    return up_direction
+
+
 def _seed_finger_ik_preferred_angles(
         ik_chain, curl_degrees=9.0, pole_world_position=None,
         target_joints=None, capture_from_pose=False,
@@ -4188,10 +4273,16 @@ def _seed_finger_ik_preferred_angles(
             if curl_axis == "Y" and template_curl is not None:
                 preferred_values = (0.0, float(template_curl), 0.0)
             else:
+                # Joint orientations are baked into rotate before this solve.
+                # Adding the curl to that authored Euler value can cancel to
+                # nearly zero on angled thumbs (for example 9.7 + -9.0),
+                # leaving the RP solver without a usable hinge preference.
+                # Store a clean single-axis preference in the detected local
+                # hinge direction instead.
                 preferred_values = tuple(
-                    (base_rotate[index] + signed_curl)
+                    signed_curl
                     if axis == curl_axis else 0.0
-                    for index, axis in enumerate("XYZ")
+                    for axis in "XYZ"
                 )
         desired_preferred = dict(zip("XYZ", preferred_values))
         for axis, desired_value in desired_preferred.items():
@@ -4242,6 +4333,62 @@ def _connect_ik_finger_channels_to_ctrl_pad(ik_joint, ctrl_pad):
             force=True,
         )
     return True
+
+
+def _setup_fk_finger_control_visibility(fingers):
+    """Hide FK finger curve shapes behind a per-hand switch attribute.
+
+    The IK controls are parented beneath parts of the FK hierarchy, so hiding
+    FK transforms or pads would hide the IK controls as well.  Drive only the
+    FK curve-shape visibility; descendants remain visible and usable.
+    """
+    controls_by_side = {}
+    for rig_name, rig_data in (fingers or {}).items():
+        side = rig_name.split("_", 1)[0]
+        if side not in ("l", "r"):
+            continue
+        controls_by_side.setdefault(side, [])
+        controls_by_side[side].extend(
+            ctrl_info.get("ctrl")
+            for ctrl_info in rig_data.get("fk_ctrls", [])
+            if ctrl_info.get("ctrl")
+        )
+
+    visibility_attrs = {}
+    for side, controls in controls_by_side.items():
+        switch_ctrl = "{}_hand_switch_ctrl".format(side)
+        if not cmds.objExists(switch_ctrl):
+            continue
+
+        attr_name = "showFkControls"
+        if not cmds.attributeQuery(attr_name, node=switch_ctrl, exists=True):
+            cmds.addAttr(
+                switch_ctrl,
+                longName=attr_name,
+                niceName="Show FK Controls",
+                attributeType="bool",
+                defaultValue=False,
+                keyable=True,
+            )
+        visibility_attr = "{}.{}".format(switch_ctrl, attr_name)
+        cmds.setAttr(visibility_attr, keyable=True)
+
+        for ctrl in dict.fromkeys(controls):
+            if not cmds.objExists(ctrl):
+                continue
+            for shape in cmds.listRelatives(
+                ctrl,
+                shapes=True,
+                noIntermediate=True,
+                fullPath=True,
+            ) or []:
+                _connect_attr_once(
+                    visibility_attr,
+                    shape + ".visibility",
+                    force=True,
+                )
+        visibility_attrs[side] = visibility_attr
+    return visibility_attrs
 
 
 def create_finger_rigs(finger_joints, hand_driver=None):
@@ -4393,17 +4540,6 @@ def create_finger_rigs(finger_joints, hand_driver=None):
             _ik_root, ik_chain = duplicate_static_hierarchy(
                 thumb_ik_source, suffix="ik"
             )
-            source_preferred_angles = {
-                ik_joint: tuple(
-                    float(cmds.getAttr(
-                        source_joint + ".preferredAngle" + axis
-                    ))
-                    for axis in "XYZ"
-                )
-                for source_joint, ik_joint in zip(
-                    thumb_ik_source, ik_chain
-                )
-            }
             if actual_hand_driver and ik_chain:
                 current_parent = cmds.listRelatives(
                     ik_chain[0], parent=True, fullPath=True
@@ -4522,106 +4658,39 @@ def create_finger_rigs(finger_joints, hand_driver=None):
                 )
             cmds.parent(ik_handle, ik_ctrl_info["ctrl"])
 
-            # Put the thumb pole vector on the bend side authored by the
-            # deformation hinge's preferred angle. The former hand-local +Y
-            # shortcut points to opposite world sides on mirrored hands and
-            # ignores an artist-set preferred angle, which makes the left
-            # thumb solve backwards even though its source joint is correct.
-            dorsal_direction = None
-            preferred_source = (
+            # Drive the pole directly out of the second thumb bone.  Mirroring
+            # reverses the authored outward local-Z sign: +Z is outward on the
+            # left thumb and -Z is outward on the right.  Treating both hands
+            # as -Z makes the left RP chain bend toward the palm.
+            thumb_hinge_joint = (
                 thumb_ik_source[1]
-                if len(thumb_ik_source) > 2 else None
+                if len(thumb_ik_source) > 1
+                else thumb_ik_source[0]
             )
-            if preferred_source and cmds.objExists(preferred_source):
-                preferred_values = tuple(
-                    float(cmds.getAttr(
-                        preferred_source + ".preferredAngle" + axis
-                    ))
-                    for axis in "XYZ"
-                )
-                dominant_index = max(
-                    range(3),
-                    key=lambda index: abs(preferred_values[index]),
-                )
-                if abs(preferred_values[dominant_index]) > 1.0e-5:
-                    preferred_matrix = cmds.xform(
-                        preferred_source,
-                        query=True,
-                        worldSpace=True,
-                        matrix=True,
-                    )
-                    preferred_axes = (
-                        om.MVector(*preferred_matrix[0:3]).normal(),
-                        om.MVector(*preferred_matrix[4:7]).normal(),
-                        om.MVector(*preferred_matrix[8:11]).normal(),
-                    )
-                    preferred_children = cmds.listRelatives(
-                        preferred_source,
-                        children=True,
-                        type="joint",
-                        fullPath=True,
-                    ) or []
-                    preferred_child = next((
-                        child for child in preferred_children
-                        if "thumb" in child.lower()
-                    ), None)
-                    if preferred_child:
-                        segment_direction = (
-                            om.MVector(*cmds.xform(
-                                preferred_child,
-                                query=True,
-                                worldSpace=True,
-                                translation=True,
-                            ))
-                            - om.MVector(*cmds.xform(
-                                preferred_source,
-                                query=True,
-                                worldSpace=True,
-                                translation=True,
-                            ))
-                        )
-                        if segment_direction.length() > 1.0e-8:
-                            segment_direction.normalize()
-                            dorsal_direction = (
-                                preferred_axes[dominant_index]
-                                ^ segment_direction
-                            )
-                            dorsal_direction *= (
-                                1.0
-                                if preferred_values[dominant_index] < 0.0
-                                else -1.0
-                            )
-            if (
-                dorsal_direction is None
-                or dorsal_direction.length() <= 1.0e-8
-            ) and actual_hand_driver and cmds.objExists(actual_hand_driver):
-                hand_matrix = cmds.xform(
-                    actual_hand_driver,
-                    query=True,
-                    worldSpace=True,
-                    matrix=True,
-                )
-                dorsal_direction = om.MVector(*hand_matrix[4:7])
-            elif dorsal_direction is None or dorsal_direction.length() <= 1.0e-8:
-                start_matrix = cmds.xform(
-                    ik_chain[1], query=True, worldSpace=True, matrix=True
-                )
-                dorsal_direction = om.MVector(*start_matrix[4:7])
+            thumb_hinge_position = om.MVector(cmds.xform(
+                thumb_hinge_joint,
+                query=True,
+                worldSpace=True,
+                translation=True,
+            ))
+            hinge_matrix = cmds.xform(
+                thumb_hinge_joint, query=True, worldSpace=True, matrix=True
+            )
+            dorsal_direction = om.MVector(*hinge_matrix[8:11])
+            if side == "r":
+                dorsal_direction *= -1.0
             if dorsal_direction.length() <= 1.0e-8:
                 raise RuntimeError(
-                    "Could not resolve the dorsal axis for the {} thumb pole vector.".format(side)
+                    "Could not resolve the second-bone outward axis for the {} thumb pole vector.".format(side)
                 )
             dorsal_direction.normalize()
 
-            # The PV originates at the thumb hinge and offsets straight along
-            # the hand's dorsal axis. The RP solver projects this vector into
-            # its bend plane as needed.
+            # The animator control must come directly out of the knuckle—not
+            # from a projection beside it—so the hinge is the explicit origin.
             pole_distance = 5.0
-            knuckle_position = ik_bind_positions[
-                ik_chain[1] if len(ik_chain) > 1 else ik_chain[0]
-            ]
-            pole_position = knuckle_position + dorsal_direction * pole_distance
-            pole_offset = pole_position - knuckle_position
+            pole_origin = thumb_hinge_position
+            pole_position = pole_origin + dorsal_direction * pole_distance
+            pole_offset = pole_position - pole_origin
             pv_dorsal_aligned = (
                 pole_offset.length() > 1.0e-8
                 and pole_offset.normal() * dorsal_direction >= 0.999
@@ -4634,7 +4703,6 @@ def create_finger_rigs(finger_joints, hand_driver=None):
                     pole_position.x, pole_position.y, pole_position.z
                 ),
                 base_rotate_values=ik_bind_rotations,
-                preferred_angle_values=source_preferred_angles,
             )
 
             pv_ctrl_info = create_joint_controls(
@@ -4669,6 +4737,26 @@ def create_finger_rigs(finger_joints, hand_driver=None):
                 ),
                 preferred_angle_values=thumb_preferred_angles,
             )
+            # The opposed thumb base remains a 3-axis joint, but its middle
+            # knuckle is an anatomical hinge. Leaving that hinge at XYZ gives
+            # the RP solver enough freedom to roll it off the authored plane
+            # as the IK goal moves. Limit only the downstream bend joint to
+            # the single local axis selected above.
+            for hinge_joint in preferred_angle_joints:
+                preferred = thumb_preferred_angles.get(hinge_joint) or ()
+                if not preferred:
+                    continue
+                hinge_axis_index = max(
+                    range(3), key=lambda index: abs(preferred[index])
+                )
+                if abs(preferred[hinge_axis_index]) <= 1.0e-6:
+                    continue
+                hinge_axis = "xyz"[hinge_axis_index]
+                cmds.joint(
+                    hinge_joint,
+                    edit=True,
+                    degreeOfFreedom=hinge_axis,
+                )
 
             # Give the thumb PV the same IK/local/composite space behavior as
             # every other finger PV instead of leaving it directly parented.
@@ -4886,6 +4974,13 @@ def create_finger_rigs(finger_joints, hand_driver=None):
             'fk_ctrls': fk_ctrls,
             'joints': fk_chain
         }
+
+    # FK finger curves are opt-in from the hand switch.  IK controls and PVs
+    # remain visible by default because only FK curve shapes are hidden.
+    fk_visibility_attrs = _setup_fk_finger_control_visibility(fingers)
+    for rig_name, rig_data in fingers.items():
+        side = rig_name.split("_", 1)[0]
+        rig_data["fk_visibility_attr"] = fk_visibility_attrs.get(side)
 
     # Keep the IK finger skeletons animator-friendly and catch regressions
     # before a full-rig build can leave a malformed finger setup behind.
@@ -5751,6 +5846,13 @@ def create_leg_space_switches(side, body_joint_map=None):
                     constraint_type="parent",
                     enum_names=enum_names
                 )
+                # Hand/foot IK controls are world-space animation targets.
+                # Keeping World last in the enum preserves the established UI
+                # order, but a newly built switch must select it explicitly;
+                # create_space_switch otherwise leaves new controls at index 0
+                # (Pelvis for feet), so translating the pelvis drags the IKs.
+                if "World" in enum_names:
+                    cmds.setAttr(f"{each}.space", enum_names.index("World"))
 
 
 def create_arm_space_switches(side, body_joint_map=None):
@@ -5876,6 +5978,11 @@ def create_arm_space_switches(side, body_joint_map=None):
                     constraint_type="parent",
                     enum_names=enum_names
                 )
+                # The hand target should remain planted while the body moves.
+                # Preserve the familiar enum ordering and explicitly choose
+                # World as the construction default instead of index 0 (Clav).
+                if "World" in enum_names:
+                    cmds.setAttr(f"{each}.space", enum_names.index("World"))
     # Ensure the hand IK joint is orient-constrained to the hand IK control
     hand_ik_jnt = f"{side}_hand_ik"
     if meta and "joints" in meta and len(meta["joints"]) >= 3:
@@ -6428,3 +6535,4 @@ def create_twist_driver(driver_bone="l_thigh_driver",
                 )
 
     return twist_bone
+
