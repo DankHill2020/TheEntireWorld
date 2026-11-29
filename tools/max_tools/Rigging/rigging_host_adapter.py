@@ -21,7 +21,7 @@ from tech_connector.services.dcc.rigging_workspace_service import (
 
 
 HOST = "3dsmax"
-RIG_BEHAVIOR_REVISION = 7
+RIG_BEHAVIOR_REVISION = 8
 
 
 def reload_dependencies() -> int:
@@ -395,6 +395,8 @@ def _build_thumb_rigs(definition: CharacterDefinition, blend: float) -> list[str
                 parent=parent_control,
             )
             _set_tag(control, "tc_thumb_fk", True)
+            _set_tag(control, "tc_finger_fk", True)
+            _set_tag(control, "tc_rig_side", contract["side"])
             _set_tag(control, "tc_channels_locked", False)
             parent_control = control
             created.append(str(control.name))
@@ -476,6 +478,63 @@ def _build_thumb_rigs(definition: CharacterDefinition, blend: float) -> list[str
             _set_tag(node, "tc_thumb_contract_revision", contract["revision"])
             _set_tag(node, "tc_channels_locked", False)
         created.extend((str(ik_control.name), str(pole_control.name), str(goal.name)))
+    return created
+
+
+def _setup_fk_finger_control_visibility(
+    definition: CharacterDefinition,
+) -> list[str]:
+    """Create per-hand Max switches that drive FK finger visibility."""
+    rt = _rt()
+    attribute_definition = rt.execute(
+        """
+        attributes TCFingerDisplay
+        (
+            parameters main rollout:params
+            (
+                showFkControls type:#boolean default:false ui:showFkControls
+            )
+            rollout params "Finger Display"
+            (
+                checkbox showFkControls "Show FK Controls"
+            )
+        )
+        """
+    )
+    created = []
+    for side, hand_slot, prefix in (
+        ("left", "LeftHand", "l"),
+        ("right", "RightHand", "r"),
+    ):
+        hand_name = definition.slots.get(hand_slot)
+        if not hand_name:
+            continue
+        switch_control = _control(
+            f"{prefix}_hand_switch_ctrl",
+            _node(hand_name),
+            "fingers",
+            world_oriented=True,
+        )
+        if not rt.isProperty(switch_control, "showFkControls"):
+            rt.custAttributes.add(switch_control, attribute_definition)
+        switch_control.showFkControls = False
+        _set_tag(switch_control, "tc_finger_switch", True)
+        _set_tag(switch_control, "tc_rig_side", side)
+        created.append(str(switch_control.name))
+
+        for control in list(rt.objects):
+            if _tag(control, "tc_finger_fk").lower() != "true":
+                continue
+            if _tag(control, "tc_rig_side") != side:
+                continue
+            visibility = rt.Float_Script()
+            visibility.addNode("switchControl", switch_control)
+            visibility.script = (
+                "if switchControl.showFkControls then 1.0 else 0.0"
+            )
+            rt.setPropertyController(
+                control, rt.Name("visibility"), visibility
+            )
     return created
 
 
@@ -765,8 +824,15 @@ def _op_rig_build_module(payload: dict[str, Any]) -> dict[str, Any]:
                 continue
             target = _node(target_name)
             control = _control(f"{slot}_ctrl", target, module)
+            _set_tag(control, "tc_finger_fk", True)
+            _set_tag(
+                control,
+                "tc_rig_side",
+                "left" if slot.startswith("Left") else "right",
+            )
             _constrain(target, "parent", [control], [100.0])
             created.append(str(control.name))
+        created.extend(_setup_fk_finger_control_visibility(definition))
     elif module in {"left_arm", "right_arm", "left_leg", "right_leg"} and len(targets) >= 3:
         result = _op_rig_create_ik_fk_limb({
             "start": targets[0][1], "mid": targets[1][1], "end": targets[2][1], "module": module,
@@ -1451,3 +1517,4 @@ def _op_retarget_transfer_take(payload: dict[str, Any]) -> dict[str, Any]:
     take = payload["take"]
     _set_tag(_connection_store_node(), "tc_retarget_take", json.dumps(take, default=str))
     return _result(True, "retarget.transfer_take", "Stored 3ds Max retarget take metadata.", data={"take": take})
+
