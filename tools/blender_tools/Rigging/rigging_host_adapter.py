@@ -27,7 +27,7 @@ from tech_connector.services.dcc.rigging_workspace_service import (
 
 
 HOST = "blender"
-RIG_BEHAVIOR_REVISION = 7
+RIG_BEHAVIOR_REVISION = 8
 
 
 def reload_dependencies() -> int:
@@ -192,6 +192,66 @@ def _copy_control(target: str, name: str, module: str) -> str:
     constraint.owner_space = "WORLD"
     armature["tc_control_rig"] = True
     return control.name
+
+
+def _drive_fk_finger_visibility(control: Any, switch_control: Any) -> None:
+    """Hide one Blender FK finger control until its hand switch enables it."""
+    for data_path in ("hide_viewport", "hide_render"):
+        try:
+            control.driver_remove(data_path)
+        except (TypeError, RuntimeError):
+            pass
+        fcurve = control.driver_add(data_path)
+        driver = fcurve.driver
+        driver.type = "SCRIPTED"
+        variable = driver.variables.new()
+        variable.name = "show_fk"
+        variable.type = "SINGLE_PROP"
+        target = variable.targets[0]
+        target.id_type = "OBJECT"
+        target.id = switch_control
+        target.data_path = '["Show FK Controls"]'
+        driver.expression = "not show_fk"
+
+
+def _setup_fk_finger_control_visibility(
+    definition: CharacterDefinition,
+) -> list[str]:
+    """Create per-hand Blender switches and hide only FK finger controls."""
+    created = []
+    for side, hand_slot, prefix in (
+        ("left", "LeftHand", "l"),
+        ("right", "RightHand", "r"),
+    ):
+        hand_id = definition.slots.get(hand_slot)
+        if not hand_id:
+            continue
+        switch_control = _control(
+            f"{prefix}_hand_switch_ctrl",
+            hand_id,
+            "fingers",
+            display="CIRCLE",
+            world_oriented=True,
+        )
+        switch_control["Show FK Controls"] = False
+        try:
+            switch_control.id_properties_ui("Show FK Controls").update(
+                default=False,
+                description="Show the FK finger controls for this hand.",
+            )
+        except (AttributeError, TypeError):
+            pass
+        switch_control["tc_finger_switch"] = True
+        switch_control["tc_rig_side"] = side
+        created.append(switch_control.name)
+
+        for control in bpy.data.objects:
+            if not bool(control.get("tc_finger_fk", False)):
+                continue
+            if str(control.get("tc_rig_side") or "") != side:
+                continue
+            _drive_fk_finger_visibility(control, switch_control)
+    return created
 
 
 def _sample_polyline(points: list[Any], count: int) -> list[Any]:
@@ -454,6 +514,8 @@ def _build_thumb_rigs(definition: CharacterDefinition, blend: float) -> list[str
                 module,
                 display="CUBE",
             )
+            control["tc_finger_fk"] = True
+            control["tc_rig_side"] = contract["side"]
             if fk_parent is not None and control.parent != fk_parent:
                 world_matrix = control.matrix_world.copy()
                 control.parent = fk_parent
@@ -579,7 +641,14 @@ def _op_rig_build_module(payload: dict[str, Any]) -> dict[str, Any]:
         ))
         for slot, target in targets:
             if target not in thumb_joint_ids:
-                created.append(_copy_control(target, f"{slot}_ctrl", module))
+                control_name = _copy_control(target, f"{slot}_ctrl", module)
+                control = bpy.data.objects[control_name]
+                control["tc_finger_fk"] = True
+                control["tc_rig_side"] = (
+                    "left" if slot.startswith("Left") else "right"
+                )
+                created.append(control_name)
+        created.extend(_setup_fk_finger_control_visibility(definition))
     elif module in {"left_arm", "right_arm", "left_leg", "right_leg"} and len(targets) >= 3:
         limb = _op_rig_create_ik_fk_limb({
             "start": targets[0][1], "mid": targets[1][1], "end": targets[2][1], "module": module,
@@ -2100,3 +2169,4 @@ def _op_retarget_transfer_take(payload: dict[str, Any]) -> dict[str, Any]:
     take = payload["take"]
     bpy.context.scene["tc_retarget_take"] = json.dumps(take, default=str)
     return _result(True, "retarget.transfer_take", "Stored Blender retarget take metadata.", data={"take": take})
+
