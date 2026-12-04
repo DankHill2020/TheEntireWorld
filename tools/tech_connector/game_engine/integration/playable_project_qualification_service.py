@@ -373,7 +373,12 @@ def playable_project_source_fingerprint(source_root: str | Path) -> str:
     cmake = root / "tech_connector" / "game_engine" / "native" / "CMakeLists.txt"
     if cmake.is_file(): candidates.append(cmake)
     for path in sorted(set(candidates), key=lambda value: value.as_posix().casefold()):
-        digest.update(path.relative_to(root).as_posix().encode("utf-8")); digest.update(b"\0"); digest.update(path.read_bytes()); digest.update(b"\0")
+        # Git may materialize the same text as LF or CRLF depending on the
+        # checkout platform. Fingerprints bind releases to source semantics,
+        # so normalize line endings before hashing while preserving every
+        # other byte exactly.
+        content = path.read_bytes().replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        digest.update(path.relative_to(root).as_posix().encode("utf-8")); digest.update(b"\0"); digest.update(content); digest.update(b"\0")
     return digest.hexdigest()
 
 

@@ -133,6 +133,17 @@ def test_source_fingerprint_tracks_runtime_but_not_unrelated_scorecard_code(tmp_
     assert playable_project_source_fingerprint(tmp_path) != first
 
 
+def test_source_fingerprint_is_stable_across_checkout_line_endings(tmp_path):
+    runtime = tmp_path / "tech_connector" / "game_engine" / "runtime"
+    runtime.mkdir(parents=True)
+    source = runtime / "player.py"
+    source.write_bytes(b"VERSION = 1\r\nENABLED = True\r\n")
+    windows_fingerprint = playable_project_source_fingerprint(tmp_path)
+
+    source.write_bytes(b"VERSION = 1\nENABLED = True\n")
+    assert playable_project_source_fingerprint(tmp_path) == windows_fingerprint
+
+
 def test_source_fingerprint_and_player_provenance_ignore_native_tests(tmp_path):
     native = tmp_path / "tech_connector" / "game_engine" / "native"
     source = native / "src" / "tc_player.cpp"
