@@ -38,6 +38,17 @@ REQUIRED_STARTER_FACE_TARGETS = frozenset({
 })
 
 
+def _native_runtime_command(executable: Path, manifest: Path) -> list[str]:
+    """Use the player CLI for both build-tree and packaged executable names."""
+
+    if executable.stem.casefold().replace("_", "") == "tcplayer":
+        return [
+            str(executable), "--headless", "--scene", str(manifest),
+            "--frames", "30",
+        ]
+    return [str(executable), str(manifest)]
+
+
 def qualify_action_motion_facial(
     source_root: str | Path,
     output_directory: str | Path,
@@ -140,12 +151,7 @@ def qualify_action_motion_facial(
             executable = Path(native_test_executable).expanduser().resolve()
             manifest = Path(native_manifest).expanduser().resolve()
             try:
-                command = [str(executable), str(manifest)]
-                if executable.stem.casefold() == "tcplayer":
-                    command = [
-                        str(executable), "--headless", "--scene", str(manifest),
-                        "--frames", "30",
-                    ]
+                command = _native_runtime_command(executable, manifest)
                 completed = subprocess.run(
                     command, capture_output=True, text=True,
                     timeout=60, check=False,

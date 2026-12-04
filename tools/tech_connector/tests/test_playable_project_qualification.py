@@ -133,6 +133,32 @@ def test_source_fingerprint_tracks_runtime_but_not_unrelated_scorecard_code(tmp_
     assert playable_project_source_fingerprint(tmp_path) != first
 
 
+def test_source_fingerprint_and_player_provenance_ignore_native_tests(tmp_path):
+    native = tmp_path / "tech_connector" / "game_engine" / "native"
+    source = native / "src" / "tc_player.cpp"
+    test_source = native / "tests" / "tc_player_tests.cpp"
+    source.parent.mkdir(parents=True)
+    test_source.parent.mkdir(parents=True)
+    source.write_text("// player\n", encoding="utf-8")
+    test_source.write_text("// test one\n", encoding="utf-8")
+    player = tmp_path / "build" / "tc_player.exe"
+    player.parent.mkdir()
+    player.write_bytes(b"player")
+    (player.parent / "tc_graph_runtime.dll").write_bytes(b"runtime")
+    import os
+    newer = max(source.stat().st_mtime_ns, player.stat().st_mtime_ns) + 10_000_000
+    os.utime(player, ns=(newer, newer))
+    os.utime(player.parent / "tc_graph_runtime.dll", ns=(newer, newer))
+    first = playable_project_source_fingerprint(tmp_path)
+
+    test_source.write_text("// test two\n", encoding="utf-8")
+    future = newer + 10_000_000
+    os.utime(test_source, ns=(future, future))
+
+    assert playable_project_source_fingerprint(tmp_path) == first
+    assert native_player_binary_provenance(tmp_path, player)["valid"] is True
+
+
 def test_variant_failure_is_bounded_and_later_rows_still_run(tmp_path, monkeypatch):
     templates = (
         {"qualified_id": "first/one", "template_id": "first", "variant_id": "one", "maturity": "preview"},

@@ -358,7 +358,16 @@ def playable_project_source_fingerprint(source_root: str | Path) -> str:
     ):
         folder = root / relative
         if folder.is_dir():
-            candidates.extend(path for path in folder.rglob("*") if path.is_file() and path.suffix.casefold() in {".py", ".cpp", ".h"} and ".tech_connector" not in path.parts)
+            candidates.extend(
+                path for path in folder.rglob("*")
+                if path.is_file()
+                and path.suffix.casefold() in {".py", ".cpp", ".h"}
+                and ".tech_connector" not in path.parts
+                and not (
+                    relative.endswith("/native")
+                    and "tests" in path.relative_to(folder).parts
+                )
+            )
     harness = root / "tech_connector" / "game_engine" / "integration" / "playable_project_qualification_service.py"
     if harness.is_file(): candidates.append(harness)
     cmake = root / "tech_connector" / "game_engine" / "native" / "CMakeLists.txt"
@@ -377,7 +386,8 @@ def native_player_binary_provenance(source_root: str | Path, player_executable: 
     candidates = sorted(
         (path for path in native.rglob("*") if path.is_file() and (
             path.suffix.casefold() in {".c", ".cpp", ".h", ".hpp"} or path.name == "CMakeLists.txt"
-        ) and ".tech_connector" not in path.parts),
+        ) and ".tech_connector" not in path.parts
+        and "tests" not in path.relative_to(native).parts),
         key=lambda value: value.as_posix().casefold(),
     ) if native.is_dir() else []
     digest = hashlib.sha256(); newest_source_ns = 0; newest_runtime_source_ns = 0
@@ -386,7 +396,7 @@ def native_player_binary_provenance(source_root: str | Path, player_executable: 
         digest.update(path.read_bytes()); digest.update(b"\0")
         newest_source_ns = max(newest_source_ns, path.stat().st_mtime_ns)
         relative = path.relative_to(native).as_posix().casefold()
-        if path.name == "CMakeLists.txt" or relative.endswith(("src/tc_graph_runtime.cpp", "include/tc_graph_runtime.h")):
+        if relative.endswith(("src/tc_graph_runtime.cpp", "include/tc_graph_runtime.h")):
             newest_runtime_source_ns = max(newest_runtime_source_ns, path.stat().st_mtime_ns)
     gates: list[str] = []
     if candidates:

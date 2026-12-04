@@ -2,6 +2,7 @@ from pathlib import Path
 
 from tech_connector.game_engine.integration.action_motion_facial_qualification_service import (
     REQUIRED_ACTION_CLIPS,
+    _native_runtime_command,
     qualify_action_motion_facial,
 )
 
@@ -34,3 +35,12 @@ def test_action_motion_facial_qualification_is_prompt_accessible():
     assert native_editor_operation_from_text(
         "Confirm our action motion and facial animation quality against Unreal"
     ) == "native.qualify_action_motion_facial"
+
+
+def test_native_facial_runtime_uses_player_cli_for_build_and_packaged_names(tmp_path):
+    manifest = tmp_path / "face.tcruntime"
+    for name in ("tc_player.exe", "TCPlayer.exe"):
+        command = _native_runtime_command(tmp_path / name, manifest)
+        assert command[1:] == [
+            "--headless", "--scene", str(manifest), "--frames", "30",
+        ]

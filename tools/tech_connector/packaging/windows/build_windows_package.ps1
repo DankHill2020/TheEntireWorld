@@ -213,6 +213,15 @@ $pythonInfo = Get-PythonInfo $Python
 Assert-ReleasePython $pythonInfo
 Write-Host "Python: $($pythonInfo.implementation) $($pythonInfo.major).$($pythonInfo.minor).$($pythonInfo.micro) ($($pythonInfo.bits)-bit)"
 
+if ($Mode -in @("beta-installer", "installer")) {
+    $scorecardReport = Join-Path $distRootAbs "qualification\release-scorecard-guard.json"
+    Invoke-Python `
+        tech_connector\scripts\check_release_scorecard_regression.py `
+        --source-root $repoRoot `
+        --baseline (Join-Path $repoRoot "tech_connector\packaging\release_scorecard_baseline.json") `
+        --output $scorecardReport
+}
+
 if ($Mode -eq "installer") {
     if ($BetaCandidate) {
         throw "BetaCandidate cannot be used for a signed installer or production release."

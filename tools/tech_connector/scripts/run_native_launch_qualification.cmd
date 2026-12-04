@@ -33,7 +33,7 @@ if errorlevel 1 (
 set "NATIVE_ROOT=%~dp0..\game_engine\native"
 set "BUILD_ROOT=%NATIVE_ROOT%\.tech_connector\cmake\LaunchQualification"
 
-cmake -S "%NATIVE_ROOT%" -B "%BUILD_ROOT%" -G "Visual Studio 17 2022" -A x64
+cmake -S "%NATIVE_ROOT%" -B "%BUILD_ROOT%" -G "Visual Studio 17 2022" -A x64 -DTC_GRAPH_BUILD_TESTS=ON -DTC_RUNTIME_BUILD_PLAYER=ON
 if errorlevel 1 exit /b %errorlevel%
 
 cmake --build "%BUILD_ROOT%" --config Release --parallel 4

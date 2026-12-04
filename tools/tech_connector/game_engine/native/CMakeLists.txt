@@ -29,7 +29,9 @@ if(EMSCRIPTEN)
     set_target_properties(tc_web_app PROPERTIES SUFFIX ".html")
 endif()
 
-option(TC_GRAPH_BUILD_TESTS "Build native graph runtime tests" ON)
+# Player/runtime consumers should not require the test source tree. Release and
+# qualification entry points opt in explicitly so verification remains strict.
+option(TC_GRAPH_BUILD_TESTS "Build native graph runtime tests" OFF)
 option(TC_CHARACTER_CONTACT_BUILD_TESTS "Build focused native character-contact tests" OFF)
 option(TC_JOB_SYSTEM_BUILD_TESTS "Build focused native job-system tests" OFF)
 option(TC_WORLD_STREAMING_BUILD_TESTS "Build focused native world-streaming tests" OFF)
