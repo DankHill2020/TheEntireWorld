@@ -195,7 +195,6 @@ class PipelineLibraryDiscoveryTests(unittest.TestCase):
                 if getattr(harness, "_pipeline_library_loaded", False):
                     break
                 QTest.qWait(10)
-            first_worker.wait(1000)
             self.assertTrue(harness._pipeline_library_loaded)
             self.assertIn(str(manifest), harness.loaded_workflows)
 

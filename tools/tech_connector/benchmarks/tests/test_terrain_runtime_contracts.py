@@ -33,7 +33,7 @@ class SavedTerrainStarterTests(unittest.TestCase):
 
     def test_public_project_enables_bounded_terrain_support(self):
         move=next(row for row in self.document.metadata['runtime_world']['tick'] if row['operation']=='character.move')
-        self.assertEqual([.25,.25,45.0],move['arguments'][6:])
+        self.assertEqual([.25,.3,45.0,'directional'],move['arguments'][6:])
         locomotion=next(row for row in self.document.metadata['runtime_world']['tick'] if row['operation']=='animation.locomotion')
         self.assertEqual(2.4,locomotion['arguments'][14])
         collider=next(row['collider'] for row in self.document.metadata['runtime_world']['entities'] if row['name']=='Player')
@@ -41,7 +41,7 @@ class SavedTerrainStarterTests(unittest.TestCase):
 
     def test_compiled_cycles_keep_contact_fraction_and_reference_speed(self):
         receipt=compile_tcscene_for_runtime(self.scene,Path(self.temp.name)/'Build/main.tcruntime')
-        clips={row[1]:row for line in receipt.runtime_manifest.read_text().splitlines() if (row:=line.split('\t'))[0]=='ANIMATION'}
+        clips={row[1]:row for line in receipt.runtime_manifest.read_text(encoding='utf-8').splitlines() if (row:=line.split('\t'))[0]=='ANIMATION'}
         self.assertAlmostEqual(.54,float(clips['tc_walk'][10]))
         self.assertAlmostEqual(.28,float(clips['tc_run'][10]))
         self.assertAlmostEqual(1.356/1.333,float(clips['tc_walk'][8]))

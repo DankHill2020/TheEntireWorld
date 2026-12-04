@@ -71,6 +71,7 @@ These types preserve the managed source file separately from canonical and runti
 - **Animation Montage** (`tc.animation_montage`). Registry maturity: `authoring_preview`. Editor tabs: Montage, Slots, Sections, Events, Validation.
 - **Additive Animation** (`tc.additive_animation`). Registry maturity: `authoring_preview`. Editor tabs: Source & Base, Channels, Preview, Validation.
 - **Motion Matching Database** (`tc.motion_matching_database`). Registry maturity: `authoring_preview`. Editor tabs: Animations, Feature Schema, Search Debug, Validation.
+- **Motion Matching Schema** (`tc.motion_matching_schema`). Registry maturity: `runtime_ready`. Creatable; no generic file-import flag. Editor tabs: Features, Trajectory, Pose Channels, Validation.
 - **Motion Trajectory** (`tc.motion_trajectory`). Registry maturity: `authoring_preview`. Editor tabs: Trajectory, Curves, Preview, Validation.
 - **Sync Marker Set** (`tc.sync_marker_set`). Registry maturity: `authoring_preview`. Editor tabs: Markers, Preview, Validation.
 - **Animation Event Track** (`tc.animation_event_track`). Registry maturity: `authoring_preview`. Editor tabs: Events, Payloads, Preview, Validation.
@@ -184,6 +185,7 @@ Simulation ingestion accepts provider products from Maya, Blender, Houdini, Unre
 - **Camera Mode** (`tc.camera_mode`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Camera Preview, Projection & Lens, Offsets, Blending, Validation.
 - **Interaction Definition** (`tc.interaction_definition`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Interaction Preview, Prompt & Requirements, Actions, Timing, Validation.
 - **Damage Type** (`tc.damage_type`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: Damage Preview, Inheritance, Tags & Resistances, Impulse, Validation.
+- **Combat Damage Profile** (`tc.combat_damage_profile`). Registry maturity: `runtime_ready`. Creatable; file import flagged. Editor tabs: Character Preview, Hit Volumes, Body Zones, Armor & Damage, Reactions, Dismemberment, FX & Audio, Scalability, Validation.
 - **Localization Data Table** (`tc.localization_data_table`). Registry maturity: `authoring_preview`. Creatable; file import flagged. Editor tabs: String Table, Locales, Translation Coverage, Import & Export, Preview, Validation.
 - **Character Definition** (`tc.character_definition`). Registry maturity: `runtime_ready`. Creatable; no generic file-import flag. Editor tabs: Character, Component Setup, Movement, Animation, Input & Camera, Abilities & Attributes, Networking, Validation.
 - **Component Archetype** (`tc.component_archetype`). Registry maturity: `runtime_ready`. Creatable; no generic file-import flag. Editor tabs: Component Hierarchy, Exposed Properties, Inheritance, Replication, Preview, Validation.

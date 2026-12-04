@@ -33,7 +33,7 @@ def test_industry_readiness_api_is_fail_closed_and_current() -> None:
     )
     assert report["evidence"]["dcc"]["offline_api_qualified"] == 11
     assert report["evidence"]["dcc"]["failed"] == 0
-    assert report["evidence"]["dcc"]["typed_operation_count"] == 327
+    assert report["evidence"]["dcc"]["typed_operation_count"] == 330
     assert 0 <= report["evidence"]["dcc"]["live_host_verified"] <= 11
     assert report["evidence"]["dcc"]["live_host_verified"] == sum(
         row["valid"] for row in report["evidence"]["dcc"]["live_qualification"]["hosts"]

@@ -905,7 +905,10 @@ def _ollama_watchdog_timeouts(
         int(no_progress_seconds or min(20, total)),
     )
     progress = min(total, progress)
-    initial = min(total, max(20, progress))
+    # Model load and prompt ingestion can be silent for substantially longer
+    # than inter-token generation. Preserve up to two minutes for the first
+    # generated token while never exceeding the caller's wall-clock ceiling.
+    initial = min(total, max(120, progress))
     return progress, initial
 
 def _query_openai(

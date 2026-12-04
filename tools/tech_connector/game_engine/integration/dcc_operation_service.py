@@ -307,6 +307,25 @@ MAYA_OPERATIONS: dict[str, DccOperation] = {
         mutates_project=False,
         description="Export selected Maya meshes or baked rig animation to FBX.",
     ),
+    "rigging.validate_publish_source": DccOperation(
+        key="rigging.validate_publish_source",
+        label="Maya Validate Rig Publish Source",
+        function="maya_tools.Rigging.rig_publish_validation.validate_rig_publish_source",
+        optional={"selection": []},
+        mutates_project=False,
+        description=(
+            "Validate selected skinned-character naming, duplicate short names, "
+            "joint hierarchy, mesh, and skin binding before FBX publishing."
+        ),
+    ),
+    "io.validate_export_artifact": DccOperation(
+        key="io.validate_export_artifact",
+        label="Validate Maya FBX Publish Artifact",
+        function="maya_tools.Rigging.rig_publish_validation.validate_fbx_artifact",
+        required=("filepath",),
+        mutates_project=False,
+        description="Verify that the published FBX exists, is non-empty, and has an FBX header.",
+    ),
     "animation.hik_retarget": DccOperation(
         key="animation.hik_retarget",
         label="Maya HumanIK Retarget FBX",
@@ -862,38 +881,47 @@ MAX_OPERATIONS: dict[str, DccOperation] = {
     "scene.select": DccOperation(
         "scene.select", "3ds Max Select Nodes", "max_tools.operations.scene_select",
         required=("nodes",), optional={"replace": True}, mutates_project=True,
+        description="Select named 3ds Max scene nodes through pymxs.",
     ),
     "scene.move": DccOperation(
         "scene.move", "3ds Max Move Nodes", "max_tools.operations.scene_move",
         required=("nodes", "translation"), optional={"relative": True}, mutates_project=True,
+        description="Move named 3ds Max nodes by an absolute or relative translation.",
     ),
     "mesh.create_box": DccOperation(
         "mesh.create_box", "3ds Max Create Box", "max_tools.operations.mesh_create_box",
         optional={"name": "Box", "size": (1.0, 1.0, 1.0)}, mutates_project=True,
+        description="Create a named box primitive with explicit dimensions in 3ds Max.",
     ),
     "mesh.apply_modifier": DccOperation(
         "mesh.apply_modifier", "3ds Max Apply Modifier", "max_tools.operations.mesh_apply_modifier",
         required=("node", "modifier"), optional={"parameters": {}}, mutates_project=True,
+        description="Apply and configure a modifier on a named 3ds Max node.",
     ),
     "material.create": DccOperation(
         "material.create", "3ds Max Create Material", "max_tools.operations.material_create",
         required=("material_name",), optional={"color": None}, mutates_project=True,
+        description="Create a named 3ds Max material with an optional base color.",
     ),
     "material.assign": DccOperation(
         "material.assign", "3ds Max Assign Material", "max_tools.operations.material_assign",
         required=("material_name", "nodes"), mutates_project=True,
+        description="Assign a named material to one or more 3ds Max nodes.",
     ),
     "io.import": DccOperation(
         "io.import", "3ds Max Import Scene", "max_tools.operations.io_import",
         required=("filepath",), mutates_project=True,
+        description="Import a supported scene or asset file into 3ds Max.",
     ),
     "io.export": DccOperation(
         "io.export", "3ds Max Export Scene", "max_tools.operations.io_export",
         required=("filepath",), optional={"selected_only": False},
+        description="Export the 3ds Max scene or selection to an explicit path.",
     ),
     "animation.set_key": DccOperation(
         "animation.set_key", "3ds Max Set Key", "max_tools.operations.animation_set_key",
         required=("node", "attribute", "frame", "value"), mutates_project=True,
+        description="Set one animated attribute value on a 3ds Max node at a frame.",
     ),
     "workflow.inspect_modifier_asset": DccOperation(
         "workflow.inspect_modifier_asset", "3ds Max Inspect Modifier Asset",
@@ -908,20 +936,22 @@ MAX_OPERATIONS: dict[str, DccOperation] = {
     "api.call": DccOperation(
         "api.call", "3ds Max API Call", "max_tools.operations.api_call",
         required=("function",), optional={"args": [], "kwargs": {}}, mutates_project=True,
+        description="Call an explicit verified pymxs or 3ds Max Python API function.",
     ),
     "script.run": DccOperation(
         "script.run", "3ds Max Run Python", "max_tools.operations.script_run",
         required=("code",), mutates_project=True,
+        description="Run an explicit Python script inside the connected 3ds Max process.",
     ),
 }
 
 
 PHOTOSHOP_OPERATIONS: dict[str, DccOperation] = {
-    "document.info": DccOperation("document.info", "Photoshop Document Info", "photoshop.command.document.info"),
-    "document.path": DccOperation("document.path", "Photoshop Document Path", "photoshop.command.document.path"),
-    "document.name": DccOperation("document.name", "Photoshop Document Name", "photoshop.command.document.name"),
-    "layer.list": DccOperation("layer.list", "Photoshop List Layers", "photoshop.command.layer.list"),
-    "selection.info": DccOperation("selection.info", "Photoshop Selection Info", "photoshop.command.selection.info"),
+    "document.info": DccOperation("document.info", "Photoshop Document Info", "photoshop.command.document.info", description="Read active Photoshop document dimensions, mode, resolution, and state."),
+    "document.path": DccOperation("document.path", "Photoshop Document Path", "photoshop.command.document.path", description="Read the saved path of the active Photoshop document."),
+    "document.name": DccOperation("document.name", "Photoshop Document Name", "photoshop.command.document.name", description="Read the active Photoshop document name."),
+    "layer.list": DccOperation("layer.list", "Photoshop List Layers", "photoshop.command.layer.list", description="List layers and groups in the active Photoshop document."),
+    "selection.info": DccOperation("selection.info", "Photoshop Selection Info", "photoshop.command.selection.info", description="Read the active Photoshop pixel selection bounds and availability."),
     "document.batch_play": DccOperation(
         "document.batch_play", "Photoshop BatchPlay", "photoshop.command.batch_play",
         required=("descriptor",), mutates_project=True,
@@ -934,14 +964,17 @@ GIMP_OPERATIONS: dict[str, DccOperation] = {
     "image.convert_batch": DccOperation(
         "image.convert_batch", "GIMP Convert Images", "gimp.command.convert_image_format_batch",
         required=("files",), optional={"target_format": "tga"}, mutates_project=True,
+        description="Batch-convert explicit image files to a selected output format in GIMP.",
     ),
     "texture.pack_pbr": DccOperation(
         "texture.pack_pbr", "GIMP Pack PBR Channels", "gimp.command.pack_pbr_channels",
         required=("roughness_path", "metallic_path", "ao_path", "output_path"), mutates_project=True,
+        description="Pack roughness, metallic, and ambient-occlusion images into a PBR channel texture.",
     ),
     "script.run": DccOperation(
         "script.run", "GIMP Run Python-Fu", "gimp.command.script_run",
         required=("code",), mutates_project=True,
+        description="Run an explicit Python-Fu script inside the connected GIMP process.",
     ),
 }
 
@@ -1177,11 +1210,14 @@ def build_dcc_capability_gap_plan(
 DCC_HOST_ALIASES = {
     "maya": ("maya",),
     "blender": ("blender",),
+    "3dsmax": ("3ds max", "3dsmax", "3d studio max"),
     "substance_painter": ("substance painter", "substance", "painter"),
     "motionbuilder": ("motionbuilder", "motion builder", "mobu"),
     "unity": ("unity",),
     "godot": ("godot", "gdscript", "tscn"),
     "houdini": ("houdini", "hou", "hip", "hdri"),
+    "photoshop": ("photoshop", "adobe photoshop"),
+    "gimp": ("gimp", "gnu image manipulation program"),
 }
 
 DCC_TOOL_DOMAINS = {
@@ -1518,6 +1554,61 @@ def dcc_prompt_to_operation(
         return None
     if deliverables.intersection({"files", "functions", "methods", "classes", "explanation", "function_design"}):
         return None
+    if re.match(r"^\s*(?:do\s+not|don't|dont|never)\b", q):
+        return None
+
+    # Every registered operation has a scene-independent, deterministic prompt
+    # surface.  This is intentionally checked only after source/design questions
+    # are excluded: an exact label or key is an explicit execution request, not
+    # permission to turn a question about implementation into a host mutation.
+    # Host-specific conversational rules below remain the preferred path for
+    # casual wording and parameter extraction.
+    registry = dcc_operation_registry(host)
+    compact_query = re.sub(r"[^a-z0-9]+", " ", q).strip()
+    full_description_matches: list[tuple[int, str]] = []
+    for operation_key, operation in registry.items():
+        description = re.sub(
+            r"[^a-z0-9]+", " ", str(operation.description or "").lower()
+        ).strip()
+        if description and re.search(rf"\b{re.escape(description)}\b", compact_query):
+            full_description_matches.append((len(description), operation_key))
+    if full_description_matches:
+        longest = max(length for length, _key in full_description_matches)
+        winners = {key for length, key in full_description_matches if length == longest}
+        if len(winners) == 1:
+            return next(iter(winners))
+    exact_key_matches = [
+        operation_key for operation_key in registry
+        if re.search(
+            rf"(?<![a-z0-9_]){re.escape(str(operation_key).lower())}(?![a-z0-9_])",
+            q,
+        )
+    ]
+    if len(exact_key_matches) == 1:
+        return exact_key_matches[0]
+    explicit_matches: list[str] = []
+    for operation_key, operation in registry.items():
+        key_text = re.sub(r"[^a-z0-9]+", " ", str(operation_key).lower()).strip()
+        label_text = re.sub(r"[^a-z0-9]+", " ", str(operation.label or "").lower()).strip()
+        if (
+            (label_text and re.search(rf"\b{re.escape(label_text)}\b", compact_query))
+            or (key_text and re.search(rf"\b{re.escape(key_text)}\b", compact_query))
+        ):
+            explicit_matches.append(operation_key)
+    if len(set(explicit_matches)) == 1:
+        return explicit_matches[0]
+    description_matches: list[tuple[int, str]] = []
+    for operation_key, operation in registry.items():
+        description = re.sub(
+            r"[^a-z0-9]+", " ", str(operation.description or "").lower()
+        ).strip()
+        if description and re.search(rf"\b{re.escape(description)}\b", compact_query):
+            description_matches.append((len(description), operation_key))
+    if description_matches:
+        longest = max(length for length, _key in description_matches)
+        winners = {key for length, key in description_matches if length == longest}
+        if len(winners) == 1:
+            return next(iter(winners))
     if host == "maya":
         if re.search(r"\b(?:run|execute|call)\b", q) and re.search(r"```(?:python|py)\s*\n", text or "", re.IGNORECASE):
             return "script.run"

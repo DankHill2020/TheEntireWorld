@@ -15,8 +15,18 @@ def bind_verified_callable_imports(source: str, owner_path: str, prompt: str, mo
     try:
         tree=ast.parse(source)
         if len(tree.body)!=1 or not isinstance(tree.body[0],(ast.FunctionDef,ast.AsyncFunctionDef)):return source
-        function=tree.body[0];table=symtable.symtable(source,'<callable>','exec').get_children()[0]
-        missing={symbol.get_name() for symbol in table.get_symbols() if symbol.is_global() and symbol.is_referenced()}
+        function=tree.body[0]
+        # Python 3.14 changed the symtable representation used for function
+        # annotations/templates, which can collapse unresolved names into an
+        # internal ``.format`` symbol. AST load/store analysis is stable across
+        # supported Python versions and is sufficient here because we only bind
+        # names backed by verified dependency evidence or stdlib attributes.
+        loaded={node.id for node in ast.walk(function) if isinstance(node,ast.Name) and isinstance(node.ctx,ast.Load)}
+        local={node.id for node in ast.walk(function) if isinstance(node,ast.Name) and isinstance(node.ctx,(ast.Store,ast.Del))}
+        local.update(arg.arg for arg in (*function.args.posonlyargs,*function.args.args,*function.args.kwonlyargs))
+        if function.args.vararg:local.add(function.args.vararg.arg)
+        if function.args.kwarg:local.add(function.args.kwarg.arg)
+        missing=loaded-local
         existing=symtable.symtable(module_source or 'pass','<module>','exec')
         bound={symbol.get_name() for symbol in existing.get_symbols() if symbol.is_assigned() or symbol.is_imported() or symbol.is_namespace()}
         missing-=bound

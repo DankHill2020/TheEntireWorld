@@ -129,7 +129,7 @@ class SimulationFoundationAssetTests(unittest.TestCase):
             for index, type_id in enumerate(SIMULATION_ASSET_TYPES):
                 descriptor = registry.require(type_id)
                 self.assertEqual(descriptor.family, "FX")
-                self.assertEqual(descriptor.maturity, "authoring_preview")
+                self.assertEqual(descriptor.maturity, "runtime_ready")
                 self.assertTrue(asset_property_schema(type_id), type_id)
                 self.assertIn(type_id, EDITOR_PAGES)
                 self.assertEqual(api.create_simulation_asset(type_id, f"Simulation{index}").type_id, type_id)

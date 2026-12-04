@@ -95,7 +95,8 @@ class StarterAnimationProjectTests(unittest.TestCase):
             self.assertEqual('john', player['render']['presentation_variant'])
             self.assertEqual('john::Armature::combined', player['render']['skin_binding'])
             self.assertTrue(player['collider']['world_up'])
-            self.assertEqual(['john::Armature::combined'], list(document.rig_graph.skins))
+            self.assertIn('john::Armature::combined', document.rig_graph.skins)
+            self.assertTrue(any('surface_' in skin for skin in document.rig_graph.skins))
             self.assertTrue(all(
                 curve['node_id'].startswith('john::native_fbx::Armature::')
                 for take in document.rig_graph.animation.values()

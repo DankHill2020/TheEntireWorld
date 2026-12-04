@@ -9,7 +9,7 @@ MCP lets an assistant discover and use tools exposed by Tech Connector, a DCC ap
 1. Open **File > Settings** and find **Source & Runtime**.
 2. Leave **Use MCPs from other apps** enabled to automatically detect supported Claude, Codex, Cursor, VS Code, Copilot, Windsurf, and workspace configurations.
 3. Choose **MCP Servers** to open **MCP and Agent Tools**. The detected summary shows which clients and how many valid external servers will be available alongside Tech Connector's tools.
-4. Choose **Restore built-in and vendor MCP tools** if the packaged definitions are missing. Existing imported servers are preserved.
+4. Choose **Restore built-in MCP tools** (shown as **Restore built-in and vendor MCP tools** in current builds) if the packaged definitions are missing. Existing imported servers are preserved.
 5. Review the list. **Configured** means the definition is valid. It does not mean the application is currently open or connected.
 6. Open the DCC or engine and its Tech Connector bridge. Use **Apps > Capability Status...** or the application's menu under **Apps > DCC** or **Apps > Engine** to confirm the live bridge.
 7. Restart an active routed chat after changing MCP settings.
@@ -114,7 +114,7 @@ Importing a server does not automatically grant it permission to edit a project.
 
 ### A built-in server is missing
 
-Open **MCP and Agent Tools** and choose **Restore built-in and vendor MCP tools**. Confirm the active configuration file shown in the window, then restart the routed chat.
+Open **MCP and Agent Tools** and choose **Restore built-in MCP tools** (the current button reads **Restore built-in and vendor MCP tools**). Confirm the active configuration file shown in the window, then restart the routed chat.
 
 ### The server says Configured, but Chat cannot reach the app
 

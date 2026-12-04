@@ -63,6 +63,7 @@ PUBLIC_IMPLEMENTATION_HELPERS = {
     "unreal_tools.sequence_importer.get_skeleton_from_skeletal_mesh_using_metadata",
     "unreal_tools.sequence_importer.get_skeleton_path_by_name",
     "unreal_tools.sequence_importer.write_dict_to_file",
+    "unreal_tools.texture_import_adapter.rollback_imported_textures",
 }
 
 

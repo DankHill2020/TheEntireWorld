@@ -188,6 +188,7 @@ NATIVE_EDITOR_PARITY_MAP: dict[str, str] = {
     "animation.resolve_target": "native.resolve_animation_target",
     "animation.import_gameplay_json": "native.import_animation_interchange",
     "asset.import_fbx_verified": "native.import_asset",
+    "asset.import_textures_verified": "native.import_asset",
     "asset.create_by_class_path": "native.create_asset",
     "asset.array_add_object_reference": "native.add_asset_array_reference",
     "asset.array_remove_object_reference": "native.remove_asset_array_reference",

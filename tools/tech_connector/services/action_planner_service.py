@@ -919,6 +919,19 @@ def plan_prompt_to_action_graph(
                 custom_settings=dict((planning_preferences or {}).get("custom_settings") or {}),
                 requirement_manifest=dict((planning_preferences or {}).get("requirement_manifest") or {}),
             )
+        if (
+            len(named_hosts) == 1
+            and re.search(r"\b(?:pipeline|workflow|publish\w*)\b", lower)
+            and re.search(r"\b(?:export|publish|deliver|verify|validat)\w*\b", lower)
+        ):
+            return compile_dynamic_pipeline(
+                text,
+                project_root=roots[0] if roots else None,
+                allow_single_host=True,
+                use_default_settings=bool((planning_preferences or {}).get("use_default_settings", True)),
+                custom_settings=dict((planning_preferences or {}).get("custom_settings") or {}),
+                requirement_manifest=dict((planning_preferences or {}).get("requirement_manifest") or {}),
+            )
         if extract_ordered_hosts(text) == ["blender"] and is_blender_process_export_prompt(text):
             return compile_dynamic_pipeline(
                 text,

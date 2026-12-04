@@ -9,11 +9,11 @@ def test_dcc_health_distinguishes_user_handoffs_from_missing_callables():
     unreal = report["hosts"]["unreal"]
     painter = report["hosts"]["substance_painter"]
 
-    assert unreal["declared_operation_count"] == 209
-    assert unreal["executable_operation_count"] == 205
+    assert unreal["declared_operation_count"] == 210
+    assert unreal["executable_operation_count"] == 206
     assert unreal["user_delegated_operation_count"] == 4
     assert unreal["missing_operation_count"] == 0
-    assert unreal["covered_operation_count"] == 209
+    assert unreal["covered_operation_count"] == 210
     assert unreal["operation_status"] == "translated_with_user_handoffs"
     assert painter["user_delegated_operation_count"] == 1
     assert painter["missing_operation_count"] == 0

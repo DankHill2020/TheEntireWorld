@@ -120,6 +120,22 @@ _TRANSFER_OVERRIDES: dict[tuple[str, str], dict[str, Any]] = {
         "produces": ("fbx_path",),
         "validation": ("export file exists",),
     },
+    ("maya", "rigging.validate_publish_source"): {
+        "role": "prepare",
+        "subjects": ("skeletal_mesh", "animation"),
+        "produces": ("maya_scene", "selection", "publish_source_report"),
+        "validation": (
+            "selected character has legal unique names, joints, meshes, and skin binding",
+        ),
+    },
+    ("maya", "io.validate_export_artifact"): {
+        "role": "validate",
+        "formats": ("fbx",),
+        "subjects": ("asset", "animation", "static_mesh", "skeletal_mesh"),
+        "consumes": ("fbx_path",),
+        "produces": ("publish_artifact_report",),
+        "validation": ("FBX file exists, is non-empty, and has a recognized header",),
+    },
     ("maya", "io.import_fbx"): {
         "role": "import",
         "formats": ("fbx",),
@@ -294,6 +310,15 @@ _TRANSFER_OVERRIDES: dict[tuple[str, str], dict[str, Any]] = {
         "produces": ("texture_paths",),
         "validation": ("exported texture paths exist",),
     },
+    ("unreal", "asset.import_textures_verified"): {
+        "role": "import",
+        "formats": ("textures",),
+        "subjects": ("textures", "material"),
+        "consumes": ("texture_paths", "destination_path"),
+        "produces": ("asset_path", "imported_paths", "asset_count"),
+        "validation": ("every imported Texture path resolves in the Asset Registry",),
+        "rollback": ("unreal_tools.texture_import_adapter.rollback_imported_textures",),
+    },
     ("unity", "assets.import_fbx"): {
         "role": "import",
         "formats": ("fbx",),
@@ -342,7 +367,7 @@ _TRANSFER_OVERRIDES: dict[tuple[str, str], dict[str, Any]] = {
     },
     ("unreal", "asset.registry_readback"): {
         "role": "validate",
-        "subjects": ("asset", "animation", "static_mesh", "skeletal_mesh"),
+        "subjects": ("asset", "animation", "static_mesh", "skeletal_mesh", "textures", "material"),
         "consumes": ("imported_paths",),
         "produces": ("assets", "asset_count"),
         "validation": ("all imported paths resolve in the Asset Registry",),

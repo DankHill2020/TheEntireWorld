@@ -4249,6 +4249,47 @@ class DccAPINamespace:
             "workflow_count": sum(len(row.get("workflows") or []) for row in selected),
         }}
 
+    def prompt_qualification(self, host: str = "") -> dict[str, Any]:
+        """Qualify scene-independent request grounding for every registered DCC operation."""
+        from tech_connector.game_engine.integration.dcc_prompt_surface_qualification_service import (
+            qualify_dcc_prompt_surfaces,
+        )
+
+        report = qualify_dcc_prompt_surfaces()
+        if not str(host or "").strip():
+            return report
+        key = _normalize_host(host)
+        if key == "unreal":
+            from tech_connector.services.unreal.unreal_prompt_surface_service import (
+                audit_unreal_prompt_surface,
+            )
+
+            return audit_unreal_prompt_surface()
+        selected = [row for row in report.get("hosts") or [] if row.get("host") == key]
+        if not selected:
+            raise ValueError(f"Unsupported DCC prompt host: {host}")
+        operation_count = sum(int(row.get("operation_count") or 0) for row in selected)
+        qualified = sum(int(row.get("qualified_operation_count") or 0) for row in selected)
+        return {
+            **report,
+            "hosts": selected,
+            "operation_count": operation_count,
+            "qualified_operation_count": qualified,
+            "success_rate": qualified / operation_count if operation_count else 1.0,
+            "prompt_grounding_complete": qualified == operation_count,
+            "failures": [
+                operation
+                for row in selected
+                for operation in row.get("operations") or []
+                if not (
+                    operation.get("label_grounded")
+                    and operation.get("key_grounded")
+                    and operation.get("polite_label_grounded")
+                    and operation.get("contract_qualified")
+                )
+            ],
+        }
+
     def release_readiness(self, host: str = "", *, verify_live_sessions: bool = False) -> dict[str, Any]:
         """Read durable host, source-parity, and production-workflow evidence.
 
@@ -5677,6 +5718,32 @@ def maintenance_capture_incident(
     )
 
 
+def maintenance_capture_capability_gap(
+    gap_id: str, domain: str, capability: str, *, expected: Any, observed: Any,
+    evidence: dict[str, Any] | None = None,
+    environment: dict[str, Any] | None = None, severity: str = "medium",
+    code_completable: bool = True, state_directory: str | Path | None = None,
+    improvement_plan: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Record a verified missing capability for approval-gated improvement."""
+
+    return maintenance_system(state_directory=state_directory).capture_capability_gap(
+        gap_id=gap_id, domain=domain, capability=capability,
+        expected=expected, observed=observed, evidence=evidence,
+        environment=environment, severity=severity,
+        code_completable=code_completable,
+        improvement_plan=improvement_plan,
+    )
+
+
+def maintenance_resolve_capability_gap(
+    gap_id: str, *, state_directory: str | Path | None = None,
+) -> dict[str, Any] | None:
+    """Resolve a previously observed capability gap after reevaluation passes."""
+
+    return maintenance_system(state_directory=state_directory).resolve_capability_gap(gap_id)
+
+
 def maintenance_diagnose(
     incident_id: str, *, state_directory: str | Path | None = None,
 ) -> dict[str, Any]:
@@ -5738,3 +5805,19 @@ def maintenance_status(*, state_directory: str | Path | None = None) -> dict[str
     """Return current incidents, learned recipes, receipts, and approval policy."""
 
     return maintenance_system(state_directory=state_directory).status()
+
+
+def qualify_self_improvement_gaps(
+    output_directory: str | Path, *, source_root: str | Path,
+    state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Evaluate semantic, coding, and art-pipeline gaps and retain findings."""
+
+    from tech_connector.services.self_improvement_gap_evaluation_service import (
+        run_self_improvement_gap_evaluation,
+    )
+
+    return run_self_improvement_gap_evaluation(
+        output_directory, source_root=source_root,
+        state_directory=state_directory,
+    )

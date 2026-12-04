@@ -212,6 +212,10 @@ def validate_expected_code(
     warnings: list[str] = []
     discovered_classes: set[str] = set()
     discovered_functions: set[str] = set()
+    placeholder_callables: set[str] = set()
+    top_level_side_effects: list[str] = []
+    if not str(representative_code or "").strip():
+        errors.append("empty_representative_code")
     try:
         tree = ast.parse(representative_code or "")
     except SyntaxError as exc:
@@ -224,15 +228,61 @@ def validate_expected_code(
                 discovered_classes.add(node.name)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 discovered_functions.add(node.name)
+                body = list(node.body)
+                if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant) and isinstance(body[0].value.value, str):
+                    body = body[1:]
+                if not body or all(
+                    isinstance(item, ast.Pass)
+                    or (
+                        isinstance(item, ast.Expr)
+                        and isinstance(item.value, ast.Constant)
+                        and item.value.value is Ellipsis
+                    )
+                    for item in body
+                ):
+                    placeholder_callables.add(node.name)
+        for node in tree.body:
+            if isinstance(node, ast.Expr) and not (
+                isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+            ):
+                top_level_side_effects.append(type(node.value).__name__)
 
     if ": ..." in representative_code:
         errors.append("placeholder_method_body")
+    if placeholder_callables:
+        errors.append(
+            "placeholder_callables:" + ",".join(sorted(placeholder_callables))
+        )
+    if re.search(
+        r"(?im)^\s*#\s*(?:todo|fixme|placeholder|implement(?:ation)?\s+(?:later|here))\b",
+        representative_code or "",
+    ):
+        errors.append("placeholder_comment")
+    if top_level_side_effects:
+        errors.append("top_level_side_effects:" + ",".join(top_level_side_effects))
     expected_class_names = {str(item.get("name")) for item in expected_classes or [] if item.get("name")}
     missing_classes = sorted(expected_class_names - discovered_classes)
     if missing_classes:
         errors.append(f"missing_expected_classes:{','.join(missing_classes)}")
     if not method_contracts:
         errors.append("missing_method_contracts")
+    else:
+        required_symbols: set[str] = set()
+        for contract in method_contracts:
+            raw_name = str(
+                contract.get("name")
+                or contract.get("method")
+                or contract.get("function")
+                or contract.get("callable")
+                or ""
+            ).strip()
+            if not raw_name:
+                raw_name = str(contract.get("signature") or "").split("(", 1)[0].strip()
+            if raw_name:
+                required_symbols.add(raw_name.rsplit(".", 1)[-1])
+        missing_symbols = sorted(required_symbols - discovered_functions)
+        if missing_symbols:
+            errors.append("missing_contract_symbols:" + ",".join(missing_symbols))
     if not quality_gates:
         errors.append("missing_quality_gates")
     if not acceptance_tests:

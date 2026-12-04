@@ -434,12 +434,13 @@ def gather_prompt_context_candidates(
         ))
         active_function_reference = bool(re.search(
             r"\b(?:this|current|active|selected)\s+(?:function|method|callable|handler)\b|"
-            r"\b(?:function|method|callable|handler)\s+(?:here|at\s+the\s+cursor)\b",
+            r"\b(?:function|method|callable|handler)\s+(?:here|at\s+the\s+cursor|under\s+the\s+cursor)\b|"
+            r"\b(?:the\s+)?(?:function|method|callable|handler)\s+under\s+the\s+cursor\b",
             lower,
         ))
         active_class_reference = bool(re.search(
-            r"\b(?:this|current|active|selected)\s+class\b|"
-            r"\bclass\s+(?:here|at\s+the\s+cursor)\b",
+            r"\b(?:this|current|active|selected)\s+(?:class|type)\b|"
+            r"\b(?:class|type)\s+(?:here|at\s+the\s+cursor|under\s+the\s+cursor)\b",
             lower,
         ))
         selection_reference = bool(re.search(
@@ -1433,13 +1434,14 @@ def _required_context_reference_keys(prompt: str) -> list[tuple[str, ...]]:
     if re.search(
         r"\b(?:this|that|current|active|selected|previous|last|same)\s+"
         r"(?:function|method|callable|handler)\b|"
-        r"\b(?:function|method|callable|handler)\s+(?:here|at\s+the\s+cursor)\b",
+        r"\b(?:function|method|callable|handler)\s+(?:here|at\s+the\s+cursor|under\s+the\s+cursor)\b|"
+        r"\b(?:the\s+)?(?:function|method|callable|handler)\s+under\s+the\s+cursor\b",
         lower,
     ):
         add("that_function")
     if re.search(
-        r"\b(?:this|that|current|active|selected|previous|last|same)\s+class\b|"
-        r"\bclass\s+(?:here|at\s+the\s+cursor)\b",
+        r"\b(?:this|that|current|active|selected|previous|last|same)\s+(?:class|type)\b|"
+        r"\b(?:class|type)\s+(?:here|at\s+the\s+cursor|under\s+the\s+cursor)\b",
         lower,
     ):
         add("that_class")

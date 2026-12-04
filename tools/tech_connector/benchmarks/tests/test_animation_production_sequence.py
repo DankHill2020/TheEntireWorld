@@ -22,11 +22,11 @@ class AnimationProductionSequenceTests(unittest.TestCase):
     def test_complete_animation_catalog_has_schema_and_editor_contract(self) -> None:
         with TemporaryDirectory() as directory:
             registry = builtin_asset_type_registry(); api = TCEditorAPI(Path(directory))
-            self.assertEqual(len(ANIMATION_PRODUCTION_ASSET_TYPES), 16)
+            self.assertEqual(len(ANIMATION_PRODUCTION_ASSET_TYPES), 17)
             for index, type_id in enumerate(ANIMATION_PRODUCTION_ASSET_TYPES):
                 descriptor = registry.require(type_id)
                 self.assertTrue(descriptor.creatable)
-                self.assertEqual(descriptor.maturity, "authoring_preview")
+                self.assertEqual(descriptor.maturity, "runtime_ready")
                 self.assertTrue(asset_property_schema(type_id), type_id)
                 self.assertEqual(api.create_animation_production_asset(type_id, f"Animation{index}").type_id, type_id)
             self.assertIn("cook_animation_production_asset", api.capability_contract()["animation_production_operations"])

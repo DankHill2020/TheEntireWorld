@@ -274,8 +274,26 @@ class RigAssetService:
             payload = document.get(key)
             if not isinstance(payload, Mapping) or not payload:
                 continue
+            normalized_payload = deepcopy(dict(payload))
+            if type_id == "tc.facial_rig" and str(dict(normalized_payload.get("solver") or {}).get("type") or "").casefold() == "facs":
+                normalized_controls = []
+                for index, raw_control in enumerate(_rows(normalized_payload.get("controls"))):
+                    control = dict(raw_control)
+                    name = str(control.get("name") or control.get("id") or f"face_control_{index + 1}")
+                    identifier = str(control.get("control_id") or control.get("id") or name)
+                    target = str(control.get("target") or name)
+                    control.setdefault("control_id", identifier)
+                    control.setdefault("label", name.replace("_", " ").strip().title() or identifier)
+                    control.setdefault("action_unit", "CUSTOM")
+                    control.setdefault("region", "face")
+                    control.setdefault("side", "left" if identifier.casefold().endswith(("_l", "left")) else "right" if identifier.casefold().endswith(("_r", "right")) else "center")
+                    control.setdefault("minimum", 0.0)
+                    control.setdefault("maximum", 1.0)
+                    control.setdefault("outputs", [{"target": target, "scale": 1.0, "combine": "add"}])
+                    normalized_controls.append(control)
+                normalized_payload["controls"] = normalized_controls
             specialist = self.create(type_id, f"{name}_{suffix}", folder=folder, properties={
-                **deepcopy(dict(payload)), "rig_definition_asset_id": definition.asset_id,
+                **normalized_payload, "rig_definition_asset_id": definition.asset_id,
             })
             created.append(specialist.asset_id); specialist_asset_ids.append(specialist.asset_id)
 

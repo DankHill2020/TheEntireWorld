@@ -77,6 +77,6 @@ def test_ollama_router_uses_streamed_chat_endpoint(monkeypatch):
 
 
 def test_ollama_watchdog_is_interactive_by_default_and_honors_override():
-    assert _ollama_watchdog_timeouts(300, None) == (20, 20)
-    assert _ollama_watchdog_timeouts(300, 45) == (45, 45)
+    assert _ollama_watchdog_timeouts(300, None) == (20, 120)
+    assert _ollama_watchdog_timeouts(300, 45) == (45, 120)
     assert _ollama_watchdog_timeouts(12, None) == (12, 12)

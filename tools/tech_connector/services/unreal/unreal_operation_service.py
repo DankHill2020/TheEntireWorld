@@ -1630,6 +1630,22 @@ UNREAL_OPERATIONS.update(
             mutates_project=True,
             description="Import an FBX and verify every resulting registry asset and skeletal dependency.",
         ),
+        "asset.import_textures_verified": UnrealOperation(
+            key="asset.import_textures_verified",
+            label="Unreal Import Textures with Registry Verification",
+            function="unreal_tools.texture_import_adapter.import_textures_verified",
+            required=("source_files",),
+            optional={
+                "destination_path": "/Game/AIStudio/Materials",
+                "replace_existing": False,
+                "save": True,
+            },
+            mutates_project=True,
+            description=(
+                "Import an exported texture set and verify every resulting Texture asset "
+                "through the Unreal Asset Registry."
+            ),
+        ),
         "blueprint.add_custom_events": UnrealOperation(
             key="blueprint.add_custom_events", label="Unreal Add Blueprint Custom Events",
             function="unreal_tools.blueprint_events.add_custom_events_to_blueprint",
@@ -2597,6 +2613,57 @@ def find_best_unreal_operation(prompt: str) -> tuple[str, float]:
 
 def unreal_prompt_to_operation(text: str) -> str:
     q = (text or "").lower()
+    # A negative instruction may name an operation for context, but must never
+    # become permission to execute it. Compound planners handle narrower
+    # exclusions inside otherwise affirmative multi-step requests.
+    if re.match(r"^\s*(?:do\s+not|don't|dont|never)\b", q):
+        return ""
+    # Explicit catalog references are stronger evidence than broad domain
+    # heuristics. This also makes the complete registered Unreal API usable
+    # before Unreal is installed or connected: execution availability is a
+    # later concern. Prefer the longest full label so a specific operation such
+    # as "Export Selected Animation Assets" beats a shorter neighboring label.
+    compact_query = re.sub(r"[^a-z0-9]+", " ", q).strip()
+    full_description_matches: list[tuple[int, str]] = []
+    for key, operation in UNREAL_OPERATIONS.items():
+        description = re.sub(
+            r"[^a-z0-9]+", " ", str(operation.description or "").lower()
+        ).strip()
+        if description and re.search(rf"\b{re.escape(description)}\b", compact_query):
+            full_description_matches.append((len(description), key))
+    if full_description_matches:
+        longest = max(length for length, _key in full_description_matches)
+        winners = {key for length, key in full_description_matches if length == longest}
+        if len(winners) == 1:
+            return next(iter(winners))
+    exact_keys = [
+        key for key in UNREAL_OPERATIONS
+        if re.search(rf"(?<![a-z0-9_]){re.escape(key.lower())}(?![a-z0-9_])", q)
+    ]
+    if len(exact_keys) == 1:
+        return exact_keys[0]
+    label_matches: list[tuple[int, str]] = []
+    for key, operation in UNREAL_OPERATIONS.items():
+        label = re.sub(r"[^a-z0-9]+", " ", str(operation.label or "").lower()).strip()
+        if label and re.search(rf"\b{re.escape(label)}\b", compact_query):
+            label_matches.append((len(label), key))
+    if label_matches:
+        longest = max(length for length, _key in label_matches)
+        winners = {key for length, key in label_matches if length == longest}
+        if len(winners) == 1:
+            return next(iter(winners))
+    description_matches: list[tuple[int, str]] = []
+    for key, operation in UNREAL_OPERATIONS.items():
+        description = re.sub(
+            r"[^a-z0-9]+", " ", str(operation.description or "").lower()
+        ).strip()
+        if description and re.search(rf"\b{re.escape(description)}\b", compact_query):
+            description_matches.append((len(description), key))
+    if description_matches:
+        longest = max(length for length, _key in description_matches)
+        winners = {key for length, key in description_matches if length == longest}
+        if len(winners) == 1:
+            return next(iter(winners))
     create_request = bool(re.search(r"\b(?:create|make|build|generate|new|set up|setup)\b", q))
     inspect_request = bool(re.search(r"\b(?:inspect|scan|analy[sz]e|describe|show)\b", q))
     author_request = create_request or bool(

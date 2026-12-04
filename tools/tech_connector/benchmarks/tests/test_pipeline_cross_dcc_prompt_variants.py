@@ -80,6 +80,96 @@ class PipelineCrossDccPromptVariantsTests(unittest.TestCase):
         self.assertIn("/Game/AIStudio/Validation/Chain_run_one", first)
         self.assertNotEqual(first, second)
 
+    def test_route_header_assigns_blender_prop_processing(self) -> None:
+        flow = self._flow(
+            "Create a Blender to Unreal workflow: bevel the selected prop, "
+            "export FBX, import it into /Game/Props, then validate it."
+        )
+        graph = flow.get("action_graph") or {}
+        self.assertTrue(graph.get("success"), graph.get("gaps"))
+        self.assertEqual(
+            [stage.get("host") for stage in graph.get("stages") or []],
+            ["blender", "blender", "unreal", "unreal"],
+        )
+        self.assertIn(
+            "pipeline.process_meshes_for_transfer",
+            [stage.get("operation") for stage in graph.get("stages") or []],
+        )
+
+    def test_implicit_motionbuilder_animation_handoff_uses_typed_operations(self) -> None:
+        flow = self._flow(
+            "Create a MotionBuilder to Unreal animation pipeline using "
+            "/Game/Characters/Hero/Hero_Skeleton and verify the imported take."
+        )
+        graph = flow.get("action_graph") or {}
+        self.assertTrue(graph.get("success"), graph.get("gaps"))
+        self.assertEqual(
+            [stage.get("operation") for stage in graph.get("stages") or []],
+            [
+                "io.export_fbx",
+                "asset.import_fbx_verified",
+                "unreal_tools.asset_transfer_adapter.registry_readback",
+            ],
+        )
+
+    def test_route_header_assigns_processing_to_capable_intermediate_host(self) -> None:
+        flow = self._flow(
+            "Build a Maya to Blender to Unreal validation pipeline with FBX "
+            "transfer, applied transforms, one LOD, import, and validation."
+        )
+        graph = flow.get("action_graph") or {}
+        self.assertTrue(graph.get("success"), graph.get("gaps"))
+        processors = [
+            stage for stage in graph.get("stages") or []
+            if stage.get("operation") == "pipeline.process_meshes_for_transfer"
+        ]
+        self.assertEqual(len(processors), 1)
+        self.assertEqual(processors[0].get("host"), "blender")
+        self.assertEqual(processors[0].get("params", {}).get("lod_count"), 1)
+
+    def test_houdini_procedural_bake_is_grounded_as_geometry_export(self) -> None:
+        flow = self._flow(
+            "Make a Houdini to Unreal pipeline that bakes the selected procedural "
+            "mesh, exports FBX, imports into /Game/Environment, and validates collision."
+        )
+        graph = flow.get("action_graph") or {}
+        self.assertFalse(graph.get("gaps"), graph.get("gaps"))
+        self.assertTrue(graph.get("success") or graph.get("required_inputs"))
+        self.assertEqual((graph.get("stages") or [])[0].get("operation"), "geometry.export")
+        self.assertTrue(graph.get("required_inputs"))
+
+    def test_substance_texture_set_has_verified_unreal_import(self) -> None:
+        flow = self._flow(
+            "Create a Substance Painter to Unreal workflow that exports the current "
+            "texture set and imports the maps into /Game/Materials."
+        )
+        graph = flow.get("action_graph") or {}
+        self.assertTrue(graph.get("success"), graph.get("gaps"))
+        self.assertEqual(
+            [stage.get("operation") for stage in graph.get("stages") or []],
+            ["textures.export", "asset.import_textures_verified"],
+        )
+        self.assertEqual(
+            (graph.get("stages") or [])[1].get("params", {}).get("destination_path"),
+            "/Game/Materials",
+        )
+
+    def test_single_host_maya_publish_uses_source_and_artifact_validation(self) -> None:
+        flow = self._flow(
+            "Create a Maya rig publishing pipeline that validates naming, exports "
+            "the selected skinned character, and verifies the FBX artifact."
+        )
+        graph = flow.get("action_graph") or {}
+        self.assertTrue(graph.get("success"), graph.get("gaps"))
+        self.assertEqual(
+            [stage.get("operation") for stage in graph.get("stages") or []],
+            [
+                "rigging.validate_publish_source",
+                "animation.export",
+                "io.validate_export_artifact",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

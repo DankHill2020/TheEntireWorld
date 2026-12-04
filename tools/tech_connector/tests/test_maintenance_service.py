@@ -43,6 +43,63 @@ def test_incident_capture_redacts_secrets_and_coalesces_occurrences(tmp_path):
     assert "also-secret" not in second["context"]["detail"]
 
 
+def test_capability_gap_is_first_class_resolvable_and_reopens_on_regression(tmp_path):
+    service = MaintenanceService(tmp_path)
+    first = service.capture_capability_gap(
+        gap_id="semantic.selected-rig", domain="semantic_comprehension",
+        capability="Resolve this rig from the active Maya selection",
+        expected={"reference": "selected_objects"}, observed={"reference": "editor_selection"},
+        evidence={"prompt": "fix this rig"}, severity="high",
+    )
+    assert first["source"] == "gap_evaluation"
+    assert first["context"]["code_completable"] is True
+    assert service.status()["open_capability_gaps"] == 1
+
+    resolved = service.resolve_capability_gap("semantic.selected-rig")
+    assert resolved["status"] == "resolved"
+    assert service.status()["open_capability_gaps"] == 0
+
+    repeated = service.capture_capability_gap(
+        gap_id="semantic.selected-rig", domain="semantic_comprehension",
+        capability="Resolve this rig from the active Maya selection",
+        expected="selected_objects", observed="editor_selection",
+    )
+    assert repeated["incident_id"] == first["incident_id"]
+    assert repeated["occurrences"] == 2
+    assert repeated["status"] == "open"
+
+
+def test_capability_gap_research_query_requests_implementation_patterns(tmp_path):
+    service = MaintenanceService(tmp_path)
+    gap = service.capture_capability_gap(
+        gap_id="art.houdini-cache", domain="art_pipeline_understanding",
+        capability="Ground a Houdini cache handoff", expected="executable graph",
+        observed="unresolved operation", code_completable=True,
+    )
+    query = service._research_query(service._incident(gap["incident_id"]))
+    assert "capability gap" in query
+    assert "implementation patterns" in query
+    assert "software failure" not in query
+
+
+def test_locally_owned_gap_proposes_approval_gated_implementation_not_web(tmp_path):
+    service = MaintenanceService(tmp_path)
+    gap = service.capture_capability_gap(
+        gap_id="code.reject-pass", domain="code_generation",
+        capability="Reject pass-only generated functions", expected=False, observed=True,
+        improvement_plan={
+            "owner_candidates": ["tech_connector.services.code_operation_service.validate_expected_code"],
+            "validation_targets": ["tech_connector/tests/test_code_operation_service.py"],
+            "approval_required": True,
+        },
+    )
+    diagnosis = service.diagnose(gap["incident_id"])
+    assert diagnosis["local_context_sufficient"] is True
+    assert diagnosis["web_research"]["recommended"] is False
+    assert diagnosis["capability_gap"]["local_plan_available"] is True
+    assert diagnosis["capability_gap"]["recommended_next_step"] == "request_approval_for_scoped_implementation"
+
+
 def test_redaction_covers_common_cloud_tokens_urls_and_private_keys():
     raw = {
         "url": "https://user:password@example.com/path?access_token=abc123",

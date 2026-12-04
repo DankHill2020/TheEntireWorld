@@ -255,6 +255,11 @@ def is_dynamic_transfer_request(prompt: str) -> bool:
             r")\b",
             str(prompt or "").lower(),
         )
+        or re.search(
+            r"\b(?:pipeline|workflow|handoff|roundtrip|round trip)\b",
+            str(prompt or ""),
+            re.IGNORECASE,
+        )
     )
 
 
@@ -684,6 +689,8 @@ def _best_available_artifact(
 def _input_parameter(contract: OperationContract, artifact: str, role: str) -> str:
     if contract.callable == "unreal_tools.asset_transfer_adapter.import_fbx_verified":
         return "source_file"
+    if contract.callable == "unreal_tools.texture_import_adapter.import_textures_verified":
+        return "source_files" if artifact == "texture_paths" else artifact
     if artifact == "fbx_path":
         for candidate in ("filepath", "source_file", "input_path", "fbx_path"):
             if candidate in contract.required or candidate in contract.optional:
@@ -1196,6 +1203,11 @@ def compile_dynamic_pipeline(
             r"\b(create|build|generate|make)\b.{0,48}\b(rig|rigged|proxy|fixture)\b",
             source_clause.lower(),
         )
+        and not re.search(
+            r"\brig\s+publish\w*\s+(?:pipeline|workflow)\b",
+            source_clause,
+            re.IGNORECASE,
+        )
     )
     if prepare_requested:
         preparers = operation_contracts(
@@ -1224,6 +1236,24 @@ def compile_dynamic_pipeline(
                     ),
                 }
             )
+    if (
+        hosts == ["maya"]
+        and subject in {"skeletal_mesh", "animation"}
+        and re.search(r"\bvalidat\w*\b.{0,32}\bnam(?:e|es|ing)\b", prompt, re.IGNORECASE)
+    ):
+        source_validator = registered_operation_contract(
+            "maya", "rigging.validate_publish_source"
+        )
+        if source_validator and source_validator.executable:
+            selected.append(source_validator)
+        else:
+            gaps.append({
+                "kind": "missing_requested_operation",
+                "host": "maya",
+                "role": "prepare",
+                "subject": subject,
+                "message": "Maya rig naming validation was requested but is unavailable.",
+            })
     maya_control_transfer = bool(
         hosts[0] == "maya"
         and subject == "animation"
@@ -1493,6 +1523,53 @@ def compile_dynamic_pipeline(
                     selected.insert(insertion, contract)
                     insertion += 1
 
+    # Route headers commonly put all hosts first ("Maya to Blender to
+    # Unreal ... with applied transforms and one LOD").  In that form there
+    # is no host-local clause to attach the edit to.  Resolve the edit to the
+    # only verified non-destination processor instead of assigning it to the
+    # first host or silently dropping it.  If several hosts can perform it,
+    # normal contract scoring still selects the best grounded operation.
+    has_selected_processor = any(
+        contract.role in {"process", "operate", "post_import"}
+        for contract in selected
+    )
+    houdini_bake_is_export = bool(
+        hosts
+        and hosts[0] == "houdini"
+        and re.search(r"\bbak(?:e|es|ed|ing)\b", prompt, re.IGNORECASE)
+        and any(
+            contract.host == "houdini" and contract.role == "export"
+            for contract in selected
+        )
+    )
+    if (
+        process_requested
+        and not has_selected_processor
+        and not houdini_bake_is_export
+    ):
+        processors = [
+            contract
+            for host in hosts[:-1]
+            for contract in operation_contracts(
+                host=host, role="process", subject=subject
+            )
+            if contract.executable
+        ]
+        if processors:
+            processor = max(
+                processors,
+                key=lambda item: _score_contract(item, prompt, subject),
+            )
+            insertion = next(
+                (
+                    index
+                    for index, contract in enumerate(selected)
+                    if contract.host == processor.host and contract.role == "export"
+                ),
+                len(selected),
+            )
+            selected.insert(insertion, processor)
+
     post_import = (
         _requested_post_import_contracts(
             prompt,
@@ -1599,6 +1676,21 @@ def compile_dynamic_pipeline(
         validator = _select_contract("unreal", "validate", format_name, subject, prompt)
         if validator:
             selected.append(validator)
+    elif (
+        hosts == ["maya"]
+        and re.search(r"\b(?:verif|validat)\w*\b.{0,40}\b(?:fbx|artifact)\b", prompt, re.IGNORECASE)
+    ):
+        validator = registered_operation_contract("maya", "io.validate_export_artifact")
+        if validator and validator.executable:
+            selected.append(validator)
+        else:
+            gaps.append({
+                "kind": "missing_requested_operation",
+                "host": "maya",
+                "role": "validate",
+                "subject": subject,
+                "message": "Maya FBX artifact verification was requested but is unavailable.",
+            })
 
     selected = _merge_explicit_contracts(selected, executable_explicit_mentions, hosts)
     # Multi-asset lanes require explicit source identity and a fully verified
@@ -1656,8 +1748,9 @@ def compile_dynamic_pipeline(
             contract.role in {"process", "operate", "post_import"}
             for contract in selected
         )
+        and not houdini_bake_is_export
         and re.search(
-            r"\b(clean|process|retarget|optimi[sz]e|rename|bevel(?:s|ed|ing)?|lods?|"
+            r"\b(clean|process|bake|retarget|optimi[sz]e|rename|bevel(?:s|ed|ing)?|lods?|"
             r"collision|collider)\b|\b(?:apply|freeze)\s+transforms?\b|"
             r"\bmaterial\s+slots?\b",
             str(prompt or "").lower(),

@@ -374,6 +374,9 @@ class MaintenanceService:
                 existing.last_seen = _utc_now()
                 existing.message = candidate.message
                 existing.context = candidate.context
+                # A previously resolved issue that is observed again is a real
+                # regression, not historical success.
+                existing.status = "open"
                 incident = existing
             else:
                 self.incidents.append(candidate)
@@ -381,6 +384,73 @@ class MaintenanceService:
                 incident = candidate
             self._save()
         return incident.to_dict()
+
+    def capture_capability_gap(
+        self, *, gap_id: str, domain: str, capability: str,
+        expected: Any, observed: Any, evidence: Mapping[str, Any] | None = None,
+        environment: Mapping[str, Any] | None = None, severity: str = "medium",
+        code_completable: bool = True, source: str = "gap_evaluation",
+        improvement_plan: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Record an unmet capability as learnable evidence, not a crash.
+
+        Gap records use stable case IDs so repeated evaluations coalesce and a
+        later passing run can close the same finding. They still use the normal
+        maintenance approval, research, checkpoint, validation, and rollback
+        boundaries before any implementation is attempted.
+        """
+
+        stable_id = re.sub(r"[^a-z0-9_.-]+", "-", str(gap_id).casefold()).strip("-.")
+        if not stable_id:
+            raise ValueError("A capability gap requires a stable gap_id.")
+        normalized_domain = re.sub(
+            r"[^a-z0-9_.-]+", "_", str(domain or "general").casefold(),
+        ).strip("_.") or "general"
+        normalized_severity = str(severity or "medium").casefold()
+        if normalized_severity not in {"low", "medium", "high", "critical"}:
+            raise ValueError(f"Unsupported capability-gap severity: {severity}")
+        return self.capture_incident(
+            subsystem=f"capability_gap.{normalized_domain}",
+            error_type=f"capability_gap.{stable_id}",
+            message=f"Capability gap [{stable_id}]: {_bounded_text(capability, 500)}",
+            environment=environment,
+            context={
+                "gap_id": stable_id,
+                "domain": normalized_domain,
+                "capability": _bounded_text(capability, 1000),
+                "expected": redact_maintenance_context(expected),
+                "observed": redact_maintenance_context(observed),
+                "evidence": redact_maintenance_context(evidence or {}),
+                "severity": normalized_severity,
+                "code_completable": bool(code_completable),
+                "improvement_policy": (
+                    "propose_implementation_then_require_approval_and_validation"
+                    if code_completable else "collect_external_evidence_or_dependency"
+                ),
+                "improvement_plan": redact_maintenance_context(improvement_plan or {}),
+            },
+            source=source,
+        )
+
+    def resolve_capability_gap(self, gap_id: str) -> dict[str, Any] | None:
+        """Close the current finding for a stable gap ID after reevaluation passes."""
+
+        stable_id = re.sub(r"[^a-z0-9_.-]+", "-", str(gap_id).casefold()).strip("-.")
+        with self._lock:
+            incident = next(
+                (
+                    item for item in reversed(self.incidents)
+                    if item.source == "gap_evaluation"
+                    and str(item.context.get("gap_id") or "") == stable_id
+                ),
+                None,
+            )
+            if incident is None:
+                return None
+            incident.status = "resolved"
+            incident.last_seen = _utc_now()
+            self._save()
+            return incident.to_dict()
 
     def capture_event(self, event: AppEvent) -> dict[str, Any] | None:
         event_type = str(event.event_type or "").casefold()
@@ -451,10 +521,17 @@ class MaintenanceService:
             ),
             reverse=True,
         )
-        local_context_sufficient = any(
+        proven_recipe_available = any(
             item.confidence >= 0.75 and item.success_count > item.failure_count
             for item in candidates
         )
+        gap_plan = dict(incident.context.get("improvement_plan") or {})
+        local_gap_plan_available = bool(
+            incident.source == "gap_evaluation"
+            and incident.context.get("code_completable")
+            and (gap_plan.get("owner_candidates") or gap_plan.get("implementation_hint"))
+        )
+        local_context_sufficient = proven_recipe_available or local_gap_plan_available
         return {
             "incident": incident.to_dict(),
             "approval_mode": self.policy.approval_mode,
@@ -464,6 +541,20 @@ class MaintenanceService:
             ],
             "requires_user_input": not candidates,
             "local_context_sufficient": local_context_sufficient,
+            "capability_gap": {
+                "verified": incident.source == "gap_evaluation",
+                "code_completable": bool(incident.context.get("code_completable")),
+                "local_plan_available": local_gap_plan_available,
+                "plan": gap_plan,
+                "recommended_next_step": (
+                    "request_approval_for_scoped_implementation"
+                    if local_gap_plan_available
+                    else "collect_external_evidence_or_dependency"
+                    if incident.source == "gap_evaluation"
+                    and not incident.context.get("code_completable")
+                    else "research_authoritative_sources"
+                ),
+            },
             "web_research": {
                 "recommended": not local_context_sufficient,
                 "enabled": self.policy.web_research_enabled,
@@ -1066,6 +1157,10 @@ class MaintenanceService:
                 "schema": STORE_SCHEMA,
                 "approval_policy": self.policy.to_dict(),
                 "open_incidents": sum(item.status == "open" for item in self.incidents),
+                "open_capability_gaps": sum(
+                    item.status == "open" and item.source == "gap_evaluation"
+                    for item in self.incidents
+                ),
                 "incident_count": len(self.incidents),
                 "recipe_count": len(self.recipes),
                 "proven_recipe_count": sum(self._recipe_proven(item) for item in self.recipes),
@@ -1099,6 +1194,17 @@ class MaintenanceService:
             if incident.environment.get(key) not in (None, "")
         )
         suffix = f" Environment: {environment}." if environment else ""
+        if incident.source == "gap_evaluation":
+            return _bounded_text(
+                "Find authoritative implementation patterns and comparable production "
+                "capabilities for this verified software capability gap. Do not assume a "
+                "bug or propose unreviewed code. "
+                f"Domain: {incident.context.get('domain') or incident.subsystem}. "
+                f"Capability: {incident.context.get('capability') or incident.error_type}. "
+                f"Expected: {incident.context.get('expected')}. "
+                f"Observed: {incident.context.get('observed')}.{suffix}",
+                1800,
+            )
         return _bounded_text(
             "Find authoritative troubleshooting ideas for this software failure. "
             f"Subsystem: {incident.subsystem}. Error type: {incident.error_type}. "
