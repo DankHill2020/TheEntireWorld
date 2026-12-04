@@ -427,6 +427,38 @@
       "python_call": "unreal.AIStudioBridgeLibrary.create_sound_cue_from_wave(sound_cue_path, sound_wave_path, processor_spec_json, looping, volume_multiplier, pitch_multiplier, overwrite, save)",
       "operation_aliases": ["sound_cue.create_from_wave"],
       "summary": "Create a Sound Cue with a playable Sound Wave root and optional SoundNode processor chain, configure looping, volume, and pitch, synchronize the editor graph, save, and return runtime/editor readback."
+    },
+    {
+      "name": "qualify_pose_search_decisions",
+      "label": "Qualify Pose Search Decisions",
+      "function": "QualifyPoseSearchDecisions",
+      "python_call": "unreal.AIStudioBridgeLibrary.qualify_pose_search_decisions(database_path, query_pose_indices)",
+      "operation_aliases": ["motion_matching.qualify_decisions"],
+      "summary": "Qualify Pose Search database decisions for explicit query-pose indices and return deterministic readback."
+    },
+    {
+      "name": "sample_animation_pose",
+      "label": "Sample Animation Pose",
+      "function": "SampleAnimationPose",
+      "python_call": "unreal.AIStudioBridgeLibrary.sample_animation_pose(animation_path, normalized_time, bone_names, use_raw_data)",
+      "operation_aliases": ["animation.sample_pose"],
+      "summary": "Sample named bones from an Animation Sequence at a normalized time for motion and contact validation."
+    },
+    {
+      "name": "qualify_chaos_ccd_and_substepping",
+      "label": "Qualify Chaos CCD and Substepping",
+      "function": "QualifyChaosCcdAndSubstepping",
+      "python_call": "unreal.AIStudioBridgeLibrary.qualify_chaos_ccd_and_substepping()",
+      "operation_aliases": ["physics.qualify_chaos_ccd_substepping"],
+      "summary": "Inspect Chaos continuous-collision and substepping support for runtime physics qualification."
+    },
+    {
+      "name": "qualify_control_rig_execution",
+      "label": "Qualify Control Rig Execution",
+      "function": "QualifyControlRigExecution",
+      "python_call": "unreal.AIStudioBridgeLibrary.qualify_control_rig_execution(control_rig_blueprint_path)",
+      "operation_aliases": ["control_rig.qualify_execution"],
+      "summary": "Inspect Control Rig execution readiness and return qualification evidence for a Control Rig Blueprint."
     }
   ]
 }

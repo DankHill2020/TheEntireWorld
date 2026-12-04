@@ -131,6 +131,26 @@ def apply_continuation_modifier(pending_state: dict[str, Any], modifier: dict[st
     return updated
 
 
+def continuation_resume_prompt(
+    original_prompt: str,
+    reply: str,
+    *,
+    pending_kind: str,
+    binding_action: str,
+) -> str:
+    """Preserve an approved request byte-for-byte so its plan hash remains valid."""
+
+    original = str(original_prompt or "").strip()
+    answer = str(reply or "").strip()
+    if str(pending_kind or "").casefold() == "confirmation" and str(
+        binding_action or ""
+    ).casefold() == "confirm":
+        return original
+    if not answer:
+        return original
+    return f"{original}\n\nClarification answer: {answer}".strip()
+
+
 def _fingerprint(value: Any) -> str:
     if not value:
         return ""

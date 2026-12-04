@@ -9,7 +9,7 @@ from typing import Any
 from PySide6.QtCore import QProcess, QThread, QTimer, Qt, Signal
 from PySide6.QtWidgets import (
     QCheckBox, QComboBox, QFileDialog, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
-    QLineEdit, QPlainTextEdit, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
+    QLineEdit, QPlainTextEdit, QProgressBar, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout,
     QWidget,
 )
 
@@ -21,6 +21,12 @@ from tech_connector.game_engine.runtime.tc_player_build_service import (
     PlayerBuildReceipt, build_windows_player, compile_tcscene_for_runtime, launch_play_in_editor,
     runtime_platform_capabilities, summarize_player_profile,
 )
+
+
+# A readiness audit may still be hashing source files when its panel or the
+# workspace closes. Keep detached workers alive until they exit so closing the
+# UI stays immediate and Qt never destroys a running QThread.
+_READINESS_WORKERS: set[QThread] = set()
 
 
 class PlayerBuildWorker(QThread):
@@ -88,16 +94,23 @@ class BuildDeployPanel(QWidget):
         root.addLayout(actions); self.capabilities = QLabel(self); self.capabilities.setWordWrap(True); root.addWidget(self.capabilities)
         self.size_summary = QLabel("Validate to preview dependency and package sizes.", self); self.size_summary.setWordWrap(True); root.addWidget(self.size_summary)
         self.assets = QTableWidget(0, 6, self); self.assets.setHorizontalHeaderLabels(["Asset", "Type", "Source Size", "Cook", "State", "Details"]); self.assets.setSelectionBehavior(QTableWidget.SelectRows); self.assets.setEditTriggers(QTableWidget.NoEditTriggers); self.assets.cellDoubleClicked.connect(self._open_asset_row); header = self.assets.horizontalHeader(); header.setSectionResizeMode(0, QHeaderView.Stretch); header.setSectionResizeMode(1, QHeaderView.ResizeToContents); header.setSectionResizeMode(2, QHeaderView.ResizeToContents); header.setSectionResizeMode(3, QHeaderView.ResizeToContents); header.setSectionResizeMode(4, QHeaderView.ResizeToContents); header.setSectionResizeMode(5, QHeaderView.Stretch); root.addWidget(self.assets, 1)
-        self.log = QPlainTextEdit(self); self.log.setReadOnly(True); root.addWidget(self.log, 1); self.refresh(); self._restore_checkpoint_state()
+        self.log = QPlainTextEdit(self); self.log.setReadOnly(True); root.addWidget(self.log, 1)
+        # The panel starts hidden. Populate project levels immediately but do
+        # not scan PATH, Android SDK, and Emscripten installations until the
+        # user actually opens Build & Deploy.
+        self.refresh(refresh_capabilities=False); self._restore_checkpoint_state()
 
-    def refresh(self) -> None:
+    def refresh(self, *, refresh_capabilities: bool = True) -> None:
         current = str(self.entry_level.currentData() or ""); self.entry_level.clear()
         for record in self.database.list_assets():
             if record.asset_type == "tc.level": self.entry_level.addItem(record.source_path.stem, record.asset_id)
         index = self.entry_level.findData(current)
         if index >= 0: self.entry_level.setCurrentIndex(index)
-        caps = runtime_platform_capabilities(); windows = caps["targets"]["windows"]
-        self.capabilities.setText(f"Native package: Windows / {windows['renderer']} • Other targets currently compile headless runtime data only.")
+        if refresh_capabilities:
+            caps = runtime_platform_capabilities(); windows = caps["targets"]["windows"]
+            self.capabilities.setText(f"Native package: Windows / {windows['renderer']} • Other targets currently compile headless runtime data only.")
+        elif not self.capabilities.text():
+            self.capabilities.setText("Platform toolchains are checked when Build & Deploy is opened.")
 
     def properties(self) -> dict[str, Any]:
         asset_id = str(self.entry_level.currentData() or "")
@@ -395,10 +408,31 @@ class RuntimeProfilerPanel(QWidget):
         lines = [*summary.get("diagnostics", ()), *summary.get("graph_trace", ())]; self.details.setPlainText("\n".join(lines[-500:]))
 
 
+class LaunchReadinessAuditWorker(QThread):
+    """Run the expensive source/receipt audit away from the Qt UI thread."""
+
+    completed = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, audit, parent=None) -> None:
+        super().__init__(parent)
+        self._audit = audit
+
+    def run(self) -> None:
+        try:
+            result = self._audit(self.isInterruptionRequested)
+            if not self.isInterruptionRequested():
+                self.completed.emit(result)
+        except Exception as exc:
+            if not self.isInterruptionRequested():
+                self.failed.emit(str(exc))
+
+
 class LaunchReadinessPanel(QWidget):
     """Evidence-first launch dashboard shared by artists, engineers, and producers."""
 
     statusMessage = Signal(str)
+    workflowActionRequested = Signal(str)
 
     def __init__(
         self, project_root: str | Path, database: AssetDatabase, parent=None, *, auto_refresh: bool = True,
@@ -407,21 +441,68 @@ class LaunchReadinessPanel(QWidget):
         self.project_root = Path(project_root).expanduser().resolve()
         self.api = TCEditorAPI(self.project_root, database=database)
         self.last_audit: dict[str, Any] = {}
+        self._worker: LaunchReadinessAuditWorker | None = None
+        self._readiness = self.api.competitive_readiness_report()
         root = QVBoxLayout(self)
         heading = QLabel("Launch Readiness", self)
         heading.setStyleSheet("font-size: 16px; font-weight: 600;")
         root.addWidget(heading)
         explanation = QLabel(
-            "Fail-closed qualification across packaging, Python API parity, asset UX, "
-            "runtime capability maturity, and live DCC evidence.", self,
+            "See the complete production path first, then run the deeper evidence audit without locking the editor.", self,
         )
         explanation.setWordWrap(True); root.addWidget(explanation)
+
+        self.workflow_table = QTableWidget(0, 5, self)
+        self.workflow_table.setObjectName("CompetitiveReadinessWorkflows")
+        self.workflow_table.setHorizontalHeaderLabels(["Workflow", "Status", "What works", "Still missing", "Next action"])
+        self.workflow_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.workflow_table.setEditTriggers(QTableWidget.NoEditTriggers)
+        workflow_header = self.workflow_table.horizontalHeader()
+        workflow_header.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        workflow_header.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        for column in (2, 3, 4):
+            workflow_header.setSectionResizeMode(column, QHeaderView.Stretch)
+        self.workflow_table.setMaximumHeight(210)
+        self.workflow_table.itemSelectionChanged.connect(self._workflow_selection_changed)
+        self.workflow_table.itemDoubleClicked.connect(lambda _item: self.open_selected_workflow())
+        root.addWidget(self.workflow_table)
+        workflow_actions = QHBoxLayout()
+        self.workflow_hint = QLabel("Select a workflow to open the tools for its next action.", self)
+        self.workflow_hint.setWordWrap(True)
+        workflow_actions.addWidget(self.workflow_hint, 1)
+        self.workflow_action_button = QPushButton("Open Next Tool", self)
+        self.workflow_action_button.setEnabled(False)
+        self.workflow_action_button.clicked.connect(self.open_selected_workflow)
+        workflow_actions.addWidget(self.workflow_action_button)
+        root.addLayout(workflow_actions)
+        self._populate_workflows()
+
         controls = QHBoxLayout()
         self.production = QCheckBox("Include production, legal, and source-access controls", self)
         self.production.setToolTip("Adds release-signing, legal approval, protected-source, and production-runtime gates.")
-        controls.addWidget(self.production, 1)
-        refresh = QPushButton("Run Audit", self); refresh.setObjectName("LaunchReadinessRunAudit")
-        refresh.clicked.connect(self.refresh); controls.addWidget(refresh); root.addLayout(controls)
+        controls.addWidget(self.production)
+        self.blockers_only = QCheckBox("Blocking gates only", self)
+        self.blockers_only.toggled.connect(self._populate_gates)
+        controls.addWidget(self.blockers_only)
+        self.gate_search = QLineEdit(self)
+        self.gate_search.setPlaceholderText("Filter gates, blockers, or next actions…")
+        self.gate_search.setClearButtonEnabled(True)
+        self.gate_search.textChanged.connect(self._populate_gates)
+        controls.addWidget(self.gate_search, 1)
+        self.refresh_button = QPushButton("Run Audit", self); self.refresh_button.setObjectName("LaunchReadinessRunAudit")
+        self.refresh_button.clicked.connect(self.refresh); controls.addWidget(self.refresh_button)
+        self.cancel_button = QPushButton("Cancel", self)
+        self.cancel_button.setToolTip("Stop at the next safe audit boundary without discarding the last completed receipt.")
+        self.cancel_button.setEnabled(False)
+        self.cancel_button.clicked.connect(self.cancel_audit)
+        controls.addWidget(self.cancel_button)
+        root.addLayout(controls)
+        self.progress = QProgressBar(self)
+        self.progress.setRange(0, 0)
+        self.progress.setTextVisible(False)
+        self.progress.setMaximumHeight(4)
+        self.progress.hide()
+        root.addWidget(self.progress)
         self.summary = QLabel(self); self.summary.setWordWrap(True); root.addWidget(self.summary)
         self.gates = QTableWidget(0, 5, self)
         self.gates.setObjectName("LaunchReadinessGates")
@@ -437,9 +518,127 @@ class LaunchReadinessPanel(QWidget):
         if auto_refresh:
             self.refresh()
 
+    def _populate_workflows(self) -> None:
+        rows = list(self._readiness.get("workflows") or ())
+        self.workflow_table.setRowCount(len(rows))
+        for row_index, workflow in enumerate(rows):
+            values = (
+                str(workflow.get("label") or workflow.get("id") or ""),
+                str(workflow.get("status") or "unknown").replace("_", " ").upper(),
+                "; ".join(workflow.get("available") or ()),
+                "; ".join(workflow.get("missing_for_competitive_work") or ()),
+                str(workflow.get("next_action") or ""),
+            )
+            for column, value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setToolTip(value)
+                item.setData(Qt.UserRole, workflow)
+                if column == 1:
+                    status = str(workflow.get("status") or "")
+                    item.setForeground(Qt.darkGreen if status in {"usable", "qualified"} else Qt.darkYellow if status in {"partial", "external_host_required"} else Qt.darkRed)
+                self.workflow_table.setItem(row_index, column, item)
+
+    def _selected_workflow(self) -> dict[str, Any]:
+        row = self.workflow_table.currentRow()
+        if row < 0:
+            return {}
+        item = self.workflow_table.item(row, 0)
+        return dict(item.data(Qt.UserRole) or {}) if item is not None else {}
+
+    def _workflow_selection_changed(self) -> None:
+        workflow = self._selected_workflow()
+        action = str(workflow.get("ui_action") or "")
+        self.workflow_action_button.setEnabled(bool(action))
+        self.workflow_hint.setText(
+            str(workflow.get("next_action") or "Select a workflow to open the tools for its next action.")
+        )
+
+    def open_selected_workflow(self) -> bool:
+        action = str(self._selected_workflow().get("ui_action") or "")
+        if not action:
+            return False
+        self.workflowActionRequested.emit(action)
+        return True
+
     def refresh(self) -> dict[str, Any]:
-        self.last_audit = self.api.audit_launch_readiness(production=self.production.isChecked())
+        """Start a non-blocking audit; returns the last completed receipt."""
+        if self._worker is not None and self._worker.isRunning():
+            self.statusMessage.emit("Launch readiness audit is already running.")
+            return self.last_audit
+        production = self.production.isChecked()
+        self.refresh_button.setEnabled(False)
+        self.cancel_button.setEnabled(True)
+        self.production.setEnabled(False)
+        self.progress.show()
+        self.summary.setText("AUDITING — checking project, API, assets, runtime evidence, and DCC qualification…")
+        self.summary.setStyleSheet("font-weight:600; color:#75d8ff;")
+        self.statusMessage.emit("Launch readiness audit started in the background.")
+        audit_api = self.api
+        worker = LaunchReadinessAuditWorker(
+            lambda canceled: audit_api.audit_launch_readiness(
+                production=production, cancel_requested=canceled,
+            ), None,
+        )
+        _READINESS_WORKERS.add(worker)
+        worker.completed.connect(self._audit_completed)
+        worker.failed.connect(self._audit_failed)
+        worker.finished.connect(self._audit_finished)
+        worker.finished.connect(worker.deleteLater)
+        worker.finished.connect(lambda: _READINESS_WORKERS.discard(worker))
+        self._worker = worker
+        worker.start()
+        return self.last_audit
+
+    def _audit_completed(self, receipt: object) -> None:
+        self.last_audit = dict(receipt or {})
+        self._populate_gates()
+        blocked = list(self.last_audit.get("blocking_gates") or ())
+        ready = self.last_audit.get("status") == "launch_ready"
+        if ready:
+            self.summary.setText("LAUNCH READY — every selected gate passed with evidence.")
+            self.summary.setStyleSheet("font-weight: 600; color: #5fbf72;")
+        else:
+            self.summary.setText(f"BLOCKED — {len(blocked)} gate(s) require work. Select a row for evidence and the next action.")
+            self.summary.setStyleSheet("font-weight: 600; color: #e6a23c;")
+        self.statusMessage.emit(self.summary.text())
+
+    def _audit_failed(self, error: str) -> None:
+        self.summary.setText(f"AUDIT FAILED — {error}")
+        self.summary.setStyleSheet("font-weight:600; color:#ef7777;")
+        self.statusMessage.emit(self.summary.text())
+
+    def _audit_finished(self) -> None:
+        was_canceled = bool(self._worker and self._worker.isInterruptionRequested())
+        self.progress.hide()
+        self.refresh_button.setEnabled(True)
+        self.cancel_button.setEnabled(False)
+        self.production.setEnabled(True)
+        self._worker = None
+        if was_canceled:
+            self.summary.setText("AUDIT CANCELED — the last completed readiness receipt was preserved.")
+            self.summary.setStyleSheet("color:#8da3b2;")
+            self.statusMessage.emit(self.summary.text())
+
+    def cancel_audit(self) -> bool:
+        worker = self._worker
+        if worker is None or not worker.isRunning():
+            return False
+        worker.requestInterruption()
+        self.cancel_button.setEnabled(False)
+        self.summary.setText("CANCELING — stopping at the next safe audit boundary…")
+        self.statusMessage.emit(self.summary.text())
+        return True
+
+    def _populate_gates(self) -> None:
         rows = list(self.last_audit.get("gates") or ())
+        if self.blockers_only.isChecked():
+            rows = [row for row in rows if str(row.get("status") or "") != "passed"]
+        query = self.gate_search.text().strip().casefold()
+        if query:
+            rows = [
+                row for row in rows
+                if query in json.dumps(row, sort_keys=True, default=str).casefold()
+            ]
         self.gates.setRowCount(len(rows))
         for row_index, gate in enumerate(rows):
             blockers = list(gate.get("blockers") or ())
@@ -457,22 +656,18 @@ class LaunchReadinessPanel(QWidget):
                 if column == 1:
                     item.setForeground(Qt.darkGreen if value == "PASSED" else Qt.darkRed)
                 self.gates.setItem(row_index, column, item)
-        blocked = list(self.last_audit.get("blocking_gates") or ())
-        ready = self.last_audit.get("status") == "launch_ready"
-        if ready:
-            self.summary.setText("LAUNCH READY — every selected gate passed with evidence.")
-            self.summary.setStyleSheet("font-weight: 600; color: #5fbf72;")
-        else:
-            self.summary.setText(f"BLOCKED — {len(blocked)} gate(s) require work: {', '.join(blocked)}")
-            self.summary.setStyleSheet("font-weight: 600; color: #e6a23c;")
-        self.statusMessage.emit(self.summary.text())
-        return self.last_audit
-
     def _show_selected_gate(self) -> None:
         items = self.gates.selectedItems()
         if not items: return
         gate = items[0].data(Qt.UserRole) or {}
         self.details.setPlainText(json.dumps(gate, indent=2, sort_keys=True, default=str))
 
+    def closeEvent(self, event) -> None:
+        worker = self._worker
+        if worker is not None and worker.isRunning():
+            worker.requestInterruption()
+            self._worker = None
+        super().closeEvent(event)
 
-__all__ = ["BuildDeployPanel", "EngineConsolePanel", "LaunchReadinessPanel", "PlayerBuildWorker", "RuntimeProfilerPanel"]
+
+__all__ = ["BuildDeployPanel", "EngineConsolePanel", "LaunchReadinessAuditWorker", "LaunchReadinessPanel", "PlayerBuildWorker", "RuntimeProfilerPanel"]

@@ -1,0 +1,6 @@
+{
+  "schema": "tech_connector.effect_system.v1",
+  "effect_id": "canopy_motion_fx_v1",
+  "emitters": [{"id": "landing_dust", "shape": "hemisphere", "count": 20, "lifetime": [0.25, 0.65], "color": [0.72, 0.82, 0.46, 0.8], "size": [0.05, 0.18], "velocity": [0.8, 2.8]}],
+  "renderers": [{"type": "sprite", "blend": "alpha", "soft_particles": true}]
+}

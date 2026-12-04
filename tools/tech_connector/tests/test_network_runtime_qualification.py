@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from tech_connector.game_engine.integration.network_runtime_qualification_service import (
+    qualify_combat_replication_runtime,
     qualify_networked_runtime,
 )
 from tech_connector.game_engine.runtime.tc_network_impairment_service import (
@@ -455,6 +456,82 @@ def test_networked_runtime_qualifies_prediction_under_adverse_conditions():
     assert receipt["trial"]["network"]["dropped_transmissions"] > 0
     assert receipt["trial"]["corrections"] > 0
     assert receipt["trial"]["final_position_error"] <= 1.0e-9
+    assert receipt["fighting_rollback"]["converged"] is True
+    assert receipt["fighting_rollback"]["corrections"] > 0
+    assert receipt["checks"]["fighting_independent_player_inputs"] is True
+    assert receipt["checks"]["fighting_rollback_deterministic"] is True
+    assert receipt["checks"]["combat_authoritative_replication"] is True
+    assert receipt["combat_replication"]["client_health"] == receipt["combat_replication"]["authoritative_health"]
+
+
+def test_combat_receipts_replicate_authoritatively_once_with_bounded_presentation(tmp_path):
+    receipt = qualify_combat_replication_runtime(output_dir=tmp_path)
+    assert receipt["qualified"] is True
+    assert all(receipt["checks"].values())
+    assert receipt["accepted_receipts"] >= 1
+    assert receipt["rejected_receipts"] >= 1
+    assert receipt["presentation_event_count"] >= receipt["accepted_receipts"]
+    assert receipt["network"]["pending_packets"] == 0
+    assert receipt["network"]["queue_overflows"] == 0
+    assert (tmp_path / "combat_replication_qualification.json").is_file()
+
+
+def test_combat_replication_qualification_is_public_editor_and_prompt_accessible(tmp_path):
+    from tech_connector import api
+    from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
+    from tech_connector.game_engine.integration.native_editor_operation_service import (
+        native_editor_operation_from_text,
+    )
+
+    direct = api.qualify_combat_replication_runtime(tmp_path / "direct")
+    assert direct["qualified"] is True
+    editor = TCEditorAPI(tmp_path / "project")
+    exposed = editor.qualify_combat_replication_runtime()
+    assert exposed["qualified"] is True
+    assert "qualify_combat_replication_runtime" in editor.capability_contract()["launch_operations"]
+    assert native_editor_operation_from_text(
+        "Qualify authoritative combat replication under packet loss"
+    ) == "native.qualify_combat_replication_runtime"
+
+
+def test_fighting_rollback_replays_late_second_player_input_to_exact_state():
+    from tech_connector.game_engine.runtime.tc_fighting_rollback_service import (
+        FighterInput,
+        FightingRollbackSession,
+        fighting_frame_hash,
+    )
+
+    authoritative = FightingRollbackSession(history_frames=64)
+    predicted = FightingRollbackSession(history_frames=64)
+    second_inputs = {}
+    for frame in range(1, 31):
+        first = FighterInput(move=1 if frame < 10 else 0, attack=frame in {12, 20})
+        second = FighterInput(move=-1 if frame < 10 else 0, guard=frame in {12, 13})
+        second_inputs[frame] = second
+        authoritative.advance(first, second)
+        predicted.advance(first, FighterInput())
+
+    for frame, controls in second_inputs.items():
+        predicted.correct_input(frame, 2, controls)
+
+    assert predicted.corrections > 0
+    assert predicted.replayed_frames > predicted.corrections
+    assert fighting_frame_hash(predicted.state) == fighting_frame_hash(authoritative.state)
+
+
+def test_multiplayer_session_preserves_identity_ownership_and_rejects_ticket_replay(tmp_path):
+    from tech_connector.game_engine.integration.network_runtime_qualification_service import (
+        qualify_multiplayer_session_continuity,
+    )
+
+    receipt = qualify_multiplayer_session_continuity(output_dir=tmp_path)
+
+    assert receipt["qualified"] is True
+    assert all(receipt["checks"].values())
+    assert receipt["migration"]["host_player_id"] == "player-2"
+    assert receipt["travel"]["ownership"]["FighterOne"] == "player-1"
+    assert receipt["snapshot"]["host_migrations"] == 1
+    assert (tmp_path / "multiplayer_session_continuity_qualification.json").is_file()
 
 
 def test_network_qualification_is_exposed_and_writes_a_receipt(tmp_path):
@@ -470,6 +547,16 @@ def test_network_qualification_is_exposed_and_writes_a_receipt(tmp_path):
     assert exposed["qualified"] is True
     assert exposed["report"].endswith("network_runtime_qualification.json")
 
+    rollback = api.qualify_fighting_rollback_runtime(tmp_path / "rollback", frames=120)
+    assert rollback["qualified"] is True
+    assert rollback["report"].endswith("fighting_rollback_qualification.json")
+    editor_rollback = editor.qualify_fighting_rollback_runtime(frames=120)
+    assert editor_rollback["qualified"] is True
+    continuity = api.qualify_multiplayer_session_continuity(tmp_path / "continuity")
+    assert continuity["qualified"] is True
+    assert continuity["report"].endswith("multiplayer_session_continuity_qualification.json")
+    assert editor.qualify_multiplayer_session_continuity()["qualified"] is True
+
 
 def test_network_qualification_is_available_from_natural_editor_prompts():
     from tech_connector.game_engine.integration.native_editor_operation_service import (
@@ -483,6 +570,16 @@ def test_network_qualification_is_available_from_natural_editor_prompts():
     assert native_editor_operation_from_text(
         "Qualify the networked runtime under packet loss and latency"
     ) == "native.qualify_networked_runtime"
+    rollback = catalog["native.qualify_fighting_rollback_runtime"]
+    assert rollback.mutates_project is False
+    assert native_editor_operation_from_text(
+        "Test fighting rollback netcode with late inputs"
+    ) == "native.qualify_fighting_rollback_runtime"
+    continuity = catalog["native.qualify_multiplayer_session_continuity"]
+    assert continuity.mutates_project is False
+    assert native_editor_operation_from_text(
+        "Qualify host migration and lobby continuity"
+    ) == "native.qualify_multiplayer_session_continuity"
     multi_client = catalog["native.qualify_packaged_multi_client_transport"]
     assert multi_client.mutates_project is False
     assert native_editor_operation_from_text(

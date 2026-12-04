@@ -19,6 +19,9 @@ from tech_connector.game_engine.integration.unreal_parity_scorecard_service impo
 from tech_connector.game_engine.integration.world_production_qualification_service import (
     qualify_world_production, validate_world_production_qualification,
 )
+from tech_connector.game_engine.integration.qualification_artifact_retention_service import (
+    prune_stale_qualification_runs,
+)
 from tech_connector.game_engine.runtime.world_streaming_runtime_service import (
     StreamingCellState, StreamingSource, WorldStreamingRuntime,
 )
@@ -163,7 +166,9 @@ def qualify_production_large_world_parity(
     """Qualify world authoring, partitioning, HLODs, collaboration, and depot scale."""
     source = Path(source_root).expanduser().resolve(); output = Path(output_directory).expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
-    run_root = output / "runs" / f"run-{time_ns()}"; run_root.mkdir(parents=True, exist_ok=False)
+    run_name = f"run-{time_ns()}"; runs_root = output / "runs"
+    prune_stale_qualification_runs(runs_root, keep_run_names=(run_name,))
+    run_root = runs_root / run_name; run_root.mkdir(parents=True, exist_ok=False)
     world = qualify_world_production(source, run_root / "world_authoring", maximum_total_seconds=60.0)
     world_validation = validate_world_production_qualification(source, world)
     partition = _qualify_partition(cell_count)

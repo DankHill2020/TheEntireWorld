@@ -797,10 +797,12 @@ def set_quadruped_neutral_pose(mapping=None, preview=False) -> dict:
 def set_quadruped_hik_t_pose(mapping=None, preview=False) -> dict:
     """Explicitly pose a quadruped for HumanIK characterization.
 
-    This is intentionally separate from quadruped rig construction.  Front
-    limbs are routed through HIK arm slots and hind limbs through leg slots,
-    allowing the established axis solver to flatten wings/forelegs and stand
-    the hind chains without ever applying this pose during a Maya rig build.
+    This is intentionally separate from quadruped rig construction.  The HIK
+    characterization pose is an upright, biped-like quadruped pose: the spine
+    rises in world Y, the front limbs extend away from the body on opposite
+    sides, and the hind feet are placed on the ground plane.  Only rotate
+    channels and the hips' grounding translation are authored; joint lengths,
+    scale, jointOrient, and rotateAxis remain untouched.
     """
     if mapping is None:
         from maya_tools.Rigging import skeleton_detection
@@ -809,6 +811,7 @@ def set_quadruped_hik_t_pose(mapping=None, preview=False) -> dict:
         raise RuntimeError("A detected quadruped mapping is required.")
     hik_slots = dict((mapping or {}).get("hik_slots") or {})
     required = (
+        "Hips", "Spine",
         "LeftArm", "LeftForeArm", "LeftHand",
         "RightArm", "RightForeArm", "RightHand",
         "LeftUpLeg", "LeftLeg", "LeftFoot",
@@ -822,23 +825,638 @@ def set_quadruped_hik_t_pose(mapping=None, preview=False) -> dict:
     report = {
         "skeleton_type": "quadruped",
         "purpose": "humanik_characterization",
-        "front_limb_mode": "hik_arm_horizontal",
-        "hind_limb_mode": "hik_leg_vertical",
+        "front_limb_mode": "opposed_world_x_length_preserving",
+        "hind_limb_mode": "upright_then_grounded",
+        "spine_mode": "world_y_upright",
+        "head_mode": "level_forward_world_up",
         "rfl_helpers_preserved": True,
         "preview": bool(preview),
         "mapped_slot_count": len(hik_slots),
     }
     if preview:
+        report.update({
+            "spine_joints": [
+                _leaf(hik_slots[slot])
+                for slot in ("Hips", "Spine", "Spine1", "Spine2", "Spine3")
+                if hik_slots.get(slot)
+            ],
+            "neck_joints": [
+                _leaf(hik_slots[slot])
+                for slot in ("Neck", "Neck1", "Head")
+                if hik_slots.get(slot)
+            ],
+            "ground_height": 0.0,
+            "preserves_segment_lengths": True,
+            "preserves_scale": True,
+        })
         return report
     from maya_tools.Rigging.mocap import setup_hik
-    body_map = {
-        slot: {"joint": joint}
-        for slot, joint in hik_slots.items() if joint
+
+    def _existing_slots(names):
+        return [hik_slots[name] for name in names
+                if hik_slots.get(name) and cmds.objExists(hik_slots[name])]
+
+    def _segment_lengths(chains):
+        values = {}
+        for chain in chains:
+            for start, end in zip(chain, chain[1:]):
+                if not (start and end and cmds.objExists(start) and cmds.objExists(end)):
+                    continue
+                delta = om.MVector(*_world_position(end)) - om.MVector(*_world_position(start))
+                values[(start, end)] = float(delta.length())
+        return values
+
+    def _rotate_vector_to(joint, current_direction, target_direction):
+        """Rotate a joint in world space without changing its authored frame."""
+        current = om.MVector(*current_direction)
+        target = om.MVector(*target_direction)
+        if current.length() <= 1.0e-8 or target.length() <= 1.0e-8:
+            raise RuntimeError("Cannot pose zero-length joint segment: {}".format(joint))
+        current.normalize()
+        target.normalize()
+        rotation = current.rotateTo(target)
+        matrix = cmds.xform(joint, query=True, worldSpace=True, matrix=True)
+        axes = [
+            om.MVector(*matrix[0:3]).rotateBy(rotation),
+            om.MVector(*matrix[4:7]).rotateBy(rotation),
+            om.MVector(*matrix[8:11]).rotateBy(rotation),
+        ]
+        position = _world_position(joint)
+        target_node = cmds.createNode(
+            "transform", name=_leaf(joint) + "_quadrupedHikPoseTemp"
+        )
+        try:
+            cmds.xform(target_node, worldSpace=True, matrix=[
+                axes[0].x, axes[0].y, axes[0].z, 0.0,
+                axes[1].x, axes[1].y, axes[1].z, 0.0,
+                axes[2].x, axes[2].y, axes[2].z, 0.0,
+                position[0], position[1], position[2], 1.0,
+            ])
+            constraint = cmds.orientConstraint(
+                target_node, joint, maintainOffset=False
+            )[0]
+            cmds.delete(constraint)
+        finally:
+            if cmds.objExists(target_node):
+                cmds.delete(target_node)
+
+    def _level_head_at_current_position(joint, world_matrix):
+        """Give the upright neck a level, roll-free forward-facing head."""
+        position = _world_position(joint)
+        forward = om.MVector(*world_matrix[0:3])
+        forward.y = 0.0
+        if forward.length() <= 1.0e-8:
+            forward = om.MVector(*world_matrix[8:11])
+            forward.y = 0.0
+        if forward.length() <= 1.0e-8:
+            forward = om.MVector(0.0, 0.0, 1.0)
+        forward.normalize()
+        world_up = om.MVector(0.0, 1.0, 0.0)
+        side_axis = forward ^ world_up
+        side_axis.normalize()
+        world_up = side_axis ^ forward
+        world_up.normalize()
+        target_node = cmds.createNode(
+            "transform", name=_leaf(joint) + "_quadrupedHeadFacingTemp"
+        )
+        try:
+            cmds.xform(target_node, worldSpace=True, matrix=[
+                forward.x, forward.y, forward.z, 0.0,
+                world_up.x, world_up.y, world_up.z, 0.0,
+                side_axis.x, side_axis.y, side_axis.z, 0.0,
+                position[0], position[1], position[2], 1.0,
+            ])
+            constraint = cmds.orientConstraint(
+                target_node, joint, maintainOffset=False
+            )[0]
+            cmds.delete(constraint)
+        finally:
+            if cmds.objExists(target_node):
+                cmds.delete(target_node)
+
+    def _straighten_chain(chain, direction, allow_zero_length=False):
+        rotated = []
+        skipped = []
+        for start, end in zip(chain, chain[1:]):
+            before = om.MVector(*_world_position(end)) - om.MVector(*_world_position(start))
+            if before.length() <= 1.0e-8:
+                if allow_zero_length:
+                    skipped.append(start)
+                    continue
+                raise RuntimeError(
+                    "Cannot pose zero-length joint segment: {}".format(start)
+                )
+            _rotate_vector_to(start, (before.x, before.y, before.z), direction)
+            rotated.append(start)
+        return rotated, skipped
+
+    spine_chain = _existing_slots(("Hips", "Spine", "Spine1", "Spine2", "Spine3"))
+    neck_chain = _existing_slots(("Neck", "Neck1", "Head"))
+    front_chains = [
+        _existing_slots(("LeftArm", "LeftForeArm", "LeftHand")),
+        _existing_slots(("RightArm", "RightForeArm", "RightHand")),
+    ]
+    hind_chains = {
+        "l": _existing_slots(("LeftUpLeg", "LeftLeg", "LeftFoot", "LeftToeBase")),
+        "r": _existing_slots(("RightUpLeg", "RightLeg", "RightFoot", "RightToeBase")),
     }
-    result = setup_hik.set_t_pose(
-        joint_map=body_map,
-        snap_rfl=False,
-        shoe_meshes=None,
+    modules_by_id = {
+        str(module.get("id") or ""): module
+        for module in (mapping or {}).get("modules") or []
+    }
+    hind_toe_chains = {}
+    hind_contact_terminals = {}
+    for side in ("l", "r"):
+        toe_chains = list(
+            (modules_by_id.get("hind_{}_limb".format(side)) or {}).get(
+                "toe_chains"
+            ) or []
+        )
+        hind_toe_chains[side] = [
+            [joint for joint in chain if joint and cmds.objExists(joint)]
+            for chain in toe_chains
+        ]
+        hind_toe_chains[side] = [
+            chain for chain in hind_toe_chains[side] if chain
+        ]
+        hind_contact_terminals[side] = [
+            chain[-1] for chain in hind_toe_chains[side]
+        ]
+    hind_tips = {
+        side: (
+            hind_contact_terminals[side][len(hind_contact_terminals[side]) // 2]
+            if hind_contact_terminals[side]
+            else setup_hik._toe_tip_from_chain(chain[-1], side) if chain else None
+        )
+        for side, chain in hind_chains.items()
+    }
+    complete_hind_chains = []
+    for side, chain in hind_chains.items():
+        central_toe_chain = (
+            hind_toe_chains[side][len(hind_toe_chains[side]) // 2]
+            if hind_toe_chains[side] else []
+        )
+        complete_hind_chains.append(chain + central_toe_chain)
+    all_chains = [spine_chain, neck_chain] + front_chains + complete_hind_chains
+    lengths_before = _segment_lengths(all_chains)
+    pose_joints = list(dict.fromkeys(
+        joint for chain in all_chains for joint in chain if joint
+    ))
+    channel_snapshot = setup_hik._capture_t_pose_authored_channels(pose_joints)
+    scale_snapshot = {
+        joint: tuple(cmds.getAttr(joint + ".scale")[0]) for joint in pose_joints
+    }
+    rotation_snapshot = {
+        joint: tuple(cmds.getAttr(joint + ".rotate")[0]) for joint in pose_joints
+    }
+    hips = hik_slots.get("Hips")
+    hips_translate_before = (
+        tuple(cmds.getAttr(hips + ".translate")[0])
+        if hips and cmds.objExists(hips) else None
     )
-    report.update({"applied": True, "pose_result": result})
+    editable = [(joint, "XYZ") for joint in pose_joints]
+    setup_hik._require_editable_t_pose_channels(editable)
+
+    rotated = []
+    skipped_zero_length_spine_joints = []
+    skipped_zero_length_neck_joints = []
+    grounding = {}
+    try:
+        head_joint = neck_chain[-1] if len(neck_chain) >= 2 else None
+        head_world_matrix = (
+            cmds.xform(head_joint, query=True, worldSpace=True, matrix=True)
+            if head_joint else None
+        )
+        if len(spine_chain) >= 2:
+            spine_rotated, skipped_zero_length_spine_joints = _straighten_chain(
+                spine_chain, (0.0, 1.0, 0.0), allow_zero_length=True
+            )
+            rotated.extend(spine_rotated)
+        if len(neck_chain) >= 2:
+            neck_rotated, skipped_zero_length_neck_joints = _straighten_chain(
+                neck_chain, (0.0, 1.0, 0.0), allow_zero_length=True
+            )
+            rotated.extend(neck_rotated)
+            if head_joint and head_world_matrix:
+                _level_head_at_current_position(
+                    head_joint, head_world_matrix
+                )
+                rotated.append(head_joint)
+
+        left_arm = hik_slots["LeftArm"]
+        right_arm = hik_slots["RightArm"]
+        left_is_positive_x = _world_position(left_arm)[0] >= _world_position(right_arm)[0]
+        left_direction = (1.0 if left_is_positive_x else -1.0, 0.0, 0.0)
+        right_direction = (-left_direction[0], 0.0, 0.0)
+        for chain, direction in zip(front_chains, (left_direction, right_direction)):
+            if len(chain) >= 2:
+                chain_rotated, _skipped = _straighten_chain(chain, direction)
+                rotated.extend(chain_rotated)
+
+        padded_hind_chains = {
+            side: (chain + [None] * 5)[:5]
+            for side, chain in hind_chains.items()
+        }
+        leg_report = setup_hik._prepare_legs_for_t_pose(
+            padded_hind_chains, pelvis=hips
+        )
+
+        contact_slots = {
+                "left": ("LeftFoot", "LeftToeBase"),
+                "right": ("RightFoot", "RightToeBase"),
+        }
+
+        def _contact_heights():
+            return {
+                side: [
+                    _world_position(hik_slots[slot])[1]
+                    for slot in slots
+                    if hik_slots.get(slot) and cmds.objExists(hik_slots[slot])
+                ]
+                for side, slots in contact_slots.items()
+            }
+
+        contacts_by_side = _contact_heights()
+        if not all(contacts_by_side.values()):
+            raise RuntimeError("No mapped hind-foot contact joints were available for grounding.")
+        initial_side_contacts = {
+            side: min(values) for side, values in contacts_by_side.items()
+        }
+        common_contact_target = min(initial_side_contacts.values())
+        leveling = {}
+        for side, chain_key in (("left", "l"), ("right", "r")):
+            if initial_side_contacts[side] <= common_contact_target + 1.0e-8:
+                continue
+            thigh = hind_chains[chain_key][0]
+            before_rotate = tuple(cmds.getAttr(thigh + ".rotate")[0])
+            solved = setup_hik._sample_rotation_axis(
+                thigh,
+                "Z",
+                lambda side=side: abs(
+                    min(_contact_heights()[side]) - common_contact_target
+                ),
+                sample_range=20.0,
+            )
+            leveling[side] = {
+                "thigh": _leaf(thigh),
+                "rotate_z_before": before_rotate[2],
+                "rotate_z_after": solved,
+            }
+
+        foot_flattening = {}
+        for side, chain_key in (("left", "l"), ("right", "r")):
+            chain = hind_chains[chain_key]
+            paw = chain[3] if len(chain) > 3 else None
+            tip = hind_tips[chain_key]
+            central_toe_chain = (
+                hind_toe_chains[chain_key][len(hind_toe_chains[chain_key]) // 2]
+                if hind_toe_chains[chain_key] else []
+            )
+            toe_base = central_toe_chain[0] if central_toe_chain else None
+            if not paw or not toe_base or not tip:
+                foot_flattening[side] = {
+                    "available": False,
+                    "reason": "missing_paw_toe_base_or_toe_tip",
+                }
+                continue
+            foot_report = setup_hik._flatten_foot_mesh_with_rotation(
+                paw, toe_base, tip
+            )
+            if foot_report.get("available"):
+                ankle_position = om.MVector(*_world_position(paw))
+                tip_position = om.MVector(*_world_position(tip))
+                foot_length = max((tip_position - ankle_position).length(), 1.0e-8)
+                flat_tolerance = max(foot_length * 0.015, 0.1)
+                contact_spread = float(foot_report.get("contact_spread", float("inf")))
+                support_spread = float(foot_report.get("support_spread", float("inf")))
+                foot_report.update({
+                    "flat_tolerance": flat_tolerance,
+                    "flat": (
+                        contact_spread <= flat_tolerance
+                        and support_spread <= flat_tolerance
+                    ),
+                })
+                if not foot_report["flat"]:
+                    raise RuntimeError(
+                        "The {} hind paw could not establish a flat mesh contact "
+                        "plane (contact spread {:.4f}, support spread {:.4f}). "
+                        "Check the paw/toe mapping and skin influences.".format(
+                            side, contact_spread, support_spread
+                        )
+                    )
+            else:
+                paw_position = om.MVector(*_world_position(paw))
+                tip_position = om.MVector(*_world_position(tip))
+                paw_to_tip = tip_position - paw_position
+                segment_length = max(paw_to_tip.length(), 1.0e-8)
+                horizontal = om.MVector(paw_to_tip.x, 0.0, paw_to_tip.z)
+                if horizontal.length() <= 1.0e-8:
+                    hock_position = om.MVector(*_world_position(chain[2]))
+                    ankle_to_paw = paw_position - hock_position
+                    horizontal = om.MVector(
+                        ankle_to_paw.x, 0.0, ankle_to_paw.z
+                    )
+                if horizontal.length() <= 1.0e-8:
+                    horizontal = om.MVector(0.0, 0.0, 1.0)
+                _rotate_vector_to(
+                    paw,
+                    (paw_to_tip.x, paw_to_tip.y, paw_to_tip.z),
+                    (horizontal.x, horizontal.y, horizontal.z),
+                )
+                terminal_contacts = list(hind_contact_terminals[chain_key])
+                if not terminal_contacts:
+                    descendants = cmds.listRelatives(
+                        paw, allDescendents=True, type="joint", fullPath=True
+                    ) or []
+                    terminal_contacts = [
+                        joint for joint in descendants
+                        if (
+                            "toe" in _leaf(joint).casefold()
+                            and (
+                                "tip" in _leaf(joint).casefold()
+                                or "end" in _leaf(joint).casefold()
+                            )
+                            and "rfl" not in _leaf(joint).casefold()
+                            and not (cmds.listRelatives(
+                                joint,
+                                children=True,
+                                type="joint",
+                                fullPath=True,
+                            ) or [])
+                        )
+                    ]
+                if tip not in terminal_contacts:
+                    terminal_contacts.append(tip)
+
+                def _terminal_contact_heights():
+                    return {
+                        _leaf(joint): _world_position(joint)[1]
+                        for joint in terminal_contacts
+                        if joint and cmds.objExists(joint)
+                    }
+
+                # The paw pivot is normally above the sole. Flatness is the
+                # agreement between terminal toe contacts, not equality
+                # between the paw pivot and a toe-tip pivot.
+                for _iteration in range(2):
+                    for axis in ("X", "Y", "Z"):
+                        setup_hik._sample_rotation_axis(
+                            paw,
+                            axis,
+                            lambda: (
+                                max(_terminal_contact_heights().values())
+                                - min(_terminal_contact_heights().values())
+                            ),
+                            sample_range=35.0,
+                        )
+                initial_terminal_heights = _terminal_contact_heights()
+                target_contact_height = min(initial_terminal_heights.values())
+                paw_path = (cmds.ls(paw, long=True) or [paw])[0]
+                solved_branch_roots = []
+                for terminal in terminal_contacts:
+                    terminal_path = (cmds.ls(terminal, long=True) or [terminal])[0]
+                    branch_root = terminal_path
+                    parent = cmds.listRelatives(
+                        branch_root, parent=True, type="joint", fullPath=True
+                    ) or []
+                    while parent and parent[0] != paw_path:
+                        branch_root = parent[0]
+                        parent = cmds.listRelatives(
+                            branch_root,
+                            parent=True,
+                            type="joint",
+                            fullPath=True,
+                        ) or []
+                    if not parent or branch_root == terminal_path:
+                        continue
+                    if branch_root not in rotation_snapshot:
+                        setup_hik._require_editable_t_pose_channels([
+                            (branch_root, "XYZ")
+                        ])
+                        rotation_snapshot[branch_root] = tuple(
+                            cmds.getAttr(branch_root + ".rotate")[0]
+                        )
+                        scale_snapshot[branch_root] = tuple(
+                            cmds.getAttr(branch_root + ".scale")[0]
+                        )
+                        channel_snapshot.update(
+                            setup_hik._capture_t_pose_authored_channels([
+                                branch_root
+                            ])
+                        )
+                    root_position = om.MVector(*_world_position(branch_root))
+                    terminal_position = om.MVector(*_world_position(terminal_path))
+                    current_vector = terminal_position - root_position
+                    branch_length = current_vector.length()
+                    if branch_length <= 1.0e-8:
+                        continue
+                    desired_y = max(
+                        -branch_length,
+                        min(branch_length, target_contact_height - root_position.y),
+                    )
+                    horizontal_direction = om.MVector(
+                        current_vector.x, 0.0, current_vector.z
+                    )
+                    if horizontal_direction.length() <= 1.0e-8:
+                        horizontal_direction = om.MVector(horizontal)
+                    horizontal_direction.normalize()
+                    horizontal_length = max(
+                        (branch_length * branch_length) - (desired_y * desired_y),
+                        0.0,
+                    ) ** 0.5
+                    desired_vector = (
+                        horizontal_direction * horizontal_length
+                        + om.MVector(0.0, desired_y, 0.0)
+                    )
+                    _rotate_vector_to(
+                        branch_root,
+                        (current_vector.x, current_vector.y, current_vector.z),
+                        (desired_vector.x, desired_vector.y, desired_vector.z),
+                    )
+                    solved_branch_roots.append(_leaf(branch_root))
+                terminal_heights = _terminal_contact_heights()
+                flat_error = (
+                    max(terminal_heights.values()) - min(terminal_heights.values())
+                    if terminal_heights else 0.0
+                )
+                foot_report.update({
+                    "fallback": "world_space_paw_to_tip_plane",
+                    "flat_error": flat_error,
+                    "flat_tolerance": max(segment_length * 0.02, 1.0e-4),
+                    "contact_heights": terminal_heights,
+                    "terminal_contacts": sorted(terminal_heights),
+                    "solved_toe_branch_roots": sorted(set(solved_branch_roots)),
+                })
+                if flat_error > foot_report["flat_tolerance"]:
+                    raise RuntimeError(
+                        "The {} hind paw could not be flattened to the ground "
+                        "plane after solving its toe branches (contact spread "
+                        "{:.4f}, tolerance {:.4f}). Check its ToeBase/toe-tip "
+                        "mapping.".format(
+                            side, flat_error, foot_report["flat_tolerance"]
+                        )
+                    )
+            foot_flattening[side] = {
+                key: value for key, value in foot_report.items()
+                if key != "_contact_regions"
+            }
+        contacts_by_side = _contact_heights()
+        for side in ("left", "right"):
+            contact_heights = foot_flattening[side].get("contact_heights") or {}
+            finite_heights = [
+                float(value) for value in contact_heights.values()
+                if float(value) != float("inf")
+            ]
+            if finite_heights:
+                contacts_by_side[side] = finite_heights
+        contacts = [
+            height for values in contacts_by_side.values() for height in values
+        ]
+        ground_before = min(contacts)
+        hips_position = list(_world_position(hips))
+        hips_position[1] -= ground_before
+        cmds.xform(hips, worldSpace=True, translation=hips_position)
+        side_contacts_after = {
+            side: min(values) - ground_before
+            for side, values in contacts_by_side.items()
+        }
+        contact_delta = abs(
+            side_contacts_after["left"] - side_contacts_after["right"]
+        )
+        longest_hind_segment = max(
+            (
+                length for (start, _end), length in lengths_before.items()
+                if start in hind_chains["l"] or start in hind_chains["r"]
+            ),
+            default=1.0,
+        )
+        contact_tolerance = max(longest_hind_segment * 0.02, 1.0e-4)
+        if contact_delta > contact_tolerance:
+            raise RuntimeError(
+                "The mapped hind feet do not reach a shared ground plane "
+                "(difference {:.4f}, tolerance {:.4f}). Check the HIK leg "
+                "mapping or neutral leg pose and try again.".format(
+                    contact_delta, contact_tolerance
+                )
+            )
+        grounding = {
+            "applied": True,
+            "world_y_shift": -ground_before,
+            "ground_height_before": ground_before,
+            "ground_height_after": min(side_contacts_after.values()),
+            "side_contact_heights": side_contacts_after,
+            "left_right_contact_delta": contact_delta,
+            "contact_tolerance": contact_tolerance,
+            "both_feet_grounded": True,
+            "leg_leveling": leveling,
+            "foot_flattening": foot_flattening,
+        }
+
+        setup_hik._validate_t_pose_authored_channels(channel_snapshot, pelvis=hips)
+        scale_changes = [
+            joint for joint, expected in scale_snapshot.items()
+            if any(abs(actual - wanted) > 1.0e-8 for actual, wanted in zip(
+                tuple(cmds.getAttr(joint + ".scale")[0]), expected
+            ))
+        ]
+        if scale_changes:
+            raise RuntimeError(
+                "Quadruped HIK pose changed joint scale: " + ", ".join(scale_changes)
+            )
+        lengths_after = _segment_lengths(all_chains)
+        length_error = max(
+            (abs(lengths_after[key] - value) for key, value in lengths_before.items()),
+            default=0.0,
+        )
+        if length_error > 1.0e-5:
+            raise RuntimeError(
+                "Quadruped HIK pose changed a bone length by {:.6f}.".format(length_error)
+            )
+        upright_center_chains = (spine_chain, neck_chain)
+        spine_vertical_error = max(
+            (
+                1.0 - abs(
+                    segment.normal()
+                    * om.MVector(0.0, 1.0, 0.0)
+                )
+                for center_chain in upright_center_chains
+                for start, end in zip(center_chain, center_chain[1:])
+                for segment in [
+                    om.MVector(*_world_position(end)) - om.MVector(*_world_position(start))
+                ]
+                if segment.length() > 1.0e-8
+            ),
+            default=0.0,
+        )
+        front_horizontal_error = max(
+            (
+                abs(
+                    (om.MVector(*_world_position(end)) - om.MVector(*_world_position(start))).normal().y
+                )
+                for chain in front_chains
+                for start, end in zip(chain, chain[1:])
+            ),
+            default=0.0,
+        )
+        head_matrix_after = (
+            cmds.xform(head_joint, query=True, worldSpace=True, matrix=True)
+            if head_joint else None
+        )
+        head_level_error = (
+            abs(float(head_matrix_after[1])) if head_matrix_after else 0.0
+        )
+        head_up_error = (
+            1.0 - max(-1.0, min(1.0, float(head_matrix_after[5])))
+            if head_matrix_after else 0.0
+        )
+        if (
+            spine_vertical_error > 1.0e-4
+            or front_horizontal_error > 1.0e-4
+            or head_level_error > 1.0e-4
+            or head_up_error > 1.0e-4
+        ):
+            raise RuntimeError(
+                "Quadruped HIK pose did not meet its upright T-pose constraints "
+                "(spine error {:.6f}, arm error {:.6f}, head level error "
+                "{:.6f}, head up error {:.6f}).".format(
+                    spine_vertical_error,
+                    front_horizontal_error,
+                    head_level_error,
+                    head_up_error,
+                )
+            )
+    except Exception:
+        for joint, rotation in rotation_snapshot.items():
+            if cmds.objExists(joint):
+                cmds.setAttr(joint + ".rotate", *rotation)
+        if hips_translate_before is not None and cmds.objExists(hips):
+            cmds.setAttr(hips + ".translate", *hips_translate_before)
+        raise
+
+    report.update({
+        "applied": True,
+        "rotated_joints": [_leaf(joint) for joint in dict.fromkeys(rotated)],
+        "spine_joints": [_leaf(joint) for joint in spine_chain],
+        "neck_joints": [_leaf(joint) for joint in neck_chain],
+        "skipped_zero_length_spine_joints": [
+            _leaf(joint) for joint in skipped_zero_length_spine_joints
+        ],
+        "skipped_zero_length_neck_joints": [
+            _leaf(joint) for joint in skipped_zero_length_neck_joints
+        ],
+        "front_directions": {
+            "left": left_direction,
+            "right": right_direction,
+        },
+        "legs": leg_report,
+        "grounding": grounding,
+        "maximum_segment_length_error": length_error,
+        "maximum_spine_vertical_error": spine_vertical_error,
+        "maximum_front_limb_horizontal_error": front_horizontal_error,
+        "head_level_error": head_level_error,
+        "head_up_error": head_up_error,
+        "segment_lengths_preserved": True,
+        "scale_preserved": True,
+        "placement_channels_preserved": True,
+    })
     return report

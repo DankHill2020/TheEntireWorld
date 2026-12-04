@@ -22,6 +22,9 @@ from tech_connector.game_engine.integration.unreal_parity_scorecard_service impo
     DEFAULT_UNREAL_REFERENCE,
     UNREAL_PARITY_EVIDENCE_SCHEMA,
 )
+from tech_connector.game_engine.integration.playable_project_qualification_service import (
+    playable_project_source_fingerprint,
+)
 
 
 SCHEMA = "tech_connector.runtime_platform_matrix_readiness.v2"
@@ -37,6 +40,7 @@ def assess_runtime_platform_matrix(
     android_aab_qualification: str | Path | None = None,
     web_runtime_qualification: str | Path | None = None,
     web_browser_matrix_qualification: str | Path | None = None,
+    windows_renderer_qualification: str | Path | None = None,
     frames: int = 60,
     unreal_reference: str = DEFAULT_UNREAL_REFERENCE,
 ) -> dict[str, Any]:
@@ -134,6 +138,26 @@ def assess_runtime_platform_matrix(
         and str(web_matrix.get("status") or "").startswith("passed_")
         and web_matrix_claims.get("browser_matrix_qualified") is True
         and web_matrix_claims.get("cross_engine_browser_matrix_qualified") is True
+    )
+    windows_renderer_path = (
+        Path(windows_renderer_qualification).expanduser().resolve()
+        if windows_renderer_qualification is not None else None
+    )
+    windows_renderer: dict[str, Any] = {}
+    if windows_renderer_path is not None:
+        try:
+            loaded_renderer = json.loads(windows_renderer_path.read_text(encoding="utf-8"))
+            if isinstance(loaded_renderer, dict):
+                windows_renderer = loaded_renderer
+        except (OSError, json.JSONDecodeError):
+            pass
+    qualified_windows_backend = str(windows_renderer.get("renderer_backend") or "").casefold()
+    windows_renderer_receipt_valid = bool(
+        windows_renderer.get("schema") == "tech_connector.renderer_visibility_qualification.v1"
+        and windows_renderer.get("qualified") is True
+        and windows_renderer.get("status") == "passed"
+        and qualified_windows_backend in {"d3d11", "d3d12"}
+        and dict(windows_renderer.get("checks") or {}).get("requested_backend_executed") is True
     )
     if package is not None:
         try:
@@ -243,7 +267,14 @@ def assess_runtime_platform_matrix(
                 target == "android" and android_claims.get("application_lifecycle_qualified") is True
             ),
             "renderer_qualified": bool(
-                target == "android" and android_claims.get("renderer_qualified") is True
+                (target == "windows" and windowed_qualified)
+                or (target == "android" and android_claims.get("renderer_qualified") is True)
+            ),
+            "qualified_renderer_backends": (
+                sorted({"d3d11", qualified_windows_backend})
+                if target == "windows" and windowed_qualified and windows_renderer_receipt_valid
+                else ["d3d11"] if target == "windows" and windowed_qualified
+                else []
             ),
             "touch_input_qualified": bool(
                 target == "android" and android_claims.get("touch_input_qualified") is True
@@ -314,6 +345,8 @@ def assess_runtime_platform_matrix(
     }
     passed = all(checks.values())
     verified_at = datetime.now(timezone.utc).isoformat()
+    source_root = Path(__file__).resolve().parents[3]
+    source_fingerprint = playable_project_source_fingerprint(source_root)
     report_path = output / "runtime_platform_matrix_readiness.json"
     report = {
         "schema": SCHEMA,
@@ -322,6 +355,7 @@ def assess_runtime_platform_matrix(
         "unreal_reference": str(unreal_reference),
         "status": "passed" if passed else "partial",
         "verified_at": verified_at,
+        "source_fingerprint": source_fingerprint,
         "host": {
             "system": host_system, "target": host_target, "release": platform.release(),
             "machine": platform.machine(),
@@ -348,6 +382,12 @@ def assess_runtime_platform_matrix(
             "status": web_matrix.get("status", "missing"),
             "claims": web_matrix_claims,
         },
+        "windows_renderer_qualification": {
+            "path": str(windows_renderer_path) if windows_renderer_path else "",
+            "status": windows_renderer.get("status", "missing"),
+            "backend": qualified_windows_backend,
+            "valid": windows_renderer_receipt_valid,
+        },
         # Compatibility for consumers of the v1 Windows-only receipt.
         "windows_validation": host_validation if host_target == "windows" else {},
         "runtime_platform_gate_ready": passed,
@@ -361,6 +401,7 @@ def assess_runtime_platform_matrix(
         ("android_aab", android_aab_path),
         ("web_runtime", web_qualification_path),
         ("web_browser_matrix", web_matrix_path),
+        ("windows_renderer", windows_renderer_path),
     ):
         if source_path is None or not source_path.is_file():
             continue
@@ -377,6 +418,7 @@ def assess_runtime_platform_matrix(
         "unreal_reference": str(unreal_reference),
         "benchmark_id": report["benchmark_id"],
         "verified_at": verified_at,
+        "source_fingerprint": source_fingerprint,
         "metrics": {
             "qualified_target_count": sum(row["qualified_on_hardware"] for row in rows),
             "reference_target_count": len(rows),

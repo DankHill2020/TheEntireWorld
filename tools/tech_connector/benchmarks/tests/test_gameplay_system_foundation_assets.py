@@ -21,9 +21,9 @@ class GameplaySystemFoundationAssetTests(unittest.TestCase):
     def test_complete_wave_has_schema_editor_api_and_ux(self) -> None:
         with TemporaryDirectory() as directory:
             api = TCEditorAPI(Path(directory)); registry = builtin_asset_type_registry()
-            self.assertEqual(len(registry.all()), 265)
-            self.assertEqual(len(registry.all(family="Gameplay")), 32)
-            self.assertEqual(len(GAMEPLAY_SYSTEM_TYPES), 20)
+            self.assertEqual(len(registry.all()), 267)
+            self.assertEqual(len(registry.all(family="Gameplay")), 33)
+            self.assertEqual(len(GAMEPLAY_SYSTEM_TYPES), 21)
             for index, type_id in enumerate(sorted(GAMEPLAY_SYSTEM_TYPES)):
                 descriptor = registry.require(type_id)
                 self.assertEqual(descriptor.family, "Gameplay")

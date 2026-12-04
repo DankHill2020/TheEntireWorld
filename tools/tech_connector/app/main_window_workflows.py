@@ -2372,10 +2372,14 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                 # Prepare search labels off the UI thread before exposing the
                 # finished catalog. The first search then avoids normalizing
                 # tens of thousands of symbols while the user is typing.
-                prepared = {
-                    id(symbol): (symbol, self._build_pipeline_symbol_filter_meta(symbol))
-                    for symbol in symbols
-                }
+                prepared = {}
+                for index, symbol in enumerate(symbols, start=1):
+                    prepared[id(symbol)] = (
+                        symbol,
+                        self._build_pipeline_symbol_filter_meta(symbol),
+                    )
+                    if index % 256 == 0:
+                        time.sleep(0.002)
                 self._pipeline_symbol_prepared_meta = prepared
                 self._cached_discovered_symbols = symbols
             except Exception as e:
@@ -2485,8 +2489,8 @@ print("__AI_STUDIO_PIPELINE_JSON_END__")
                 module,
                 file_name.lower(),
                 file_path.lower(),
-                str(sym.get("description") or sym.get("docstring") or "").lower(),
-                str(sym.get("signature") or "").lower(),
+                str(sym.get("description") or sym.get("docstring") or "")[:2000].lower(),
+                str(sym.get("signature") or "")[:1000].lower(),
             )
         )
         return {

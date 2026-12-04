@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 from copy import deepcopy
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Iterable, Mapping, MutableMapping, Sequence
 
@@ -26,6 +28,9 @@ from .ui_2d_asset_service import UI2DAssetService
 from .audio_production_asset_service import AudioProductionAssetService
 from .media_production_asset_service import MediaProductionAssetService
 from .canonical_geometry_service import CanonicalGeometryService
+from .static_mesh_runtime_service import StaticMeshRuntimeService
+from .video_runtime_service import VideoRuntimeService
+from .font_runtime_service import FontRuntimeService
 from .asset_metadata_service import read_asset_metadata, write_asset_metadata
 from .asset_schema_service import asset_property_schema
 from .asset_graph_compile_service import AssetGraphCompileService
@@ -71,16 +76,42 @@ from .geometry_optimization_service import (
 from .groom_asset_service import (
     automatic_groom_lods, compile_groom_binding_payload, compile_groom_payload,
     compile_hair_material_payload, groom_group_preset, hair_material_preset, project_groom_roots,
-    validate_groom_binding_properties, validate_groom_properties, validate_hair_material_properties,
+    groom_runtime_geometry_summary, validate_groom_binding_properties, validate_groom_properties,
+    validate_hair_material_properties, validate_runtime_groom_geometry,
 )
 from .locomotion_service import (
     compile_locomotion_payload, locomotion_preset, validate_locomotion_controller,
 )
 from .starter_character_service import StarterCharacterService
+from .default_character_service import (
+    build_default_character_native_cache as build_bundled_character_native_cache,
+    qualify_default_character as qualify_bundled_default_character,
+)
 from .prefab_service import PrefabService
 from .material_asset_service import MaterialService, analyze_material_graph, material_preset, shader_backend_capabilities
+from .character_surface_material_service import (
+    compile_character_surface_bindings,
+    compile_character_surface_material_set,
+    default_character_surface_material_set,
+    evaluate_eye_pupil_adaptation,
+    evaluate_character_surface_materials,
+    infer_character_surface_bindings,
+    resolve_character_surface_runtime_profile,
+    validate_character_surface_bindings,
+    validate_character_surface_material_set,
+)
 from .animation_asset_service import AnimationAssetService
 from .effect_asset_service import EffectAssetService
+from tech_connector.game_engine.authoring.ai_fx_creation_service import (
+    apply_fx_proposal, propose_fx_from_prompt, undo_fx_proposal,
+)
+from tech_connector.game_engine.authoring.ai_fx_media_service import (
+    generate_and_wire_fx_media, preview_fx_media_generation, undo_fx_media_wiring,
+)
+from tech_connector.game_engine.authoring.animation_production_ai_service import (
+    audit_motion_training_library, build_animation_mesh_collider, evaluate_animation_quality,
+    solve_pose_against_geometry, solve_prop_interactions, synthesize_multi_actor_motion,
+)
 from .input_map_service import audit_input_map
 from .audio_asset_service import AudioAssetService, AUDIO_ASSET_TYPES
 from .sequence_asset_service import (
@@ -123,6 +154,37 @@ from tech_connector.game_engine.authoring.tc_physics_joint_service import create
 from tech_connector.game_engine.authoring.tc_physics_joint_editor_service import PhysicsJointEditorModel
 from tech_connector.game_engine.authoring.tc_ragdoll_service import generate_ragdoll
 from tech_connector.game_engine.authoring.level_actor_authoring_service import LevelActorAuthoringService
+from tech_connector.game_engine.authoring.facs_facial_rig_service import (
+    build_facial_dcc_application_plan, build_facial_dcc_transfer_package, build_facs_facial_rig,
+    compile_facs_evaluation_plan,
+    default_facs_controls, evaluate_facs_controls, facs_dcc_contract,
+    validate_facial_dcc_transfer_package, verify_facial_dcc_readback,
+)
+from tech_connector.game_engine.authoring.pose_space_deformer_service import (
+    build_pose_space_deformer, evaluate_pose_space_correctives,
+)
+from tech_connector.game_engine.authoring.facial_corrective_joint_service import (
+    build_facial_corrective_joint_rig,
+    calibrate_facial_corrective_joint_rig,
+    default_facial_corrective_joints,
+    default_facial_joint_drivers,
+    evaluate_facial_corrective_joints,
+    resolve_facial_control_interactions,
+)
+from tech_connector.game_engine.authoring.animation_assistant_service import (
+    apply_assisted_pose, preview_assisted_pose, undo_assisted_pose,
+)
+from tech_connector.game_engine.authoring.animation_learning_service import (
+    apply_learned_inbetweens, generate_learned_inbetweens, preview_learned_assisted_pose,
+    train_animation_learning_model, train_temporal_animation_model, predict_temporal_animation,
+    generate_temporal_animation, apply_temporal_animation, solve_environment_pose_collisions, solve_multi_actor_interactions,
+    bundled_temporal_model,
+)
+from tech_connector.game_engine.authoring.facial_performance_service import (
+    build_viseme_curves, evaluate_facial_performance, evaluate_viseme_curves,
+    evaluate_wrinkle_drivers, eye_gaze_facs_controls, facial_expression_controls, solve_eye_gaze,
+    solve_tongue_chain, solve_tongue_oral_contact,
+)
 from tech_connector.game_engine.runtime.tc_physics_stress_service import audit_physics_stress_scene, build_physics_stress_scene
 from tech_connector.game_engine.runtime.tc_simulation_service import create_soft_body_from_geometry
 from tech_connector.game_engine.runtime.tc_ocean_surface_service import OceanSurface, create_ocean_surface
@@ -177,12 +239,460 @@ class TCEditorAPI:
         self.audio_production = AudioProductionAssetService(self.project_root, self.database)
         self.media_production = MediaProductionAssetService(self.project_root, self.database)
         self.canonical_geometry = CanonicalGeometryService(self.project_root, self.database)
+        self.static_mesh_runtime = StaticMeshRuntimeService(self.project_root, self.database)
+        self.video_runtime = VideoRuntimeService(self.project_root, self.database)
+        self.font_runtime = FontRuntimeService(self.project_root, self.database)
         self.level_authoring = LevelActorAuthoringService(self.project_root, self.database)
         self._procedural_simulations: dict[str, ProceduralSimulationSession] = {}
         self.gameplay_debug_sessions = default_graph_debug_session_manager()
 
+    @staticmethod
+    def preview_animation_assist(
+        pose: Mapping[str, Sequence[float]], *,
+        pins: Sequence[Mapping[str, Any]] = (), chains: Sequence[Mapping[str, Any]] = (),
+        masses: Mapping[str, float] | None = None, pelvis_control: str = "",
+        balance: float = 1.0, ground_tolerance: float = 0.02,
+    ) -> dict[str, Any]:
+        """Preview pinned-control, contact, and balance-aware pose assistance."""
+        return preview_assisted_pose(
+            pose, pins=pins, chains=chains, masses=masses,
+            pelvis_control=pelvis_control, balance=balance,
+            ground_tolerance=ground_tolerance,
+        )
+
+    @staticmethod
+    def apply_animation_assist(
+        rig_graph: Any, take_id: str, preview: Mapping[str, Any], *,
+        frame: int, current_pose: Mapping[str, Sequence[float]],
+        layer_name: str = "Animation Assistant",
+    ) -> dict[str, Any]:
+        """Apply an approved preview to an undoable additive animation layer."""
+        return apply_assisted_pose(
+            rig_graph, take_id, preview, frame=frame,
+            current_pose=current_pose, layer_name=layer_name,
+        )
+
+    @staticmethod
+    def undo_animation_assist(rig_graph: Any, receipt: Mapping[str, Any]) -> dict[str, Any]:
+        """Restore the exact animation state captured by an assistant apply."""
+        return undo_assisted_pose(rig_graph, receipt)
+
+    @staticmethod
+    def train_animation_assistant_model(
+        pose_examples: Sequence[Mapping[str, Sequence[float]]], *,
+        motion_examples: Sequence[Sequence[Mapping[str, Sequence[float]]]] = (),
+        anchor_control: str = "hips", style: str = "general",
+    ) -> dict[str, Any]:
+        """Train a portable local pose-completion and timing model."""
+        return train_animation_learning_model(
+            pose_examples, motion_examples=motion_examples,
+            anchor_control=anchor_control, style=style,
+        )
+
+    @staticmethod
+    def preview_learned_animation_pose(
+        model: Mapping[str, Any], base_pose: Mapping[str, Sequence[float]],
+        sparse_targets: Mapping[str, Sequence[float]], **options: Any,
+    ) -> dict[str, Any]:
+        """Predict the remaining body and pass it through deterministic validation."""
+        return preview_learned_assisted_pose(model, base_pose, sparse_targets, **options)
+
+    @staticmethod
+    def generate_animation_inbetweens(
+        model: Mapping[str, Any], start_pose: Mapping[str, Sequence[float]],
+        end_pose: Mapping[str, Sequence[float]], *, frame_count: int,
+        contact_holds: Mapping[str, Mapping[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        """Generate locally learned timing with explicit planted-contact holds."""
+        return generate_learned_inbetweens(
+            model, start_pose, end_pose, frame_count=frame_count,
+            contact_holds=contact_holds,
+        )
+
+    @staticmethod
+    def apply_animation_inbetweens(
+        rig_graph: Any, take_id: str, generation: Mapping[str, Any], *,
+        start_frame: int, current_start_pose: Mapping[str, Sequence[float]],
+        current_end_pose: Mapping[str, Sequence[float]],
+        layer_name: str = "AI Inbetweening",
+    ) -> dict[str, Any]:
+        """Apply reviewed inbetweens to a separate undoable override layer."""
+        return apply_learned_inbetweens(
+            rig_graph, take_id, generation, start_frame=start_frame,
+            current_start_pose=current_start_pose, current_end_pose=current_end_pose,
+            layer_name=layer_name,
+        )
+
+    @staticmethod
+    def train_temporal_animation_assistant(examples: Sequence[Mapping[str, Any]], **options: Any) -> dict[str, Any]:
+        """Train a portable transform, style, trajectory, and contact-aware local model."""
+        return train_temporal_animation_model(examples, **options)
+
+    @staticmethod
+    def predict_temporal_animation_pose(
+        model: Mapping[str, Any], base_pose: Mapping[str, Sequence[float]],
+        sparse_targets: Mapping[str, Sequence[float]], **options: Any,
+    ) -> dict[str, Any]:
+        """Predict translations and quaternion rotations with collision-safe fallback."""
+        return predict_temporal_animation(model, base_pose, sparse_targets, **options)
+
+    @staticmethod
+    def bundled_temporal_animation_model() -> dict[str, Any]:
+        """Inspect and hash-verify the qualified bundled pose-completion model."""
+        return bundled_temporal_model()
+
+    def create_animation_fx_human_review(
+        self, *, participant_id: str, build_id: str, scenario: str, reviewer_id: str = "",
+    ) -> dict[str, Any]:
+        """Create an empty, explicitly human animation/FX review session."""
+        from tech_connector.game_engine.integration.animation_fx_human_evaluation_service import (
+            create_animation_fx_review_session,
+        )
+        root = self.project_root / ".tech_connector" / "quality" / "animation_fx"
+        return create_animation_fx_review_session(
+            root, participant_id=participant_id, build_id=build_id,
+            scenario=scenario, reviewer_id=reviewer_id,
+        )
+
+    def complete_animation_fx_human_review(
+        self, session_path: str | Path, **results: Any,
+    ) -> dict[str, Any]:
+        """Record ratings and attestation supplied by the session participant."""
+        from tech_connector.game_engine.integration.animation_fx_human_evaluation_service import (
+            complete_animation_fx_review_session,
+        )
+        return complete_animation_fx_review_session(session_path, **results)
+
+    def evaluate_animation_fx_human_reviews(
+        self, *, minimum_sessions: int = 25, minimum_mean_rating: float = 4.0,
+    ) -> dict[str, Any]:
+        """Emit a fail-closed human-quality receipt without synthesizing evidence."""
+        from tech_connector.game_engine.integration.animation_fx_human_evaluation_service import (
+            evaluate_animation_fx_human_reviews,
+        )
+        root = self.project_root / ".tech_connector" / "quality" / "animation_fx"
+        return evaluate_animation_fx_human_reviews(
+            root, minimum_sessions=minimum_sessions,
+            minimum_mean_rating=minimum_mean_rating,
+        )
+
+    @staticmethod
+    def generate_temporal_animation_frames(
+        model: Mapping[str, Any], start_pose: Mapping[str, Sequence[float]],
+        end_pose: Mapping[str, Sequence[float]], **options: Any,
+    ) -> dict[str, Any]:
+        """Generate quaternion, trajectory, style, and contact-aware inbetweens."""
+        return generate_temporal_animation(model, start_pose, end_pose, **options)
+
+    @staticmethod
+    def apply_temporal_animation_frames(
+        rig_graph: Any, take_id: str, generation: Mapping[str, Any], **options: Any,
+    ) -> dict[str, Any]:
+        """Apply reviewed temporal transforms to a separate undoable override layer."""
+        return apply_temporal_animation(rig_graph, take_id, generation, **options)
+
+    @staticmethod
+    def solve_animation_environment_collisions(
+        pose: Mapping[str, Sequence[float]], colliders: Sequence[Mapping[str, Any]], **options: Any,
+    ) -> dict[str, Any]:
+        return solve_environment_pose_collisions(pose, colliders, **options)
+
+    @staticmethod
+    def solve_animation_interactions(
+        actor_poses: Mapping[str, Mapping[str, Sequence[float]]],
+        constraints: Sequence[Mapping[str, Any]], **options: Any,
+    ) -> dict[str, Any]:
+        return solve_multi_actor_interactions(actor_poses, constraints, **options)
+
+    @staticmethod
+    def build_animation_environment_mesh(
+        vertices: Sequence[Sequence[float]], faces: Sequence[Sequence[int]], **options: Any,
+    ) -> dict[str, Any]:
+        return build_animation_mesh_collider(vertices, faces, **options)
+
+    @staticmethod
+    def solve_animation_geometry_contacts(
+        pose: Mapping[str, Sequence[float]], colliders: Sequence[Mapping[str, Any]], **options: Any,
+    ) -> dict[str, Any]:
+        return solve_pose_against_geometry(pose, colliders, **options)
+
+    @staticmethod
+    def solve_animation_prop_constraints(
+        actors: Mapping[str, Mapping[str, Any]], constraints: Sequence[Mapping[str, Any]], **options: Any,
+    ) -> dict[str, Any]:
+        return solve_prop_interactions(actors, constraints, **options)
+
+    @staticmethod
+    def synthesize_multi_actor_animation(
+        models: Mapping[str, Mapping[str, Any]], actors: Mapping[str, Mapping[str, Any]], **options: Any,
+    ) -> dict[str, Any]:
+        return synthesize_multi_actor_motion(models, actors, **options)
+
+    @staticmethod
+    def evaluate_generated_animation(frames: Sequence[Mapping[str, Any]], **options: Any) -> dict[str, Any]:
+        return evaluate_animation_quality(frames, **options)
+
+    @staticmethod
+    def audit_animation_training_library(manifest: Mapping[str, Any], **options: Any) -> dict[str, Any]:
+        return audit_motion_training_library(manifest, **options)
+
     def create_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets", properties: Mapping[str, Any] | None = None):
         return self.assets.create_asset(type_id, name, folder=folder, properties=dict(properties or {}))
+
+    def facs_control_catalog(self) -> list[dict[str, Any]]:
+        """Return the editable FACS/ARKit-compatible facial control catalog."""
+        return [asdict(control) for control in default_facs_controls()]
+
+    @staticmethod
+    def facial_corrective_joint_catalog() -> dict[str, Any]:
+        """Return the default layered facial corrective skeleton and drivers."""
+        return build_facial_corrective_joint_rig()
+
+    @staticmethod
+    def evaluate_facial_corrective_joint_rig(
+        rig: Mapping[str, Any], controls: Mapping[str, float], *,
+        corrective_weights: Mapping[str, float] | None = None,
+        lod_level: int = 0,
+    ) -> dict[str, Any]:
+        return evaluate_facial_corrective_joints(
+            rig, controls, corrective_weights=corrective_weights, lod_level=lod_level,
+        )
+
+    @staticmethod
+    def calibrate_facial_corrective_joint_rig(
+        rig: Mapping[str, Any], landmarks: Mapping[str, Sequence[float]], **options: Any,
+    ) -> dict[str, Any]:
+        """Fit the corrective skeleton and motion scale to character landmarks."""
+        return calibrate_facial_corrective_joint_rig(rig, landmarks, **options)
+
+    def create_facs_facial_rig(
+        self, name: str, *, rig_definition_asset_id: str = "",
+        blend_shape_deformer_id: str = "", controls: Sequence[Mapping[str, Any]] | None = None,
+        correctives: Sequence[Mapping[str, Any]] = (),
+        oral_cavity_profile: Mapping[str, float] | None = None,
+        folder: str | Path = "Assets/Characters/Rigging",
+    ):
+        payload = build_facs_facial_rig(
+            controls=controls, blend_shape_deformer_id=blend_shape_deformer_id,
+            correctives=correctives, oral_cavity_profile=oral_cavity_profile, rig_id=str(name),
+        )
+        return self.rig_assets.create("tc.facial_rig", name, folder=folder, properties={
+            "rig_definition_asset_id": str(rig_definition_asset_id),
+            "controls": payload["controls"], "solver": payload["solver"],
+            "poses": [], "correctives": payload["correctives"],
+            "corrective_joint_rig": payload["corrective_joint_rig"],
+            "oral_cavity_profile": payload["oral_cavity_profile"],
+            "surface_material_profile": default_character_surface_material_set(),
+            "blend_shape_deformer_id": payload["blend_shape_deformer_id"],
+            "fallback_policy": payload["fallback_policy"], "facs_schema": payload["schema"],
+        })
+
+    @staticmethod
+    def evaluate_facs_facial_rig(rig: Mapping[str, Any], values: Mapping[str, float]) -> dict[str, Any]:
+        return evaluate_facs_controls(rig, values)
+
+    @staticmethod
+    def facs_transfer_contract(rig: Mapping[str, Any], destination: str) -> dict[str, Any]:
+        return facs_dcc_contract(rig, destination)
+
+    @staticmethod
+    def build_facial_dcc_transfer_package(
+        rig: Mapping[str, Any], destination: str,
+    ) -> dict[str, Any]:
+        """Package every facial layer with explicit native, adapter, or bake routes."""
+        return build_facial_dcc_transfer_package(rig, destination)
+
+    @staticmethod
+    def validate_facial_dcc_transfer_package(
+        package: Mapping[str, Any],
+    ) -> list[dict[str, str]]:
+        return validate_facial_dcc_transfer_package(package)
+
+    @staticmethod
+    def build_facial_dcc_application_plan(package: Mapping[str, Any]) -> dict[str, Any]:
+        """Return transactional host operations and strict readback requirements."""
+        return build_facial_dcc_application_plan(package)
+
+    @staticmethod
+    def verify_facial_dcc_readback(
+        package: Mapping[str, Any], readback: Mapping[str, Any],
+    ) -> dict[str, Any]:
+        """Verify that a host or exporter actually created every facial layer."""
+        return verify_facial_dcc_readback(package, readback)
+
+    def create_pose_space_deformer(
+        self, name: str, correctives: Sequence[Mapping[str, Any]], *,
+        rig_definition_asset_id: str = "", base_mesh_asset_id: str = "",
+        corrective_shape_set_asset_id: str = "", blend_shape_deformer_id: str = "",
+        folder: str | Path = "Assets/Characters/Rigging",
+    ):
+        payload = build_pose_space_deformer(
+            correctives, deformer_id=str(name), blend_shape_deformer_id=blend_shape_deformer_id,
+        )
+        return self.rig_assets.create("tc.pose_space_deformer", name, folder=folder, properties={
+            "rig_definition_asset_id": str(rig_definition_asset_id),
+            "base_mesh_asset_id": str(base_mesh_asset_id),
+            "corrective_shape_set_asset_id": str(corrective_shape_set_asset_id),
+            "deformers": [payload],
+        })
+
+    @staticmethod
+    def evaluate_pose_space_deformer(
+        correctives: Sequence[Mapping[str, Any]], pose_values: Mapping[str, float],
+    ) -> dict[str, float]:
+        return evaluate_pose_space_correctives(correctives, pose_values)
+
+    @staticmethod
+    def create_viseme_curves(
+        phonemes: Sequence[Mapping[str, Any]], *, anticipation: float = 0.045, release: float = 0.07,
+    ) -> dict[str, Any]:
+        return build_viseme_curves(phonemes, anticipation=anticipation, release=release)
+
+    @staticmethod
+    def evaluate_viseme_curves(curves: Mapping[str, Any], time_seconds: float) -> dict[str, float]:
+        return evaluate_viseme_curves(curves, time_seconds)
+
+    @staticmethod
+    def evaluate_facial_wrinkles(controls: Mapping[str, float]) -> dict[str, dict[str, float]]:
+        return evaluate_wrinkle_drivers(controls)
+
+    @staticmethod
+    def facial_expression_controls(
+        rig: Mapping[str, Any], expression: str | Mapping[str, Any], *, weight: float = 1.0,
+    ) -> dict[str, float]:
+        """Resolve a saved expression or viseme into semantic FACS controls."""
+        return facial_expression_controls(rig, expression, weight=weight)
+
+    @staticmethod
+    def evaluate_facial_performance(
+        rig: Mapping[str, Any], controls: Mapping[str, float] | None = None, **options: Any,
+    ) -> dict[str, Any]:
+        """Evaluate shapes, corrective joints, wrinkles, and character materials together."""
+        return evaluate_facial_performance(rig, controls, **options)
+
+    @staticmethod
+    def compile_facial_evaluation_plan(rig: Mapping[str, Any]) -> dict[str, Any]:
+        """Compile immutable facial data once for fast repeated in-process evaluation."""
+        return compile_facs_evaluation_plan(rig)
+
+    @staticmethod
+    def resolve_facial_control_interactions(controls: Mapping[str, float]) -> dict[str, Any]:
+        """Reconcile contradictory directional, eyelid, jaw, and lip controls."""
+        return resolve_facial_control_interactions(controls)
+
+    @staticmethod
+    def character_surface_material_profile(*, quality: str = "cinematic") -> dict[str, Any]:
+        return default_character_surface_material_set(quality=quality)
+
+    @staticmethod
+    def qualify_default_character() -> dict[str, Any]:
+        """Verify the complete bundled character and its accelerated native cache."""
+        return qualify_bundled_default_character()
+
+    @staticmethod
+    def build_default_character_native_cache(
+        output_path: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Rebuild the release cache without changing the source FBX contract."""
+        return build_bundled_character_native_cache(output_path)
+
+    @staticmethod
+    def validate_character_surface_material_profile(value: Mapping[str, Any]) -> list[dict[str, str]]:
+        return validate_character_surface_material_set(value)
+
+    @staticmethod
+    def evaluate_character_surface_material_profile(
+        value: Mapping[str, Any], controls: Mapping[str, float], **options: Any,
+    ) -> dict[str, Any]:
+        return evaluate_character_surface_materials(value, controls, **options)
+
+    @staticmethod
+    def evaluate_eye_pupil_adaptation(
+        iris_profile: Mapping[str, Any], *, scene_luminance_lux: float, **options: Any,
+    ) -> dict[str, Any]:
+        return evaluate_eye_pupil_adaptation(
+            iris_profile, scene_luminance_lux=scene_luminance_lux, **options,
+        )
+
+    @staticmethod
+    def resolve_character_surface_material_lod(
+        value: Mapping[str, Any], *, distance_m: float = 0.0,
+        requested_quality: str | None = None, platform: str = "desktop",
+    ) -> dict[str, Any]:
+        """Resolve the runtime skin/eye/mouth/hair quality tier for a camera distance."""
+        return resolve_character_surface_runtime_profile(
+            value, distance_m=distance_m, requested_quality=requested_quality,
+            platform=platform,
+        )
+
+    @staticmethod
+    def plan_character_surface_bindings(
+        mesh_slots: Sequence[str | Mapping[str, Any]], *,
+        material_set: Mapping[str, Any] | None = None,
+        overrides: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Infer imported character surface roles and preserve ambiguous rows for review."""
+        return infer_character_surface_bindings(
+            mesh_slots, material_set=material_set, overrides=overrides,
+        )
+
+    @staticmethod
+    def validate_character_surface_bindings(plan: Mapping[str, Any]) -> list[dict[str, str]]:
+        return validate_character_surface_bindings(plan)
+
+    @staticmethod
+    def compile_character_surface_bindings(plan: Mapping[str, Any]) -> bytes:
+        """Compile only a reviewed, unambiguous surface assignment plan."""
+        return compile_character_surface_bindings(plan)
+
+    def create_character_surface_materials(
+        self, name: str, *, quality: str = "cinematic",
+        folder: str | Path = "Assets/Characters/Materials",
+    ) -> dict[str, Any]:
+        """Create editable skin, eye, tearline, teeth, tongue, and hair materials."""
+        profile = default_character_surface_material_set(quality=quality)
+        presets = {
+            "skin": "production_skin", "eye_sclera": "eye_sclera",
+            "eye_iris": "eye_iris", "eye_cornea": "eye_cornea",
+            "tearline": "tearline", "eye_occlusion": "eye_occlusion", "eye_caruncle": "eye_caruncle",
+            "teeth": "teeth", "tongue": "tongue", "gums": "gums", "saliva": "saliva",
+            "hair": "hair", "eyelashes": "eyelashes", "eyebrows": "eyebrows",
+        }
+        assets: dict[str, str] = {}
+        for surface, preset in presets.items():
+            receipt = self.materials.create_material(
+                f"{name}_{surface.title().replace('_', '')}", preset=preset, folder=folder,
+            )
+            self.materials.update_properties(receipt.asset_id, dict(profile[surface]))
+            assets[surface] = receipt.asset_id
+        compiled = compile_character_surface_material_set(
+            profile, platform="desktop", quality=quality,
+        )
+        return {
+            "schema": profile["schema"], "name": str(name), "quality": str(quality),
+            "materials": assets, "profile": profile, "compiled_bytes": len(compiled),
+        }
+
+    @staticmethod
+    def solve_eye_gaze(left_eye: Sequence[float], right_eye: Sequence[float], target: Sequence[float]) -> dict[str, Any]:
+        return solve_eye_gaze(left_eye, right_eye, target)
+
+    @staticmethod
+    def evaluate_eye_gaze_controls(
+        gaze_solution: Mapping[str, Any], **options: Any,
+    ) -> dict[str, Any]:
+        return eye_gaze_facs_controls(gaze_solution, **options)
+
+    @staticmethod
+    def solve_tongue(joint_count: int, *, curl: float = 0.0, side: float = 0.0, extension: float = 0.0) -> dict[str, Any]:
+        return solve_tongue_chain(joint_count, curl=curl, side=side, extension=extension)
+
+    @staticmethod
+    def solve_tongue_oral_contact(
+        tongue_solution: Mapping[str, Any], **options: Any,
+    ) -> dict[str, Any]:
+        """Constrain a solved tongue against teeth, palate, floor, and mouth corners."""
+        return solve_tongue_oral_contact(tongue_solution, **options)
 
     def ingest_source_asset(
         self, source_path: str | Path, *, type_id: str = "", provider: str = "", name: str = "",
@@ -200,6 +710,24 @@ class TCEditorAPI:
     ):
         return self.source_assets.create_variant_set(
             name, source_asset_id, variants, selection=selection, fallback=fallback,
+        )
+
+    def create_source_reference(
+        self, name: str, target_source_asset_id: str, *, namespace: str = "",
+        variant: str = "", load_mode: str = "loaded", overrides: Mapping[str, Any] | None = None,
+    ):
+        """Create a dependency-tracked DCC/USD source reference."""
+        return self.source_assets.create_reference(
+            name, target_source_asset_id, namespace=namespace, variant=variant,
+            load_mode=load_mode, overrides=overrides,
+        )
+
+    def create_source_dependency_manifest(
+        self, name: str, root_asset_ids: Sequence[str], *, strict: bool = True, notes: str = "",
+    ):
+        """Create and populate a deterministic dependency-closure manifest."""
+        return self.source_assets.create_dependency_manifest(
+            name, root_asset_ids, strict=strict, notes=notes,
         )
 
     def create_dcc_publish_package(
@@ -237,6 +765,10 @@ class TCEditorAPI:
     ) -> DerivedArtifact:
         return self.pipeline_assets.cook(asset_id, platform=platform, quality=quality)
 
+    def execute_pipeline_asset(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Resolve platform/build profiles, bundles, cook/package/patch plans, tests, budgets, presets, and plugins."""
+        return self.pipeline_assets.execute(asset_id, context=context)
+
     def create_rendering_asset(
         self, type_id: str, name: str, *, folder: str | Path = "Assets/Rendering",
         properties: Mapping[str, Any] | None = None,
@@ -256,6 +788,12 @@ class TCEditorAPI:
         self, asset_id: str, *, platform: str = "desktop", quality: str = "high",
     ) -> DerivedArtifact:
         return self.rendering_assets.cook(asset_id, platform=platform, quality=quality)
+
+    def execute_rendering_asset(
+        self, asset_id: str, *, context: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Execute a rendering graph, texture product, lighting profile, pipeline, or bake plan."""
+        return self.rendering_assets.execute(asset_id, context=context)
 
     def create_animation_production_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets/Animation", properties: Mapping[str, Any] | None = None):
         return self.animation_production.create(type_id, name, folder=folder, properties=properties)
@@ -417,6 +955,10 @@ class TCEditorAPI:
     def cook_simulation_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         return self.simulation_assets.cook(asset_id, platform=platform, quality=quality)
 
+    def execute_simulation_asset(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Execute a particle, cache, solver, field, destruction, crowd, or baked-FX product."""
+        return self.simulation_assets.execute(asset_id, context=context)
+
     def create_physics_product(self, type_id: str, name: str, *, folder: str | Path = "Assets/Physics", properties: Mapping[str, Any] | None = None):
         return self.physics_products.create(type_id, name, folder=folder, properties=properties)
 
@@ -432,8 +974,282 @@ class TCEditorAPI:
     def cook_physics_product(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         return self.physics_products.cook(asset_id, platform=platform, quality=quality)
 
+    def execute_physics_product(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Evaluate collision, material masks, joints, destruction, fields, vehicles, or buoyancy."""
+        return self.physics_products.execute(asset_id, context=context)
+
     def create_gameplay_system_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets/Gameplay", properties: Mapping[str, Any] | None = None):
         return self.gameplay_systems.create(type_id, name, folder=folder, properties=properties)
+
+    def create_combat_damage_profile(
+        self, name: str, *, profile_id: str = "", maximum_health: float = 100.0,
+        body_zones: Sequence[Mapping[str, Any]] | None = None,
+        gore_mode: str = "none", properties: Mapping[str, Any] | None = None,
+        folder: str | Path = "Assets/Gameplay/Combat",
+    ):
+        """Create a safe, editable character damage profile with useful humanoid zones."""
+
+        from tech_connector.game_engine.runtime.tc_combat_damage_service import (
+            GORE_MODES, humanoid_damage_profile,
+        )
+
+        selected_gore = str(gore_mode).casefold()
+        if selected_gore not in GORE_MODES:
+            raise ValueError("gore_mode must be none, reduced, or full")
+        values = dict(properties or {})
+        if body_zones is None:
+            default_profile = humanoid_damage_profile(
+                profile_id=str(profile_id or name), gore_mode=selected_gore,
+            )
+            default_zones = []
+            for zone in default_profile.body_zones:
+                row = asdict(zone)
+                # Dismemberment is opt-in after detached mesh and wound-cap assets exist.
+                row["severable"] = False
+                default_zones.append(row)
+            values.setdefault("body_zones", default_zones)
+            values.setdefault("default_zone", default_profile.default_zone)
+        else:
+            values["body_zones"] = [dict(row) for row in body_zones]
+        values.update({
+            "profile_id": str(profile_id or name),
+            "maximum_health": max(1.0, float(maximum_health)),
+            "gore_mode": selected_gore,
+        })
+        return self.gameplay_systems.create(
+            "tc.combat_damage_profile", name, folder=folder, properties=values,
+        )
+
+    def preview_combat_hit(
+        self, profile_asset_id: str, *, hit: Mapping[str, Any], base_damage: float,
+        health: float | None = None, resistance: float = 1.0,
+        gore_mode: str = "",
+    ) -> dict[str, Any]:
+        """Preview one authoritative hit through the same resolver used by validation."""
+
+        context: dict[str, Any] = {
+            "hit": dict(hit), "base_damage": float(base_damage),
+            "resistance": float(resistance),
+        }
+        if health is not None:
+            context["health"] = float(health)
+        if gore_mode:
+            context["gore_mode"] = str(gore_mode).casefold()
+        preview = self.gameplay_systems.preview(profile_asset_id, context=context)
+        if "receipt" not in preview:
+            raise ValueError(f"Asset is not a combat damage profile: {profile_asset_id}")
+        result = dict(preview["receipt"])
+        result["presentation_plan"] = deepcopy(preview.get("presentation_plan") or {})
+        return result
+
+    def configure_combat_body_zone(
+        self, profile_asset_id: str, zone_id: str, *,
+        bone_patterns: Sequence[str] | None = None,
+        damage_multiplier: float | None = None, armor: float | None = None,
+        stagger_multiplier: float | None = None, critical: bool | None = None,
+        severable: bool | None = None, sever_threshold: float | None = None,
+        detached_mesh_asset_id: str | None = None,
+        wound_cap_asset_id: str | None = None,
+        blood_effect_asset_id: str | None = None,
+        impact_effect_asset_id: str | None = None,
+        impact_audio_asset_id: str | None = None,
+        impact_decal_asset_id: str | None = None,
+        blood_decal_asset_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Add or safely edit one hit zone without replacing the rest of the profile."""
+
+        from tech_connector.game_engine.runtime.tc_combat_damage_service import validate_damage_profile
+
+        record = self.database.asset(str(profile_asset_id))
+        if record is None or record.asset_type != "tc.combat_damage_profile":
+            raise ValueError(f"Combat damage profile is unavailable: {profile_asset_id}")
+        identifier = str(zone_id).strip()
+        if not identifier:
+            raise ValueError("zone_id is required")
+        values = self.gameplay_systems.properties(record.asset_id)
+        zones = [dict(row) for row in values.get("body_zones") or () if isinstance(row, Mapping)]
+        index = next((i for i, row in enumerate(zones) if str(row.get("zone_id") or row.get("id")) == identifier), -1)
+        zone = dict(zones[index]) if index >= 0 else {
+            "zone_id": identifier, "bone_patterns": (), "damage_multiplier": 1.0,
+            "armor": 0.0, "stagger_multiplier": 1.0, "critical": False,
+            "severable": False, "sever_threshold": 100.0,
+        }
+        updates = {
+            "damage_multiplier": damage_multiplier, "armor": armor,
+            "stagger_multiplier": stagger_multiplier, "critical": critical,
+            "severable": severable, "sever_threshold": sever_threshold,
+            "detached_mesh_asset_id": detached_mesh_asset_id,
+            "wound_cap_asset_id": wound_cap_asset_id,
+            "blood_effect_asset_id": blood_effect_asset_id,
+            "impact_effect_asset_id": impact_effect_asset_id,
+            "impact_audio_asset_id": impact_audio_asset_id,
+            "impact_decal_asset_id": impact_decal_asset_id,
+            "blood_decal_asset_id": blood_decal_asset_id,
+        }
+        if bone_patterns is not None:
+            zone["bone_patterns"] = [str(value) for value in bone_patterns if str(value)]
+        for key, value in updates.items():
+            if value is not None:
+                zone[key] = value
+        zone["zone_id"] = identifier
+        if index >= 0:
+            zones[index] = zone
+        else:
+            zones.append(zone)
+        candidate = {**values, "body_zones": zones}
+        issues = validate_damage_profile(candidate)
+        if issues:
+            raise ValueError("Invalid combat body zone: " + "; ".join(issues))
+        for reference_key in ("detached_mesh_asset_id", "wound_cap_asset_id", "blood_effect_asset_id",
+                              "impact_effect_asset_id", "impact_audio_asset_id", "impact_decal_asset_id",
+                              "blood_decal_asset_id"):
+            reference = str(zone.get(reference_key) or "")
+            if reference and self.database.asset(reference) is None:
+                raise ValueError(f"{reference_key} does not reference an existing asset: {reference}")
+        return self.gameplay_systems.update(record.asset_id, {"body_zones": zones})
+
+    def set_combat_gore_mode(self, profile_asset_id: str, gore_mode: str) -> dict[str, Any]:
+        """Set none, reduced, or full presentation without changing gameplay damage."""
+
+        selected = str(gore_mode).casefold()
+        if selected not in {"none", "reduced", "full"}:
+            raise ValueError("gore_mode must be none, reduced, or full")
+        return self.gameplay_systems.update(profile_asset_id, {"gore_mode": selected})
+
+    def generate_combat_hit_volumes(
+        self, profile_asset_id: str, skeleton_asset_id: str, *, replace: bool = True,
+    ) -> dict[str, Any]:
+        """Generate editable per-bone combat volumes from a skeleton asset."""
+
+        from tech_connector.game_engine.runtime.tc_combat_damage_service import damage_profile_from_mapping
+        from tech_connector.game_engine.runtime.tc_combat_hit_volume_service import automatic_combat_hit_volumes
+
+        profile_record = self.database.asset(str(profile_asset_id))
+        if profile_record is None or profile_record.asset_type != "tc.combat_damage_profile":
+            raise ValueError(f"Combat damage profile is unavailable: {profile_asset_id}")
+        skeleton_record = self.database.asset(str(skeleton_asset_id))
+        if skeleton_record is None or skeleton_record.asset_type != "tc.skeleton":
+            raise ValueError(f"Skeleton asset is unavailable: {skeleton_asset_id}")
+        skeleton_values = self.properties(skeleton_record.asset_id)
+        bones = list(skeleton_values.get("bones") or skeleton_values.get("hierarchy") or ())
+        if not bones:
+            raise ValueError("Skeleton has no authored bones to generate hit volumes from")
+        profile_values = self.gameplay_systems.properties(profile_record.asset_id)
+        generated = [asdict(volume) for volume in automatic_combat_hit_volumes(
+            damage_profile_from_mapping(profile_values), bones,
+        )]
+        if not generated:
+            raise ValueError("No skeleton bones matched the configured combat body zones")
+        if not replace:
+            existing = [dict(row) for row in profile_values.get("hit_volumes") or () if isinstance(row, Mapping)]
+            existing_ids = {str(row.get("volume_id") or row.get("id") or "") for row in existing}
+            generated = existing + [row for row in generated if row["volume_id"] not in existing_ids]
+        updated = self.gameplay_systems.update(profile_record.asset_id, {
+            "hit_volumes": generated, "skeleton_asset_id": skeleton_record.asset_id,
+        })
+        return {"asset_id": profile_record.asset_id, "skeleton_asset_id": skeleton_record.asset_id,
+                "hit_volumes": deepcopy(updated["hit_volumes"]), "volume_count": len(updated["hit_volumes"])}
+
+    def preview_combat_hit_volumes(self, profile_asset_id: str) -> dict[str, Any]:
+        """Return selectable viewport primitives for the profile's skeletal hit volumes."""
+
+        from tech_connector.game_engine.runtime.tc_combat_damage_service import damage_profile_from_mapping
+        from tech_connector.game_engine.runtime.tc_combat_hit_volume_service import combat_hit_volume_preview
+
+        return combat_hit_volume_preview(damage_profile_from_mapping(
+            self.gameplay_systems.properties(profile_asset_id),
+        ))
+
+    def configure_combat_hit_reaction(
+        self, profile_asset_id: str, reaction_key: str, clip_asset_id: str, *,
+        blend_seconds: float | None = None, cooldown_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        """Assign a directional zone/severity animation with deterministic fallback."""
+
+        record = self.database.asset(str(profile_asset_id))
+        if record is None or record.asset_type != "tc.combat_damage_profile":
+            raise ValueError(f"Combat damage profile is unavailable: {profile_asset_id}")
+        key = str(reaction_key).strip().casefold()
+        if not key:
+            raise ValueError("reaction_key is required")
+        clip_id = str(clip_asset_id).strip()
+        if clip_id and self.database.asset(clip_id) is None:
+            raise ValueError(f"Reaction clip asset is unavailable: {clip_id}")
+        values = self.gameplay_systems.properties(record.asset_id)
+        clips = {str(k): str(v) for k, v in dict(values.get("reaction_clips") or {}).items()}
+        if clip_id:
+            clips[key] = clip_id
+        else:
+            clips.pop(key, None)
+        updates: dict[str, Any] = {"reaction_clips": clips}
+        if blend_seconds is not None:
+            if float(blend_seconds) < 0.0: raise ValueError("blend_seconds cannot be negative")
+            updates["reaction_blend_seconds"] = float(blend_seconds)
+        if cooldown_seconds is not None:
+            if float(cooldown_seconds) < 0.0: raise ValueError("cooldown_seconds cannot be negative")
+            updates["reaction_cooldown_seconds"] = float(cooldown_seconds)
+        return self.gameplay_systems.update(record.asset_id, updates)
+
+    def create_item_definition(
+        self, name: str, *, item_id: str, category: str = "misc",
+        max_stack: int = 1, properties: Mapping[str, Any] | None = None,
+        folder: str | Path = "Assets/Gameplay/Items",
+    ):
+        """Create an editable pickup/equipment definition for native runtime items."""
+
+        values = dict(properties or {})
+        values.update({
+            "item_id": str(item_id), "category": str(category),
+            "max_stack": max(1, int(max_stack)),
+        })
+        return self.gameplay_systems.create(
+            "tc.item_definition", name, folder=folder, properties=values,
+        )
+
+    def create_inventory_definition(
+        self, name: str, *, capacity: int = 20,
+        slots: Sequence[Mapping[str, Any]] | None = None,
+        quick_slots: Sequence[Mapping[str, Any]] | None = None,
+        ability_slots: Sequence[Mapping[str, Any]] | None = None,
+        assignments: Sequence[Mapping[str, Any]] = (),
+        properties: Mapping[str, Any] | None = None,
+        folder: str | Path = "Assets/Gameplay/Inventory",
+    ):
+        """Create an inventory with explicit equipment-slot rules."""
+
+        values = dict(properties or {})
+        values["capacity"] = max(1, int(capacity))
+        if slots is not None:
+            values["slots"] = [dict(row) for row in slots]
+        if quick_slots is not None:
+            values["quick_slots"] = [dict(row) for row in quick_slots]
+        if ability_slots is not None:
+            values["ability_slots"] = [dict(row) for row in ability_slots]
+        values["assignments"] = [dict(row) for row in assignments]
+        return self.gameplay_systems.create(
+            "tc.inventory_definition", name, folder=folder, properties=values,
+        )
+
+    def assign_inventory_slot(
+        self, inventory_asset_id: str, slot_id: str, content_asset_id: str, *, quantity: int = 1,
+    ) -> dict[str, Any]:
+        """Put an item or ability into a held, quick-access, or ability slot."""
+
+        return self.gameplay_systems.assign_loadout_slot(
+            inventory_asset_id, slot_id, content_asset_id, quantity=quantity,
+        )
+
+    def clear_inventory_slot(self, inventory_asset_id: str, slot_id: str) -> dict[str, Any]:
+        return self.gameplay_systems.clear_loadout_slot(inventory_asset_id, slot_id)
+
+    def swap_inventory_slots(
+        self, inventory_asset_id: str, first_slot_id: str, second_slot_id: str,
+    ) -> dict[str, Any]:
+        """Swap two held-item/ability slots in one safe edit."""
+
+        return self.gameplay_systems.swap_loadout_slots(
+            inventory_asset_id, first_slot_id, second_slot_id,
+        )
 
     def get_gameplay_system_asset(self, asset_id: str) -> dict[str, Any]:
         return self.gameplay_systems.properties(asset_id)
@@ -555,6 +1371,10 @@ class TCEditorAPI:
     def cook_ui_2d_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         return self.ui_2d_assets.cook(asset_id, platform=platform, quality=quality)
 
+    def execute_ui_2d_asset(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Resolve UI, font, localization, sprite, tile, cursor, or accessibility runtime data."""
+        return self.ui_2d_assets.execute(asset_id, context=context)
+
     def create_audio_production_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets/Audio", properties: Mapping[str, Any] | None = None):
         return self.audio_production.create(type_id, name, folder=folder, properties=properties)
 
@@ -572,6 +1392,10 @@ class TCEditorAPI:
 
     def cook_audio_production_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         return self.audio_production.cook(asset_id, platform=platform, quality=quality)
+
+    def execute_audio_production_asset(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Evaluate audio graphs, routing, DSP, modulation, dialogue, music, convolution, buses, or capture plans."""
+        return self.audio_production.execute(asset_id, context=context)
 
     def create_media_production_asset(self, type_id: str, name: str, *, folder: str | Path = "Assets/Media", properties: Mapping[str, Any] | None = None):
         return self.media_production.create(type_id, name, folder=folder, properties=properties)
@@ -591,6 +1415,10 @@ class TCEditorAPI:
     def cook_media_production_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         return self.media_production.cook(asset_id, platform=platform, quality=quality)
 
+    def execute_media_production_asset(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Evaluate media timing, selection, optics, color, compositing, or capture plans."""
+        return self.media_production.execute(asset_id, context=context)
+
     def create_canonical_geometry(self, type_id: str, name: str, *, folder: str | Path = "Assets/Geometry", properties: Mapping[str, Any] | None = None):
         return self.canonical_geometry.create(type_id, name, folder=folder, properties=properties)
 
@@ -605,6 +1433,46 @@ class TCEditorAPI:
 
     def cook_canonical_geometry(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         return self.canonical_geometry.cook(asset_id, platform=platform, quality=quality)
+
+    def execute_canonical_geometry(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Evaluate canonical meshes, curves, surfaces, deformation, LOD, instances, volumes, or modeling graphs."""
+        return self.canonical_geometry.execute(asset_id, context=context)
+
+    def inspect_static_mesh_runtime(self, asset_id: str) -> dict[str, Any]:
+        """Decode an imported static mesh into canonical renderable geometry."""
+        return self.static_mesh_runtime.inspect(asset_id)
+
+    def cook_static_mesh_runtime(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
+        """Cook an imported static mesh into a deterministic portable runtime artifact."""
+        return self.static_mesh_runtime.cook(asset_id, platform=platform, quality=quality)
+
+    def execute_static_mesh_runtime(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Execute portable static-mesh queries such as triangle ray intersections."""
+        return self.static_mesh_runtime.execute(asset_id, context=context)
+
+    def inspect_video_runtime(self, asset_id: str) -> dict[str, Any]:
+        """Inspect portable animated GIF/APNG timing and decoded frame metadata."""
+        return self.video_runtime.inspect(asset_id)
+
+    def cook_video_runtime(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
+        """Cook portable animated-image frames into a deterministic runtime artifact."""
+        return self.video_runtime.cook(asset_id, platform=platform, quality=quality)
+
+    def execute_video_runtime(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Sample a portable animated-image video frame at a requested playback time."""
+        return self.video_runtime.execute(asset_id, context=context)
+
+    def inspect_font_runtime(self, asset_id: str, *, size: int = 32) -> dict[str, Any]:
+        """Inspect a TrueType/OpenType font face and its runtime metrics."""
+        return self.font_runtime.inspect(asset_id, size=size)
+
+    def cook_font_runtime(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
+        """Package a TrueType/OpenType font into a deterministic portable runtime artifact."""
+        return self.font_runtime.cook(asset_id, platform=platform, quality=quality)
+
+    def execute_font_runtime(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Rasterize text with a font and return deterministic runtime metrics."""
+        return self.font_runtime.execute(asset_id, context=context)
 
     def content_browser_assets(self, *, query: str = "", collection: str = "") -> tuple[dict[str, Any], ...]:
         """Return authored assets and recognized source files using the same rules as the UI."""
@@ -777,6 +1645,12 @@ class TCEditorAPI:
 
     def compile_world_asset(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         return self.world.compile(asset_id, platform=platform, quality=quality)
+
+    def execute_world_asset(
+        self, asset_id: str, *, context: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Execute portable world-product behavior without opening a play session."""
+        return self.world.execute(asset_id, context=context)
 
     def sculpt_terrain(
         self, asset_id: str, *, center: tuple[float, float], radius: float,
@@ -2372,6 +3246,95 @@ class TCEditorAPI:
     def end_gameplay_class_debug_session(self, session_id: str, *, keep_changes: bool = False) -> dict[str, Any]:
         return self.gameplay_debug_sessions.detach(session_id, keep_changes=keep_changes).to_dict()
 
+    def temporal_debug_capture(self) -> dict[str, Any]:
+        """Capture the shared bounded runtime timeline across participating subsystems."""
+        from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+            default_temporal_debug_recorder,
+        )
+
+        return default_temporal_debug_recorder().capture()
+
+    def temporal_debug_query(
+        self, *, start_frame: int = 0, end_frame: int | None = None,
+        subsystems: Sequence[str] = (), entity_id: str = "",
+        correlation_id: str = "", limit: int = 1000,
+    ) -> list[dict[str, Any]]:
+        """Query a frame range without pausing the editor or runtime producers."""
+        from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+            default_temporal_debug_recorder,
+        )
+
+        return default_temporal_debug_recorder().query(
+            start_frame=start_frame, end_frame=end_frame, subsystems=subsystems,
+            entity_id=entity_id, correlation_id=correlation_id, limit=limit,
+        )
+
+    def temporal_debug_rewind(self, frame: int) -> dict[str, Any]:
+        """Reconstruct the nearest checkpoint and events leading to one runtime frame."""
+        from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+            default_temporal_debug_recorder,
+        )
+
+        return default_temporal_debug_recorder().rewind(frame)
+
+    def temporal_debug_why(self, field_path: str, *, frame: int | None = None) -> dict[str, Any]:
+        """Explain the most recent recorded change to an exact runtime field."""
+        from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+            default_temporal_debug_recorder,
+        )
+
+        return default_temporal_debug_recorder().why(field_path, frame=frame)
+
+    def temporal_debug_frame(self, frame: int) -> dict[str, Any]:
+        """Summarize correlated subsystem and thread work for one runtime frame."""
+        from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+            default_temporal_debug_recorder,
+        )
+
+        return default_temporal_debug_recorder().frame_summary(frame)
+
+    def inspect_network_replication(
+        self, *, entity_id: str = "", correlation_id: str = "", limit: int = 1000,
+    ) -> dict[str, Any]:
+        """Inspect recorded replication, ownership, travel, reconnect, and rollback events."""
+        from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+            default_temporal_debug_recorder,
+        )
+
+        return default_temporal_debug_recorder().network_replication_inspector(
+            entity_id=entity_id, correlation_id=correlation_id, limit=limit,
+        )
+
+    def temporal_debug_memory(self, *, correlation_id: str = "") -> dict[str, Any]:
+        """Summarize recorded allocation and free events for one runtime correlation."""
+        from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+            default_temporal_debug_recorder,
+        )
+
+        return default_temporal_debug_recorder().memory_summary(correlation_id=correlation_id)
+
+    def export_temporal_debug_capture(self, path: str | Path | None = None) -> dict[str, Any]:
+        """Export the shared temporal timeline as a portable JSON capture."""
+        from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+            default_temporal_debug_recorder,
+        )
+
+        target = Path(path).expanduser() if path else (
+            self.project_root / ".tech_connector" / "debug" / "temporal_capture.json"
+        )
+        return default_temporal_debug_recorder().export(target)
+
+    def clear_temporal_debug_capture(self) -> dict[str, Any]:
+        """Clear the bounded temporal timeline without changing project assets."""
+        from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+            default_temporal_debug_recorder,
+        )
+
+        recorder = default_temporal_debug_recorder()
+        before = recorder.capture()
+        recorder.clear()
+        return {"cleared": True, "removed_event_count": before["event_count"], "removed_checkpoint_count": before["checkpoint_count"]}
+
     def begin_native_play_session(
         self, asset_id: str, *, instance_id: str = "NativePreview", session_id: str = "",
         context: Mapping[str, Any] | None = None, selected_entity_id: str = "",
@@ -2561,6 +3524,60 @@ class TCEditorAPI:
     def effect_properties(self, asset_id: str) -> dict[str, Any]:
         return self.effects.properties(asset_id)
 
+    def preview_ai_effect(
+        self, asset_id: str, prompt: str, *, platform: str = "desktop",
+        quality: str = "high", seed: int = 1,
+    ) -> dict[str, Any]:
+        """Preview a prompt-authored native emitter graph without changing the asset."""
+        return propose_fx_from_prompt(
+            prompt, existing=self.effects.properties(asset_id), platform=platform,
+            quality=quality, seed=seed,
+        )
+
+    def apply_ai_effect(self, asset_id: str, proposal: Mapping[str, Any]) -> dict[str, Any]:
+        """Apply an approved AI FX preview with stale-edit protection and rollback."""
+        return apply_fx_proposal(self.effects, asset_id, proposal)
+
+    def undo_ai_effect(self, asset_id: str, receipt: Mapping[str, Any]) -> dict[str, Any]:
+        """Undo one AI FX apply unless the asset has newer edits."""
+        return undo_fx_proposal(self.effects, asset_id, receipt)
+
+    def create_ai_effect(
+        self, name: str, prompt: str, *, platform: str = "desktop", quality: str = "high",
+        seed: int = 1, folder: str | Path = "Assets/Effects",
+    ) -> dict[str, Any]:
+        """Create, preview, validate, and apply a prompt-authored Effect System."""
+        created = self.effects.create(name, preset="sparks", quality=quality, seed=seed, folder=folder)
+        proposal = self.preview_ai_effect(created.asset_id, prompt, platform=platform, quality=quality, seed=seed)
+        try:
+            receipt = self.apply_ai_effect(created.asset_id, proposal)
+        except Exception:
+            # Keep the created, valid starter asset recoverable instead of deleting user data.
+            raise
+        return {"asset_id": created.asset_id, "proposal": proposal, "receipt": receipt}
+
+    def preview_ai_effect_media(
+        self, asset_id: str, prompt: str, *, seed: int = 1, resolution: int = 256,
+        frame_count: int = 16,
+    ) -> dict[str, Any]:
+        """Preview production media generation without writing source files or assets."""
+        return preview_fx_media_generation(
+            prompt, self.effects.properties(asset_id), seed=seed,
+            resolution=resolution, frame_count=frame_count,
+        )
+
+    def generate_ai_effect_media(
+        self, asset_id: str, proposal: Mapping[str, Any], *,
+        folder: str | Path = "Assets/Effects/Generated",
+    ) -> dict[str, Any]:
+        """Generate, import, validate, and wire native FX media assets."""
+        return generate_and_wire_fx_media(
+            self.project_root, self.database, self.effects, asset_id, proposal, folder=folder,
+        )
+
+    def undo_ai_effect_media(self, asset_id: str, receipt: Mapping[str, Any]) -> dict[str, Any]:
+        return undo_fx_media_wiring(self.effects, asset_id, receipt)
+
     def set_effect_properties(self, asset_id: str, values: Mapping[str, Any], *, replace: bool = False) -> dict[str, Any]:
         return self.effects.update(asset_id, values, replace=replace)
 
@@ -2658,6 +3675,60 @@ class TCEditorAPI:
 
     def estimate_effect_cost(self, asset_id: str, *, quality: str = "high") -> dict[str, Any]:
         return self.effects.estimate(asset_id, quality=quality).to_dict()
+
+    def effect_debugger_capabilities(self) -> dict[str, Any]:
+        """Describe native FX tracing, inspection, profiling, and breakpoints."""
+        from tech_connector.game_engine.runtime.tc_fx_debugger_service import (
+            fx_debugger_capabilities,
+        )
+
+        return fx_debugger_capabilities()
+
+    def debug_effect_system(
+        self,
+        asset_id: str,
+        *,
+        frame_count: int = 60,
+        frame_rate: float = 60.0,
+        breakpoints: Iterable[Mapping[str, Any]] = (),
+        particle_limit: int = 256,
+        capture_every: int = 1,
+    ) -> dict[str, Any]:
+        """Trace an authored effect through the same runtime used by Garden."""
+        from tech_connector.game_engine.runtime.tc_fx_debugger_service import (
+            run_fx_debug_session,
+        )
+
+        return run_fx_debug_session(
+            self.effects.properties(asset_id),
+            frame_count=frame_count,
+            frame_rate=frame_rate,
+            breakpoints=breakpoints,
+            particle_limit=particle_limit,
+            capture_every=capture_every,
+        )
+
+    def inspect_effect_particles(
+        self,
+        debug_session: Mapping[str, Any],
+        *,
+        frame: int = -1,
+        emitter_id: str = "",
+        attributes: Sequence[str] = (),
+        limit: int = 256,
+    ) -> dict[str, Any]:
+        """Filter the bounded particle table captured by the FX debugger."""
+        from tech_connector.game_engine.runtime.tc_fx_debugger_service import (
+            inspect_fx_particles,
+        )
+
+        return inspect_fx_particles(
+            debug_session,
+            frame=frame,
+            emitter_id=emitter_id,
+            attributes=attributes,
+            limit=limit,
+        )
 
     def cook_effect_system(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         return self.effects.cook(asset_id, platform=platform, quality=quality)
@@ -3110,6 +4181,10 @@ class TCEditorAPI:
         """Return visible named buttons in deterministic keyboard/gamepad focus order."""
         return self.ui_documents.focus_order(asset_id, viewport=viewport)
 
+    def execute_ui_document(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Evaluate a UI runtime frame with bindings and pointer/gamepad activation."""
+        return self.ui_documents.execute(asset_id, context=context)
+
     def cook_ui_document(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         """Store a layout preview artifact; this does not qualify runtime UI rendering."""
         return self.ui_documents.cook(asset_id, platform=platform, quality=quality)
@@ -3437,6 +4512,12 @@ class TCEditorAPI:
         return self.rig_assets.build_corrective_transfer_package(
             blend_shape_rig_asset_id, destinations=destinations, vertex_count=vertex_count,
         )
+
+    def build_facial_asset_transfer_package(
+        self, facial_rig_asset_id: str, destination: str,
+    ) -> dict[str, Any]:
+        """Validate and package a saved facial asset without dropping dependent layers."""
+        return self.rig_assets.build_facial_transfer_package(facial_rig_asset_id, destination)
 
     def update_first_class_rig_asset(
         self, asset_id: str, values: Mapping[str, Any], *, replace: bool = False,
@@ -3849,6 +4930,16 @@ class TCEditorAPI:
             metadata={"platform": platform, "quality": quality}, extension=".tcrigbin",
         )
 
+    def execute_rig_asset(
+        self, asset_id: str, *, context: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Evaluate a portable first-class rig asset without its source DCC."""
+
+        record = self.database.asset(asset_id)
+        if record is None or record.asset_type not in RIG_ASSET_TYPES:
+            raise ValueError(f"Asset is not an executable first-class rig asset: {asset_id}")
+        return self.rig_assets.execute(asset_id, context=context)
+
     def create_skeleton(
         self, name: str, *, bones: Iterable[Mapping[str, Any]], sockets: Iterable[Mapping[str, Any]] = (),
         retarget_pose: Mapping[str, Any] | None = None, preserve_bones: Iterable[str] = (),
@@ -4011,7 +5102,7 @@ class TCEditorAPI:
     ):
         properties = {"groom_id": str(groom_id), "target_skeletal_mesh_id": str(target_skeletal_mesh_id),
                       "source_skeletal_mesh_id": str(source_skeletal_mesh_id), "root_count": 0,
-                      "root_projections": [], "maximum_projection_distance": 0.05,
+                      "root_projections": [], "root_influences": [], "maximum_projection_distance": 0.05,
                       "binding_mode": str(binding_mode)}
         receipt = self.assets.create_asset("tc.groom_binding", name, folder=folder, properties=properties)
         dependencies = [(str(groom_id), "groom"), (str(target_skeletal_mesh_id), "target_skeletal_mesh")]
@@ -4027,15 +5118,74 @@ class TCEditorAPI:
         self.set_properties(asset_id, {"lod_mode": "auto", "lods": lods})
         return lods
 
+    def configure_groom_simulation(
+        self, asset_id: str, group_name: str, *, enabled: bool = True,
+        solver: str = "", cluster_count: int = 1,
+        bend_stiffness: float | None = None, damping: float | None = None,
+        gravity_scale: float | None = None, maximum_displacement: float | None = None,
+        collision_radius: float | None = None,
+    ) -> dict[str, Any]:
+        """Configure bounded per-group or spatially clustered native Groom motion."""
+
+        record = self.database.asset(asset_id)
+        if record is None or record.asset_type != "tc.groom":
+            raise ValueError(f"Asset is not a Groom: {asset_id}")
+        properties = self.properties(asset_id)
+        groups = [deepcopy(dict(row or {})) for row in properties.get("groups") or ()]
+        target = next((row for row in groups if str(row.get("name") or "") == str(group_name)), None)
+        if target is None:
+            raise KeyError(f"Groom group does not exist: {group_name}")
+        simulation = deepcopy(dict(target.get("simulation") or {}))
+        simulation.update({"enabled": bool(enabled), "cluster_count": int(cluster_count)})
+        if str(solver).strip():
+            simulation["solver"] = str(solver).strip()
+        for key, value in (
+            ("bend_stiffness", bend_stiffness), ("damping", damping),
+            ("gravity_scale", gravity_scale), ("maximum_displacement", maximum_displacement),
+            ("collision_radius", collision_radius),
+        ):
+            if value is not None:
+                simulation[key] = float(value)
+        target["simulation"] = simulation
+        candidate = {**properties, "groups": groups}
+        errors = [issue for issue in validate_groom_properties(candidate) if issue.severity == "error"]
+        if errors:
+            raise ValueError("Groom simulation is invalid: " + "; ".join(issue.message for issue in errors))
+        self.set_properties(asset_id, {"groups": groups})
+        return {
+            "asset_id": asset_id, "group": str(group_name),
+            "simulation": deepcopy(simulation),
+            "runtime_summary": groom_runtime_geometry_summary(candidate),
+        }
+
     def project_groom_binding(
         self, asset_id: str, roots: Sequence[Sequence[float]], vertices: Sequence[Sequence[float]],
-        triangles: Sequence[Sequence[int]],
+        triangles: Sequence[Sequence[int]], *,
+        root_joint_weights: Sequence[Mapping[str, float]] | None = None,
     ) -> list[dict[str, Any]]:
         record = self.database.asset(asset_id)
         if record is None or record.asset_type != "tc.groom_binding":
             raise ValueError(f"Asset is not a Groom Binding: {asset_id}")
         projections = project_groom_roots(roots, vertices, triangles)
-        self.set_properties(asset_id, {"root_count": len(roots), "root_projections": projections})
+        updates: dict[str, Any] = {"root_count": len(roots), "root_projections": projections}
+        if root_joint_weights is not None:
+            if len(root_joint_weights) != len(roots):
+                raise ValueError("Every Groom root needs one joint-weight mapping.")
+            influences: list[dict[str, Any]] = []
+            for index, raw in enumerate(root_joint_weights):
+                authored = {str(joint): float(value) for joint, value in dict(raw).items()}
+                if any(not joint or not math.isfinite(value) or value < 0.0 for joint, value in authored.items()):
+                    raise ValueError(f"Groom root {index} has invalid joint weights.")
+                weights = {joint: value for joint, value in authored.items() if value > 0.0}
+                total = sum(weights.values())
+                if not weights or len(weights) > 8 or not math.isfinite(total) or total <= 0.0:
+                    raise ValueError(f"Groom root {index} has invalid joint weights.")
+                influences.append({
+                    "root": index,
+                    "weights": {joint: value / total for joint, value in weights.items()},
+                })
+            updates["root_influences"] = influences
+        self.set_properties(asset_id, updates)
         return projections
 
     def validate_groom(self, asset_id: str) -> list[dict[str, Any]]:
@@ -4045,6 +5195,127 @@ class TCEditorAPI:
         if record is None or record.asset_type not in validators:
             raise ValueError(f"Asset is not a Groom, Groom Binding, or Hair Material: {asset_id}")
         return [issue.__dict__.copy() for issue in validators[record.asset_type](self.properties(asset_id))]
+
+    def qualify_groom_runtime_geometry(self, asset_id: str) -> dict[str, Any]:
+        """Report whether a Groom contains real strands and every configured fallback."""
+
+        record = self.database.asset(asset_id)
+        if record is None or record.asset_type != "tc.groom":
+            raise ValueError(f"Asset is not a Groom: {asset_id}")
+        properties = self.properties(asset_id)
+        summary = groom_runtime_geometry_summary(properties)
+        summary["issues"] = [
+            issue.__dict__.copy() for issue in validate_runtime_groom_geometry(properties)
+        ]
+        return summary
+
+    def create_runtime_groom_descriptor(
+        self, asset_id: str, *, name: str = "", representation: str = "auto",
+        transform: Mapping[str, Any] | None = None, material: Mapping[str, Any] | None = None,
+        binding_asset_id: str = "", parent: str = "",
+        position_offset: Sequence[float] = (0.0, 0.0, 0.0),
+        rotation_offset: Sequence[float] = (0.0, 0.0, 0.0),
+        platform: str = "desktop", quality: str = "high",
+        gravity_scale: float = 0.12, maximum_displacement: float = 0.18,
+        collision_radius: float = 0.08,
+        collision_spheres: Sequence[Mapping[str, Any]] = (),
+        collision_sdfs: Sequence[Mapping[str, Any]] = (),
+    ) -> dict[str, Any]:
+        """Cook a qualified Groom and return its runtime-world attachment row."""
+
+        record = self.database.asset(asset_id)
+        if record is None or record.asset_type != "tc.groom":
+            raise ValueError(f"Asset is not a Groom: {asset_id}")
+        qualification = self.qualify_groom_runtime_geometry(asset_id)
+        if not qualification["geometry_complete"]:
+            codes = ", ".join(str(issue.get("code") or "invalid_geometry") for issue in qualification["issues"])
+            raise ValueError(f"Groom is not runtime-ready: {codes}")
+        selected = str(representation or "auto").strip().casefold()
+        if selected not in {"auto", "strands", "cards", "mesh"}:
+            raise ValueError("Groom representation must be auto, strands, cards, or mesh.")
+        motion_values = (
+            float(gravity_scale), float(maximum_displacement), float(collision_radius),
+        )
+        if not all(math.isfinite(value) for value in motion_values):
+            raise ValueError("Groom motion settings must be finite numbers.")
+        if (
+            not 0.0 <= motion_values[0] <= 2.0
+            or not 0.001 <= motion_values[1] <= 2.0
+            or not 0.0 <= motion_values[2] <= 1.0
+        ):
+            raise ValueError("Groom motion settings exceed their safe runtime ranges.")
+        artifact = self.cook_groom(asset_id, platform=platform, quality=quality)
+        descriptor = {
+            "name": str(name).strip() or record.source_path.stem.split(".")[0],
+            "source": str(artifact.path), "representation": selected,
+            "transform": dict(transform or {}), "material": dict(material or {}),
+        }
+        descriptor.update({
+            "gravity_scale": motion_values[0],
+            "maximum_displacement": motion_values[1],
+            "collision_radius": motion_values[2],
+        })
+        if len(collision_spheres) > 16:
+            raise ValueError("A runtime Groom supports at most 16 collision spheres.")
+        normalized_spheres: list[dict[str, Any]] = []
+        for index, raw in enumerate(collision_spheres):
+            sphere = dict(raw or {})
+            center = [float(value) for value in sphere.get("center", (0.0, 0.0, 0.0))]
+            radius = float(sphere.get("radius", 0.08))
+            if len(center) != 3 or not all(math.isfinite(value) for value in center):
+                raise ValueError(f"Groom collision sphere {index} needs a finite 3D center.")
+            if not math.isfinite(radius) or not 0.001 <= radius <= 2.0:
+                raise ValueError(f"Groom collision sphere {index} has an invalid radius.")
+            normalized_spheres.append({
+                "joint_id": str(sphere.get("joint_id") or ""),
+                "center": center, "radius": radius,
+            })
+        descriptor["collision_spheres"] = normalized_spheres
+        if len(collision_sdfs) > 4:
+            raise ValueError("A runtime Groom supports at most four sampled collision SDFs.")
+        normalized_sdfs: list[dict[str, Any]] = []
+        for index, raw in enumerate(collision_sdfs):
+            sdf = dict(raw or {})
+            center = [float(value) for value in sdf.get("center", (0.0, 0.0, 0.0))]
+            half_extents = [float(value) for value in sdf.get("half_extents", (0.25, 0.25, 0.25))]
+            dimensions = [int(value) for value in sdf.get("dimensions", ())]
+            distances = [float(value) for value in sdf.get("distances", ())]
+            if len(center) != 3 or not all(math.isfinite(value) for value in center):
+                raise ValueError(f"Groom collision SDF {index} needs a finite 3D center.")
+            if len(half_extents) != 3 or not all(math.isfinite(value) and 0.001 <= value <= 10.0 for value in half_extents):
+                raise ValueError(f"Groom collision SDF {index} needs positive bounded half extents.")
+            if len(dimensions) != 3 or any(value < 2 or value > 32 for value in dimensions):
+                raise ValueError(f"Groom collision SDF {index} dimensions must each be between 2 and 32.")
+            sample_count = math.prod(dimensions)
+            if sample_count > 32_768 or len(distances) != sample_count:
+                raise ValueError(f"Groom collision SDF {index} needs exactly one bounded sample per voxel.")
+            if not all(math.isfinite(value) and abs(value) <= 10.0 for value in distances):
+                raise ValueError(f"Groom collision SDF {index} contains invalid signed distances.")
+            normalized_sdfs.append({
+                "joint_id": str(sdf.get("joint_id") or ""), "center": center,
+                "half_extents": half_extents, "dimensions": dimensions, "distances": distances,
+            })
+        descriptor["collision_sdfs"] = normalized_sdfs
+        if binding_asset_id:
+            binding = self.database.asset(str(binding_asset_id))
+            if binding is None or binding.asset_type != "tc.groom_binding":
+                raise ValueError(f"Asset is not a Groom Binding: {binding_asset_id}")
+            binding_properties = self.properties(binding.asset_id)
+            if str(binding_properties.get("groom_id") or "") != str(asset_id):
+                raise ValueError("Groom Binding references a different Groom asset.")
+            descriptor["binding_source"] = str(
+                self.cook_groom(binding.asset_id, platform=platform, quality=quality).path
+            )
+        if str(parent).strip():
+            if len(position_offset) != 3 or len(rotation_offset) != 3:
+                raise ValueError("Groom attachment offsets must contain three values.")
+            descriptor["attachment"] = {
+                "parent": str(parent).strip(),
+                "position_offset": [float(value) for value in position_offset],
+                "rotation_offset": [float(value) for value in rotation_offset],
+                "inherit_rotation": True,
+            }
+        return descriptor
 
     def cook_groom(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         record = self.database.asset(asset_id)
@@ -4863,21 +6134,35 @@ class TCEditorAPI:
     def capability_contract(self) -> dict[str, Any]:
         return {
             "schema": "tech_connector.editor_python_api.v1",
+            "platform_operations": ["build_runtime_player", "build_android_debug_apk", "build_android_debug_app_bundle", "qualify_android_runtime", "qualify_android_apk", "qualify_android_app_bundle", "qualify_web_runtime", "qualify_web_browser_matrix", "assess_runtime_platform_matrix"],
             "asset_operations": ["create_asset", "import_asset", "reimport_asset", "properties", "set_properties", "add_asset_array_reference", "remove_asset_array_reference", "cook", "export_assets", "asset_conversion_coverage", "asset_dependency_graph", "plan_asset_reference_replacement", "replace_asset_references", "plan_bulk_asset_operation", "execute_bulk_asset_operation"],
-            "source_operations": ["ingest_source_asset", "create_source_variant_set", "create_dcc_publish_package", "validate_source_asset", "cook_source_asset"],
-            "pipeline_operations": ["create_pipeline_asset", "get_pipeline_asset", "update_pipeline_asset", "validate_pipeline_asset", "cook_pipeline_asset"],
-            "rendering_operations": ["create_rendering_asset", "get_rendering_asset", "update_rendering_asset", "validate_rendering_asset", "cook_rendering_asset"],
+            "source_operations": ["ingest_source_asset", "create_source_reference", "create_source_dependency_manifest", "create_source_variant_set", "create_dcc_publish_package", "validate_source_asset", "cook_source_asset"],
+            "pipeline_operations": ["create_pipeline_asset", "get_pipeline_asset", "update_pipeline_asset", "validate_pipeline_asset", "cook_pipeline_asset", "execute_pipeline_asset"],
+            "rendering_operations": ["create_rendering_asset", "get_rendering_asset", "update_rendering_asset", "validate_rendering_asset", "cook_rendering_asset", "execute_rendering_asset"],
             "animation_production_operations": ["create_animation_production_asset", "get_animation_production_asset", "update_animation_production_asset", "validate_animation_production_asset", "execute_animation_production_asset", "cook_animation_production_asset", "create_motion_matching_schema", "add_motion_matching_schema_channel", "create_motion_matching_database", "inspect_motion_matching_database", "add_motion_matching_animation", "remove_motion_matching_animation", "add_motion_matching_state_animations", "set_motion_matching_database_property"],
-            "simulation_asset_operations": ["create_simulation_asset", "ingest_simulation_products", "get_simulation_asset", "update_simulation_asset", "validate_simulation_asset", "cook_simulation_asset"],
-            "physics_product_operations": ["create_physics_product", "get_physics_product", "update_physics_product", "validate_physics_product", "cook_physics_product"],
-            "gameplay_system_operations": ["create_gameplay_system_asset", "get_gameplay_system_asset", "update_gameplay_system_asset", "validate_gameplay_system_asset", "author_behavior_wait_graph", "author_behavior_task_graph", "preview_gameplay_system_asset", "execute_gameplay_system_asset", "cook_gameplay_system_asset"],
-            "ui_2d_asset_operations": ["create_ui_2d_asset", "get_ui_2d_asset", "update_ui_2d_asset", "validate_ui_2d_asset", "preview_ui_2d_asset", "cook_ui_2d_asset"],
-            "audio_production_operations": ["create_audio_production_asset", "get_audio_production_asset", "update_audio_production_asset", "validate_audio_production_asset", "preview_audio_production_asset", "cook_audio_production_asset"],
-            "media_production_operations": ["create_media_production_asset", "get_media_production_asset", "update_media_production_asset", "validate_media_production_asset", "preview_media_production_asset", "cook_media_production_asset"],
-            "canonical_geometry_operations": ["create_canonical_geometry", "get_canonical_geometry", "update_canonical_geometry", "validate_canonical_geometry", "cook_canonical_geometry"],
-            "ui_operations": ["create_ui_document", "update_ui_document", "validate_ui_document", "preview_ui_document", "ui_focus_order", "cook_ui_document"],
+            "simulation_asset_operations": ["create_simulation_asset", "ingest_simulation_products", "get_simulation_asset", "update_simulation_asset", "validate_simulation_asset", "cook_simulation_asset", "execute_simulation_asset", "gpu_compute_capabilities"],
+            "physics_product_operations": ["create_physics_product", "get_physics_product", "update_physics_product", "validate_physics_product", "cook_physics_product", "execute_physics_product"],
+            "gameplay_system_operations": ["create_gameplay_system_asset", "create_combat_damage_profile", "configure_combat_body_zone", "generate_combat_hit_volumes", "preview_combat_hit_volumes", "configure_combat_hit_reaction", "set_combat_gore_mode", "preview_combat_hit", "create_item_definition", "create_inventory_definition", "assign_inventory_slot", "clear_inventory_slot", "swap_inventory_slots", "get_gameplay_system_asset", "update_gameplay_system_asset", "validate_gameplay_system_asset", "author_behavior_wait_graph", "author_behavior_task_graph", "preview_gameplay_system_asset", "execute_gameplay_system_asset", "cook_gameplay_system_asset"],
+            "ui_2d_asset_operations": ["create_ui_2d_asset", "get_ui_2d_asset", "update_ui_2d_asset", "validate_ui_2d_asset", "preview_ui_2d_asset", "cook_ui_2d_asset", "execute_ui_2d_asset"],
+            "audio_production_operations": ["create_audio_production_asset", "get_audio_production_asset", "update_audio_production_asset", "validate_audio_production_asset", "preview_audio_production_asset", "cook_audio_production_asset", "execute_audio_production_asset"],
+            "media_production_operations": ["create_media_production_asset", "get_media_production_asset", "update_media_production_asset", "validate_media_production_asset", "preview_media_production_asset", "cook_media_production_asset", "execute_media_production_asset"],
+            "canonical_geometry_operations": ["create_canonical_geometry", "get_canonical_geometry", "update_canonical_geometry", "validate_canonical_geometry", "cook_canonical_geometry", "execute_canonical_geometry"],
+            "static_mesh_runtime_operations": ["inspect_static_mesh_runtime", "cook_static_mesh_runtime", "execute_static_mesh_runtime"],
+            "video_runtime_operations": ["inspect_video_runtime", "cook_video_runtime", "execute_video_runtime"],
+            "font_runtime_operations": ["inspect_font_runtime", "cook_font_runtime", "execute_font_runtime"],
+            "game_project_discovery_operations": ["available_game_project_name", "game_project_name_availability", "get_device_template_target_contract", "qualify_device_template_matrix", "list_native_maps"],
+            "input_authoring_operations": ["create_input_action", "add_input_mapping"],
+            "gameplay_reflection_operations": ["add_gameplay_custom_events", "add_gameplay_import_variables", "inspect_asset_reflection", "inspect_data_table"],
+            "rigging_facial_operations": ["build_facial_dcc_application_plan", "build_facial_dcc_transfer_package", "build_modular_fk_control_rig", "calibrate_facial_corrective_joint_rig", "character_surface_material_profile", "compile_character_surface_bindings", "compile_facial_evaluation_plan", "create_character_surface_materials", "create_control_rig_from_asset", "create_facs_facial_rig", "create_ik_retargeter_from_template", "create_pose_space_deformer", "create_verified_ik_rig", "create_viseme_curves", "evaluate_character_surface_material_profile", "evaluate_eye_gaze_controls", "evaluate_eye_pupil_adaptation", "evaluate_facial_corrective_joint_rig", "evaluate_facial_performance", "evaluate_facial_wrinkles", "evaluate_facs_facial_rig", "evaluate_pose_space_deformer", "evaluate_viseme_curves", "facial_corrective_joint_catalog", "facial_expression_controls", "facs_control_catalog", "facs_transfer_contract", "inspect_bone_hierarchy", "inspect_ik_retargeter", "inspect_ik_rig", "inspect_retarget_asset", "inspect_skeletal_bones", "inspect_skeletal_sockets", "list_skeletal_import_targets", "plan_character_surface_bindings", "qualify_action_motion_facial", "resolve_character_surface_material_lod", "resolve_facial_control_interactions", "solve_eye_gaze", "solve_tongue", "solve_tongue_oral_contact", "validate_character_surface_bindings", "validate_character_surface_material_profile", "validate_facial_dcc_transfer_package", "verify_facial_dcc_readback"],
+            "advanced_material_operations": ["create_material_from_spec", "create_parameterized_pbr_material"],
+            "sound_inspection_operations": ["inspect_sound_cue"],
+            "physics_profile_operations": ["list_physics_profiles"],
+            "distributed_network_operations": ["create_distributed_network_host_receipt", "create_distributed_network_plan", "execute_distributed_network_host_plan", "qualify_distributed_network_receipts"],
+            "production_shipping_operations": ["qualify_production_shipping_parity", "sign_windows_shipping_package"],
+            "animation_review_operations": ["create_animation_fx_human_review", "complete_animation_fx_human_review", "evaluate_animation_fx_human_reviews"],
+            "ui_operations": ["create_ui_document", "update_ui_document", "validate_ui_document", "preview_ui_document", "ui_focus_order", "cook_ui_document", "execute_ui_document"],
             "content_browser_operations": ["content_browser_assets", "content_browser_search_help", "content_browser_collections", "save_content_browser_collection", "delete_content_browser_collection", "queue_asset_imports", "process_asset_import_queue", "cancel_asset_import", "asset_revision_history", "asset_source_control_status", "asset_source_control_history", "perforce_changelists", "perforce_asset_action", "content_browser_reference_health", "repair_content_browser_references", "qualify_content_browser"],
-            "launch_operations": ["capability_report", "audit_launch_readiness", "assess_unreal_parity", "qualify_animation_gameplay_ai", "preview_cloud_model_parity", "qualify_cloud_model_parity", "assess_runtime_platform_matrix", "qualify_playable_project", "qualify_template_task_parity", "qualify_template_visual_performance", "qualify_production_soak_golden", "qualify_realtime_fx", "qualify_world_production", "qualify_production_large_world_parity", "qualify_world_physics_runtime", "qualify_networked_runtime", "qualify_packaged_multi_client_transport", "qualify_packaged_network_scale", "qualify_packaged_client_reconnect", "qualify_packaged_impaired_transport", "qualify_packaged_session_travel", "create_shipping_package_manifest", "verify_shipping_package", "stage_shipping_package_update", "apply_staged_shipping_update", "rollback_shipping_update", "qualify_renderer_visibility_runtime", "qualify_cpu_skinning_runtime", "qualify_native_asset_runtime", "qualify_maya_unreal_runtime", "qualify_content_production", "qualify_capability_evidence", "qualify_dcc_release"],
+            "launch_operations": ["capability_report", "competitive_readiness_report", "industry_readiness_report", "audit_launch_readiness", "assess_unreal_parity", "qualify_animation_gameplay_ai", "preview_cloud_model_parity", "qualify_cloud_model_parity", "assess_runtime_platform_matrix", "qualify_playable_project", "qualify_template_runtime_contracts", "qualify_combat_templates", "create_template_playtest_campaign", "create_combat_playtest_campaign", "create_template_playtest_session", "evaluate_template_playtests", "evaluate_combat_playtests", "qualify_template_task_parity", "qualify_template_visual_performance", "qualify_production_soak_golden", "qualify_realtime_fx", "qualify_fx_authoring", "qualify_character_production", "qualify_world_production", "qualify_production_large_world_parity", "qualify_world_physics_runtime", "qualify_networked_runtime", "qualify_fighting_rollback_runtime", "qualify_multiplayer_session_continuity", "qualify_combat_replication_runtime", "qualify_temporal_debug_runtime", "capture_local_crash_report", "create_symbol_manifest", "qualify_crash_reporting_runtime", "create_release_channel_manifest", "release_update_decision", "qualify_release_channel_runtime", "qualify_packaged_multi_client_transport", "qualify_packaged_network_scale", "qualify_packaged_client_reconnect", "qualify_packaged_impaired_transport", "qualify_packaged_session_travel", "create_shipping_package_manifest", "verify_shipping_package", "stage_shipping_package_update", "apply_staged_shipping_update", "rollback_shipping_update", "qualify_renderer_visibility_runtime", "qualify_cpu_skinning_runtime", "qualify_gpu_morph_runtime", "qualify_native_asset_runtime", "qualify_maya_unreal_runtime", "qualify_content_production", "qualify_capability_evidence", "qualify_release_regression", "qualify_maya_versions", "qualify_dcc_release"],
             "prefab_operations": ["create_prefab", "create_prefab_variant", "resolve_prefab", "instantiate_prefab", "apply_prefab_overrides", "revert_prefab_overrides", "validate_prefab", "cook_prefab"],
             "material_operations": ["material_presets", "create_material", "apply_material_preset", "create_material_instance", "resolve_material", "set_material_instance_overrides", "revert_material_instance_overrides", "assign_material_texture", "material_graph_statistics", "validate_material", "cook_material"],
             "shader_operations": ["create_shader_graph", "validate_shader_graph", "compile_shader_graph", "shader_backend_capabilities"],
@@ -4892,24 +6177,24 @@ class TCEditorAPI:
             "locomotion_operations": ["create_locomotion_controller", "validate_locomotion_controller", "cook_locomotion_controller"],
             "pose_operations": ["create_pose_asset", "preview_skeleton_pose_update", "update_skeleton_pose_from_asset"],
             "engine_conversion_operations": ["engine_conversion_coverage", "convert_engine_asset_batch"],
-            "animation_operations": ["create_animation_clip", "create_blend_space", "create_animation_mask", "create_animation_controller", "animation_properties", "set_animation_properties", "get_animation_state_machine", "add_animation_state_machine", "add_animation_state", "rename_animation_state", "delete_animation_state", "add_animation_transition", "set_animation_transition", "delete_animation_transition", "set_animation_state_motion", "add_animation_event", "set_animation_slot", "find_compatible_animation_assets", "resolve_animation_target", "inspect_imported_animation_pipeline", "retarget_imported_animations_if_needed", "report_animation_pipeline_assets", "validate_animation_asset", "evaluate_blend_space", "evaluate_animation_controller", "cook_animation_asset", "convert_unreal_animation", "convert_unity_animation", "convert_animation_export_file", "convert_live_unity_animation", "convert_live_unreal_animation", "export_animation_interchange", "import_animation_interchange"],
+            "animation_operations": ["preview_animation_assist", "apply_animation_assist", "undo_animation_assist", "train_animation_assistant_model", "preview_learned_animation_pose", "generate_animation_inbetweens", "apply_animation_inbetweens", "train_temporal_animation_assistant", "bundled_temporal_animation_model", "predict_temporal_animation_pose", "generate_temporal_animation_frames", "apply_temporal_animation_frames", "solve_animation_environment_collisions", "solve_animation_interactions", "build_animation_environment_mesh", "solve_animation_geometry_contacts", "solve_animation_prop_constraints", "synthesize_multi_actor_animation", "evaluate_generated_animation", "audit_animation_training_library", "create_animation_clip", "create_blend_space", "create_animation_mask", "create_animation_controller", "animation_properties", "set_animation_properties", "get_animation_state_machine", "add_animation_state_machine", "add_animation_state", "rename_animation_state", "delete_animation_state", "add_animation_transition", "set_animation_transition", "delete_animation_transition", "set_animation_state_motion", "add_animation_event", "set_animation_slot", "find_compatible_animation_assets", "resolve_animation_target", "inspect_imported_animation_pipeline", "retarget_imported_animations_if_needed", "report_animation_pipeline_assets", "validate_animation_asset", "evaluate_blend_space", "evaluate_animation_controller", "cook_animation_asset", "convert_unreal_animation", "convert_unity_animation", "convert_animation_export_file", "convert_live_unity_animation", "convert_live_unreal_animation", "export_animation_interchange", "import_animation_interchange"],
             "sequence_operations": ["create_level_sequence", "get_level_sequence", "update_level_sequence", "validate_level_sequence", "evaluate_level_sequence", "level_sequence_render_jobs", "render_level_sequence", "cook_level_sequence", "sequence_binding", "sequence_folder", "sequence_track", "sequence_section", "sequence_level_blend", "sequence_key", "add_sequence_binding", "add_sequence_folder", "add_sequence_track", "add_sequence_section", "author_sequence_camera_cuts", "add_sequence_key", "add_sequence_keys", "transform_sequence_keys", "duplicate_sequence_section", "split_sequence_section", "trim_sequence_section", "ripple_sequence_sections", "apply_sequence_render_preset", "preflight_level_sequence_interchange", "import_level_sequence_interchange", "retry_failed_level_sequence_interchange", "remove_sequence_track", "remove_sequence_section", "sequence_from_unreal", "sequence_from_unity", "sequence_to_unreal", "sequence_to_unity"],
-            "effect_operations": ["effect_presets", "effect_module_library", "create_effect_system", "apply_effect_preset", "effect_properties", "set_effect_properties", "effect_emitters", "add_effect_emitter", "delete_effect_emitter", "set_effect_emitter_property", "effect_module_inputs", "set_effect_module_input", "set_effect_renderer_property", "set_effect_user_parameter", "validate_effect_system", "estimate_effect_cost", "cook_effect_system", "convert_unreal_effects", "convert_unity_effects"],
+            "effect_operations": ["effect_presets", "effect_module_library", "create_effect_system", "create_ai_effect", "preview_ai_effect", "apply_ai_effect", "undo_ai_effect", "preview_ai_effect_media", "generate_ai_effect_media", "undo_ai_effect_media", "apply_effect_preset", "effect_properties", "set_effect_properties", "effect_emitters", "add_effect_emitter", "delete_effect_emitter", "set_effect_emitter_property", "effect_module_inputs", "set_effect_module_input", "set_effect_renderer_property", "set_effect_user_parameter", "validate_effect_system", "estimate_effect_cost", "effect_debugger_capabilities", "debug_effect_system", "inspect_effect_particles", "cook_effect_system", "convert_unreal_effects", "convert_unity_effects"],
             "audio_operations": ["audio_clip_settings", "set_audio_clip_settings", "create_sound_cue", "create_sine_tone_source", "create_sound_source_from_spec", "create_audio_mixer", "create_audio_attenuation", "create_audio_reverb", "validate_audio_asset", "preview_audio_mix", "preview_spatial_audio", "cook_audio_asset", "convert_unreal_audio", "convert_unity_audio"],
             "gameplay_foundation_operations": ["create_project_settings", "create_data_schema", "create_struct", "create_enum", "create_typed_data_asset", "create_data_table", "create_component_archetype", "create_character_definition", "resolve_data_schema", "validate_gameplay_foundation_asset", "cook_gameplay_foundation_asset", "convert_unreal_data_assets", "convert_unity_scriptable_objects"],
-            "gameplay_class_operations": ["create_gameplay_class", "resolve_gameplay_class", "add_gameplay_component", "apply_gameplay_graph_spec", "configure_gameplay_replication", "gameplay_compile_errors", "gameplay_graph_operation_catalog", "describe_gameplay_graph_operation", "probe_gameplay_graph_operation", "create_gameplay_ability", "create_stamina_component", "integrate_stamina_character", "prototype_gameplay_from_template", "validate_stamina_feature", "validate_gameplay_class", "compile_gameplay_class", "debug_gameplay_class", "begin_gameplay_class_debug_session", "gameplay_class_debug_command", "list_gameplay_class_debug_sessions", "end_gameplay_class_debug_session", "begin_native_play_session", "native_play_status", "inject_native_play_input", "inspect_native_play_character", "validate_native_play_session", "inspect_native_authority_flow", "validate_native_multiplayer_play", "validate_native_character_montages", "end_native_play_session"],
+            "gameplay_class_operations": ["create_gameplay_class", "resolve_gameplay_class", "add_gameplay_component", "apply_gameplay_graph_spec", "configure_gameplay_replication", "gameplay_compile_errors", "gameplay_graph_operation_catalog", "describe_gameplay_graph_operation", "probe_gameplay_graph_operation", "create_gameplay_ability", "create_stamina_component", "integrate_stamina_character", "prototype_gameplay_from_template", "validate_stamina_feature", "validate_gameplay_class", "compile_gameplay_class", "debug_gameplay_class", "begin_gameplay_class_debug_session", "gameplay_class_debug_command", "list_gameplay_class_debug_sessions", "end_gameplay_class_debug_session", "temporal_debug_capture", "temporal_debug_query", "temporal_debug_rewind", "temporal_debug_why", "temporal_debug_frame", "inspect_network_replication", "temporal_debug_memory", "export_temporal_debug_capture", "clear_temporal_debug_capture", "begin_native_play_session", "native_play_status", "inject_native_play_input", "inspect_native_play_character", "validate_native_play_session", "inspect_native_authority_flow", "validate_native_multiplayer_play", "validate_native_character_montages", "end_native_play_session"],
             "behavior_graph_operations": ["create_behavior", "create_gameplay_graph", "validate_behavior_graph", "cook_behavior_graph", "execute_behavior_graph"],
             "image_project_operations": ["create_image_project", "validate_image_project", "flatten_image_project", "cook_image_project"],
-            "world_operations": ["create_world_asset", "get_world_asset", "update_world_asset", "validate_world_asset", "preview_world_asset", "compile_world_asset", "sculpt_terrain", "paint_terrain_layer", "paint_foliage", "world_asset_visualization", "query_navigation_path", "preview_crowd_steering", "plan_navigation_rebuild", "build_world_backend", "open_world_streaming_runtime"],
+            "world_operations": ["create_world_asset", "get_world_asset", "update_world_asset", "validate_world_asset", "preview_world_asset", "compile_world_asset", "execute_world_asset", "sculpt_terrain", "paint_terrain_layer", "paint_foliage", "world_asset_visualization", "query_navigation_path", "preview_crowd_steering", "plan_navigation_rebuild", "build_world_backend", "open_world_streaming_runtime"],
             "procedural_geometry_operations": ["create_procedural_graph", "get_procedural_graph", "set_procedural_graph", "validate_procedural_graph", "cook_procedural_graph", "procedural_operation_catalog", "procedural_execution_plan", "procedural_native_document", "import_procedural_native_document", "procedural_diagnostics", "cook_procedural_tasks", "step_procedural_simulation", "reset_procedural_simulation"],
             "starter_character_operations": ["create_starter_character"],
             "cloth_operations": ["create_cloth", "create_fabric_material", "auto_setup_cloth", "set_cloth_map", "validate_cloth", "cook_cloth"],
             "physics_operations": ["create_physics_asset", "auto_setup_physics_asset", "physics_bodies", "physics_constraints", "add_physics_body", "add_physics_asset_constraint", "set_physics_body_property", "set_physics_constraint_property", "add_physics_profile", "set_physics_profile_property", "remove_physics_profile", "create_physics_constraint", "validate_physics", "cook_physics", "create_runtime_physics_joint", "edit_runtime_physics_joints", "remove_runtime_physics_joint", "generate_runtime_ragdoll", "build_physics_stress_scene"],
             "simulation_authoring_operations": ["create_runtime_soft_body", "create_ocean_surface", "sample_ocean_surface", "generate_ocean_patch", "add_ocean_wake"],
-            "character_operations": ["create_skeleton", "create_skin_binding", "create_skeletal_mesh_asset", "assign_skin_binding", "generate_character_lods", "generate_mesh_lod_geometry", "update_character_asset", "validate_character_asset", "cook_character_asset"],
-            "rig_operations": ["create_first_class_rig_asset", "ingest_dcc_rig", "capture_live_maya_rig", "first_class_rig_properties", "update_first_class_rig_asset", "export_rig_document", "build_corrective_transfer_package", "create_control_rig", "control_rig_controls", "add_control_rig_element", "connect_control_rig_nodes", "rename_control_rig_control", "set_control_rig_default", "set_control_rig_property", "create_ik_rig", "create_ik_retargeter", "auto_setup_ik_rig", "auto_map_ik_retargeter", "add_ik_chain", "set_ik_chain_mapping", "set_retarget_profile_property", "set_retarget_root_settings", "validate_rig_asset", "cook_rig_asset"],
+            "character_operations": ["create_skeleton", "create_skin_binding", "create_skeletal_mesh_asset", "assign_skin_binding", "generate_character_lods", "generate_mesh_lod_geometry", "update_character_asset", "validate_character_asset", "cook_character_asset", "qualify_default_character", "build_default_character_native_cache"],
+            "rig_operations": ["create_first_class_rig_asset", "ingest_dcc_rig", "capture_live_maya_rig", "first_class_rig_properties", "update_first_class_rig_asset", "export_rig_document", "build_corrective_transfer_package", "build_facial_asset_transfer_package", "create_control_rig", "control_rig_controls", "add_control_rig_element", "connect_control_rig_nodes", "rename_control_rig_control", "set_control_rig_default", "set_control_rig_property", "create_ik_rig", "create_ik_retargeter", "auto_setup_ik_rig", "auto_map_ik_retargeter", "add_ik_chain", "set_ik_chain_mapping", "set_retarget_profile_property", "set_retarget_root_settings", "validate_rig_asset", "cook_rig_asset", "execute_rig_asset"],
             "geometry_optimization_operations": ["create_geometry_optimization_profile", "assign_geometry_optimization_profile", "plan_geometry_optimization", "validate_geometry_optimization", "cook_geometry_optimization", "generate_mesh_lod_geometry"],
-            "groom_operations": ["create_groom", "create_groom_binding", "create_hair_material", "generate_groom_lods", "project_groom_binding", "validate_groom", "cook_groom"],
+            "groom_operations": ["create_groom", "create_groom_binding", "create_hair_material", "generate_groom_lods", "configure_groom_simulation", "project_groom_binding", "validate_groom", "qualify_groom_runtime_geometry", "create_runtime_groom_descriptor", "cook_groom"],
             "cloth_maps": list(CLOTH_MAPS),
             "ui_api_parity": True,
         }
@@ -4920,7 +6205,23 @@ class TCEditorAPI:
 
         return build_engine_capability_report(self.registry, self.capability_contract(), self)
 
-    def audit_launch_readiness(self, *, production: bool = False) -> dict[str, Any]:
+    def competitive_readiness_report(self) -> dict[str, Any]:
+        """Describe what adopters can do now and what still blocks competitive work."""
+        from .competitive_readiness_service import build_competitive_readiness_report
+
+        return build_competitive_readiness_report(self.capability_report())
+
+    def industry_readiness_report(self, *, refresh: bool = False) -> dict[str, Any]:
+        """Return the shared evidence-backed Engine, DCC, FX, and UX assessment."""
+        from tech_connector.game_engine.integration.industry_readiness_report_service import (
+            build_industry_readiness_report,
+        )
+
+        return build_industry_readiness_report(refresh=refresh)
+
+    def audit_launch_readiness(
+        self, *, production: bool = False, cancel_requested=None,
+    ) -> dict[str, Any]:
         from tech_connector.game_engine.integration.launch_readiness_service import audit_launch_readiness
 
         # Release/package controls describe the installed Tech Connector product,
@@ -4928,7 +6229,10 @@ class TCEditorAPI:
         # resolved from ``self.project_root`` by the audit service through this
         # editor API instance.
         source_root = Path(__file__).resolve().parents[3]
-        return audit_launch_readiness(source_root, editor_api=self, production=production)
+        return audit_launch_readiness(
+            source_root, editor_api=self, production=production,
+            cancel_requested=cancel_requested,
+        )
 
     def assess_unreal_parity(self, *, unreal_reference: str = "5.8") -> dict[str, Any]:
         """Show evidence-backed Unreal parity and prompt-accessible next actions."""
@@ -5020,6 +6324,12 @@ class TCEditorAPI:
             maximum_preset_seconds=maximum_preset_seconds,
         )
 
+    def gpu_compute_capabilities(self, *, probe_device: bool = True) -> dict[str, Any]:
+        """Return the qualified GPU stages without overstating unsupported solver domains."""
+        from tech_connector.game_engine.runtime.tc_gpu_compute_service import gpu_compute_capabilities
+
+        return gpu_compute_capabilities(probe_device=probe_device)
+
     def qualify_world_production(self, *, maximum_total_seconds: float = 30.0) -> dict[str, Any]:
         from tech_connector.game_engine.integration.world_production_qualification_service import qualify_world_production
 
@@ -5057,6 +6367,63 @@ class TCEditorAPI:
             source_root, output, playable_project_qualification,
             frames=frames, timeout_per_run=timeout_per_run,
         )
+
+    def qualify_template_runtime_contracts(self, *, unreal_reference: str = "5.8") -> dict[str, Any]:
+        """Qualify inputs, roles, operations, targets, and defaults for every template."""
+        from tech_connector.game_engine.integration.template_runtime_contract_qualification_service import (
+            qualify_template_runtime_contracts,
+        )
+
+        output = self.project_root / ".tech_connector" / "qualification" / "template_runtime_contracts"
+        return qualify_template_runtime_contracts(output, unreal_reference=unreal_reference)
+
+    def qualify_combat_templates(self, *, unreal_reference: str = "5.8") -> dict[str, Any]:
+        """Qualify combat wiring, bounded presentation, target safety, and speed."""
+        from tech_connector.game_engine.integration.combat_template_qualification_service import (
+            qualify_combat_templates,
+        )
+        output = self.project_root / ".tech_connector" / "qualification" / "combat_templates"
+        return qualify_combat_templates(output, unreal_reference=unreal_reference)
+
+    def create_template_playtest_campaign(self, *, sessions_per_template: int = 5) -> dict[str, Any]:
+        """Create a full 20-template human playtest collection campaign."""
+        from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
+            create_playtest_campaign,
+        )
+        output = self.project_root / ".tech_connector" / "playtests" / "starter_templates"
+        return create_playtest_campaign(output, sessions_per_template=sessions_per_template)
+
+    def create_combat_playtest_campaign(self, *, sessions_per_template: int = 5) -> dict[str, Any]:
+        """Create the real-participant combat observation campaign."""
+        from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
+            create_combat_playtest_campaign,
+        )
+        output = self.project_root / ".tech_connector" / "playtests" / "combat_templates"
+        return create_combat_playtest_campaign(output, sessions_per_template=sessions_per_template)
+
+    def create_template_playtest_session(self, template_id: str, *, player_id: str) -> dict[str, Any]:
+        """Start a real participant session without pre-filling its result."""
+        from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
+            create_playtest_session,
+        )
+        output = self.project_root / ".tech_connector" / "playtests" / "starter_templates"
+        return create_playtest_session(output, template_id, player_id=player_id)
+
+    def evaluate_template_playtests(self) -> dict[str, Any]:
+        """Return fail-closed fun-parity progress for the current project."""
+        from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
+            evaluate_template_playtests,
+        )
+        output = self.project_root / ".tech_connector" / "playtests" / "starter_templates"
+        return evaluate_template_playtests(output)
+
+    def evaluate_combat_playtests(self) -> dict[str, Any]:
+        """Report missing real combat observations without synthesizing sessions."""
+        from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
+            evaluate_combat_playtests,
+        )
+        output = self.project_root / ".tech_connector" / "playtests" / "combat_templates"
+        return evaluate_combat_playtests(output)
 
     def get_device_template_target_contract(self) -> dict[str, Any]:
         """Describe the physical OpenXR and handheld-AR qualification contract."""
@@ -5158,12 +6525,120 @@ class TCEditorAPI:
             approved_external_data_transfer=approved_external_data_transfer,
         )
 
+    def build_runtime_player(
+        self, scene_path: str | Path, *, target: str,
+        output_directory: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Build a content-bound player for an explicitly supported target."""
+        from tech_connector.game_engine.runtime.tc_player_build_service import build_player_for_target
+
+        output = Path(output_directory).expanduser().resolve() if output_directory else (
+            self.project_root / ".tech_connector" / "qualification" / "runtime_platforms"
+            / f"{str(target).strip().casefold().replace('-', '_')}_package"
+        )
+        receipt = build_player_for_target(scene_path, output, target=target)
+        return {
+            "scene": str(receipt.scene), "runtime_manifest": str(receipt.runtime_manifest),
+            "player_executable": str(receipt.player_executable),
+            "output_directory": str(receipt.output_directory), "assets": list(receipt.assets),
+            "entities": receipt.entities, "graph_operations": receipt.graph_operations,
+            "warnings": list(receipt.warnings), "validation": dict(receipt.validation),
+        }
+
+    def build_android_debug_apk(
+        self, bundle_directory: str | Path, *,
+        package_name: str = "com.techconnector.runtime.qualification", target_sdk: int = 36,
+    ) -> dict[str, Any]:
+        """Build a debug-only installable APK from a native Android bundle."""
+        from tech_connector.game_engine.integration.android_apk_build_service import (
+            build_android_debug_apk_from_bundle,
+        )
+        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / "android_apk"
+        return build_android_debug_apk_from_bundle(
+            bundle_directory, output, package_name=package_name, target_sdk=target_sdk,
+        )
+
+    def build_android_debug_app_bundle(
+        self, apk_build_report: str | Path, *, bundletool_jar: str | Path,
+    ) -> dict[str, Any]:
+        """Build a debug AAB and universal APK set without implying store readiness."""
+        from tech_connector.game_engine.integration.android_apk_build_service import (
+            build_android_debug_app_bundle,
+        )
+        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / "android_aab"
+        return build_android_debug_app_bundle(apk_build_report, output, bundletool_jar=bundletool_jar)
+
+    def qualify_android_runtime(
+        self, package_directory: str | Path, *, adb_executable: str | Path = "adb",
+        serial: str = "", frames: int = 120, timeout_seconds: float = 180.0,
+    ) -> dict[str, Any]:
+        """Execute a native Android bundle on one explicitly selected device."""
+        from tech_connector.game_engine.integration.android_runtime_qualification_service import (
+            qualify_android_headless_runtime,
+        )
+        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / "android_runtime"
+        return qualify_android_headless_runtime(
+            package_directory, output, adb_executable=adb_executable, serial=serial,
+            frames=frames, timeout_seconds=timeout_seconds,
+        )
+
+    def qualify_android_apk(
+        self, apk_build_report: str | Path, *, adb_executable: str | Path = "adb",
+        serial: str = "", timeout_seconds: float = 120.0,
+    ) -> dict[str, Any]:
+        """Qualify rendering, input, audio, storage, and lifecycle for a debug APK."""
+        from tech_connector.game_engine.integration.android_runtime_qualification_service import (
+            qualify_android_apk_lifecycle,
+        )
+        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / "android_apk_runtime"
+        return qualify_android_apk_lifecycle(
+            apk_build_report, output, adb_executable=adb_executable,
+            serial=serial, timeout_seconds=timeout_seconds,
+        )
+
+    def qualify_android_app_bundle(
+        self, aab_build_report: str | Path, *, bundletool_jar: str | Path,
+        adb_executable: str | Path = "adb", serial: str = "",
+        timeout_seconds: float = 120.0,
+    ) -> dict[str, Any]:
+        """Qualify an AAB-derived installation on one selected Android device."""
+        from tech_connector.game_engine.integration.android_runtime_qualification_service import (
+            qualify_android_app_bundle,
+        )
+        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / "android_aab_runtime"
+        return qualify_android_app_bundle(
+            aab_build_report, output, bundletool_jar=bundletool_jar,
+            adb_executable=adb_executable, serial=serial, timeout_seconds=timeout_seconds,
+        )
+
+    def qualify_web_runtime(
+        self, package_directory: str | Path, *, browser_executable: str | Path | None = None,
+        renderer_mode: str = "hardware", timeout_seconds: float = 30.0,
+    ) -> dict[str, Any]:
+        """Execute and qualify a WebAssembly/WebGL player in a real browser."""
+        from tech_connector.game_engine.integration.web_runtime_qualification_service import qualify_web_runtime
+        browser_name = Path(browser_executable).stem.casefold() if browser_executable else "browser"
+        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / f"web_{browser_name}"
+        return qualify_web_runtime(
+            package_directory, output, browser_executable=browser_executable,
+            renderer_mode=renderer_mode, timeout_seconds=timeout_seconds,
+        )
+
+    def qualify_web_browser_matrix(
+        self, qualification_reports: Sequence[str | Path],
+    ) -> dict[str, Any]:
+        """Combine browser receipts without overstating cross-engine coverage."""
+        from tech_connector.game_engine.integration.web_runtime_qualification_service import qualify_web_browser_matrix
+        output = self.project_root / ".tech_connector" / "qualification" / "runtime_platforms" / "web_matrix"
+        return qualify_web_browser_matrix(tuple(qualification_reports), output)
+
     def assess_runtime_platform_matrix(
         self, *, package_directory: str | Path | None = None, frames: int = 60,
         android_runtime_qualification: str | Path | None = None,
         android_aab_qualification: str | Path | None = None,
         web_runtime_qualification: str | Path | None = None,
         web_browser_matrix_qualification: str | Path | None = None,
+        windows_renderer_qualification: str | Path | None = None,
     ) -> dict[str, Any]:
         """Report truthful readiness for every Unreal reference platform target."""
         from tech_connector.game_engine.integration.runtime_platform_matrix_service import (
@@ -5177,6 +6652,7 @@ class TCEditorAPI:
             android_aab_qualification=android_aab_qualification,
             web_runtime_qualification=web_runtime_qualification, frames=frames,
             web_browser_matrix_qualification=web_browser_matrix_qualification,
+            windows_renderer_qualification=windows_renderer_qualification,
         )
 
     def qualify_networked_runtime(
@@ -5192,6 +6668,122 @@ class TCEditorAPI:
             seed=seed, frames=frames, snapshot_interval=snapshot_interval,
             output_dir=output,
         )
+
+    def qualify_fighting_rollback_runtime(self, *, frames: int = 240) -> dict[str, Any]:
+        """Qualify two-player late-input rollback and deterministic replay."""
+        from tech_connector.game_engine.integration.network_runtime_qualification_service import (
+            qualify_fighting_rollback_runtime,
+        )
+
+        output = self.project_root / ".tech_connector" / "qualification" / "fighting_rollback"
+        return qualify_fighting_rollback_runtime(frames=frames, output_dir=output)
+
+    def qualify_multiplayer_session_continuity(self) -> dict[str, Any]:
+        """Qualify lobby identity, host migration, travel, and reconnect safety."""
+        from tech_connector.game_engine.integration.network_runtime_qualification_service import (
+            qualify_multiplayer_session_continuity,
+        )
+
+        output = self.project_root / ".tech_connector" / "qualification" / "session_continuity"
+        return qualify_multiplayer_session_continuity(output_dir=output)
+
+    def qualify_combat_replication_runtime(self, *, seed: int = 24051984) -> dict[str, Any]:
+        """Qualify authoritative combat state and presentation over adverse networking."""
+        from tech_connector.game_engine.integration.network_runtime_qualification_service import (
+            qualify_combat_replication_runtime,
+        )
+
+        output = self.project_root / ".tech_connector" / "qualification" / "combat_replication"
+        return qualify_combat_replication_runtime(seed=seed, output_dir=output)
+
+    def qualify_temporal_debug_runtime(self, *, maximum_record_p95_ms: float = 1.0) -> dict[str, Any]:
+        """Qualify bounded cross-subsystem capture, rewind, causality, and export."""
+        from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+            qualify_temporal_debug_runtime,
+        )
+
+        output = self.project_root / ".tech_connector" / "qualification" / "temporal_debug"
+        return qualify_temporal_debug_runtime(
+            output_dir=output, maximum_record_p95_ms=maximum_record_p95_ms,
+        )
+
+    def capture_local_crash_report(
+        self, *, exception_type: str, message: str, traceback_text: str = "",
+        app_version: str = "", build_id: str = "", context: Mapping[str, Any] | None = None,
+        output_directory: str | Path | None = None, breadcrumb_limit: int = 200,
+    ) -> dict[str, Any]:
+        """Capture a redacted local crash report without uploading it."""
+        from tech_connector.game_engine.integration.crash_reporting_service import write_local_crash_report
+        from tech_connector.game_engine.runtime.tc_temporal_debug_service import default_temporal_debug_recorder
+
+        output = Path(output_directory).expanduser() if output_directory else (
+            self.project_root / ".tech_connector" / "crashes"
+        )
+        return write_local_crash_report(
+            output, exception_type=exception_type, message=message,
+            traceback_text=traceback_text, app_version=app_version, build_id=build_id,
+            context=context, temporal_recorder=default_temporal_debug_recorder(),
+            breadcrumb_limit=breadcrumb_limit,
+        )
+
+    def create_symbol_manifest(
+        self, build_directory: str | Path, *, product_id: str, version: str,
+        build_id: str, output_path: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Create a deterministic local symbol inventory without uploading it."""
+        from tech_connector.game_engine.integration.crash_reporting_service import create_symbol_manifest
+
+        output = Path(output_path).expanduser() if output_path else (
+            self.project_root / ".tech_connector" / "symbols" / f"{build_id}.symbols.json"
+        )
+        return create_symbol_manifest(
+            build_directory, output, product_id=product_id, version=version, build_id=build_id,
+        )
+
+    def qualify_crash_reporting_runtime(self) -> dict[str, Any]:
+        """Qualify redaction, temporal breadcrumbs, and content-bound symbol inventory."""
+        from tech_connector.game_engine.integration.crash_reporting_service import qualify_crash_reporting_runtime
+
+        output = self.project_root / ".tech_connector" / "qualification" / "crash_reporting"
+        return qualify_crash_reporting_runtime(output)
+
+    def create_release_channel_manifest(
+        self, package_manifest: str | Path, *, channel: str,
+        rollout_salt: str, rollout_percent: float = 100.0,
+        minimum_supported_version: str = "0.0.0",
+        output_path: str | Path | None = None,
+    ) -> dict[str, Any]:
+        """Bind a staged release policy to one content-hashed shipping package."""
+        from tech_connector.game_engine.integration.release_channel_service import create_release_channel_manifest
+
+        output = Path(output_path).expanduser() if output_path else (
+            self.project_root / ".tech_connector" / "release_channels" / f"{channel}.json"
+        )
+        return create_release_channel_manifest(
+            package_manifest, output, channel=channel,
+            rollout_percent=rollout_percent,
+            minimum_supported_version=minimum_supported_version,
+            rollout_salt=rollout_salt,
+        )
+
+    def release_update_decision(
+        self, channel_manifest: str | Path, *, installation_id: str,
+        current_version: str, requested_channel: str,
+    ) -> dict[str, Any]:
+        """Check staged-rollout eligibility without downloading or activating an update."""
+        from tech_connector.game_engine.integration.release_channel_service import release_update_decision
+
+        return release_update_decision(
+            channel_manifest, installation_id=installation_id,
+            current_version=current_version, requested_channel=requested_channel,
+        )
+
+    def qualify_release_channel_runtime(self) -> dict[str, Any]:
+        """Qualify deterministic release-channel and rollout selection."""
+        from tech_connector.game_engine.integration.release_channel_service import qualify_release_channel_runtime
+
+        output = self.project_root / ".tech_connector" / "qualification" / "release_channels"
+        return qualify_release_channel_runtime(output)
 
     def qualify_packaged_multi_client_transport(
         self, package_directory: str | Path, *, frames: int = 240, soak_seconds: float = 0.0,
@@ -5298,6 +6890,7 @@ class TCEditorAPI:
         impaired_transport_qualification: str | Path,
         reconnect_qualification: str | Path,
         session_travel_qualification: str | Path,
+        session_continuity_qualification: str | Path,
         output_directory: str | Path | None = None,
     ) -> dict[str, Any]:
         """Verify signed multi-host evidence and emit strict networking parity receipts."""
@@ -5313,6 +6906,7 @@ class TCEditorAPI:
             impaired_transport_qualification=impaired_transport_qualification,
             reconnect_qualification=reconnect_qualification,
             session_travel_qualification=session_travel_qualification,
+            session_continuity_qualification=session_continuity_qualification,
         )
 
     def qualify_packaged_network_scale(
@@ -5549,10 +7143,11 @@ class TCEditorAPI:
 
     def qualify_renderer_visibility_runtime(
         self, package_directory: str | Path, *, frames: int = 60,
-        visible_count: int = 32, culled_count: int = 32,
+        visible_count: int = 256, culled_count: int = 256,
         maximum_p95_preparation_ms: float = 5.0,
+        renderer_backend: str = "d3d11",
     ) -> dict[str, Any]:
-        """Qualify parallel D3D11 visibility preparation and persist its evidence."""
+        """Qualify parallel D3D11 or D3D12 visibility preparation and persist evidence."""
         from tech_connector.game_engine.runtime.tc_renderer_visibility_qualification_service import (
             qualify_renderer_visibility_runtime,
         )
@@ -5562,7 +7157,26 @@ class TCEditorAPI:
             package_directory, output_directory=output, frames=frames,
             visible_count=visible_count, culled_count=culled_count,
             maximum_p95_preparation_ms=maximum_p95_preparation_ms,
+            renderer_backend=renderer_backend,
         )
+
+    def qualify_fx_authoring(self) -> dict[str, Any]:
+        """Qualify native FX traces, inspection, profiling, and breakpoints."""
+        from tech_connector.game_engine.integration.fx_authoring_qualification_service import (
+            qualify_fx_authoring,
+        )
+
+        output = self.project_root / ".tech_connector" / "qualification" / "fx_authoring"
+        return qualify_fx_authoring(self.project_root, output)
+
+    def qualify_character_production(self) -> dict[str, Any]:
+        """Qualify FACS, facial performance, groom, and scalable character LODs."""
+        from tech_connector.game_engine.integration.character_production_qualification_service import (
+            qualify_character_production,
+        )
+
+        output = self.project_root / ".tech_connector" / "qualification" / "character_production"
+        return qualify_character_production(self.project_root, output)
 
     def qualify_cpu_skinning_runtime(
         self, package_directory: str | Path, *, scene: str | Path | None = None,
@@ -5579,6 +7193,28 @@ class TCEditorAPI:
             package_directory, scene=scene, output_directory=output, frames=frames,
             warmup_frames=warmup_frames,
             maximum_p95_skinning_ms=maximum_p95_skinning_ms,
+        )
+
+    def qualify_gpu_morph_runtime(
+        self, package_directory: str | Path, *, scene: str | Path | None = None,
+        frames: int = 120, warmup_frames: int = 15,
+        minimum_active_fraction: float = 0.25,
+        maximum_p95_render_ms: float = 5.0, maximum_p95_gpu_ms: float = 10.0,
+        maximum_private_growth_bytes: int = 8 * 1024 * 1024,
+    ) -> dict[str, Any]:
+        """Qualify sparse GPU facial deformation and memory stability."""
+        from tech_connector.game_engine.runtime.tc_renderer_visibility_qualification_service import (
+            qualify_gpu_morph_runtime,
+        )
+
+        output = self.project_root / ".tech_connector" / "qualification" / "gpu_morph"
+        return qualify_gpu_morph_runtime(
+            package_directory, scene=scene, output_directory=output,
+            frames=frames, warmup_frames=warmup_frames,
+            minimum_active_fraction=minimum_active_fraction,
+            maximum_p95_render_ms=maximum_p95_render_ms,
+            maximum_p95_gpu_ms=maximum_p95_gpu_ms,
+            maximum_private_growth_bytes=maximum_private_growth_bytes,
         )
 
     def qualify_native_asset_runtime(
@@ -5635,6 +7271,20 @@ class TCEditorAPI:
         source_root = Path(__file__).resolve().parents[3]
         output = self.project_root / ".tech_connector" / "qualification" / "capabilities"
         return qualify_capability_evidence(source_root, output, timeout_seconds=timeout_seconds)
+
+    def qualify_release_regression(self, *, timeout_seconds: float = 900.0) -> dict[str, Any]:
+        """Run the complete source-bound release suite with a supported project interpreter."""
+        from tech_connector.game_engine.integration.release_regression_qualification_service import qualify_release_regression
+        source_root = Path(__file__).resolve().parents[3]
+        output = self.project_root / ".tech_connector" / "qualification" / "release_regression"
+        return qualify_release_regression(source_root, output, timeout_seconds=timeout_seconds)
+
+    def qualify_maya_versions(self, *, autodesk_root: str | Path | None = None, timeout_seconds: float = 120.0) -> dict[str, Any]:
+        """Run source-contract and installed-mayapy qualification for the supported Maya matrix."""
+        from tech_connector.game_engine.integration.maya_version_qualification_service import qualify_maya_versions
+        source_root = Path(__file__).resolve().parents[3]
+        output = self.project_root / ".tech_connector" / "qualification" / "maya_versions"
+        return qualify_maya_versions(source_root, output, autodesk_root=autodesk_root, timeout_seconds=timeout_seconds)
 
     def _authored_payload(self, asset_id: str) -> tuple[Any, dict[str, Any]]:
         record = self.database.asset(asset_id)

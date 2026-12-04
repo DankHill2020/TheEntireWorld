@@ -240,6 +240,16 @@ def choose_project_edit_coder_profile(
     ):
         return "standard"
     if re.search(
+        r"\b(?:add|create|define|implement|write)\s+(?:(?:a|an|new)\s+)*"
+        r"(?:public\s+|private\s+)?(?:async\s+)?(?:class|function|method|widget|dialog)\b",
+        lower,
+    ):
+        # A new declaration needs enough output budget to close its signature,
+        # body, imports, and focused tests on the first pass.  Treating these as
+        # micro edits saved a few tokens up front but caused much slower repair
+        # ladders afterwards.
+        return "small"
+    if re.search(
         r"\b(docstring|documentation|rename|typo|type hint|small guard|single condition)\b",
         lower,
     ):

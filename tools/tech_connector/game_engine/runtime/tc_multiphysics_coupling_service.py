@@ -90,7 +90,8 @@ _BACKEND_NATIVE_COUPLINGS = {
         "particle_fluid", "particle_volume", "effect_volume",
     },
     "gpu_compute": {
-        "field_particle", "effect_particle", "particle_fluid", "particle_volume", "effect_volume",
+        "field_particle", "field_softbody", "effect_particle", "particle_fluid",
+        "particle_volume", "effect_volume",
     },
 }
 

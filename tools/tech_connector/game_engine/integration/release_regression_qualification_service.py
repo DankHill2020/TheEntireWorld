@@ -23,6 +23,38 @@ DEFAULT_MAX_AGE_SECONDS = 7.0 * 24.0 * 60.0 * 60.0
 MINIMUM_PYTHON = (3, 10)
 
 
+def select_release_interpreter(source_root: str | Path) -> dict[str, Any]:
+    """Choose a supported current or project-venv interpreter and prove its version."""
+    source = Path(source_root).expanduser().resolve()
+    candidates = [Path(sys.executable), source / ".venv" / "Scripts" / "python.exe", source / ".venv" / "bin" / "python"]
+    seen: set[str] = set()
+    for candidate in candidates:
+        key = str(candidate).casefold()
+        if key in seen or not candidate.is_file():
+            continue
+        seen.add(key)
+        try:
+            probe = subprocess.run(
+                [str(candidate), "-c", "import json,platform,sys; print(json.dumps({'version':platform.python_version(),'implementation':platform.python_implementation(),'version_info':list(sys.version_info[:3])}))"],
+                cwd=source, capture_output=True, text=True, timeout=15, check=False,
+            )
+            payload = json.loads(probe.stdout.strip()) if probe.returncode == 0 else {}
+            version_info = tuple(int(value) for value in payload.get("version_info") or ())
+        except (OSError, subprocess.SubprocessError, json.JSONDecodeError, TypeError, ValueError):
+            continue
+        if version_info[:2] >= MINIMUM_PYTHON:
+            return {
+                "executable": str(candidate.resolve()), "version": str(payload.get("version") or ""),
+                "implementation": str(payload.get("implementation") or ""),
+                "minimum_version": ".".join(map(str, MINIMUM_PYTHON)), "supported": True,
+            }
+    return {
+        "executable": sys.executable, "version": platform.python_version(),
+        "implementation": platform.python_implementation(),
+        "minimum_version": ".".join(map(str, MINIMUM_PYTHON)), "supported": False,
+    }
+
+
 def qualify_release_regression(
     source_root: str | Path,
     output_root: str | Path,
@@ -36,10 +68,11 @@ def qualify_release_regression(
     suite = source / "tech_connector" / "tests"
     started = time.perf_counter()
     stdout = ""; stderr = ""; exit_code = -1; timed_out = False
-    interpreter_supported = tuple(sys.version_info[:2]) >= MINIMUM_PYTHON
+    interpreter = select_release_interpreter(source)
+    interpreter_supported = bool(interpreter["supported"])
     if suite.is_dir() and interpreter_supported:
         command = [
-            sys.executable, "-m", "pytest", str(suite), "-q",
+            str(interpreter["executable"]), "-m", "pytest", str(suite), "-q",
             "--basetemp", str(source / ".pytest_release_qualification"),
             "-o", "faulthandler_timeout=60",
         ]
@@ -78,13 +111,7 @@ def qualify_release_regression(
         "failed_tests": failed_tests,
         "exit_code": exit_code,
         "timed_out": timed_out,
-        "interpreter": {
-            "executable": sys.executable,
-            "version": platform.python_version(),
-            "implementation": platform.python_implementation(),
-            "minimum_version": ".".join(map(str, MINIMUM_PYTHON)),
-            "supported": interpreter_supported,
-        },
+        "interpreter": interpreter,
         "stdout_tail": stdout[-6000:],
         "stderr_tail": stderr[-6000:],
     }
@@ -154,5 +181,6 @@ __all__ = [
     "RELEASE_REGRESSION_QUALIFICATION_SCHEMA",
     "load_release_regression_qualification",
     "qualify_release_regression",
+    "select_release_interpreter",
     "validate_release_regression_qualification",
 ]

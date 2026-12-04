@@ -21,6 +21,9 @@ from tech_connector.game_engine.integration.unreal_parity_scorecard_service impo
     DEFAULT_UNREAL_REFERENCE,
     UNREAL_PARITY_EVIDENCE_SCHEMA,
 )
+from tech_connector.game_engine.integration.qualification_artifact_retention_service import (
+    prune_stale_qualification_runs,
+)
 
 
 SCHEMA = "tech_connector.template_visual_performance_qualification.v1"
@@ -131,7 +134,9 @@ def qualify_template_visual_performance(
     task_path = Path(template_task_parity_receipt).expanduser().resolve()
     playable = load_playable_project_qualification(playable_path)
     playable_validation = validate_playable_project_qualification(source, playable)
-    run_root = output / "runs" / f"run-{time_ns()}"; run_root.mkdir(parents=True)
+    run_name = f"run-{time_ns()}"; runs_root = output / "runs"
+    prune_stale_qualification_runs(runs_root, keep_run_names=(run_name,))
+    run_root = runs_root / run_name; run_root.mkdir(parents=True)
     unreal = _run_unreal_reference(
         source, run_root, Path(unreal_editor).expanduser().resolve(), timeout_seconds=timeout_seconds,
     )

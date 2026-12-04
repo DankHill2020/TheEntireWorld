@@ -187,6 +187,7 @@ def capture_editor_action_context(
     editor: Any | None = None,
     path: str = "",
     max_buffer_chars: int = 24_000,
+    include_runtime_output: bool = True,
 ) -> dict[str, Any]:
     """Capture a serializable immutable binding for one editor request."""
 
@@ -263,6 +264,8 @@ def capture_editor_action_context(
         max_buffer_chars=max_buffer_chars,
         source_fingerprint=source_fingerprint,
     )
+    if not include_runtime_output:
+        return context
     for name in ("engine_console_output", "backend_log_output"):
         output = getattr(window, name, None)
         if output is None or not hasattr(output, "toPlainText"):
@@ -276,6 +279,61 @@ def capture_editor_action_context(
             context["runtime_output_truncated"] = len(value) > 8_000
             break
     return context
+
+
+def capture_editor_context_label(window: Any) -> dict[str, Any]:
+    """Capture only cheap facts suitable for cursor/tab UI updates.
+
+    Full editor action capture intentionally hashes and parses the complete
+    buffer.  A context label must never do that work on the Qt event thread.
+    """
+
+    target_editor = active_editor(window)
+    if target_editor is None:
+        return {}
+    target_path = str(
+        getattr(target_editor, "file_path", "")
+        or getattr(window, "current_file_path", "")
+        or ""
+    )
+    try:
+        cursor = target_editor.textCursor()
+        selected = str(cursor.selectedText() or "").replace("\u2029", "\n")
+        cursor_line = int(cursor.blockNumber()) + 1
+        cursor_column = int(cursor.positionInBlock()) + 1
+    except Exception:
+        selected = ""
+        cursor_line = 0
+        cursor_column = 0
+    current_function = ""
+    current_class = ""
+    cached = getattr(target_editor, "_tech_connector_structure_cache", None)
+    if isinstance(cached, tuple) and len(cached) == 2:
+        for entry in list(cached[1] or ()):
+            try:
+                start = int(getattr(entry, "line", 0) or 0)
+                end = int(getattr(entry, "end_line", start) or start)
+                if not (start <= cursor_line <= end):
+                    continue
+                kind = str(getattr(entry, "kind", "") or "")
+                name = str(getattr(entry, "name", "") or "")
+                if kind == "class":
+                    current_class = name
+                elif kind in {"function", "async function"}:
+                    current_function = name
+            except Exception:
+                continue
+    return {
+        "schema": "tech_connector.editor_context_label.v1",
+        "path": target_path,
+        "language": _language_for_path(target_path),
+        "cursor_line": cursor_line,
+        "cursor_column": cursor_column,
+        "selection_text": selected[:12_000],
+        "selection_truncated": len(selected) > 12_000,
+        "current_function": current_function,
+        "current_class": current_class,
+    }
 
 
 def resolve_bound_editor(

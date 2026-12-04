@@ -7,13 +7,17 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QWidget
 
 from tech_connector.game_engine.runtime.runtime_participation_service import (
     runtime_entity_copy,
     runtime_participation,
 )
 from tech_connector.game_engine.runtime.tc_player_build_service import (
+    PlayerBuildReceipt,
+    _bounded_player_executable_candidates,
+    _compile_pie_runtime_if_changed,
+    _compile_pie_document_if_changed,
     _attachment_records,
     _entity_records,
     _graph_arguments,
@@ -27,7 +31,177 @@ from tech_connector.game_engine.scene.federated_scene_service import FederatedSc
 from tech_connector.ui.dcc_viewer.mesh_painter.viewport_mixin_02 import ThreeDMeshPainterViewportMixin02
 from tech_connector.ui.dcc_viewer.mesh_painter.viewport_mixin_04 import ThreeDMeshPainterViewportMixin04
 from tech_connector.ui.dcc_viewer.mesh_painter.workers import SceneProxyInstance
+from tech_connector.ui.dcc_viewer.mesh_painter.workers import FederatedSceneLoadWorker
 from tech_connector.ui.game_engine.engine_workspace import ActorDetailsPanel
+from tech_connector.ui.game_engine.engine_workspace import EngineWorkspaceWindow
+from tech_connector.game_engine.assets.asset_database_service import AssetDatabase
+
+
+def test_pie_compile_cache_reuses_unchanged_runtime_snapshot(tmp_path, monkeypatch):
+    scene = tmp_path / "Level.tcscene"
+    manifest = tmp_path / "pie" / "current.tcruntime"
+    scene.write_bytes(b"first scene revision")
+    calls = []
+
+    def fake_compile(scene_path, output_path, **_kwargs):
+        calls.append(Path(scene_path).read_bytes())
+        output = Path(output_path)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text("TCRUNTIME\t1\n", encoding="utf-8")
+        return PlayerBuildReceipt(
+            scene=Path(scene_path), runtime_manifest=output,
+            entities=3, graph_operations=2,
+        )
+
+    monkeypatch.setattr(
+        "tech_connector.game_engine.runtime.tc_player_build_service.compile_tcscene_for_runtime",
+        fake_compile,
+    )
+    first = _compile_pie_runtime_if_changed(scene, manifest)
+    second = _compile_pie_runtime_if_changed(scene, manifest)
+    assert first.entities == second.entities == 3
+    assert len(calls) == 1
+
+    scene.write_bytes(b"second scene revision with a changed size")
+    _compile_pie_runtime_if_changed(scene, manifest)
+    assert len(calls) == 2
+
+
+def test_pie_compiles_in_memory_editor_snapshot_without_reopening_scene(tmp_path, monkeypatch):
+    scene = tmp_path / "Level.tcscene"
+    scene.write_bytes(b"saved revision remains untouched")
+    manifest = tmp_path / "pie" / "current.tcruntime"
+    document = FederatedSceneDocument(name="Unsaved PIE Revision")
+    document.metadata["runtime_world"] = {
+        "entities": [{"name": "RuntimeCamera", "camera": {"active": True}}],
+    }
+    monkeypatch.setattr(
+        "tech_connector.game_engine.runtime.tc_player_build_service.load_federated_scene",
+        lambda _path: (_ for _ in ()).throw(AssertionError("PIE reopened the saved scene")),
+    )
+
+    receipt = compile_tcscene_for_runtime(
+        scene, manifest, _document=document, _blobs={},
+    )
+
+    assert receipt.scene == scene.resolve()
+    assert manifest.is_file()
+    assert "HUD\tUnsaved PIE Revision" in manifest.read_text(encoding="utf-8")
+
+
+def test_pie_reuses_the_same_unsaved_editor_revision(tmp_path, monkeypatch):
+    scene = tmp_path / "Level.tcscene"
+    scene.write_bytes(b"saved revision")
+    manifest = tmp_path / "pie" / "current-snapshot.tcruntime"
+    document = FederatedSceneDocument(name="Unsaved")
+    calls = []
+
+    def fake_compile(scene_path, output_path, **_kwargs):
+        calls.append(str(scene_path))
+        output = Path(output_path); output.parent.mkdir(parents=True, exist_ok=True)
+        output.write_text("TCRUNTIME\t1\n", encoding="utf-8")
+        return PlayerBuildReceipt(scene=Path(scene_path), runtime_manifest=output, entities=7)
+
+    monkeypatch.setattr(
+        "tech_connector.game_engine.runtime.tc_player_build_service.compile_tcscene_for_runtime",
+        fake_compile,
+    )
+    first = _compile_pie_document_if_changed(
+        scene, manifest, document=document, snapshot_key="Level:revision-4",
+    )
+    second = _compile_pie_document_if_changed(
+        scene, manifest, document=document, snapshot_key="Level:revision-4",
+    )
+    assert first.entities == second.entities == 7
+    assert len(calls) == 1
+
+    _compile_pie_document_if_changed(
+        scene, manifest, document=document, snapshot_key="Level:revision-5",
+    )
+    assert len(calls) == 2
+
+
+def test_dirty_level_enters_pie_without_synchronous_archive_save(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    scene = tmp_path / "Assets" / "Level.tcscene"
+    scene.parent.mkdir(parents=True); scene.write_bytes(b"saved")
+    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    database.register_asset(scene, "tc.level")
+
+    class Lifecycle:
+        dirty = True
+
+    class DirtyViewport(QWidget):
+        def __init__(self, parent=None):
+            super().__init__(parent); self._federated_scene_path = str(scene)
+            self._engine_world_settings = {}; self._federated_scene_blobs = {"skin.bin": b"data"}
+            self._scene_lifecycle = Lifecycle(); self.save_calls = 0
+
+        def load_federated_scene_file(self, path: str, *, interactive: bool = True):
+            self._federated_scene_path = str(path); return True, "Opened"
+
+        def _save_federated_scene_to_path(self, path: str, **_kwargs):
+            self.save_calls += 1; return True
+
+        def build_federated_scene_document(self):
+            return FederatedSceneDocument(name="Dirty Snapshot")
+
+    window = EngineWorkspaceWindow(tmp_path, database=database, viewport_factory=DirtyViewport)
+    requests = []; window.playRequested.connect(requests.append)
+    try:
+        assert window.load_level(scene)
+        assert window.set_mode("play")
+        assert window.viewport.save_calls == 0
+        assert requests and requests[0]["scene_path"] == str(scene)
+        assert requests[0]["document"].name == "Dirty Snapshot"
+        assert requests[0]["blobs"] == {"skin.bin": b"data"}
+    finally:
+        window.close()
+    assert app is not None
+
+
+def test_player_discovery_checks_only_standard_bounded_build_outputs(tmp_path):
+    native = tmp_path / "native"
+    release = native / ".tech_connector" / "cmake" / "Current" / "Release" / "tc_player.exe"
+    debug = native / ".tech_connector" / "cmake" / "Current" / "Debug" / "tc_player.exe"
+    deeply_nested = native / ".tech_connector" / "cmake" / "Current" / "unbounded" / "nested" / "tc_player.exe"
+    for path in (release, debug, deeply_nested):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"player")
+
+    candidates = _bounded_player_executable_candidates(native, "tc_player.exe")
+
+    assert release in candidates
+    assert debug in candidates
+    assert deeply_nested not in candidates
+
+
+def test_scene_loader_prepares_real_playable_obj_in_background(tmp_path):
+    app = QApplication.instance() or QApplication([])
+    mesh = tmp_path / "Hero.obj"
+    mesh.write_text(
+        "v -1 0 0\nv 1 0 0\nv 0 2 0\nvt 0 0\nvt 1 0\nvt 0.5 1\nf 1/1 2/2 3/3\n",
+        encoding="utf-8",
+    )
+    scene = tmp_path / "Playable.tcscene"
+    document = FederatedSceneDocument(name="Playable")
+    document.metadata["runtime_world"] = {
+        "template_contract": {"template_id": "third_person"},
+        "entities": [{
+            "name": "Player",
+            "render": {"mesh": str(mesh), "skin_binding": "hero::skin"},
+        }],
+    }
+    save_federated_scene(scene, document)
+    finished = []
+    worker = FederatedSceneLoadWorker(str(scene))
+    worker.finished.connect(lambda ok, payload, error, elapsed: finished.append((ok, payload, error)))
+    worker.run()
+    assert finished and finished[0][0] is True
+    preview = finished[0][1]["runtime_preview_models"][str(mesh)]
+    assert len(preview.vertices) == 3
+    assert len(preview.faces) == 1
+    assert app is not None
 
 
 def test_external_reference_is_editor_only_until_promoted_to_tc_asset():
@@ -83,7 +257,11 @@ def test_runtime_compiler_preserves_typed_lights_and_validated_attachments():
 def test_player_profile_discards_gpu_warmup_before_percentiles(tmp_path):
     profile = tmp_path / "profile.jsonl"
     rows = [
-        {"type": "frame", "frame_ms": value, "graph_ms": value, "physics_ms": value, "gpu_ms": value}
+        {
+            "type": "frame", "frame_ms": value, "graph_ms": value,
+            "physics_ms": value, "gpu_ms": value,
+            "gpu_work_estimate_ms": value / 2.0,
+        }
         for value in (50.0, 40.0, 3.0, 2.0, 1.0)
     ]
     profile.write_text("\n".join(json.dumps(row) for row in rows), encoding="utf-8")
@@ -91,6 +269,7 @@ def test_player_profile_discards_gpu_warmup_before_percentiles(tmp_path):
     assert summary["frames"] == 3
     assert summary["warmup_frames"] == 2
     assert summary["gpu"] == {"average_ms": 2.0, "p95_ms": 3.0, "maximum_ms": 3.0}
+    assert summary["gpu_work"] == {"average_ms": 1.0, "p95_ms": 1.5, "maximum_ms": 1.5}
 
 
 def test_runtime_graph_booleans_compile_as_native_numeric_scalars():
@@ -404,7 +583,12 @@ def test_runtime_compiler_preserves_pixel_canvas_and_sampling_contract(tmp_path)
         line.split("\t") for line in receipt.runtime_manifest.read_text(encoding="utf-8").splitlines()
         if line.startswith("RENDERSETTINGS\t")
     )
-    assert render_settings[31:] == ["320", "180", "nearest", "1", "0"]
+    assert render_settings[31:] == [
+        "320", "180", "nearest", "1", "0",
+        "0.14", "1.05", "1.05", "1.04", "0.07",
+        "1", "0.42", "0.72", "1.35", "0.018",
+        "0.47", "0.5", "0.6",
+    ]
 
 
 def test_runtime_compiler_merges_imported_obj_and_builtin_geometry_into_hlod(tmp_path):

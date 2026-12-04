@@ -14,6 +14,7 @@ class StructureItem:
     line: int
     depth: int = 0
     signature: str = ""
+    end_line: int = 0
 
     def label(self) -> str:
         name = self.name
@@ -79,11 +80,25 @@ def python_structure_from_text(text: str, file_path: str = "", *, sort_alpha: bo
     def visit_body(body: list[ast.stmt], depth: int) -> None:
         for node in ordered_body(body):
             if isinstance(node, ast.ClassDef):
-                items.append(StructureItem(node.name, "class", node.lineno, depth, f"class {node.name}"))
+                items.append(StructureItem(
+                    node.name,
+                    "class",
+                    node.lineno,
+                    depth,
+                    f"class {node.name}",
+                    int(getattr(node, "end_lineno", node.lineno) or node.lineno),
+                ))
                 visit_body(node.body, depth + 1)
             elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 kind = "async function" if isinstance(node, ast.AsyncFunctionDef) else "function"
-                items.append(StructureItem(node.name, kind, node.lineno, depth, _function_signature(node)))
+                items.append(StructureItem(
+                    node.name,
+                    kind,
+                    node.lineno,
+                    depth,
+                    _function_signature(node),
+                    int(getattr(node, "end_lineno", node.lineno) or node.lineno),
+                ))
 
     visit_body(tree.body, 0)
     return items

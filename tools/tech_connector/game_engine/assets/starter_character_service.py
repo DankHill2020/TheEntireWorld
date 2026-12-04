@@ -14,6 +14,13 @@ from typing import Any
 
 from tech_connector.game_engine.authoring.tc_animation_take_service import create_take, set_keyframe
 from tech_connector.game_engine.authoring.tc_rig_template_service import expanded_tc_rig_template_joints
+from tech_connector.game_engine.authoring.facs_facial_rig_service import (
+    FACSControl, FACSOutput, attach_facs_facial_rig, build_facs_facial_rig,
+    default_facs_controls,
+)
+from tech_connector.game_engine.authoring.facial_corrective_joint_service import (
+    default_facial_corrective_joints,
+)
 from tech_connector.game_engine.deformation.blend_shape import (
     attach_blend_shape_deformer,
     blend_shape_target_from_dict,
@@ -88,7 +95,7 @@ class StarterCharacterService:
         folder: str | Path = "Assets/Characters/Starter",
     ) -> StarterCharacterReceipt:
         safe_name = _safe_name(name)
-        rows = expanded_tc_rig_template_joints()
+        rows = expanded_tc_rig_template_joints() + _starter_facial_corrective_rows()
         bones = _skeleton_bones(rows)
         geometry = generate_starter_mannequin_geometry()
         variant = _presentation_variant(visual_style, dimensionality)
@@ -123,8 +130,16 @@ class StarterCharacterService:
                     # Pixel presentation is an unlit material plus palette/pixel-snap
                     # metadata. "toon" is a presentation lighting mode, not a
                     # cookable material shading model.
-                    "shading_model": "unlit" if variant == "pixel_8bit" else "pbr",
+                    "shading_model": "unlit" if variant == "pixel_8bit" else "subsurface_profile",
                     "base_color": "#287fc2", "roughness": 0.48, "metalness": 0.02,
+                    "subsurface_color": "#ff9b88", "subsurface_weight": 0.32,
+                    "clear_coat": 0.12, "clear_coat_roughness": 0.24, "sheen": 0.08,
+                    "scatter_radius_mm": [1.2, 0.55, 0.28],
+                    "melanin": 0.34, "hemoglobin": 0.42, "vascularity": 0.18,
+                    "micro_normal_strength": 0.22, "detail_normal_strength": 0.35,
+                    "dual_lobe_specular": [0.62, 0.38],
+                    "wrinkle_driver_source": "facs_facial_rig",
+                    "surface_profile": "tc_skin_balanced_v1",
                     "palette": ["#10283d", "#287fc2", "#7dc8f5", "#f0f5f7"] if variant == "pixel_8bit" else [],
                     "pixel_snap": variant == "pixel_8bit", "two_sided": False,
                     "base_color_texture": texture.asset_id,
@@ -312,12 +327,18 @@ class StarterCharacterService:
         document: FederatedSceneDocument,
         receipt: StarterCharacterReceipt,
     ) -> dict[str, bytes]:
-        rows = expanded_tc_rig_template_joints()
+        body_rows = expanded_tc_rig_template_joints()
+        rows = body_rows + _starter_facial_corrective_rows()
         geometry = generate_starter_mannequin_geometry()
+        # Facial corrective joints have their own anatomical local offsets.
+        # Include them when authoring inverse bind matrices; collapsing every
+        # correction pivot to the head makes rotations and volume preservation
+        # visually incorrect even though the driver graph itself is valid.
         world_positions = _world_joint_positions(rows)
+        head_position = world_positions["tc_head"]
         inverse_matrices = array.array("f")
         for row in rows:
-            x, y, z = world_positions[str(row["id"])]
+            x, y, z = world_positions.get(str(row["id"]), head_position)
             inverse_matrices.extend((1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -x, -y, -z, 1))
         influence_offsets = array.array("I", [0])
         joint_indices = array.array("I")
@@ -359,6 +380,34 @@ class StarterCharacterService:
             document.rig_graph, f"{STARTER_PROVIDER_ID}::{STARTER_MESH_NATIVE_ID}",
             len(geometry.vertices), face_targets, deformer_id="tc_starter_face_shapes",
         )
+        starter_facs_overrides = (
+            FACSControl("jaw_open", "Jaw Drop", "AU26", "jaw", outputs=(FACSOutput("jaw_open", combine="replace"),)),
+            FACSControl("smile_L", "Lip Corner Puller Left", "AU12", "mouth", "left", outputs=(FACSOutput("smile", combine="max"),)),
+            FACSControl("smile_R", "Lip Corner Puller Right", "AU12", "mouth", "right", outputs=(FACSOutput("smile", combine="max"),)),
+            FACSControl("blink_L", "Eyes Closed Left", "AU43", "eye", "left", outputs=(FACSOutput("blink_l", combine="replace"),)),
+            FACSControl("blink_R", "Eyes Closed Right", "AU43", "eye", "right", outputs=(FACSOutput("blink_r", combine="replace"),)),
+            FACSControl("inner_brow_raise_L", "Inner Brow Raiser Left", "AU1", "brow", "left", outputs=(FACSOutput("brow_raise_l", combine="replace"),)),
+            FACSControl("inner_brow_raise_R", "Inner Brow Raiser Right", "AU1", "brow", "right", outputs=(FACSOutput("brow_raise_r", combine="replace"),)),
+            FACSControl("viseme_aa", "Speech AA", "VISEME_AA", "mouth", outputs=(FACSOutput("viseme_aa", combine="replace"),)),
+            FACSControl("viseme_ee", "Speech EE", "VISEME_EE", "mouth", outputs=(FACSOutput("viseme_ee", combine="replace"),)),
+            FACSControl("viseme_ih", "Speech IH", "VISEME_IH", "mouth", outputs=(FACSOutput("viseme_ih", combine="replace"),)),
+            FACSControl("viseme_oh", "Speech OH", "VISEME_OH", "mouth", outputs=(FACSOutput("viseme_oh", combine="replace"),)),
+            FACSControl("viseme_ou", "Speech OU", "VISEME_OU", "mouth", outputs=(FACSOutput("viseme_ou", combine="replace"),)),
+        )
+        override_ids = {control.control_id for control in starter_facs_overrides}
+        starter_facs_controls = starter_facs_overrides + tuple(
+            control for control in default_facs_controls() if control.control_id not in override_ids
+        )
+        attach_facs_facial_rig(document.rig_graph, build_facs_facial_rig(
+            controls=starter_facs_controls,
+            blend_shape_deformer_id="tc_starter_face_shapes",
+            correctives=(
+                {"corrective_id": "smile_blink_l", "target_id": "corr_smile_blink_l",
+                 "center": {"smile_L": 1.0, "blink_L": 1.0}, "radius": 0.45, "gain": 0.65},
+                {"corrective_id": "smile_blink_r", "target_id": "corr_smile_blink_r",
+                 "center": {"smile_R": 1.0, "blink_R": 1.0}, "radius": 0.45, "gain": 0.65},
+            ),
+        ))
         _author_starter_locomotion_clips(document)
         _refine_starter_grounded_motion(document)
         return blobs
@@ -375,8 +424,41 @@ def _cached_starter_geometry() -> StarterCharacterGeometry:
     return _generate_starter_geometry(expanded_tc_rig_template_joints())
 
 
+def _starter_facial_corrective_rows() -> list[dict[str, Any]]:
+    """Expose the portable corrective rig as real starter-skeleton joints."""
+    return [
+        {
+            "id": joint.joint_id,
+            "parent": "tc_head" if joint.parent_id == "head" else joint.parent_id,
+            "slot": f"facial_corrective_{joint.region}",
+            # Template rows are centimetres; the portable face contract is metres.
+            "t": tuple(float(value) * 100.0 for value in joint.bind_translation),
+        }
+        for joint in default_facial_corrective_joints()
+    ]
+
+
+def _facial_corrective_influence(vertex: tuple[float, float, float]) -> str:
+    x, y, z = vertex
+    if z <= 0.085 or y <= 1.54:
+        return ""
+    suffix = "l" if x >= 0.0 else "r"
+    absolute_x = abs(x)
+    if y >= 1.755:
+        return f"brow_{'outer' if absolute_x > 0.075 else 'inner'}_{suffix}_corrective"
+    if y >= 1.69:
+        return f"{'upper_lid' if y >= 1.725 else 'lower_lid'}_{suffix}_corrective"
+    if y >= 1.655:
+        return f"{'lip_corner' if absolute_x > 0.075 else 'upper_lip'}_{suffix}_corrective"
+    if y >= 1.605:
+        return f"{'lip_corner_volume' if absolute_x > 0.075 else 'lower_lip'}_{suffix}_corrective"
+    return f"jawline_{suffix}_corrective"
+
+
 def _generate_starter_geometry(rows: list[dict[str, Any]]) -> StarterCharacterGeometry:
-    joint_ids = tuple(str(row["id"]) for row in rows)
+    body_joint_ids = tuple(str(row["id"]) for row in rows)
+    facial_joint_ids = tuple(joint.joint_id for joint in default_facial_corrective_joints())
+    joint_ids = body_joint_ids + tuple(value for value in facial_joint_ids if value not in body_joint_ids)
     joint_index = {value: index for index, value in enumerate(joint_ids)}
     # Overlapping anisotropic capsules form one connected, watertight implicit
     # surface. Each primitive also provides a semantic skinning influence.
@@ -436,14 +518,27 @@ def _generate_starter_geometry(rows: list[dict[str, Any]]) -> StarterCharacterGe
     )
     # Keep the boot contact patch rigid; shin blending below the ankle
     # otherwise lifts and shears the visible sole as the knee bends.
-    influences = tuple(
+    base_influences = tuple(
         ((joint_index["tc_l_ankle" if vertex[0] >= 0.0 else "tc_r_ankle"], 1.0),)
         if vertex[1] < 0.045 else _smooth_influences(
             vertex, primitives, joint_index, prepared_primitives=prepared_primitives,
         )
         for vertex in vertices
     )
-    return StarterCharacterGeometry(vertices, triangles, normals, uvs, influences, joint_ids)
+    influences = []
+    for vertex, authored in zip(vertices, base_influences):
+        corrective = _facial_corrective_influence(vertex)
+        if not corrective:
+            influences.append(authored)
+            continue
+        weighted = [(index, value * 0.72) for index, value in authored]
+        weighted.append((joint_index[corrective], 0.28))
+        weighted = sorted(weighted, key=lambda item: item[1], reverse=True)[:4]
+        total = sum(value for _index, value in weighted)
+        normalized = [(index, value / total) for index, value in weighted]
+        normalized[0] = (normalized[0][0], normalized[0][1] + 1.0 - sum(value for _index, value in normalized))
+        influences.append(tuple(normalized))
+    return StarterCharacterGeometry(vertices, triangles, normals, uvs, tuple(influences), joint_ids)
 
 
 def _skeleton_bones(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -775,11 +870,30 @@ def _starter_controls() -> list[dict[str, Any]]:
         {"name": "look_at", "bone": "tc_head", "shape": "sphere", "color": "cyan", "space": "world", "channels": ["translate", "weight"]},
         {"name": "face", "bone": "tc_head", "shape": "panel", "color": "cyan", "space": "head", "channels": [
             "jaw_open", "smile", "blink_l", "blink_r", "brow_raise_l", "brow_raise_r",
+            "viseme_aa", "viseme_ee", "viseme_ih", "viseme_oh", "viseme_ou",
         ]},
     ]
 
 
 def _starter_face_morph_targets(geometry: StarterCharacterGeometry) -> list[dict[str, Any]]:
+    # A short neutral facial-performance preview. Keys are authored in frames
+    # and remain dormant unless the native player is evaluating animation.
+    # They prove the same sparse targets used by FACS controls can also be
+    # driven by deterministic animation curves in packaged builds.
+    preview_keys = {
+        "jaw_open": ((0.0, 0.0), (8.0, 0.72), (16.0, 0.0)),
+        "smile": ((0.0, 0.0), (18.0, 0.0), (26.0, 0.65), (42.0, 0.65), (50.0, 0.0)),
+        "blink_l": ((0.0, 0.0), (56.0, 0.0), (58.0, 1.0), (61.0, 0.0)),
+        "blink_r": ((0.0, 0.0), (56.0, 0.0), (58.0, 1.0), (61.0, 0.0)),
+        "brow_raise_l": ((0.0, 0.0), (68.0, 0.0), (76.0, 0.55), (88.0, 0.0)),
+        "brow_raise_r": ((0.0, 0.0), (68.0, 0.0), (76.0, 0.55), (88.0, 0.0)),
+        "viseme_aa": ((0.0, 0.0), (96.0, 0.0), (101.0, 0.8), (108.0, 0.0)),
+        "viseme_ee": ((0.0, 0.0), (108.0, 0.0), (113.0, 0.72), (120.0, 0.0)),
+        "viseme_ih": ((0.0, 0.0), (120.0, 0.0), (125.0, 0.68), (132.0, 0.0)),
+        "viseme_oh": ((0.0, 0.0), (132.0, 0.0), (137.0, 0.78), (144.0, 0.0)),
+        "viseme_ou": ((0.0, 0.0), (144.0, 0.0), (149.0, 0.75), (156.0, 0.0)),
+    }
+
     def target(identifier: str, name: str, selector: Any, delta: Any) -> dict[str, Any]:
         deltas = {
             str(index): list(delta(vertex))
@@ -789,7 +903,7 @@ def _starter_face_morph_targets(geometry: StarterCharacterGeometry) -> list[dict
         return {
             "target_id": identifier, "name": name, "weight": 0.0, "minimum": 0.0, "maximum": 1.0,
             "frames": [{"weight": 1.0, "deltas": deltas}], "mask": None, "driver": None,
-            "animation_keys": [],
+            "animation_keys": [list(key) for key in preview_keys.get(identifier, ())],
         }
 
     front = lambda vertex: vertex[2] > 0.095 and vertex[1] > 1.56  # noqa: E731
@@ -823,6 +937,41 @@ def _starter_face_morph_targets(geometry: StarterCharacterGeometry) -> list[dict
             "brow_raise_r", "Brow Raise Right",
             lambda vertex: front(vertex) and vertex[0] < 0.0 and 1.75 < vertex[1] < 1.82,
             lambda vertex: (0.0, 0.018, 0.004),
+        ),
+        target(
+            "viseme_aa", "Viseme AA",
+            lambda vertex: front(vertex) and 1.60 < vertex[1] < 1.69 and abs(vertex[0]) < 0.14,
+            lambda vertex: (vertex[0] * -0.04, -0.030, 0.018),
+        ),
+        target(
+            "viseme_ee", "Viseme EE",
+            lambda vertex: front(vertex) and 1.61 < vertex[1] < 1.70 and abs(vertex[0]) < 0.15,
+            lambda vertex: (0.014 if vertex[0] > 0 else -0.014, 0.004, -0.003),
+        ),
+        target(
+            "viseme_ih", "Viseme IH",
+            lambda vertex: front(vertex) and 1.60 < vertex[1] < 1.70 and abs(vertex[0]) < 0.14,
+            lambda vertex: (0.006 if vertex[0] > 0 else -0.006, -0.012, 0.006),
+        ),
+        target(
+            "viseme_oh", "Viseme OH",
+            lambda vertex: front(vertex) and 1.60 < vertex[1] < 1.70 and abs(vertex[0]) < 0.14,
+            lambda vertex: (vertex[0] * -0.18, -0.018, 0.020),
+        ),
+        target(
+            "viseme_ou", "Viseme OU",
+            lambda vertex: front(vertex) and 1.61 < vertex[1] < 1.70 and abs(vertex[0]) < 0.13,
+            lambda vertex: (vertex[0] * -0.24, -0.008, 0.026),
+        ),
+        target(
+            "corr_smile_blink_l", "Corrective Smile Blink Left",
+            lambda vertex: front(vertex) and vertex[0] > 0.015 and 1.665 < vertex[1] < 1.735,
+            lambda vertex: (0.004, 0.006, 0.004),
+        ),
+        target(
+            "corr_smile_blink_r", "Corrective Smile Blink Right",
+            lambda vertex: front(vertex) and vertex[0] < -0.015 and 1.665 < vertex[1] < 1.735,
+            lambda vertex: (-0.004, 0.006, 0.004),
         ),
     ]
 

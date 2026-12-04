@@ -6,6 +6,7 @@ import math
 import re
 import copy
 import json
+import sys
 from maya_tools.Utilities import joints as joints_util
 from maya_tools.Rigging.undo_utils import undoable
 from maya_tools.Rigging.temp_cleanup import cleanup_temp_bones
@@ -713,6 +714,34 @@ def _skin_mesh_for_joints(joints):
             skin_clusters.extend(
                 cmds.listConnections(joint, type="skinCluster") or []
             )
+    # Maya does not consistently expose a direct joint -> skinCluster
+    # connection through listConnections (notably with referenced meshes and
+    # several production deformer stacks). Fall back to authoritative skin
+    # influence membership before declaring that no skinned foot is present.
+    if not skin_clusters:
+        target_paths = set()
+        target_leaves = set()
+        for joint in joints:
+            if not joint or not cmds.objExists(joint):
+                continue
+            target_paths.update(cmds.ls(joint, long=True, type="joint") or [])
+            target_leaves.add(joint.rsplit("|", 1)[-1])
+        for skin_cluster in cmds.ls(type="skinCluster") or []:
+            try:
+                influences = cmds.skinCluster(
+                    skin_cluster, query=True, influence=True
+                ) or []
+            except RuntimeError:
+                continue
+            influence_paths = set()
+            influence_leaves = set()
+            for influence in influences:
+                influence_paths.update(
+                    cmds.ls(influence, long=True, type="joint") or []
+                )
+                influence_leaves.add(str(influence).rsplit("|", 1)[-1])
+            if target_paths & influence_paths or target_leaves & influence_leaves:
+                skin_clusters.append(skin_cluster)
     best = None
     for skin_cluster in dict.fromkeys(skin_clusters):
         for geometry in cmds.skinCluster(
@@ -1818,6 +1847,8 @@ def set_t_pose(
 t_pose_character = set_t_pose
 
 
+
+
 def _joint_map_entry(value):
     """Return the joint name and HIK index from either supported map format."""
     if isinstance(value, dict):
@@ -2359,3 +2390,68 @@ def create_rig_mapping(root_joint="origin"):
     body_joint_map = guess_joint_map_from_root(root_joint)
     face_joint_map = populate_default_face_map_from_scene()
     return body_joint_map, face_joint_map
+
+
+def set_t_pose_quadruped(body_mapping=None):
+    """Apply a quadruped T-pose from an argument, open HIK UI, or scene detection.
+
+    :param body_mapping: Optional quadruped body or HIK-slot mapping.
+    :return: Report from the quadruped T-pose operation.
+    """
+    import copy
+    import sys
+
+    mapping = copy.deepcopy(body_mapping) if body_mapping else None
+    mapping_source = "explicit_argument" if mapping is not None else ""
+    if mapping is None:
+        hik_ui_module = sys.modules.get("maya_tools.Rigging.mocap.hik_ui")
+        hik_ui_instance = getattr(hik_ui_module, "hik_ui_instance", None)
+        ui_is_open = False
+        if hik_ui_instance is not None:
+            try:
+                ui_is_open = bool(hik_ui_instance.isVisible())
+            except (AttributeError, RuntimeError):
+                ui_is_open = False
+        if ui_is_open:
+            mapping = hik_ui_instance._quadruped_mapping_values_from_ui()
+            mapping_source = "user_defined_hik_ui"
+    if mapping is None:
+        from maya_tools.Rigging import skeleton_detection
+
+        mapping = skeleton_detection.quadruped_mapping()
+        mapping_source = "auto_detected_scene"
+    if "hik_slots" not in mapping:
+        hik_slots = {}
+        for slot, value in mapping.items():
+            if isinstance(value, dict):
+                joint = value.get("joint", "")
+            elif isinstance(value, (list, tuple)):
+                joint = value[0] if value else ""
+            else:
+                joint = value if isinstance(value, str) else ""
+            if joint:
+                hik_slots[slot] = joint
+        mapping = {
+            "skeleton_type": "quadruped",
+            "hik_slots": hik_slots,
+            "mapping_source": mapping_source,
+        }
+    else:
+        mapping["mapping_source"] = mapping_source
+    from maya_tools.Rigging import quadruped_joint_placer
+
+    try:
+        quadruped_joint_placer.set_quadruped_hik_t_pose(
+            mapping=mapping, preview=True,
+        )
+    except (RuntimeError, ValueError) as exc:
+        if mapping_source == "user_defined_hik_ui":
+            raise RuntimeError(
+                "The open HIK & Rig Builder mapping is incomplete or invalid. "
+                "Select the missing quadruped HIK slots and try again. "
+                "Details: {}".format(exc)
+            ) from exc
+        raise
+    return quadruped_joint_placer.set_quadruped_hik_t_pose(
+        mapping=mapping, preview=False,
+    )

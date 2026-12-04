@@ -53,6 +53,18 @@ class GpuViewportInteractiveClarityTests(unittest.TestCase):
         self.assertIn("temporalAAEnabled: false", source)
         self.assertNotIn("temporalAAEnabled: true", source)
 
+    def test_editor_viewport_previews_the_runtime_procedural_sky(self):
+        qml_path = (
+            Path(__file__).resolve().parents[1]
+            / "ui" / "dcc_viewer" / "qml" / "ThreeDMeshGpuViewport.qml"
+        )
+        source = qml_path.read_text(encoding="utf-8")
+        self.assertIn("property bool realisticSky: false", source)
+        self.assertIn("id: skyCanvas", source)
+        self.assertIn("root.realisticSky ? SceneEnvironment.Transparent", source)
+        self.assertIn("root.cloudCoverage", source)
+        self.assertIn("root.cloudDensity", source)
+
     def test_dense_scene_selects_interactive_performance_profile(self):
         dense = SimpleNamespace(vertices=[None] * 200_000, faces=[])
         ordinary = SimpleNamespace(vertices=[None] * 20_000, faces=[None] * 30_000)

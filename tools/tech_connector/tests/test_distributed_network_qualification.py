@@ -24,6 +24,7 @@ def _supplements(root: Path):
         "impaired.json": "tech_connector.packaged_impaired_transport.v1",
         "reconnect.json": "tech_connector.packaged_client_reconnect.v1",
         "travel.json": "tech_connector.packaged_session_travel.v1",
+        "continuity.json": "tech_connector.multiplayer_session_continuity_qualification.v1",
     }
     result = []
     for name, schema in rows.items():
@@ -88,11 +89,12 @@ def test_signed_cross_machine_receipts_promote_runtime_and_scale_only_with_full_
             network_session_token_file=token, host_id="client-host", role="client",
             client_id=f"client_{index}", exit_code=0,
         )
-    impaired, reconnect, travel = _supplements(tmp_path)
+    impaired, reconnect, travel, continuity = _supplements(tmp_path)
     result = service.qualify_distributed_network_receipts(
         plan["plan_path"], receipt_paths, tmp_path / "qualified",
         network_session_token_file=token, impaired_transport_qualification=impaired,
         reconnect_qualification=reconnect, session_travel_qualification=travel,
+        session_continuity_qualification=continuity,
     )
     assert result["status"] == "passed"
     assert result["machine_count"] == 2 and result["client_count"] == 8
@@ -137,11 +139,12 @@ def test_tampered_host_receipt_fails_closed(tmp_path, monkeypatch):
     )
     row = json.loads(receipt.read_text(encoding="utf-8")); row["exit_code"] = 99
     receipt.write_text(json.dumps(row), encoding="utf-8")
-    impaired, reconnect, travel = _supplements(tmp_path)
+    impaired, reconnect, travel, continuity = _supplements(tmp_path)
     result = service.qualify_distributed_network_receipts(
         plan["plan_path"], [receipt], tmp_path / "qualified",
         network_session_token_file=token, impaired_transport_qualification=impaired,
         reconnect_qualification=reconnect, session_travel_qualification=travel,
+        session_continuity_qualification=continuity,
     )
     assert result["runtime_checks"]["signed_receipts"] is False
     assert result["evidence"]["runtime.networking"]["status"] == "failed"

@@ -25,7 +25,8 @@ from tech_connector.game_engine.assets import (
 from tech_connector.ui.game_engine.asset_specialized_editors import (
     AssetCurveEditorWidget, AssetNodeGraphWidget, AudioWaveformEditorWidget, AudioMixerEditorWidget,
     AudioAttenuationEditorWidget, DopesheetEditorWidget,
-    DataSchemaEditorWidget, ComponentArchetypeEditorWidget,
+    DataSchemaEditorWidget, ComponentArchetypeEditorWidget, InventoryLoadoutEditorWidget,
+    CombatDamageProfileEditorWidget, CombatHitVolumeEditorWidget,
     GameplayClassDefinitionEditorWidget, GameplayClassDebuggerWidget,
     ProjectSettingsEditorWidget,
     CollisionGenerationEditorWidget, EmitterStackEditorWidget, MaterialPreviewEditorWidget,
@@ -38,7 +39,7 @@ from tech_connector.ui.game_engine.asset_specialized_editors import (
     TextureInspectorEditorWidget, TextureChannelEditorWidget, TextureMipEditorWidget, TexturePlatformEditorWidget,
     MeshLodEditorWidget, ProceduralIKEditorWidget, VehicleRigEditorWidget,
     InputMapEditorWidget, InputActionsEditorWidget, InputContextsEditorWidget, InputLiveDebugWidget,
-    FxBudgetProfilerWidget, BuildProfileEditorWidget,
+    AIFxCreationEditorWidget, FxBudgetProfilerWidget, BuildProfileEditorWidget,
     ClothSetupEditorWidget, FabricMaterialEditorWidget, SkinWeightsEditorWidget,
     PhysicsAssetEditorWidget, PhysicsConstraintAssetEditorWidget,
     PhysicsPhysicalAnimationEditorWidget, PhysicsSolverProfilesEditorWidget,
@@ -53,6 +54,8 @@ from tech_connector.ui.game_engine.asset_specialized_editors import (
     PrefabHierarchyEditorWidget,
     BlendSpaceEditorWidget,
     ProceduralGeometryPreviewWidget, ProceduralDiagnosticsWidget,
+    CharacterSurfaceMaterialSetEditorWidget, FacialCalibrationEditorWidget,
+    FacialCorrectivesEditorWidget, FacialPerformanceEditorWidget,
     RigAssetRelationshipViewportWidget, RigAssetStructuredEditorWidget,
 )
 from tech_connector.ui.game_engine.asset_editor_session import AssetEditorSession
@@ -64,6 +67,8 @@ from tech_connector.ui.game_engine.sequence_editor import (
 from tech_connector.ui.game_engine.world_asset_editors import NavigationToolsEditorWidget, WorldAssetAuthoringWidget
 from tech_connector.ui.game_engine.ui_document_editor import UIDocumentEditorWidget
 from tech_connector.game_engine.assets.ui_document_asset_service import UIDocumentAssetService, validate_ui_document
+from tech_connector.game_engine.assets.effect_asset_service import EffectAssetService
+from tech_connector.game_engine.authoring.ai_fx_media_service import generate_and_wire_fx_media
 from tech_connector.game_engine.assets.source_asset_service import SOURCE_ASSET_TYPES, SourceAssetService
 from tech_connector.game_engine.assets.canonical_geometry_service import CANONICAL_GEOMETRY_TYPES, CanonicalGeometryService, validate_canonical_geometry
 from tech_connector.game_engine.assets.rig_asset_service import RIG_ASSET_TYPES, RigAssetService, validate_rig_asset
@@ -152,6 +157,7 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.animation_montage": ("Montage", "Slots", "Sections", "Events", "Validation"),
     "tc.additive_animation": ("Source & Base", "Channels", "Preview", "Validation"),
     "tc.motion_matching_database": ("Animations", "Feature Schema", "Search Debug", "Validation"),
+    "tc.motion_matching_schema": ("Features", "Trajectory", "Pose Channels", "Validation"),
     "tc.motion_trajectory": ("Trajectory", "Curves", "Preview", "Validation"),
     "tc.sync_marker_set": ("Markers", "Preview", "Validation"),
     "tc.animation_event_track": ("Events", "Payloads", "Preview", "Validation"),
@@ -193,7 +199,7 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.blend_shape_rig": ("Blend Shape Preview", "Channels", "In-Betweens", "Masks & Drivers", "Evaluation", "Validate & Bake"),
     "tc.pose_space_deformer": ("Pose-Space Preview", "Drivers", "Correctives", "RBF & Falloff", "Masks", "Validate & Bake"),
     "tc.muscle_rig": ("Muscle Preview", "Muscles", "Attachments & Fibers", "Activation", "Tissue Layers", "Collision", "Validate & Bake"),
-    "tc.facial_rig": ("Face Preview", "Controls", "Solver", "Expressions & Visemes", "Correctives", "Source Compatibility", "Validate & Bake"),
+    "tc.facial_rig": ("Face Preview", "Controls", "Skin, Eyes & Hair", "Solver", "Expressions & Visemes", "Correctives", "Source Compatibility", "Validate & Bake"),
     "tc.body_rig": ("Body Preview", "Controls", "Modules", "Spaces", "IK & FK", "Source Compatibility", "Validate & Bake"),
     "tc.retarget_profile": ("Retarget Preview", "Chain Mapping", "Source Pose", "Target Pose", "Root Motion", "Validation"),
     "tc.skeleton": ("Hierarchy", "Sockets", "Retarget Pose", "Validation"),
@@ -238,7 +244,7 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.color_management_profile": ("Color Pipeline", "Working Space", "Display & View", "Looks", "Validation"),
     "tc.shader_library": ("Library Summary", "Shader Roots", "Permutations", "Platforms", "Validate & Build"),
     "tc.bake_set": ("Bake Preview", "Inputs", "Outputs", "Sampling & Padding", "Queue & Validate"),
-    "tc.effect_system": ("Viewport", "System Timeline", "Emitter Stack", "Modules", "Scalability", "Profiler"),
+    "tc.effect_system": ("AI Create", "Viewport", "System Timeline", "Emitter Stack", "Modules", "Scalability", "Profiler"),
     "tc.simulation_profile": ("Viewport", "Solver Graph", "Domains", "Fields", "Cache", "Profiler"),
     "tc.particle_system": ("System Preview", "Emitters", "Parameters", "Events", "Scalability", "Validate & Bake"),
     "tc.emitter": ("Emitter Preview", "Spawn", "Update", "Events", "Renderers", "Performance", "Validation"),
@@ -283,6 +289,7 @@ EDITOR_PAGES: dict[str, tuple[str, ...]] = {
     "tc.camera_mode": ("Camera Preview", "Projection & Lens", "Offsets", "Blending", "Validation"),
     "tc.interaction_definition": ("Interaction Preview", "Prompt & Requirements", "Actions", "Timing", "Validation"),
     "tc.damage_type": ("Damage Preview", "Inheritance", "Tags & Resistances", "Impulse", "Validation"),
+    "tc.combat_damage_profile": ("Character Preview", "Hit Volumes", "Body Zones", "Armor & Damage", "Reactions", "Dismemberment", "FX & Audio", "Scalability", "Validation"),
     "tc.localization_data_table": ("String Table", "Locales", "Translation Coverage", "Import & Export", "Preview", "Validation"),
     "tc.collision_profile": ("Collision Preview", "Channels", "Responses", "Query & Simulation", "Usage", "Validation"),
     "tc.collision_channel_set": ("Channel Matrix", "Channels", "Presets", "Migration", "Validation"),
@@ -756,6 +763,48 @@ class DedicatedAssetEditor(QWidget):
             return {}
 
     def _specialized_page(self, record, page_name: str, values: dict[str, Any]) -> QWidget | None:
+        if record.asset_type == "tc.combat_damage_profile" and page_name == "Body Zones":
+            widget = CombatDamageProfileEditorWidget(self)
+            widget.load_settings(values)
+            widget.changed.connect(self._mark_specialized_dirty)
+            self._specialized_widgets.append(("__combat_damage_profile__", widget))
+            return widget
+        if record.asset_type == "tc.combat_damage_profile" and page_name == "Hit Volumes":
+            widget = CombatHitVolumeEditorWidget(self.database, self)
+            widget.load_settings(values)
+            widget.changed.connect(self._mark_specialized_dirty)
+            self._specialized_widgets.append(("__combat_hit_volumes__", widget))
+            return widget
+        if record.asset_type == "tc.inventory_definition" and page_name == "Capacity & Slots":
+            widget = InventoryLoadoutEditorWidget(self.database, self)
+            widget.load_settings(values)
+            widget.changed.connect(self._mark_specialized_dirty)
+            self._specialized_widgets.append(("__inventory_loadout__", widget))
+            return widget
+        if record.asset_type == "tc.facial_rig" and page_name == "Face Preview":
+            widget = FacialPerformanceEditorWidget(self)
+            widget.load_settings(values)
+            widget.changed.connect(self._mark_specialized_dirty)
+            self._specialized_widgets.append(("__facial_performance__", widget))
+            return widget
+        if record.asset_type == "tc.facial_rig" and page_name == "Skin, Eyes & Hair":
+            widget = CharacterSurfaceMaterialSetEditorWidget(self)
+            widget.load_settings(values)
+            widget.changed.connect(self._mark_specialized_dirty)
+            self._specialized_widgets.append(("__character_surfaces__", widget))
+            return widget
+        if record.asset_type == "tc.facial_rig" and page_name == "Solver":
+            widget = FacialCalibrationEditorWidget(self)
+            widget.load_settings(values)
+            widget.changed.connect(self._mark_specialized_dirty)
+            self._specialized_widgets.append(("__facial_calibration__", widget))
+            return widget
+        if record.asset_type == "tc.facial_rig" and page_name == "Correctives":
+            widget = FacialCorrectivesEditorWidget(self)
+            widget.load_settings(values)
+            widget.changed.connect(self._mark_specialized_dirty)
+            self._specialized_widgets.append(("__facial_correctives__", widget))
+            return widget
         rig_pages = {
             "tc.rig_definition": "Hierarchy", "tc.rig_mapping": "Body Roles", "tc.rig_module": "Nodes",
             "tc.control_shape_library": "Shapes", "tc.constraint_graph": "Constraints",
@@ -1024,6 +1073,13 @@ class DedicatedAssetEditor(QWidget):
             self._specialized_widgets.append(("__fx_profiler__", widget))
             widget.changed.connect(self._mark_specialized_dirty)
             return widget
+        if page_name == "AI Create" and record.asset_type == "tc.effect_system":
+            widget = AIFxCreationEditorWidget(self)
+            widget.load_settings(values)
+            widget.proposalApplied.connect(self._apply_ai_fx_preview)
+            widget.mediaGenerationRequested.connect(self._generate_ai_fx_media)
+            self._specialized_widgets.append(("__ai_fx_create__", widget))
+            return widget
         if page_name == "Validation" and record.asset_type == "tc.build_profile":
             widget = BuildProfileEditorWidget(self.database, self)
             widget.load_settings(values)
@@ -1284,6 +1340,46 @@ class DedicatedAssetEditor(QWidget):
         self.diagnostics.setText("UNSAVED • Specialized editor values changed. Save to update the asset and invalidate its cook.")
         self._edit_capture_timer.start()
 
+    def _apply_ai_fx_preview(self, properties: dict[str, Any]) -> None:
+        """Stage an AI proposal in the normal editor session so Save/Undo stay canonical."""
+        if not self.asset_id:
+            return
+        self._edit_capture_timer.stop()
+        self.session.record(self._collect_editor_values(), "Before AI FX Apply")
+        self._apply_editor_values(deepcopy(dict(properties)))
+        self._specialized_dirty = True
+        self.session.record(self._collect_editor_values(), "Apply AI FX Preview")
+        self.session.write_recovery(self._collect_editor_values())
+        self.workflow_guide.set_state("AI PREVIEW", "#6ee7b7")
+        self.diagnostics.setText("AI PREVIEW APPLIED • Review the real emitter stack and viewport. Save to write the asset, or Undo to restore it.")
+        self._update_session_actions()
+
+    def _generate_ai_fx_media(self, proposal: dict[str, Any]) -> None:
+        """Save the reviewed effect, generate native media, and reload canonical properties."""
+        if not self.asset_id:
+            return
+        try:
+            if not self.save(compile_after=False):
+                raise RuntimeError("Save the Effect System before generating its media assets.")
+            receipt = generate_and_wire_fx_media(
+                self.project_root, self.database, EffectAssetService(self.project_root, self.database),
+                self.asset_id, proposal,
+            )
+            self._apply_editor_values(dict(receipt["properties"]))
+            updated = self.database.asset(self.asset_id)
+            if updated is not None:
+                self.session.source_hash = updated.content_hash
+                self.session.mark_saved(dict(receipt["properties"]))
+            self._specialized_dirty = False
+            self.workflow_guide.set_state("MEDIA READY", "#6ee7b7")
+            self.diagnostics.setText(
+                f"MEDIA READY • Generated and wired {len(receipt['created_assets'])} native asset(s). "
+                "Their source files remain editable and recoverable."
+            )
+            self._update_session_actions()
+        except Exception as exc:
+            QMessageBox.warning(self, "Generate FX Media Failed", str(exc))
+
     def apply_world_viewport_stroke(self, u: float, v: float, erase: bool = False) -> bool:
         for _key, widget in self._specialized_widgets:
             if isinstance(widget, WorldAssetAuthoringWidget) and widget.type_id in {"tc.terrain", "tc.foliage_type"}:
@@ -1314,6 +1410,12 @@ class DedicatedAssetEditor(QWidget):
                 values.update(widget.settings())
             elif isinstance(widget, (DataSchemaEditorWidget, ComponentArchetypeEditorWidget, GameplayClassDefinitionEditorWidget, ProjectSettingsEditorWidget)):
                 values.update(widget.settings())
+            elif isinstance(widget, InventoryLoadoutEditorWidget):
+                values.update(widget.settings())
+            elif isinstance(widget, CombatDamageProfileEditorWidget):
+                values.update(widget.settings())
+            elif isinstance(widget, CombatHitVolumeEditorWidget):
+                values["hit_volumes"] = widget.settings()["hit_volumes"]
             elif isinstance(widget, EmitterStackEditorWidget):
                 values[key] = widget.emitters()
             elif isinstance(widget, CollisionGenerationEditorWidget):
@@ -1414,6 +1516,14 @@ class DedicatedAssetEditor(QWidget):
                 values.update(widget.settings())
             elif isinstance(widget, RigAssetStructuredEditorWidget):
                 values.update(widget.settings())
+            elif isinstance(widget, FacialPerformanceEditorWidget):
+                values.update(widget.settings())
+            elif isinstance(widget, CharacterSurfaceMaterialSetEditorWidget):
+                values.update(widget.settings())
+            elif isinstance(widget, FacialCalibrationEditorWidget):
+                values.update(widget.settings())
+            elif isinstance(widget, FacialCorrectivesEditorWidget):
+                values.update(widget.settings())
         return values
 
     def _property_tree_values(self) -> dict[str, Any]:
@@ -1465,6 +1575,8 @@ class DedicatedAssetEditor(QWidget):
                 widget.load_audio(record.source_path, values)
             elif isinstance(widget, SequenceEditorWidget):
                 widget.load_settings(values)
+            elif isinstance(widget, InventoryLoadoutEditorWidget):
+                widget.load_settings(values)
             elif isinstance(widget, (SequenceCurveEditorWidget, SequenceBindingsEditorWidget, SequenceRenderExportWidget)):
                 widget.load_settings(values)
             elif isinstance(widget, WorldAssetAuthoringWidget):
@@ -1497,6 +1609,8 @@ class DedicatedAssetEditor(QWidget):
                 widget.load_settings(values)
             elif isinstance(widget, FxBudgetProfilerWidget):
                 widget.load_effect(values)
+            elif isinstance(widget, AIFxCreationEditorWidget):
+                widget.load_settings(values)
             elif isinstance(widget, BuildProfileEditorWidget):
                 widget.load_settings(values)
             elif isinstance(widget, SkinWeightsEditorWidget):
@@ -1539,6 +1653,14 @@ class DedicatedAssetEditor(QWidget):
             )):
                 widget.load_settings(values)
             elif isinstance(widget, RigAssetStructuredEditorWidget):
+                widget.load_settings(values)
+            elif isinstance(widget, FacialPerformanceEditorWidget):
+                widget.load_settings(values)
+            elif isinstance(widget, CharacterSurfaceMaterialSetEditorWidget):
+                widget.load_settings(values)
+            elif isinstance(widget, FacialCalibrationEditorWidget):
+                widget.load_settings(values)
+            elif isinstance(widget, FacialCorrectivesEditorWidget):
                 widget.load_settings(values)
             elif isinstance(widget, (AnimationStateMachineEditorWidget, AnimationControllerDebuggerWidget)):
                 widget.load_settings(values)

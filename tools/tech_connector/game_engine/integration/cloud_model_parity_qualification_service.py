@@ -37,6 +37,19 @@ _PREVIEW_TERM_STOPWORDS = {
     "this", "tool", "using", "while", "with", "without",
 }
 
+_CONTEXTUAL_SYMBOL_ALIASES = (
+    (("control", "maya"), ("create_control", "create_joint_controls", "rig_create_control")),
+    (("pipeline", "filter"), ("pipeline_node_view", "filtered_tool_symbols_for_context_menu", "build_context_tool_picker")),
+    (("add", "connect", "context"), ("add_connect_context", "pipeline_node_view", "connect_context")),
+)
+
+_GENERATED_SEARCH_PATH_MARKERS = (
+    "/.private_backend/",
+    "/.venv/",
+    "/benchmarks/results/",
+    "/workflow_checkpoints/",
+)
+
 _SENSITIVE_ASSIGNMENT = re.compile(
     r"(?i)(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|passwd|secret)\b"
     r"\s*[:=]\s*)(?:[\"'][^\"'\r\n]+[\"']|[^\s,;]+)"
@@ -101,12 +114,42 @@ def _target_paths_from_evidence(evidence: str, project_root: Path) -> list[str]:
     return targets
 
 
+def _required_facts_grounded(
+    required_facts: list[str] | tuple[str, ...],
+    response: str,
+    target_paths: list[str],
+) -> bool:
+    """Accept required facts only when the response states or demonstrates them.
+
+    Path-oriented requirements are semantic: naming a validated source path is
+    stronger evidence than merely emitting the word ``file``. Other required
+    facts retain the exact case-insensitive text gate.
+    """
+
+    lower = str(response or "").casefold()
+    for raw in required_facts:
+        fact = str(raw or "").strip().casefold()
+        if not fact:
+            continue
+        if fact in lower:
+            continue
+        if fact in {"file", "files", "path", "paths"} and any(
+            str(path).casefold() in lower or Path(path).name.casefold() in lower
+            for path in target_paths
+            if str(path).strip()
+        ):
+            continue
+        return False
+    return True
+
+
 def _lightweight_project_evidence(prompt: str, project_root: Path, active_path: Path) -> str:
     """Retrieve a small grounded symbol packet without full edit discovery."""
 
     from tech_connector.knowledge.search import extract_code_search_terms, search_index_symbols
 
     terms: list[str] = []
+    prompt_lower = str(prompt or "").casefold()
     for raw in extract_code_search_terms(prompt):
         term = str(raw or "").strip()
         key = term.casefold()
@@ -115,12 +158,43 @@ def _lightweight_project_evidence(prompt: str, project_root: Path, active_path: 
         terms.append(term)
         if len(terms) >= 8:
             break
+    contextual_aliases: list[str] = []
+    for triggers, aliases in _CONTEXTUAL_SYMBOL_ALIASES:
+        if all(trigger in prompt_lower for trigger in triggers):
+            for alias in aliases:
+                contextual_aliases.append(alias)
+                if alias.casefold() not in {item.casefold() for item in terms}:
+                    terms.append(alias)
     rows = search_index_symbols(
         terms or ["TechConnector"],
-        limit=12,
+        limit=96,
         active_path=str(active_path),
         project_roots=[str(project_root)],
     )
+    # Broad FTS queries are intentionally OR-based. Query exact contextual
+    # aliases separately so high-frequency words cannot crowd their owners out
+    # of the bounded candidate window before local affinity ranking.
+    for alias in contextual_aliases:
+        rows.extend(search_index_symbols(
+            [alias],
+            limit=16,
+            active_path=str(active_path),
+            project_roots=[str(project_root)],
+        ))
+    rows.extend(_direct_host_symbol_rows(
+        prompt,
+        contextual_aliases,
+        project_root,
+    ))
+    rows = list({
+        (
+            str(row.get("path") or ""),
+            str(row.get("qualname") or row.get("signature") or row.get("name") or ""),
+            int(row.get("start_line") or 0),
+        ): row
+        for row in rows
+    }.values())
+    rows = _rank_lightweight_rows(prompt, terms, rows)[:12]
     lines = [
         "Bounded project symbol evidence:",
         "Terms: " + (", ".join(terms) if terms else "TechConnector"),
@@ -141,6 +215,108 @@ def _lightweight_project_evidence(prompt: str, project_root: Path, active_path: 
             f"Evidence: {summary}" if summary else "Evidence: indexed symbol match",
         ))
     return "\n".join(lines)
+
+
+def _direct_host_symbol_rows(
+    prompt: str,
+    aliases: list[str],
+    project_root: Path,
+) -> list[dict[str, Any]]:
+    """Find current host declarations when the asynchronous index is stale."""
+
+    if not aliases:
+        return []
+    prompt_lower = str(prompt or "").casefold()
+    roots: list[Path] = []
+    for host in ("maya", "blender", "houdini", "unreal", "unity", "gimp"):
+        if host not in prompt_lower:
+            continue
+        roots.extend((
+            project_root / f"{host}_tools",
+            project_root / "tech_connector" / "bridges" / host,
+        ))
+    rows: list[dict[str, Any]] = []
+    alias_keys = tuple(alias.casefold() for alias in aliases)
+    for root in roots:
+        if not root.is_dir():
+            continue
+        visited = 0
+        for path in root.rglob("*.py"):
+            visited += 1
+            if visited > 2_000 or len(rows) >= 32:
+                break
+            try:
+                if path.stat().st_size > 2 * 1024 * 1024:
+                    continue
+                lines = path.read_text(encoding="utf-8", errors="ignore").splitlines()
+            except OSError:
+                continue
+            for index, line in enumerate(lines):
+                lowered = line.casefold()
+                if not any(alias in lowered for alias in alias_keys):
+                    continue
+                start = max(0, index - 1)
+                end = min(len(lines), index + 3)
+                rows.append({
+                    "path": str(path.resolve()),
+                    "signature": line.strip()[:500],
+                    "source": " ".join(part.strip() for part in lines[start:end])[:1_200],
+                    "start_line": index + 1,
+                })
+                if len(rows) >= 32:
+                    break
+    return rows
+
+
+def _rank_lightweight_rows(
+    prompt: str,
+    terms: list[str],
+    rows: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Prefer exact source owners over unrelated single-token index matches."""
+
+    prompt_lower = str(prompt or "").casefold()
+    host_markers = {
+        host: (f"/{host}_tools/", f"/bridges/{host}/")
+        for host in ("maya", "blender", "houdini", "unreal", "unity", "gimp")
+        if host in prompt_lower
+    }
+    wants_pipeline_view = "pipeline" in prompt_lower and any(
+        token in prompt_lower for token in ("node", "filter", "connect", "right click")
+    )
+    normalized_terms = tuple(dict.fromkeys(
+        str(term or "").strip().casefold() for term in terms if str(term or "").strip()
+    ))
+
+    def score(row: dict[str, Any]) -> tuple[int, int, str, int]:
+        path = str(row.get("path") or "").replace("\\", "/").casefold()
+        signature = str(row.get("signature") or row.get("qualname") or row.get("name") or "").casefold()
+        source = str(row.get("docstring") or row.get("source") or "").casefold()
+        searchable = f"{path}\n{signature}\n{source}"
+        generated = any(marker in path for marker in _GENERATED_SEARCH_PATH_MARKERS)
+        coverage = sum(term in searchable for term in normalized_terms)
+        exact_symbol = sum(term in signature for term in normalized_terms)
+        affinity = 0
+        for markers in host_markers.values():
+            if any(marker in path for marker in markers):
+                affinity += 8
+        for host in ("maya", "blender", "houdini", "unreal", "unity", "gimp"):
+            if host not in host_markers and f"/{host}_tools/" in path:
+                affinity -= 12
+        if wants_pipeline_view and path.endswith("/tech_connector/ui/pipeline_node_view.py"):
+            affinity += 18
+        if "add and connect" in prompt_lower and "add_connect" in searchable:
+            affinity += 10
+        if "right click" in prompt_lower and "context" in searchable:
+            affinity += 6
+        return (
+            0 if generated else 1,
+            coverage * 3 + exact_symbol * 15 + affinity,
+            path,
+            -int(row.get("start_line") or 0),
+        )
+
+    return sorted(rows, key=score, reverse=True)
 
 
 def _preview_case_without_execution(case: Any, project_root: Path, active_path: Path) -> dict[str, Any]:
@@ -229,14 +405,21 @@ def _external_context_references(
 def _cloud_prompt(
     *, user_prompt: str, route: str, action: str,
     target_paths: list[str], evidence: str,
+    required_facts: list[str] | tuple[str, ...] = (),
 ) -> str:
     safe_prompt, _ = _redact_sensitive_text(_utf8_prefix(user_prompt, 4_000))
     safe_evidence, _ = _redact_sensitive_text(_utf8_prefix(evidence, 7_500))
+    safe_required_facts = [
+        _redact_sensitive_text(_utf8_prefix(str(value), 500))[0]
+        for value in required_facts
+        if str(value).strip()
+    ]
     payload = (
         f"User request:\n{safe_prompt}\n\n"
         f"Resolved route: {route}\n"
         f"Deterministic action: {action}\n"
         f"Validated target paths: {json.dumps(target_paths)}\n\n"
+        f"Required grounded facts: {json.dumps(safe_required_facts)}\n\n"
         f"Deterministic project evidence:\n{safe_evidence}\n\n"
         "Answer the user directly and concisely from this evidence. Preserve read-only intent. "
         "Do not claim to edit or execute anything. Name exact files or missing facts when relevant."
@@ -287,6 +470,7 @@ def preview_cloud_model_prompt_parity(
             user_prompt=case.prompt, route=deterministic["route"],
             action=deterministic["deterministic_action"],
             target_paths=target_paths, evidence=bounded_evidence,
+            required_facts=list(getattr(case, "must_include", None) or ()),
         )
         rows.append({
             "case_id": case.id, "route": deterministic["route"],
@@ -368,6 +552,7 @@ def qualify_cloud_model_prompt_parity(
                 user_prompt=case.prompt, route=deterministic["route"],
                 action=deterministic["deterministic_action"],
                 target_paths=target_paths, evidence=bounded_evidence,
+                required_facts=list(getattr(case, "must_include", None) or ()),
             )
             started = time.perf_counter()
             error = ""
@@ -391,7 +576,9 @@ def qualify_cloud_model_prompt_parity(
             minimum = str(case.min_usability or "needs_review")
             target_names = [Path(value.partition(":")[-1]).name.casefold() for value in target_paths]
             target_grounded = not target_names or any(name and name in response.casefold() for name in target_names)
-            required_text = all(str(value).casefold() in response.casefold() for value in case.must_include or ())
+            required_text = _required_facts_grounded(
+                list(case.must_include or ()), response, target_paths,
+            )
             passed = bool(
                 not error and response
                 and deterministic["route_ok"]

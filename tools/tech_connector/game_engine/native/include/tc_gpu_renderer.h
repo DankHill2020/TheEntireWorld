@@ -40,6 +40,7 @@ struct GpuRenderProfile {
     std::size_t cpu_skinned_draws{0};
     std::size_t submitted_geometry_draws{0};
     std::size_t submitted_shadow_draws{0};
+    std::size_t transparent_draws{0};
     std::array<float, 4> gpu_samples_ms{};
     std::size_t gpu_sample_count{0};
     bool vsync{true};
@@ -73,6 +74,12 @@ struct GpuRenderProfile {
     std::uint64_t cpu_skin_jobs_completed{0};
     std::size_t cpu_skin_source_vertices{0};
     std::size_t cpu_skin_render_vertices{0};
+    std::size_t temporal_transform_cache_entries{0};
+    std::size_t gpu_morphed_draws{0};
+    std::size_t gpu_morph_channels{0};
+    std::size_t gpu_morph_influences{0};
+    std::size_t gpu_morph_weight_updates{0};
+    std::size_t gpu_morph_buffer_bytes{0};
 };
 
 struct GpuAdapterInfo {

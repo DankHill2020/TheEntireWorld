@@ -16,6 +16,9 @@ from tech_connector.game_engine.integration.unreal_parity_scorecard_service impo
     DEFAULT_UNREAL_REFERENCE, UNREAL_PARITY_EVIDENCE_SCHEMA,
     load_latest_playable_project_qualification,
 )
+from tech_connector.game_engine.integration.qualification_artifact_retention_service import (
+    prune_stale_qualification_runs,
+)
 
 
 SCHEMA = "tech_connector.animation_gameplay_ai_qualification.v1"
@@ -36,7 +39,10 @@ def qualify_animation_gameplay_ai(
         playable_project_receipt = load_latest_playable_project_qualification(
             source, source / ".tech_connector" / "qualification",
         ) or None
-    workspace = output / "runs" / f"run-{time.time_ns()}"
+    run_id = f"run-{time.time_ns()}"
+    runs_root = output / "runs"
+    prune_stale_qualification_runs(runs_root, keep_run_names=(run_id,))
+    workspace = runs_root / run_id
     database = AssetDatabase(workspace / ".tech_connector" / "assets.sqlite3")
     api = TCEditorAPI(workspace, database=database)
     skeleton = api.create_skeleton("QualificationSkeleton", bones=[{"name": "root"}, {"name": "hand_r", "parent": "root"}])

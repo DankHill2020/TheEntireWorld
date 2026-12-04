@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -19,7 +20,10 @@ MATERIAL_SCHEMA = "tech_connector.asset.material.v2"
 MATERIAL_RUNTIME_SCHEMA = "tech_connector.runtime.material.v1"
 MATERIAL_DOMAINS = ("surface", "decal", "post_process", "ui", "volume")
 MATERIAL_BLEND_MODES = ("opaque", "masked", "translucent", "additive", "modulate")
-MATERIAL_SHADING_MODELS = ("pbr", "unlit", "subsurface", "clear_coat", "cloth", "hair", "thin_translucent")
+MATERIAL_SHADING_MODELS = (
+    "pbr", "unlit", "subsurface", "subsurface_profile", "eye", "eye_cornea",
+    "clear_coat", "cloth", "hair", "thin_translucent",
+)
 COLOR_TEXTURE_SLOTS = frozenset({"base_color", "emissive", "subsurface_color"})
 DATA_TEXTURE_SLOTS = frozenset({"normal", "roughness", "metalness", "ambient_occlusion", "opacity", "height", "mask"})
 TEXTURE_BINDING_TYPES = frozenset({
@@ -235,6 +239,32 @@ class MaterialService:
             issues.append(MaterialIssue("error", "post_process_lit", "Post-process materials must use the Unlit shading model.", "shading_model", "Set Shading Model to unlit."))
         if blend == "masked" and not 0.0 <= float(properties.get("opacity_mask_clip", 0.333)) <= 1.0:
             issues.append(MaterialIssue("error", "invalid_mask_clip", "Opacity Mask Clip must be between 0 and 1.", "opacity_mask_clip", "Clamp the value to the 0–1 range."))
+        for field_name in (
+            "roughness", "metalness", "clear_coat", "clear_coat_roughness",
+            "subsurface_weight", "sheen", "transmission", "micro_normal_strength",
+            "detail_normal_strength", "melanin", "hemoglobin", "vascularity",
+            "pupil_radius", "limbus_strength", "iris_parallax", "caustic_strength",
+            "dual_scattering", "longitudinal_roughness", "azimuthal_roughness", "wetness",
+        ):
+            try:
+                surface_value = float(properties.get(field_name, 0.0))
+            except (TypeError, ValueError):
+                surface_value = float("nan")
+            if not math.isfinite(surface_value) or not 0.0 <= surface_value <= 1.0:
+                issues.append(MaterialIssue(
+                    "error", "invalid_surface_parameter",
+                    f"{field_name.replace('_', ' ').title()} must be a finite value between 0 and 1.",
+                    field_name, "Clamp the value to the 0–1 range.",
+                ))
+        try:
+            anisotropy = float(properties.get("anisotropy", 0.0))
+        except (TypeError, ValueError):
+            anisotropy = float("nan")
+        if not math.isfinite(anisotropy) or not -1.0 <= anisotropy <= 1.0:
+            issues.append(MaterialIssue(
+                "error", "invalid_anisotropy", "Anisotropy must be a finite value between -1 and 1.",
+                "anisotropy", "Clamp the value to the -1–1 range.",
+            ))
         for slot, binding in dict(properties.get("texture_bindings") or {}).items():
             if not isinstance(binding, Mapping):
                 issues.append(MaterialIssue("error", "invalid_texture_binding", f"Texture binding {slot} must be an object.", str(slot)))
@@ -338,8 +368,67 @@ def material_preset(name: str) -> dict[str, Any]:
         "unlit": {"shading_model": "unlit", "base_color": "#ffffff"},
         "glass": {"shading_model": "thin_translucent", "blend_mode": "translucent", "roughness": 0.08, "opacity": 0.18, "transmission": 1.0, "two_sided": True},
         "clear_coat": {"shading_model": "clear_coat", "clear_coat": 1.0, "clear_coat_roughness": 0.08},
-        "skin": {"shading_model": "subsurface", "roughness": 0.42, "subsurface_color": "#ff9b88"},
+        "skin": {"shading_model": "subsurface", "roughness": 0.42, "subsurface_color": "#ff9b88", "subsurface_weight": 0.32},
+        "production_skin": {
+            "shading_model": "subsurface_profile", "roughness": 0.46,
+            "subsurface_color": "#ff7666", "subsurface_weight": 0.58,
+            "scatter_radius_mm": [1.2, 0.62, 0.32], "melanin": 0.32,
+            "hemoglobin": 0.46, "micro_normal_strength": 0.42,
+            "detail_normal_strength": 0.68, "dual_lobe_specular": True,
+        },
+        "eye_sclera": {
+            "shading_model": "subsurface_profile", "roughness": 0.31,
+            "subsurface_weight": 0.22, "vascularity": 0.18,
+        },
+        "eye_iris": {
+            "shading_model": "eye", "roughness": 0.24, "pupil_radius": 0.34,
+            "limbus_strength": 0.72, "iris_parallax": 0.38, "caustic_strength": 0.44,
+        },
+        "eye_cornea": {
+            "shading_model": "eye_cornea", "blend_mode": "translucent",
+            "roughness": 0.025, "transmission": 1.0, "ior": 1.376,
+            "clear_coat": 1.0, "clear_coat_roughness": 0.018,
+        },
+        "tearline": {
+            "shading_model": "thin_translucent", "blend_mode": "translucent",
+            "roughness": 0.015, "transmission": 1.0, "ior": 1.336, "opacity": 0.78,
+        },
+        "eye_occlusion": {
+            "shading_model": "pbr", "roughness": 0.82,
+            "occlusion_strength": 0.68, "shadow_softness": 0.42,
+        },
+        "eye_caruncle": {
+            "shading_model": "subsurface_profile", "roughness": 0.22,
+            "subsurface_weight": 0.34, "wetness": 0.72,
+            "clear_coat": 0.48, "clear_coat_roughness": 0.06,
+        },
+        "teeth": {
+            "shading_model": "subsurface_profile", "roughness": 0.28,
+            "subsurface_weight": 0.18, "ior": 1.63,
+        },
+        "tongue": {
+            "shading_model": "subsurface_profile", "roughness": 0.38,
+            "subsurface_weight": 0.42, "wetness": 0.62,
+        },
+        "gums": {
+            "shading_model": "subsurface_profile", "roughness": 0.34,
+            "subsurface_weight": 0.38, "wetness": 0.58,
+            "clear_coat": 0.42, "clear_coat_roughness": 0.09,
+        },
+        "saliva": {
+            "shading_model": "thin_translucent", "blend_mode": "translucent",
+            "roughness": 0.012, "transmission": 1.0, "ior": 1.336, "opacity": 0.62,
+        },
+        "eyelashes": {
+            "shading_model": "hair", "blend_mode": "masked", "roughness": 0.40,
+            "anisotropy": 0.68, "transmission": 0.12, "opacity_clip": 0.32, "two_sided": True,
+        },
+        "eyebrows": {
+            "shading_model": "hair", "blend_mode": "masked", "roughness": 0.44,
+            "anisotropy": 0.64, "transmission": 0.10, "opacity_clip": 0.28, "two_sided": True,
+        },
         "cloth": {"shading_model": "cloth", "roughness": 0.72, "sheen": 0.35, "two_sided": True},
+        "hair": {"shading_model": "hair", "roughness": 0.36, "sheen": 0.45, "anisotropy": 0.65, "two_sided": True},
         "decal": {"domain": "decal", "blend_mode": "translucent", "shading_model": "unlit"},
         "post_process": {"domain": "post_process", "shading_model": "unlit"},
     }
@@ -441,7 +530,11 @@ def compile_material_payload(
         "parameters": {key: deepcopy(properties.get(key)) for key in (
             "base_color", "roughness", "metalness", "specular", "normal_strength", "emissive_color",
             "emissive_intensity", "opacity", "opacity_mask_clip", "clear_coat", "clear_coat_roughness",
-            "subsurface_color", "transmission", "ior", "sheen",
+            "subsurface_color", "subsurface_weight", "transmission", "ior", "sheen", "anisotropy",
+            "scatter_radius_mm", "melanin", "hemoglobin", "vascularity",
+            "micro_normal_strength", "detail_normal_strength", "dual_lobe_specular",
+            "pupil_radius", "limbus_strength", "iris_parallax", "caustic_strength",
+            "dual_scattering", "longitudinal_roughness", "azimuthal_roughness", "wetness",
         )},
         "texture_bindings": deepcopy(dict(properties.get("texture_bindings") or {})),
         "static_switches": deepcopy(dict(properties.get("static_switches") or {})),
@@ -460,8 +553,14 @@ def _normalize_material(values: Mapping[str, Any]) -> dict[str, Any]:
         "base_color": "#ffffff", "roughness": 0.5, "metalness": 0.0, "specular": 0.5,
         "normal_strength": 1.0, "emissive_color": "#000000", "emissive_intensity": 0.0,
         "opacity": 1.0, "opacity_mask_clip": 0.333, "clear_coat": 0.0,
-        "clear_coat_roughness": 0.1, "subsurface_color": "#ffffff", "transmission": 0.0,
-        "ior": 1.5, "sheen": 0.0, "parameters": {}, "parameter_groups": {},
+        "clear_coat_roughness": 0.1, "subsurface_color": "#ffffff", "subsurface_weight": 0.0,
+        "transmission": 0.0, "ior": 1.5, "sheen": 0.0, "anisotropy": 0.0,
+        "scatter_radius_mm": [0.0, 0.0, 0.0], "melanin": 0.0, "hemoglobin": 0.0,
+        "vascularity": 0.0, "micro_normal_strength": 0.0, "detail_normal_strength": 0.0,
+        "dual_lobe_specular": False, "pupil_radius": 0.34, "limbus_strength": 0.0,
+        "iris_parallax": 0.0, "caustic_strength": 0.0, "dual_scattering": 0.0,
+        "longitudinal_roughness": 0.0, "azimuthal_roughness": 0.0, "wetness": 0.0,
+        "parameters": {}, "parameter_groups": {},
         "texture_bindings": {}, "static_switches": {}, "graph": {"nodes": [], "connections": []},
         "platform_overrides": {}, "preview_mesh": "Sphere", "preview_environment": "Studio",
         "preview_exposure": 0.0,

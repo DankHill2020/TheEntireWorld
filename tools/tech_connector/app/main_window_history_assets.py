@@ -669,11 +669,13 @@ class MainWindowHistoryAssetsMixin:
         return str(item.text() or "")
 
     def refresh_history(self):
+        started = time.perf_counter()
         from tech_connector.ui.chat_history_model import (
             apply_history_metadata,
             filter_history_entries,
             load_history_metadata,
             load_chat_history_entry,
+            select_history_paths,
         )
 
         self.history.clear()
@@ -691,6 +693,8 @@ class MainWindowHistoryAssetsMixin:
             for path in HISTORY_DIR.glob("chat_*.json")
             if path.is_file()
         ]
+        available_history_count = len(paths)
+        paths = select_history_paths(paths, metadata, query)
         for path in paths:
             try:
                 stat = path.stat()
@@ -755,13 +759,20 @@ class MainWindowHistoryAssetsMixin:
                 f"{entry.title}\n\n{entry.preview}\n\n{entry.filename}"
             )
             self.history.addItem(item)
-        if len(entries) > 200:
+        omitted_count = max(0, available_history_count - 200) if not query else max(0, len(entries) - 200)
+        if omitted_count:
             omitted = QListWidgetItem(
-                f"{len(entries) - 200} older conversations omitted"
+                f"{omitted_count} older conversations omitted"
             )
             omitted.setData(Qt.UserRole, "")
             omitted.setFlags(Qt.NoItemFlags)
             self.history.addItem(omitted)
+        try:
+            from tech_connector.services.ui_performance_service import observe_ui_latency
+
+            observe_ui_latency("history.refresh", (time.perf_counter() - started) * 1000)
+        except Exception:
+            pass
 
     def save_history(self):
         if not self.current_session:

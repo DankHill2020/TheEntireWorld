@@ -12,13 +12,7 @@ from tech_connector.services.prompt.prompt_route_eval_service import (
 from tech_connector.models.constants import TOOLS_ROOT
 
 
-DEFAULT_FIXTURE = (
-    Path(__file__).parents[1]
-    / "examples"
-    / "tests"
-    / "fixtures"
-    / "prompt_route_plan_eval_cases.json"
-)
+DEFAULT_FIXTURE = Path(__file__).with_name("code_prompt_eval_cases.json")
 
 
 def main() -> int:

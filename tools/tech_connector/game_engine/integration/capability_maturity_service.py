@@ -529,11 +529,19 @@ for _capability in (
         notes=("Stable topology edits preserve source mappings, participate in Viewer undo, and pass the 10k-quad production baseline.",),
     )
 
-for _capability in ("animation.set_keyframe", "animation.create_take", "animation.add_layer"):
+for _capability in (
+    "animation.set_keyframe", "animation.create_take", "animation.add_layer",
+    "animation.assist_preview", "animation.assist_apply", "animation.assist_undo",
+    "animation.learn_model", "animation.learned_pose_preview",
+    "animation.inbetween_preview", "animation.inbetween_apply",
+    "animation.train_temporal_model", "animation.temporal_pose_preview",
+    "animation.temporal_inbetween_preview", "animation.temporal_inbetween_apply",
+    "animation.solve_interactions",
+):
     CAPABILITY_EVIDENCE[_capability] = CapabilityEvidence(
         _capability,
         local_executor=True,
-        deterministic_tests=("test_viewer_adaptive_authoring_commands.py", "test_animation_take_production.py"),
+        deterministic_tests=("test_animation_assistant_service.py", "test_animation_temporal_learning_service.py"),
         user_entry_points=("viewer", "python_api", "chat"),
         persistence_tests=("test_animation_takes_layers_and_curves_round_trip_losslessly",),
         transfer_readback_tests=("test_animation_takes_layers_and_curves_round_trip_losslessly",),

@@ -1,0 +1,6 @@
+{
+  "schema": "tech_connector.effect_system.v1",
+  "effect_id": "adventure_beacon_fx_v1",
+  "emitters": [{"id": "beacon_burst", "shape": "sphere", "count": 32, "lifetime": [0.35, 0.8], "color": [0.08, 0.82, 1.0, 1.0], "size": [0.04, 0.12], "velocity": [1.5, 4.5]}],
+  "renderers": [{"type": "sprite", "blend": "additive", "soft_particles": true}]
+}

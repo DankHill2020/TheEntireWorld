@@ -12,6 +12,7 @@ from typing import Any, Mapping, Sequence
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
+from tech_connector.game_engine.runtime.simulation_product_runtime_service import execute_simulation_product
 
 
 SIMULATION_ASSET_SCHEMA = "tech_connector.simulation_asset.v1"
@@ -145,6 +146,12 @@ class SimulationAssetService:
         return self.database.store_derived(asset_id, f"simulation_asset:{platform}:{quality}", encoded,
                                            metadata={"type_id": record.asset_type, "platform": platform, "quality": quality},
                                            extension=".tcsimasset")
+
+    def execute(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        record = self._require(asset_id)
+        errors = [issue.message for issue in self.validate(asset_id) if issue.severity == "error"]
+        if errors: raise ValueError("Simulation asset is not executable: " + " ".join(errors))
+        return execute_simulation_product(record.asset_type, self.properties(asset_id), context)
 
     def rebuild_dependencies(self, asset_id: str) -> tuple[tuple[str, str], ...]:
         record = self._require(asset_id); return self._register_dependencies(record, self.properties(asset_id))

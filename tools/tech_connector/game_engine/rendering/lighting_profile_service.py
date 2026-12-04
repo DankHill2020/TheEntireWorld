@@ -183,3 +183,27 @@ def resolve_lighting_settings(settings: Mapping[str, Any] | None) -> tuple[dict[
     rendering.update(overrides)
     rendering["lighting_profile"] = profile.profile_id
     return rendering, deepcopy(dict(profile.sun))
+
+
+def resolve_sky_customization(settings: Mapping[str, Any] | None) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Return a complete sky and sun contract from a preset plus user overrides.
+
+    Sky authoring, Garden preview, and packaged players intentionally consume
+    the same rendering keys.  This helper supplies practical defaults for the
+    newer cloud controls while retaining every explicit level override.
+    """
+
+    overrides = dict(settings or {})
+    rendering, sun = resolve_lighting_settings(overrides)
+    rendering.setdefault("realistic_sky", bool(rendering.get("atmosphere_enabled", True)))
+    rendering.setdefault("cloud_coverage", 0.42 if rendering["realistic_sky"] else 0.0)
+    rendering.setdefault("cloud_density", 0.72 if rendering["realistic_sky"] else 0.0)
+    rendering.setdefault("cloud_scale", 1.35)
+    rendering.setdefault("cloud_speed", 0.018)
+    sky = list(rendering.get("sky_color") or (0.08, 0.18, 0.42))[:3]
+    sun_color = list(sun.get("color") or (1.0, 0.95, 0.86))[:3]
+    rendering.setdefault("horizon_color", [
+        max(0.0, min(1.0, float(sky[index]) * 0.58 + float(sun_color[index]) * 0.42))
+        for index in range(3)
+    ])
+    return rendering, sun

@@ -143,9 +143,12 @@ def crowd_draw_coverage(steady: dict, count: int, shadow_casters: int,
              (steady["gpu_skin_stream_sets_max"] == base_skin_sets and
               steady["gpu_skin_palette_sets_min"] >= unique_rigs + base_skin_sets)) and
             (unique_rigs == 0 or
-             (steady["inverse_bind_reads_min"] == base_skin_sets and
-              steady["inverse_bind_reads_max"] == base_skin_sets and
-              steady["inverse_bind_cache_hits_min"] >= unique_rigs)) and
+             # Decoded inverse-bind sidecars persist across frames. A cold
+             # sample may still contain the initial reads, while every warm
+             # sample must cover every palette through cache hits. This keeps
+             # the qualification valid without requiring per-frame disk I/O.
+             (steady["inverse_bind_reads_max"] <= unique_rigs + base_skin_sets and
+              steady["inverse_bind_cache_hits_min"] >= unique_rigs + base_skin_sets)) and
             steady["submitted_geometry_draws_min"] >= count + 1 and
             steady["submitted_shadow_draws_min"] >= shadow_casters and
             steady["graphics_adapter"]["status"] == "passed" and

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import copy
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -13,6 +15,7 @@ import shutil
 import struct
 import subprocess
 import tempfile
+import time
 from typing import Any, Iterable, Mapping
 
 from tech_connector.game_engine.scene.federated_scene_service import load_federated_scene
@@ -48,10 +51,18 @@ SUPPORTED_RUNTIME_GRAPH_OPERATIONS = frozenset({
     "ar.place",
     "ar.reset_session",
     "combat.fire_hitscan",
+    "combat.fire_penetrating_hitscan",
     "combat.fire_projectile",
+    "combat.resolve_hit",
+    "combat.detach_body_zone",
+    "combat.restore_body_zones",
+    "combat.directional_hit_reaction",
+    "combat.melee_sweep",
     "combat.weapon_state",
     "combat.weapon_inventory",
     "combat.weapon_pickup",
+    "gameplay.item_pickup",
+    "combat.equipped_item",
     "gameplay.proximity_interactions",
     "gameplay.interact_nearby",
     "ai.chase",
@@ -75,6 +86,7 @@ SUPPORTED_RUNTIME_GRAPH_OPERATIONS = frozenset({
     "ai.ranged_attack",
     "ai.keep_range",
     "ai.perception",
+    "ai.react_to_damage",
     "fighting.versus",
     "camera.frame_pair",
     "character.dash",
@@ -94,11 +106,14 @@ SUPPORTED_RUNTIME_GRAPH_OPERATIONS = frozenset({
     "time.accumulate",
     "ui.set_text",
     "audio.play",
+    "presentation.event_fx",
     "save.write",
     "animation.play",
     "animation.locomotion",
     "animation.stop",
     "animation.set_speed",
+    "facial.set_control",
+    "facial.look_at",
     "world.set_data_layer_state",
 })
 
@@ -134,6 +149,8 @@ class PlayInEditorSession:
     process: subprocess.Popen[str]
     receipt: PlayerBuildReceipt
     profile_log: Path
+    startup_timings: dict[str, float] = field(default_factory=dict)
+    launched_at_monotonic: float = field(default_factory=time.monotonic)
 
     def stop(self, timeout: float = 3.0) -> None:
         if self.process.poll() is not None:
@@ -157,11 +174,22 @@ def stable_runtime_asset_id(asset_type: str, source: str) -> str:
 def compile_tcscene_for_runtime(
     scene_path: str | Path,
     output_path: str | Path | None = None,
+    *,
+    _document: Any | None = None,
+    _blobs: Mapping[str, bytes | bytearray | memoryview] | None = None,
+    _pie_fast: bool = False,
 ) -> PlayerBuildReceipt:
     """Compile bounded player data from the authoritative scene archive."""
 
     source = Path(scene_path).expanduser().resolve()
-    document, blobs = load_federated_scene(source)
+    if _document is None:
+        document, blobs = load_federated_scene(source)
+    else:
+        # PIE can compile the editor's isolated in-memory snapshot directly.
+        # This avoids saving and reopening a multi-megabyte archive merely to
+        # enter play, while leaving the editable world and dirty state intact.
+        document = _document
+        blobs = {str(key): bytes(value) for key, value in dict(_blobs or {}).items()}
     destination = Path(output_path).expanduser().resolve() if output_path else source.with_suffix(".tcruntime")
     destination.parent.mkdir(parents=True, exist_ok=True)
     runtime = dict(document.metadata.get("runtime_world") or {})
@@ -172,15 +200,25 @@ def compile_tcscene_for_runtime(
     graphs = _runtime_graphs(document.metadata, runtime)
     participation_audit = runtime_participation_audit(list(runtime.get("entities") or ()))
     entities = _runtime_entities(rig_graph, runtime)
-    hlod_validation = _generate_streaming_hlod_entities(runtime, entities, destination, blobs)
+    groom_entities, groom_warnings = _runtime_groom_entities(
+        runtime, source, destination, blobs, rig_graph,
+        existing_names={str(item.get("name") or "") for item in entities},
+    )
+    entities.extend(groom_entities)
+    graphs.extend(_implicit_item_graphs(entities, graphs))
+    hlod_validation = (
+        _empty_hlod_validation()
+        if _pie_fast else _generate_streaming_hlod_entities(runtime, entities, destination, blobs)
+    )
     for entity in entities:
         if not isinstance(entity.get("light"), dict):
             continue
-        light = dict(sun_defaults)
-        light.update(entity["light"])
+        authored_light = dict(entity["light"])
+        light = dict(sun_defaults) if str(authored_light.get("type") or "directional").casefold() == "directional" else {}
+        light.update(authored_light)
         entity["light"] = light
     assets = _runtime_assets(entities, runtime, blobs, graphs, rig_graph)
-    warnings: list[str] = []
+    warnings: list[str] = list(groom_warnings)
     if participation_audit["excluded_count"]:
         warnings.append(
             f"Excluded {participation_audit['excluded_count']} editor-only/source-reference "
@@ -210,6 +248,8 @@ def compile_tcscene_for_runtime(
     records.extend(_rig_animation_records(rig_graph, warnings))
     records.extend(_motion_database_records(runtime.get("motion_database")))
     records.extend(_skin_binding_records(rig_graph, assets, warnings))
+    records.extend(_blend_shape_records(rig_graph, warnings))
+    records.extend(_facs_control_records(rig_graph, warnings))
     records.extend(_physical_animation_records(entities, rig_graph, warnings))
     records.append("HUD\t" + _encode(str(runtime.get("hud_text") or document.name)))
     input_bindings = dict(runtime.get("input_bindings") or {})
@@ -337,6 +377,17 @@ def compile_tcscene_for_runtime(
         _encode(str(rendering.get("texture_filter") or "linear")),
         _flag(rendering.get("integer_scale", False)),
         _flag(rendering.get("motion_blur", True)),
+        _number(max(0.0, min(2.0, float(rendering.get("bloom_intensity", 0.14))))),
+        _number(max(0.0, min(16.0, float(rendering.get("bloom_threshold", 1.05))))),
+        _number(max(0.0, min(2.0, float(rendering.get("color_saturation", 1.05))))),
+        _number(max(0.25, min(2.0, float(rendering.get("color_contrast", 1.04))))),
+        _number(max(0.0, min(1.0, float(rendering.get("vignette_intensity", 0.07))))),
+        _flag(rendering.get("realistic_sky", True)),
+        _number(max(0.0, min(1.0, float(rendering.get("cloud_coverage", 0.42))))),
+        _number(max(0.0, min(2.0, float(rendering.get("cloud_density", 0.72))))),
+        _number(max(0.1, min(8.0, float(rendering.get("cloud_scale", 1.35))))),
+        _number(max(0.0, min(1.0, float(rendering.get("cloud_speed", 0.018))))),
+        *map(_number, _vector(rendering.get("horizon_color"), 3, (0.47, 0.50, 0.60))),
     )))
     simulation = dict(runtime.get("simulation") or {})
     gravity = _vector(simulation.get("gravity_meters_per_second_squared"), 3, (0.0, -9.80665, 0.0))
@@ -387,6 +438,15 @@ def compile_tcscene_for_runtime(
     )
 
 
+def _empty_hlod_validation() -> dict[str, int]:
+    return {"generated_hlods": 0, "merged_hlod_meshes": 0, "bounds_hlods": 0,
+            "extracted_scene_hlods": 0,
+            "hlod_material_atlases": 0, "hlod_atlas_textures": 0,
+            "hlod_source_textures_resampled": 0,
+            "hlod_source_vertices": 0, "hlod_output_vertices": 0,
+            "hlod_source_triangles": 0, "hlod_output_triangles": 0}
+
+
 def _generate_streaming_hlod_entities(
     runtime: dict[str, Any], entities: list[dict[str, Any]], destination: Path, blobs: dict[str, bytes],
 ) -> dict[str, int]:
@@ -394,12 +454,7 @@ def _generate_streaming_hlod_entities(
 
     raw_streaming = runtime.get("world_streaming")
     if not raw_streaming:
-        return {"generated_hlods": 0, "merged_hlod_meshes": 0, "bounds_hlods": 0,
-                "extracted_scene_hlods": 0,
-                "hlod_material_atlases": 0, "hlod_atlas_textures": 0,
-                "hlod_source_textures_resampled": 0,
-                "hlod_source_vertices": 0, "hlod_output_vertices": 0,
-                "hlod_source_triangles": 0, "hlod_output_triangles": 0}
+        return _empty_hlod_validation()
     if not isinstance(raw_streaming, dict):
         raise ValueError("world_streaming must be an object.")
     streaming = dict(raw_streaming)
@@ -1042,7 +1097,8 @@ def _rig_animation_records(rig_graph: dict[str, Any], warnings: list[str]) -> li
             source = str(pose_cache.get("source") or "")
             joint_ids = [str(value) for value in pose_cache.get("joint_ids") or ()]
             frames = int(pose_cache.get("frame_count", 0) or 0)
-            if not source or frames <= 0 or set(joint_ids) != set(joints) or len(joint_ids) != len(joints):
+            if (not source or frames <= 0 or not joint_ids or len(joint_ids) != len(set(joint_ids))
+                    or not set(joint_ids).issubset(joints)):
                 raise ValueError(f"Animation {take_id} has an invalid pose-cache joint map.")
             records.append("\t".join((
                 "ANIMPOSE", _encode(take_id), stable_runtime_asset_id("pose_cache", source),
@@ -1094,7 +1150,8 @@ def _rig_rows(rig_graph: dict[str, Any], key: str) -> list[dict[str, Any]]:
 def _materialize_rig_blobs(rig_graph: dict[str, Any], blobs: dict[str, bytes], destination: Path) -> None:
     # Sidecars use a manifest-relative, content-addressed name. Absolute output
     # paths made identical scene compiles produce different asset IDs and bytes.
-    asset_directory = destination.parent / "RuntimeAssets"
+    asset_directory = destination.parent / "RuntimeAssets" / "rig" / destination.stem
+    active_targets: set[Path] = set()
     for skin in _rig_rows(rig_graph, "skins"):
         source_skin = next((item for item in rig_graph.get("skins", ()) if isinstance(item, dict) and str(item.get("id")) == str(skin.get("id"))), None) if not isinstance(rig_graph.get("skins"), dict) else rig_graph["skins"].get(str(skin.get("id")))
         if not isinstance(source_skin, dict):
@@ -1105,11 +1162,22 @@ def _materialize_rig_blobs(rig_graph: dict[str, Any], blobs: dict[str, bytes], d
             if payload is None:
                 continue
             asset_directory.mkdir(parents=True, exist_ok=True)
-            target = asset_directory / f"{hashlib.sha1(key.encode('utf-8')).hexdigest()[:12]}_{Path(key).name}"
-            target.write_bytes(payload)
-            logical_source = f"RuntimeAssets/{target.name}"
+            content_digest = hashlib.sha256(payload).hexdigest()[:20]
+            target = asset_directory / f"{content_digest}_{Path(key).name}"
+            active_targets.add(target.resolve())
+            if not target.is_file():
+                temporary = target.with_suffix(target.suffix + ".tmp")
+                temporary.write_bytes(payload)
+                os.replace(temporary, target)
+            logical_source = target.relative_to(destination.parent).as_posix()
             blobs[logical_source] = payload
             source_skin[field_name] = logical_source
+    if asset_directory.is_dir():
+        resolved_directory = asset_directory.resolve()
+        for stale in asset_directory.iterdir():
+            resolved = stale.resolve()
+            if stale.is_file() and resolved.parent == resolved_directory and resolved not in active_targets:
+                stale.unlink(missing_ok=True)
 
 
 def _skin_binding_records(rig_graph: dict[str, Any], assets: list[dict[str, str]], warnings: list[str]) -> list[str]:
@@ -1136,6 +1204,187 @@ def _skin_binding_records(rig_graph: dict[str, Any], assets: list[dict[str, str]
             str(max(0, int(skin.get("max_influences_per_vertex", 0) or 0))), str(len(joint_ids)),
             *(_encode(joint_id) for joint_id in joint_ids), *ids,
         )))
+    return records
+
+
+def _blend_shape_records(rig_graph: dict[str, Any], warnings: list[str]) -> list[str]:
+    """Serialize sparse morph targets for native pre-skin deformation.
+
+    The record preserves every authored in-between instead of baking the
+    current face into the base mesh.  This keeps packaged players compatible
+    with FACS controls and animation curves that change weights at runtime.
+    """
+    records: list[str] = []
+    for deformer in _rig_rows(rig_graph, "deformers"):
+        if str(deformer.get("type") or "") != "blend_shape":
+            continue
+        settings = dict(deformer.get("settings") or {})
+        mesh_id = str(deformer.get("mesh_id") or "")
+        vertex_count = max(0, int(settings.get("vertex_count", 0) or 0))
+        weights = dict(settings.get("weights") or {})
+        for raw_target in settings.get("targets") or ():
+            if not isinstance(raw_target, dict):
+                continue
+            target = dict(raw_target)
+            target_id = str(target.get("target_id") or target.get("name") or "")
+            frames = [dict(frame) for frame in target.get("frames") or () if isinstance(frame, dict)]
+            if not mesh_id or not target_id or not frames or vertex_count <= 0:
+                warnings.append(f"Blend shape {target_id or '?'} is incomplete and was omitted from the runtime.")
+                continue
+            parts = [
+                "MORPHTARGET", _encode(str(deformer.get("id") or "blend_shape")),
+                _encode(target_id), _encode(mesh_id), str(vertex_count),
+                repr(float(weights.get(target_id, weights.get(str(target.get("name") or ""), target.get("weight", 0.0))) or 0.0)),
+                repr(float(target.get("minimum", -1.0))), repr(float(target.get("maximum", 1.0))),
+                str(len(frames)),
+            ]
+            valid = True
+            for frame in frames:
+                deltas = dict(frame.get("deltas") or {})
+                ordered: list[tuple[int, tuple[float, float, float]]] = []
+                try:
+                    for raw_index, raw_delta in deltas.items():
+                        index = int(raw_index)
+                        delta = tuple(float(axis) for axis in raw_delta)
+                        if index < 0 or index >= vertex_count or len(delta) != 3 or not all(math.isfinite(axis) for axis in delta):
+                            raise ValueError
+                        ordered.append((index, delta))
+                    frame_weight = float(frame.get("weight", 1.0))
+                    if not math.isfinite(frame_weight) or abs(frame_weight) <= 1.0e-12:
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError):
+                    valid = False
+                    break
+                ordered.sort(key=lambda item: item[0])
+                parts.extend((repr(frame_weight), str(len(ordered))))
+                for index, delta in ordered:
+                    parts.extend((str(index), repr(delta[0]), repr(delta[1]), repr(delta[2])))
+            animation_keys: list[tuple[float, float]] = []
+            if valid:
+                try:
+                    animation_keys = sorted(
+                        (float(item[0]), float(item[1]))
+                        for item in target.get("animation_keys") or ()
+                    )
+                    if (
+                        any(not math.isfinite(value) for key in animation_keys for value in key)
+                        or len({frame for frame, _value in animation_keys}) != len(animation_keys)
+                        or len(animation_keys) > 4096
+                    ):
+                        raise ValueError
+                except (TypeError, ValueError, OverflowError, IndexError):
+                    valid = False
+            if valid:
+                parts.append(str(len(animation_keys)))
+                for frame, value in animation_keys:
+                    parts.extend((repr(frame), repr(value)))
+                records.append("\t".join(parts))
+            else:
+                warnings.append(
+                    f"Blend shape {target_id} contains invalid sparse deltas or animation keys "
+                    "and was omitted from the runtime."
+                )
+    return records
+
+
+def _facs_control_records(rig_graph: dict[str, Any], warnings: list[str]) -> list[str]:
+    records: list[str] = []
+    metadata = dict(rig_graph.get("metadata") or {})
+    facial_rigs = dict(metadata.get("facial_rigs") or {})
+    corrective_joint_map = {
+        str(key): str(value) for key, value in dict(metadata.get("facial_corrective_joint_map") or {}).items()
+        if str(key) and str(value)
+    }
+    for rig_key, raw_rig in facial_rigs.items():
+        if not isinstance(raw_rig, dict):
+            continue
+        rig = dict(raw_rig)
+        rig_id = str(rig.get("rig_id") or rig_key)
+        deformer_id = str(rig.get("blend_shape_deformer_id") or "")
+        for raw_control in rig.get("controls") or ():
+            if not isinstance(raw_control, dict):
+                continue
+            control = dict(raw_control)
+            control_id = str(control.get("control_id") or control.get("id") or "")
+            outputs = [dict(item) for item in control.get("outputs") or () if isinstance(item, dict)]
+            minimum = float(control.get("minimum", 0.0)); maximum = float(control.get("maximum", 1.0))
+            if not rig_id or not deformer_id or not control_id or minimum >= maximum or not outputs:
+                warnings.append(f"FACS control {control_id or '?'} is incomplete and was omitted from the runtime.")
+                continue
+            parts = ["FACSCONTROL", _encode(rig_id), _encode(deformer_id), _encode(control_id),
+                     repr(minimum), repr(maximum), str(len(outputs))]
+            valid = True
+            for output in outputs:
+                target = str(output.get("target") or "")
+                scale = float(output.get("scale", 1.0)); combine = str(output.get("combine") or "add")
+                if not target or not math.isfinite(scale) or combine not in {"add", "max", "replace"}:
+                    valid = False; break
+                parts.extend((_encode(target), repr(scale), combine))
+            if valid:
+                records.append("\t".join(parts))
+            else:
+                warnings.append(f"FACS control {control_id} has an invalid output and was omitted from the runtime.")
+        joint_rig = dict(rig.get("corrective_joint_rig") or {})
+        joint_ids = {
+            str(row.get("joint_id") or row.get("id") or "")
+            for row in joint_rig.get("joints") or () if isinstance(row, dict)
+        }
+        joint_lod_tiers = {
+            str(key): max(0, min(2, int(value)))
+            for key, value in dict(joint_rig.get("joint_lod_tiers") or {}).items()
+        }
+        for raw_driver in joint_rig.get("drivers") or ():
+            if not isinstance(raw_driver, dict):
+                continue
+            driver = dict(raw_driver)
+            control_id = str(driver.get("control_id") or driver.get("control") or "")
+            joint_id = str(driver.get("joint_id") or driver.get("joint") or "")
+            curve = str(driver.get("curve") or "smoothstep")
+            try:
+                translation = tuple(float(value) for value in driver.get("translation") or (0.0, 0.0, 0.0))
+                rotation = tuple(float(value) for value in driver.get("rotation") or (0.0, 0.0, 0.0))
+                scale = tuple(float(value) for value in driver.get("scale") or (0.0, 0.0, 0.0))
+                weight = float(driver.get("weight", 1.0))
+                valid = (
+                    bool(rig_id and control_id and joint_id and joint_id in joint_ids)
+                    and curve in {"linear", "smoothstep", "ease_in", "ease_out"}
+                    and all(len(vector) == 3 and all(math.isfinite(value) for value in vector)
+                            for vector in (translation, rotation, scale))
+                    and math.isfinite(weight)
+                )
+            except (TypeError, ValueError, OverflowError):
+                valid = False
+            if not valid:
+                warnings.append(f"Facial joint driver {driver.get('driver_id') or '?'} is invalid and was omitted from the runtime.")
+                continue
+            records.append("\t".join((
+                "FACSJOINTDRIVER", _encode(rig_id), _encode(control_id),
+                _encode(corrective_joint_map.get(joint_id, joint_id)),
+                *(repr(value) for value in (*translation, *rotation, *scale)), repr(weight), curve,
+                str(joint_lod_tiers.get(joint_id, 2)),
+            )))
+        oral_profile = dict(rig.get("oral_cavity_profile") or {})
+        tongue_joint_ids = [
+            corrective_joint_map.get(str(row.get("joint_id") or row.get("id") or ""),
+                                     str(row.get("joint_id") or row.get("id") or ""))
+            for row in joint_rig.get("joints") or () if isinstance(row, dict)
+            and str(row.get("region") or "").casefold() == "tongue"
+            and str(row.get("joint_id") or row.get("id") or "")
+        ]
+        if tongue_joint_ids:
+            try:
+                from tech_connector.game_engine.authoring.facial_performance_service import (
+                    resolve_oral_cavity_profile,
+                )
+                oral = resolve_oral_cavity_profile(oral_profile)
+                records.append("\t".join((
+                    "ORALCAVITY", _encode(rig_id), repr(oral["cavity_width_m"]),
+                    repr(oral["cavity_height_m"]), repr(oral["cavity_depth_m"]),
+                    repr(oral["minimum_clearance_m"]), str(len(tongue_joint_ids)),
+                    *(_encode(value) for value in tongue_joint_ids),
+                )))
+            except (TypeError, ValueError):
+                warnings.append(f"Facial rig {rig_id} has an invalid oral cavity profile and it was omitted.")
     return records
 
 
@@ -1387,7 +1636,12 @@ def build_android_headless_player(
     _collect_player_assets(compiled.runtime_manifest, output)
     asset_validation = validate_packaged_assets(compiled.runtime_manifest, output)
 
-    with tempfile.TemporaryDirectory(prefix="tc_android_build_") as temporary:
+    # Some managed Windows workstations deny compiler child processes access to
+    # the shared user temp directory.  Keep Android's native intermediate tree
+    # beside the selected package output so the NDK, CMake, and Ninja all work
+    # within the same explicitly writable project boundary.  TemporaryDirectory
+    # still guarantees cleanup after artifacts have been copied into the bundle.
+    with tempfile.TemporaryDirectory(prefix=".tc_android_build_", dir=output) as temporary:
         built_player, built_runtime = _android_native_artifacts(
             resolved_toolchain, Path(temporary), abi=normalized_abi, api_level=normalized_api,
         )
@@ -1545,8 +1799,15 @@ def build_web_player(
 
 
 def runtime_platform_capabilities(platform_name: str | None = None) -> dict[str, Any]:
+    """Return a defensive copy of the cached host toolchain capability probe."""
+
+    return copy.deepcopy(_runtime_platform_capabilities_cached(str(platform_name or "")))
+
+
+@lru_cache(maxsize=8)
+def _runtime_platform_capabilities_cached(platform_name: str = "") -> dict[str, Any]:
     """Report shipped runtime support without implying unimplemented renderer backends."""
-    current = _host_runtime_target(platform_name)
+    current = _host_runtime_target(platform_name or None)
     windows_native = current == "windows"
     linux_native = current == "linux"
     macos_native = current == "macos"
@@ -1562,7 +1823,7 @@ def runtime_platform_capabilities(platform_name: str | None = None) -> dict[str,
                 "package_builder": windows_native,
                 "windowed_player": windows_native,
                 "headless_player": windows_native,
-                "renderer": "Direct3D 11" if windows_native else "none",
+                "renderer": "Direct3D 11 / Direct3D 12" if windows_native else "none",
                 "requirements": [] if windows_native else [
                     "Windows build host with the native Direct3D player toolchain",
                 ],
@@ -1671,7 +1932,7 @@ def runtime_platform_capabilities(platform_name: str | None = None) -> dict[str,
             },
         },
         "limitations": [
-            "Packaged graphical builds currently target Windows and Direct3D 11 only.",
+            "Packaged graphical builds currently target Windows through Direct3D 11 and Direct3D 12 via D3D11On12.",
             "Xbox Series X|S and PS5 console packages are not implemented or qualified.",
             "Linux and macOS provide native headless packages on their matching build hosts; graphical packages remain unqualified.",
             "Android can cross-compile an ARM64 headless bundle when the SDK/NDK is installed, but it is not an APK/AAB or device-qualified graphical build.",
@@ -1871,8 +2132,18 @@ def summarize_player_profile(profile_path: str | Path, *, warmup_frames: int = 0
         "warmup_frames": discarded_warmup_frames,
         "frame": timing("frame_ms"),
         "graph": timing("graph_ms"),
+        "groom_simulation": timing("groom_simulation_ms"),
+        "event_compaction": timing("event_compaction_ms"),
         "physics": timing("physics_ms"),
         "gpu": timing("gpu_ms"),
+        # D3D11 timestamp spans may include queued vertical-sync pacing.  The
+        # renderer reports a separate estimate with measured Present waiting
+        # removed so performance gates assess GPU work rather than monitor
+        # cadence.  Keep the raw GPU metric above for diagnostics.
+        "gpu_work": timing("gpu_work_estimate_ms"),
+        "frame_interval": timing("frame_interval_ms"),
+        "render_wall": timing("render_wall_ms"),
+        "present_wall": timing("present_wall_ms"),
         "diagnostics": diagnostics,
         "graph_trace": graph_trace,
         "frame_profiles": frame_profiles,
@@ -1926,13 +2197,25 @@ def launch_play_in_editor(
     *,
     player_executable: str | Path | None = None,
     working_directory: str | Path | None = None,
+    document: Any | None = None,
+    blobs: Mapping[str, bytes | bytearray | memoryview] | None = None,
+    snapshot_key: str = "",
 ) -> PlayInEditorSession:
     """Launch PIE through the standalone player executable, never an editor-only loop."""
 
+    launch_started = time.perf_counter()
     executable = _resolve_player_executable(player_executable)
+    resolved_at = time.perf_counter()
     workspace = Path(working_directory).expanduser().resolve() if working_directory else Path(scene_path).resolve().parent / ".tech_connector" / "pie"
     workspace.mkdir(parents=True, exist_ok=True)
-    receipt = compile_tcscene_for_runtime(scene_path, workspace / "current.tcruntime")
+    if document is None:
+        receipt = _compile_pie_runtime_if_changed(scene_path, workspace / "current.tcruntime")
+    else:
+        receipt = _compile_pie_document_if_changed(
+            scene_path, workspace / "current-snapshot.tcruntime", document=document, blobs=blobs,
+            snapshot_key=snapshot_key,
+        )
+    compiled_at = time.perf_counter()
     profile_log = workspace / "runtime-profile.jsonl"
     profile_log.unlink(missing_ok=True)
     process = subprocess.Popen(
@@ -1940,7 +2223,173 @@ def launch_play_in_editor(
         cwd=executable.parent,
         text=True,
     )
-    return PlayInEditorSession(process=process, receipt=receipt, profile_log=profile_log)
+    started_at = time.perf_counter()
+    return PlayInEditorSession(
+        process=process, receipt=receipt, profile_log=profile_log,
+        startup_timings={
+            "player_discovery_ms": (resolved_at - launch_started) * 1000.0,
+            "scene_compile_ms": (compiled_at - resolved_at) * 1000.0,
+            "process_start_ms": (started_at - compiled_at) * 1000.0,
+            "total_ms": (started_at - launch_started) * 1000.0,
+        },
+    )
+
+
+def _compile_pie_runtime_if_changed(
+    scene_path: str | Path,
+    runtime_manifest: str | Path,
+) -> PlayerBuildReceipt:
+    """Reuse a verified PIE snapshot while the scene and its source assets are unchanged.
+
+    Starting the standalone player should be nearly immediate after the first
+    compile.  Previously every click on Play repeated archive loading, mesh
+    extraction, graph compilation, and asset hashing even when the editor had
+    not changed a byte.
+    """
+
+    scene = Path(scene_path).expanduser().resolve()
+    manifest = Path(runtime_manifest).expanduser().resolve()
+    cache_path = manifest.with_suffix(manifest.suffix + ".cache.json")
+    cached = _read_pie_compile_cache(cache_path)
+    if manifest.is_file() and cached and _pie_compile_cache_matches(cached, scene):
+        receipt_data = dict(cached.get("receipt") or {})
+        return PlayerBuildReceipt(
+            scene=scene,
+            runtime_manifest=manifest,
+            assets=tuple(str(value) for value in receipt_data.get("assets") or ()),
+            entities=int(receipt_data.get("entities") or 0),
+            graph_operations=int(receipt_data.get("graph_operations") or 0),
+            warnings=tuple(str(value) for value in receipt_data.get("warnings") or ()),
+            validation=dict(receipt_data.get("validation") or {}),
+        )
+
+    receipt = compile_tcscene_for_runtime(scene, manifest, _pie_fast=True)
+    payload = {
+        "schema": "tech_connector.pie_compile_cache.v1",
+        "scene": _file_cache_signature(scene),
+        "dependencies": _runtime_manifest_dependency_signatures(manifest),
+        "receipt": receipt.to_dict(),
+    }
+    temporary = cache_path.with_suffix(cache_path.suffix + ".tmp")
+    temporary.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+    temporary.replace(cache_path)
+    return receipt
+
+
+def _compile_pie_document_if_changed(
+    scene_path: str | Path,
+    runtime_manifest: str | Path,
+    *,
+    document: Any,
+    blobs: Mapping[str, bytes | bytearray | memoryview] | None = None,
+    snapshot_key: str = "",
+) -> PlayerBuildReceipt:
+    """Reuse a compiled unsaved PIE revision without serializing the editor archive."""
+
+    scene = Path(scene_path).expanduser().resolve()
+    manifest = Path(runtime_manifest).expanduser().resolve()
+    cache_path = manifest.with_suffix(manifest.suffix + ".snapshot-cache.json")
+    key = str(snapshot_key or "")
+    cached = _read_pie_compile_cache(cache_path)
+    if (
+        key and manifest.is_file()
+        and cached.get("schema") == "tech_connector.pie_snapshot_cache.v1"
+        and str(cached.get("snapshot_key") or "") == key
+        and dict(cached.get("scene") or {}) == _file_cache_signature(scene)
+        and _pie_dependencies_match(cached)
+    ):
+        return _cached_player_build_receipt(scene, manifest, cached)
+
+    receipt = compile_tcscene_for_runtime(
+        scene, manifest, _document=document, _blobs=blobs, _pie_fast=True,
+    )
+    if key:
+        payload = {
+            "schema": "tech_connector.pie_snapshot_cache.v1",
+            "snapshot_key": key,
+            "scene": _file_cache_signature(scene),
+            "dependencies": _runtime_manifest_dependency_signatures(manifest),
+            "receipt": receipt.to_dict(),
+        }
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = cache_path.with_suffix(cache_path.suffix + ".tmp")
+        temporary.write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+        temporary.replace(cache_path)
+    return receipt
+
+
+def _read_pie_compile_cache(path: Path) -> dict[str, Any]:
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        return {}
+    return payload if isinstance(payload, dict) else {}
+
+
+def _file_cache_signature(path: Path) -> dict[str, Any]:
+    try:
+        stat = path.stat()
+    except OSError:
+        return {"path": str(path), "missing": True}
+    return {
+        "path": str(path.resolve()),
+        "size": int(stat.st_size),
+        "mtime_ns": int(stat.st_mtime_ns),
+    }
+
+
+def _runtime_manifest_dependency_signatures(manifest: Path) -> list[dict[str, Any]]:
+    signatures: list[dict[str, Any]] = []
+    try:
+        lines = manifest.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return signatures
+    for line in lines:
+        row = line.split("\t")
+        if len(row) != 5 or row[0] != "ASSET":
+            continue
+        source = _decode(row[3])
+        if not source or source.startswith("builtin:"):
+            continue
+        candidate = Path(source)
+        if not candidate.is_absolute():
+            candidate = manifest.parent / candidate
+        if candidate.exists():
+            signatures.append(_file_cache_signature(candidate.resolve()))
+    return signatures
+
+
+def _pie_compile_cache_matches(payload: dict[str, Any], scene: Path) -> bool:
+    if payload.get("schema") != "tech_connector.pie_compile_cache.v1":
+        return False
+    if dict(payload.get("scene") or {}) != _file_cache_signature(scene):
+        return False
+    return _pie_dependencies_match(payload)
+
+
+def _pie_dependencies_match(payload: Mapping[str, Any]) -> bool:
+    dependencies = payload.get("dependencies")
+    if not isinstance(dependencies, list):
+        return False
+    return all(
+        isinstance(signature, dict)
+        and signature == _file_cache_signature(Path(str(signature.get("path") or "")))
+        for signature in dependencies
+    )
+
+
+def _cached_player_build_receipt(
+    scene: Path, manifest: Path, payload: Mapping[str, Any],
+) -> PlayerBuildReceipt:
+    receipt_data = dict(payload.get("receipt") or {})
+    return PlayerBuildReceipt(
+        scene=scene, runtime_manifest=manifest,
+        assets=tuple(str(value) for value in receipt_data.get("assets") or ()),
+        entities=int(receipt_data.get("entities") or 0),
+        graph_operations=int(receipt_data.get("graph_operations") or 0),
+        warnings=tuple(str(value) for value in receipt_data.get("warnings") or ()),
+        validation=dict(receipt_data.get("validation") or {}),
+    )
 
 
 def _runtime_entities(rig_graph: dict[str, Any], runtime: dict[str, Any]) -> list[dict[str, Any]]:
@@ -1978,6 +2427,579 @@ def _runtime_entities(rig_graph: dict[str, Any], runtime: dict[str, Any]) -> lis
     return entities
 
 
+def _runtime_groom_entities(
+    runtime: Mapping[str, Any], scene_source: Path, destination: Path,
+    blobs: dict[str, bytes], rig_graph: dict[str, Any], *, existing_names: set[str],
+) -> tuple[list[dict[str, Any]], list[str]]:
+    """Materialize qualified Groom streams as native-player OBJ geometry.
+
+    Native rendering already has a hardened OBJ ingestion path. Converting the
+    cooked, integrity-checked streams here keeps package loading bounded and
+    avoids teaching the player to parse authoring JSON. Generated files are
+    content-addressed, so repeated PIE launches do not rewrite unchanged hair.
+    """
+
+    from tech_connector.game_engine.assets.groom_asset_service import decode_groom_runtime_payload
+
+    entities: list[dict[str, Any]] = []
+    warnings: list[str] = []
+    generated_directory = destination.parent / ".tc_grooms" / destination.stem
+    active_obj_paths: set[Path] = set()
+    active_skin_sidecars: set[Path] = set()
+    for index, raw in enumerate(runtime.get("grooms") or ()):
+        descriptor = dict(raw or {})
+        name = str(descriptor.get("name") or descriptor.get("id") or f"Groom{index + 1}")
+        if name in existing_names:
+            raise ValueError(f"Runtime Groom name conflicts with an existing entity: {name!r}.")
+        source_text = str(descriptor.get("source") or "").strip()
+        if not source_text:
+            raise ValueError(f"Runtime Groom {name!r} needs a cooked Groom source.")
+        blob_key = source_text.removeprefix("blobs/")
+        payload = blobs.get(blob_key)
+        source_path = Path(source_text)
+        if payload is None:
+            if not source_path.is_absolute():
+                source_path = (scene_source.parent / source_path).resolve()
+            if not source_path.is_file():
+                raise FileNotFoundError(f"Runtime Groom source does not exist: {source_path}")
+            payload = source_path.read_bytes()
+        decoded = decode_groom_runtime_payload(payload)
+        binding_payload = b""
+        binding_properties: dict[str, Any] = {}
+        binding_source_text = str(descriptor.get("binding_source") or "").strip()
+        if binding_source_text:
+            binding_blob_key = binding_source_text.removeprefix("blobs/")
+            binding_payload = bytes(blobs.get(binding_blob_key) or b"")
+            if not binding_payload:
+                binding_path = Path(binding_source_text)
+                if not binding_path.is_absolute():
+                    binding_path = (scene_source.parent / binding_path).resolve()
+                if not binding_path.is_file():
+                    raise FileNotFoundError(f"Runtime Groom binding source does not exist: {binding_path}")
+                binding_payload = binding_path.read_bytes()
+            binding_properties = _apply_groom_root_binding(decoded, binding_payload, name)
+        summary = dict(decoded["metadata"].get("geometry") or {})
+        if not bool(summary.get("geometry_complete")):
+            raise ValueError(
+                f"Runtime Groom {name!r} contains counts or metadata but no complete playable geometry."
+            )
+        geometry = dict(decoded["geometry"])
+        requested = str(descriptor.get("representation") or "auto").strip().casefold()
+        if requested not in {"auto", "strands", "cards", "mesh"}:
+            raise ValueError(f"Runtime Groom {name!r} representation must be auto, strands, cards, or mesh.")
+        available = {
+            "strands": bool(geometry.get("strands")),
+            "cards": bool(geometry.get("cards")),
+            "mesh": bool(geometry.get("meshes")),
+        }
+        metadata = dict(decoded.get("metadata") or {})
+        groom_groups = [dict(group or {}) for group in dict(metadata.get("properties") or {}).get("groups") or ()]
+        simulated_groups = [
+            group for group in groom_groups
+            if bool(dict(group.get("simulation") or {}).get("enabled", False))
+        ]
+        platform = str(metadata.get("platform") or "desktop").casefold()
+        quality = str(metadata.get("quality") or "high").casefold()
+        constrained = platform in {"android", "ios", "mobile", "web", "webgl"}
+        representations: list[tuple[str, float, float]] = []
+        if requested != "auto":
+            if not available[requested]:
+                raise ValueError(f"Runtime Groom {name!r} has no {requested} geometry.")
+            representations.append((requested, 0.0, float(descriptor.get("maximum_draw_distance", 0.0))))
+        elif constrained or quality in {"medium", "balanced"}:
+            if available["cards"]:
+                representations.append(("cards", 0.0, 18.0 if available["mesh"] else 0.0))
+            if available["mesh"]:
+                representations.append(("mesh", 18.0 if available["cards"] else 0.0, 0.0))
+        elif quality in {"low", "minimum"}:
+            fallback = "mesh" if available["mesh"] else "cards" if available["cards"] else "strands"
+            representations.append((fallback, 0.0, 0.0))
+        else:
+            if available["strands"]:
+                representations.append(("strands", 0.0, 6.0 if available["cards"] or available["mesh"] else 0.0))
+            if available["cards"]:
+                representations.append(("cards", 6.0 if available["strands"] else 0.0, 20.0 if available["mesh"] else 0.0))
+            if available["mesh"]:
+                representations.append(("mesh", 20.0 if available["cards"] else 6.0 if available["strands"] else 0.0, 0.0))
+        if not representations:
+            raise ValueError(f"Runtime Groom {name!r} has no representation supported by its platform and quality.")
+        material = dict(descriptor.get("material") or {})
+        generated_directory.mkdir(parents=True, exist_ok=True)
+        collision_sdfs, collision_sdf_paths = _materialize_groom_collision_sdfs(
+            descriptor, destination, blobs, name,
+        )
+        active_skin_sidecars.update(collision_sdf_paths)
+        curve_indices_by_group: dict[str, list[int]] = {}
+        curve_cursor = 0
+        for row in geometry.get("strands") or ():
+            group_name = str(row.get("group") or "")
+            curve_count = len(row.get("curves") or ())
+            curve_indices_by_group[group_name] = list(range(curve_cursor, curve_cursor + curve_count))
+            curve_cursor += curve_count
+        emitted_entity_count = 0
+        for lod_index, (representation, minimum_distance, maximum_distance) in enumerate(representations):
+            batches: list[tuple[str, dict[str, Any], dict[str, Any] | None, list[int]]] = [
+                ("", decoded, simulated_groups[0] if len(groom_groups) == 1 and simulated_groups else None,
+                 list(range(curve_cursor))),
+            ]
+            if representation == "strands" and simulated_groups:
+                simulated_names = {str(group.get("name") or "") for group in simulated_groups}
+                batches = []
+                strand_rows = {
+                    str(row.get("group") or ""): dict(row)
+                    for row in geometry.get("strands") or ()
+                }
+                for group in simulated_groups:
+                    group_name = str(group.get("name") or "")
+                    row = strand_rows.get(group_name)
+                    global_indices = curve_indices_by_group.get(group_name, [])
+                    if row is None or not global_indices:
+                        continue
+                    simulation = dict(group.get("simulation") or {})
+                    clusters = _groom_curve_clusters(
+                        list(row.get("curves") or ()), int(simulation.get("cluster_count", 1) or 1),
+                    )
+                    for cluster_index, local_indices in enumerate(clusters):
+                        batch_name = (
+                            "" if len(simulated_groups) == 1 and len(groom_groups) == 1 and len(clusters) == 1
+                            else group_name if len(clusters) == 1
+                            else f"{group_name}_C{cluster_index + 1}"
+                        )
+                        batches.append((
+                            batch_name,
+                            _groom_curve_subset(decoded, group_name, local_indices),
+                            group,
+                            [global_indices[index] for index in local_indices],
+                        ))
+                static_names = [
+                    group_name for group_name in curve_indices_by_group
+                    if group_name not in simulated_names
+                ]
+                if static_names:
+                    batches.append(("Static", _groom_group_subset(decoded, set(static_names)), None, [
+                        index for group_name in static_names for index in curve_indices_by_group[group_name]
+                    ]))
+            if len(batches) > 16:
+                raise ValueError(f"Runtime Groom {name!r} exceeds the 16 bounded strand simulation batches.")
+            for batch_name, batch_decoded, simulation_group, curve_indices in batches:
+                obj_text = _groom_obj_text(batch_decoded, representation)
+                digest = hashlib.sha256(
+                    bytes(payload) + b"\0" + binding_payload + b"\0" + representation.encode("ascii")
+                    + b"\0" + batch_name.encode("utf-8")
+                ).hexdigest()[:24]
+                obj_path = generated_directory / f"{digest}.obj"
+                active_obj_paths.add(obj_path.resolve())
+                if not obj_path.is_file():
+                    temporary = obj_path.with_suffix(".tmp")
+                    temporary.write_text(obj_text, encoding="utf-8")
+                    os.replace(temporary, obj_path)
+                if emitted_entity_count == 0:
+                    entity_name = name
+                elif representation == "strands" and batch_name:
+                    safe_group = "".join(character if character.isalnum() else "_" for character in batch_name).strip("_") or "Group"
+                    entity_name = f"{name}__Group_{safe_group}"
+                else:
+                    entity_name = f"{name}__LOD{lod_index}_{representation}"
+                emitted_entity_count += 1
+                if entity_name in existing_names:
+                    raise ValueError(f"Runtime Groom LOD name conflicts with an existing entity: {entity_name!r}.")
+                entities.append({
+                    "name": entity_name, "role": "groom",
+                    "transform": dict(descriptor.get("transform") or {}),
+                    "render": {
+                        "mesh": str(obj_path),
+                        "material": str(material.get("material") or "builtin:hair_fiber"),
+                        "base_color": material.get("base_color", [0.08, 0.03, 0.012]),
+                        "roughness": float(material.get("roughness", 0.34)),
+                        "sheen": float(material.get("sheen", 0.65)),
+                        "anisotropy": float(material.get("anisotropy", 0.8)),
+                        "transmission": float(material.get("transmission", 0.12)),
+                        "shading_model": "hair", "surface_role": "hair",
+                        "casts_shadow": bool(material.get("casts_shadow", True)),
+                        "minimum_draw_distance": minimum_distance,
+                        "maximum_draw_distance": maximum_distance,
+                    },
+                })
+                if representation == "strands" and simulation_group is not None:
+                    simulation = dict(simulation_group.get("simulation") or {})
+                    strand_tips = [
+                        tuple(float(value) for value in curve[-1])
+                        for row in dict(batch_decoded.get("geometry") or {}).get("strands") or ()
+                        for curve in row.get("curves") or () if curve
+                    ]
+                    representative_tip = [
+                        sum(point[axis] for point in strand_tips) / len(strand_tips)
+                        for axis in range(3)
+                    ] if strand_tips else [0.0, 0.0, 0.0]
+                    entities[-1]["groom_simulation"] = {
+                        "enabled": True,
+                        "solver": str(simulation.get("solver") or "angular_spring"),
+                        "bend_stiffness": float(simulation.get("bend_stiffness", 0.12)),
+                        "damping": float(simulation.get("damping", 0.12)),
+                        "gravity_scale": float(simulation.get("gravity_scale", descriptor.get("gravity_scale", 0.12))),
+                        "maximum_displacement": float(simulation.get("maximum_displacement", descriptor.get("maximum_displacement", 0.18))),
+                        "collision_radius": float(simulation.get("collision_radius", descriptor.get("collision_radius", 0.08))),
+                        "representative_tip": representative_tip,
+                        "collision_spheres": [dict(row or {}) for row in descriptor.get("collision_spheres") or ()],
+                        "collision_sdfs": [dict(row) for row in collision_sdfs],
+                    }
+                if representation == "strands" and binding_properties.get("root_influences"):
+                    source_roots = [dict(row or {}) for row in binding_properties.get("root_influences") or ()]
+                    batch_binding = dict(binding_properties)
+                    batch_binding["root_influences"] = [
+                        {**source_roots[source_index], "root": local_index}
+                        for local_index, source_index in enumerate(curve_indices)
+                    ]
+                    skin_binding, skin_sidecars = _materialize_groom_skin_binding(
+                        batch_decoded, obj_text, batch_binding, entity_name, destination, blobs, rig_graph,
+                    )
+                    entities[-1]["render"]["skin_binding"] = skin_binding
+                    active_skin_sidecars.update(skin_sidecars)
+                attachment = descriptor.get("attachment")
+                if attachment:
+                    entities[-1]["attachment"] = dict(attachment)
+                existing_names.add(entity_name)
+                warnings.append(
+                    f"Runtime Groom {name!r}"
+                    + (f" group {batch_name!r}" if batch_name else "")
+                    + f" uses {representation} from {minimum_distance:g}m"
+                    + (f" to {maximum_distance:g}m." if maximum_distance > 0.0 else " onward.")
+                )
+    if generated_directory.is_dir():
+        generated_root = generated_directory.resolve()
+        for cached in generated_directory.glob("*.obj"):
+            resolved = cached.resolve()
+            if resolved.parent == generated_root and resolved not in active_obj_paths:
+                resolved.unlink(missing_ok=True)
+        # One-time cleanup for the pre-namespaced cache layout. Only direct
+        # generated OBJ children are eligible; other manifests' subfolders are
+        # never touched.
+        legacy_root = generated_directory.parent.resolve()
+        for legacy in generated_directory.parent.glob("*.obj"):
+            resolved = legacy.resolve()
+            if resolved.parent == legacy_root:
+                resolved.unlink(missing_ok=True)
+    skin_directory = destination.parent / "RuntimeAssets" / "grooms" / destination.stem
+    if skin_directory.is_dir():
+        resolved_skin_directory = skin_directory.resolve()
+        for stale in skin_directory.iterdir():
+            resolved = stale.resolve()
+            if stale.is_file() and resolved.parent == resolved_skin_directory and resolved not in active_skin_sidecars:
+                stale.unlink(missing_ok=True)
+        legacy_skin_root = (destination.parent / "RuntimeAssets").resolve()
+        for legacy in legacy_skin_root.glob("groom_*"):
+            resolved = legacy.resolve()
+            if legacy.is_file() and resolved.parent == legacy_skin_root and legacy.suffix in {".f32", ".u32"}:
+                legacy.unlink(missing_ok=True)
+    return entities, warnings
+
+
+def _apply_groom_root_binding(
+    decoded: dict[str, Any], payload: bytes, groom_name: str,
+) -> dict[str, Any]:
+    try:
+        binding = json.loads(payload)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Runtime Groom {groom_name!r} binding is not valid cooked JSON.") from exc
+    if binding.get("schema") != "tech_connector.groom_binding_runtime.v1":
+        raise ValueError(f"Runtime Groom {groom_name!r} binding schema is unsupported.")
+    properties = dict(binding.get("properties") or {})
+    projections = sorted(
+        (dict(row or {}) for row in properties.get("root_projections") or ()),
+        key=lambda row: int(row.get("root", 0)),
+    )
+    curves = [
+        curve
+        for group in dict(decoded.get("geometry") or {}).get("strands") or ()
+        for curve in group.get("curves") or ()
+    ]
+    if len(projections) != len(curves):
+        raise ValueError(
+            f"Runtime Groom {groom_name!r} binding has {len(projections)} roots for {len(curves)} curves."
+        )
+    for index, (projection, curve) in enumerate(zip(projections, curves)):
+        if int(projection.get("root", -1)) != index or not curve:
+            raise ValueError(f"Runtime Groom {groom_name!r} binding roots are not contiguous.")
+        surface = projection.get("surface_position")
+        if not isinstance(surface, (list, tuple)) or len(surface) != 3:
+            raise ValueError(f"Runtime Groom {groom_name!r} binding root {index} has no surface position.")
+        target = [float(value) for value in surface]
+        if not all(math.isfinite(value) for value in target):
+            raise ValueError(f"Runtime Groom {groom_name!r} binding root {index} is non-finite.")
+        delta = [target[axis] - float(curve[0][axis]) for axis in range(3)]
+        for point in curve:
+            for axis in range(3):
+                point[axis] = float(point[axis]) + delta[axis]
+    return properties
+
+
+def _materialize_groom_collision_sdfs(
+    descriptor: Mapping[str, Any], destination: Path, blobs: dict[str, bytes], groom_name: str,
+) -> tuple[list[dict[str, Any]], set[Path]]:
+    rows = [dict(row or {}) for row in descriptor.get("collision_sdfs") or ()]
+    if len(rows) > 4:
+        raise ValueError(f"Runtime Groom {groom_name!r} supports at most four sampled collision SDFs.")
+    output: list[dict[str, Any]] = []
+    paths: set[Path] = set()
+    asset_directory = destination.parent / "RuntimeAssets" / "grooms" / destination.stem
+    asset_directory.mkdir(parents=True, exist_ok=True)
+    for index, row in enumerate(rows):
+        center = [float(value) for value in row.get("center", (0.0, 0.0, 0.0))]
+        half_extents = [float(value) for value in row.get("half_extents", ())]
+        dimensions = [int(value) for value in row.get("dimensions", ())]
+        distances = [float(value) for value in row.get("distances", ())]
+        if len(center) != 3 or not all(math.isfinite(value) for value in center):
+            raise ValueError(f"Runtime Groom {groom_name!r} collision SDF {index} has an invalid center.")
+        if len(half_extents) != 3 or not all(math.isfinite(value) and 0.001 <= value <= 10.0 for value in half_extents):
+            raise ValueError(f"Runtime Groom {groom_name!r} collision SDF {index} has invalid half extents.")
+        if len(dimensions) != 3 or any(value < 2 or value > 32 for value in dimensions):
+            raise ValueError(f"Runtime Groom {groom_name!r} collision SDF {index} has invalid dimensions.")
+        sample_count = math.prod(dimensions)
+        if sample_count > 32_768 or len(distances) != sample_count or not all(
+            math.isfinite(value) and abs(value) <= 10.0 for value in distances
+        ):
+            raise ValueError(f"Runtime Groom {groom_name!r} collision SDF {index} has invalid samples.")
+        payload = struct.pack("<" + "f" * sample_count, *distances)
+        metadata = json.dumps({
+            "joint_id": str(row.get("joint_id") or ""), "center": center,
+            "half_extents": half_extents, "dimensions": dimensions,
+        }, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        digest = hashlib.sha256(metadata + b"\0" + payload).hexdigest()[:20]
+        target = asset_directory / f"groom_sdf_{digest}.f32"
+        if not target.is_file():
+            temporary = target.with_suffix(".f32.tmp")
+            temporary.write_bytes(payload)
+            os.replace(temporary, target)
+        logical = target.relative_to(destination.parent).as_posix()
+        blobs[logical] = payload
+        paths.add(target.resolve())
+        output.append({
+            "joint_id": str(row.get("joint_id") or ""), "center": center,
+            "half_extents": half_extents, "dimensions": dimensions, "source": logical,
+        })
+    return output, paths
+
+
+def _groom_group_subset(decoded: Mapping[str, Any], group_names: set[str]) -> dict[str, Any]:
+    """Return a lightweight strand-group view without duplicating curve buffers."""
+
+    subset = dict(decoded)
+    geometry = dict(decoded.get("geometry") or {})
+    geometry["strands"] = [
+        dict(row) for row in geometry.get("strands") or ()
+        if str(row.get("group") or "") in group_names
+    ]
+    if not geometry["strands"]:
+        raise ValueError("A runtime Groom strand batch cannot be empty.")
+    subset["geometry"] = geometry
+    return subset
+
+
+def _groom_curve_clusters(curves: list[Any], cluster_count: int) -> list[list[int]]:
+    """Partition guide curves spatially at cook time with stable, bounded output."""
+
+    count = max(1, min(8, int(cluster_count), len(curves)))
+    if count == 1:
+        return [list(range(len(curves)))]
+    roots = [tuple(float(axis) for axis in curve[0]) for curve in curves]
+    extents = [max(root[axis] for root in roots) - min(root[axis] for root in roots) for axis in range(3)]
+    primary_axis = max(range(3), key=lambda axis: (extents[axis], -axis))
+    ordered = sorted(
+        range(len(curves)),
+        key=lambda index: (
+            roots[index][primary_axis], roots[index][(primary_axis + 1) % 3],
+            roots[index][(primary_axis + 2) % 3], index,
+        ),
+    )
+    # Balanced contiguous slices keep nearby roots together and guarantee that
+    # every requested cluster has at least one guide without iterative working sets.
+    return [
+        ordered[(len(ordered) * cluster) // count:(len(ordered) * (cluster + 1)) // count]
+        for cluster in range(count)
+    ]
+
+
+def _groom_curve_subset(
+    decoded: Mapping[str, Any], group_name: str, curve_indices: list[int],
+) -> dict[str, Any]:
+    subset = _groom_group_subset(decoded, {group_name})
+    rows = list(dict(subset.get("geometry") or {}).get("strands") or ())
+    if len(rows) != 1:
+        raise ValueError(f"Runtime Groom group {group_name!r} is not uniquely defined.")
+    row = dict(rows[0])
+    source_curves = list(row.get("curves") or ())
+    row["curves"] = [source_curves[index] for index in curve_indices]
+    geometry = dict(subset["geometry"])
+    geometry["strands"] = [row]
+    subset["geometry"] = geometry
+    return subset
+
+
+def _materialize_groom_skin_binding(
+    decoded: Mapping[str, Any], obj_text: str, binding: Mapping[str, Any], groom_name: str,
+    destination: Path, blobs: dict[str, bytes], rig_graph: dict[str, Any],
+) -> tuple[str, set[Path]]:
+    """Expand per-root joint weights to strand ribbon vertices using native skin sidecars."""
+
+    roots = [dict(row or {}) for row in binding.get("root_influences") or ()]
+    curves = [
+        curve
+        for group in dict(decoded.get("geometry") or {}).get("strands") or ()
+        for curve in group.get("curves") or ()
+    ]
+    if len(roots) != len(curves):
+        raise ValueError(
+            f"Runtime Groom {groom_name!r} has {len(roots)} root influence rows for {len(curves)} curves."
+        )
+    required_joints = {
+        str(joint)
+        for row in roots for joint in dict(row.get("weights") or {})
+    }
+    source_skin = next((
+        skin for skin in _rig_rows(rig_graph, "skins")
+        if required_joints.issubset({str(joint) for joint in skin.get("joint_ids") or ()})
+        and all(str(skin.get(field) or "") for field in _RIG_BLOB_FIELDS)
+    ), None)
+    if source_skin is None:
+        raise ValueError(
+            f"Runtime Groom {groom_name!r} has animated root influences but no compatible skeleton skin."
+        )
+    joint_ids = [str(joint) for joint in source_skin.get("joint_ids") or ()]
+    joint_indices_by_id = {joint: index for index, joint in enumerate(joint_ids)}
+    vertices = [
+        tuple(float(value) for value in line.split()[1:4])
+        for line in obj_text.splitlines() if line.startswith("v ")
+    ]
+    expected_vertices = sum(len(curve) * 2 for curve in curves)
+    if len(vertices) != expected_vertices:
+        raise ValueError(f"Runtime Groom {groom_name!r} strand ribbon topology changed during skin binding.")
+    offsets = [0]
+    joint_indices: list[int] = []
+    weights: list[float] = []
+    for root_index, curve in enumerate(curves):
+        row = roots[root_index]
+        if int(row.get("root", -1)) != root_index:
+            raise ValueError(f"Runtime Groom {groom_name!r} root influences are not contiguous.")
+        normalized = [(str(joint), float(value)) for joint, value in dict(row.get("weights") or {}).items()]
+        if not normalized or len(normalized) > 8 or any(
+            joint not in joint_indices_by_id or not math.isfinite(value) or value <= 0.0
+            for joint, value in normalized
+        ):
+            raise ValueError(f"Runtime Groom {groom_name!r} root {root_index} has invalid joint influences.")
+        total = sum(value for _joint, value in normalized)
+        if abs(total - 1.0) > 1.0e-4:
+            raise ValueError(f"Runtime Groom {groom_name!r} root {root_index} influences are not normalized.")
+        for _vertex in range(len(curve) * 2):
+            joint_indices.extend(joint_indices_by_id[joint] for joint, _value in normalized)
+            weights.extend(value for _joint, value in normalized)
+            offsets.append(len(joint_indices))
+
+    asset_directory = destination.parent / "RuntimeAssets" / "grooms" / destination.stem
+    asset_directory.mkdir(parents=True, exist_ok=True)
+    payloads = {
+        "rest_positions_blob": struct.pack("<" + "f" * (len(vertices) * 3), *(axis for vertex in vertices for axis in vertex)),
+        "influence_offsets_blob": struct.pack("<" + "I" * len(offsets), *offsets),
+        "joint_indices_blob": struct.pack("<" + "I" * len(joint_indices), *joint_indices),
+        "weights_blob": struct.pack("<" + "f" * len(weights), *weights),
+    }
+    digest = hashlib.sha256(
+        json.dumps(dict(binding), sort_keys=True, separators=(",", ":")).encode("utf-8")
+        + obj_text.encode("utf-8")
+    ).hexdigest()[:20]
+    suffixes = {
+        "rest_positions_blob": "rest.f32", "influence_offsets_blob": "offsets.u32",
+        "joint_indices_blob": "joints.u32", "weights_blob": "weights.f32",
+    }
+    sidecars: dict[str, str] = {}
+    sidecar_paths: set[Path] = set()
+    for field, payload in payloads.items():
+        target = asset_directory / f"groom_{digest}_{suffixes[field]}"
+        logical = target.relative_to(destination.parent).as_posix()
+        # The filename is content-addressed by the binding and ribbon source;
+        # an existing sidecar is therefore reusable without rereading it on
+        # every PIE launch.
+        if not target.is_file():
+            temporary = target.with_suffix(target.suffix + ".tmp")
+            temporary.write_bytes(payload)
+            os.replace(temporary, target)
+        blobs[logical] = payload
+        sidecars[field] = logical
+        sidecar_paths.add(target.resolve())
+    skin_id = f"tc.groom.skin.{digest}"
+    skin = {
+        "id": skin_id, "mesh_id": f"tc.groom.mesh.{digest}",
+        "joint_ids": joint_ids, "deformation_mode": "linear_blend_skinning",
+        "vertex_count": len(vertices), "max_influences_per_vertex": max(
+            len(dict(row.get("weights") or {})) for row in roots
+        ),
+        "inverse_bind_blob": str(source_skin["inverse_bind_blob"]), **sidecars,
+    }
+    skins = rig_graph.setdefault("skins", {})
+    if isinstance(skins, dict):
+        skins[skin_id] = skin
+    else:
+        skins.append(skin)
+    return skin_id, sidecar_paths
+
+
+def _groom_obj_text(decoded: Mapping[str, Any], representation: str) -> str:
+    geometry = dict(decoded.get("geometry") or {})
+    vertices: list[list[float]] = []
+    uvs: list[list[float]] = []
+    indices: list[int] = []
+    if representation in {"cards", "mesh"}:
+        rows = geometry["cards" if representation == "cards" else "meshes"]
+        for row in rows:
+            offset = len(vertices)
+            row_vertices = [list(map(float, point)) for point in row.get("vertices") or ()]
+            row_uvs = [list(map(float, uv)) for uv in row.get("uvs") or ()]
+            vertices.extend(row_vertices)
+            uvs.extend(row_uvs if len(row_uvs) == len(row_vertices) else [[0.0, 0.0] for _ in row_vertices])
+            indices.extend(offset + int(value) for value in row.get("indices") or ())
+    else:
+        group_settings = {
+            str(group.get("name") or ""): dict(group)
+            for group in dict(decoded.get("metadata") or {}).get("properties", {}).get("groups", [])
+        }
+        for row in geometry.get("strands") or ():
+            half_width = max(1.0e-6, float(group_settings.get(str(row.get("group") or ""), {}).get("width_mm", 0.07)) * 0.0005)
+            for curve in row.get("curves") or ():
+                curve = [list(map(float, point)) for point in curve]
+                offset = len(vertices)
+                for point_index, point in enumerate(curve):
+                    previous = curve[max(0, point_index - 1)]
+                    following = curve[min(len(curve) - 1, point_index + 1)]
+                    tangent = [following[axis] - previous[axis] for axis in range(3)]
+                    tangent_length = math.sqrt(sum(value * value for value in tangent))
+                    tangent = [value / max(1.0e-12, tangent_length) for value in tangent]
+                    reference = [1.0, 0.0, 0.0] if abs(tangent[1]) > 0.9 else [0.0, 1.0, 0.0]
+                    side = [
+                        tangent[1] * reference[2] - tangent[2] * reference[1],
+                        tangent[2] * reference[0] - tangent[0] * reference[2],
+                        tangent[0] * reference[1] - tangent[1] * reference[0],
+                    ]
+                    side_length = math.sqrt(sum(value * value for value in side))
+                    side = [value / max(1.0e-12, side_length) * half_width for value in side]
+                    vertices.extend([
+                        [point[axis] - side[axis] for axis in range(3)],
+                        [point[axis] + side[axis] for axis in range(3)],
+                    ])
+                    v = point_index / max(1, len(curve) - 1)
+                    uvs.extend([[0.0, v], [1.0, v]])
+                for point_index in range(len(curve) - 1):
+                    first = offset + point_index * 2
+                    indices.extend((first, first + 1, first + 3, first, first + 3, first + 2))
+    if not vertices or not indices or len(indices) % 3:
+        raise ValueError(f"Groom {representation} representation contains no triangle geometry.")
+    lines = ["# Tech Connector runtime Groom geometry"]
+    lines.extend("v " + " ".join(_real(component) for component in point) for point in vertices)
+    lines.extend("vt " + " ".join(_real(component) for component in uv) for uv in uvs)
+    for index in range(0, len(indices), 3):
+        face = [indices[index + corner] + 1 for corner in range(3)]
+        lines.append("f " + " ".join(f"{value}/{value}" for value in face))
+    return "\n".join(lines) + "\n"
+
+
 def _runtime_assets(
     entities: list[dict[str, Any]],
     runtime: dict[str, Any],
@@ -2001,7 +3023,11 @@ def _runtime_assets(
             source = str(render.get(key) or default)
             asset_id = stable_runtime_asset_id(asset_type, source)
             rows.setdefault(asset_id, {"id": asset_id, "type": asset_type, "source": source, "content_hash": _source_hash(source, blobs)})
-        for key in ("base_color_texture", "normal_texture", "roughness_texture", "metallic_texture", "emission_texture"):
+        for key in (
+            "base_color_texture", "normal_texture", "roughness_texture", "metallic_texture",
+            "emission_texture", "wrinkle_forehead_texture", "wrinkle_eye_texture",
+            "wrinkle_mouth_texture",
+        ):
             source = str(render.get(key) or "")
             if source:
                 asset_id = stable_runtime_asset_id("texture", source)
@@ -2022,13 +3048,22 @@ def _runtime_assets(
         asset_id = stable_runtime_asset_id("texture", environment_source)
         rows.setdefault(asset_id, {"id": asset_id, "type": "texture", "source": environment_source, "content_hash": _source_hash(environment_source, blobs)})
     for _, instruction in graphs:
-        if str(instruction.get("operation") or "") != "audio.play":
+        operation = str(instruction.get("operation") or "")
+        if operation not in {"audio.play", "presentation.event_fx"}:
             continue
         raw = instruction.get("arguments")
-        source = str(raw[0]) if isinstance(raw, list) and raw else str(dict(dict(instruction.get("inputs") or {}).get("asset") or {}).get("literal") or "")
-        if source:
-            asset_id = stable_runtime_asset_id("audio", source)
-            rows.setdefault(asset_id, {"id": asset_id, "type": "audio", "source": source, "content_hash": _source_hash(source, blobs)})
+        if operation == "audio.play":
+            sources = [("audio", str(raw[0]))] if isinstance(raw, list) and raw else [(
+                "audio", str(dict(dict(instruction.get("inputs") or {}).get("asset") or {}).get("literal") or ""),
+            )]
+        else:
+            sources = [
+                ("audio", str(raw[1])), ("effect", str(raw[2])),
+            ] if isinstance(raw, list) and len(raw) >= 3 else []
+        for asset_type, source in sources:
+            if source:
+                asset_id = stable_runtime_asset_id(asset_type, source)
+                rows.setdefault(asset_id, {"id": asset_id, "type": asset_type, "source": source, "content_hash": _source_hash(source, blobs)})
     for skin in _rig_rows(dict(rig_graph or {}), "skins"):
         for field_name in _RIG_BLOB_FIELDS:
             source = str(skin.get(field_name) or "")
@@ -2047,6 +3082,84 @@ def _runtime_assets(
             rows.setdefault(asset_id, {"id": asset_id, "type": "pose_cache", "source": source,
                                        "content_hash": _source_hash(source, blobs)})
     return [rows[key] for key in sorted(rows)]
+
+
+def _implicit_item_graphs(
+    entities: list[dict[str, Any]],
+    existing_graphs: list[tuple[str, dict[str, Any]]],
+) -> list[tuple[str, dict[str, Any]]]:
+    """Compile placed item components into behavior only when they exist.
+
+    Item actors remain ordinary optional level content. Authors do not need to
+    add graph nodes for pickup/equip/use, while explicit graph nodes continue
+    to win for projects that need custom behavior.
+    """
+
+    existing_nodes = {
+        str(node.get("node_id") or "")
+        for _phase, node in existing_graphs if isinstance(node, dict)
+    }
+    explicit_pickups = {
+        str(list(node.get("arguments") or ("", ""))[1])
+        for _phase, node in existing_graphs
+        if isinstance(node, dict) and node.get("operation") in {
+            "gameplay.item_pickup", "combat.weapon_pickup",
+        }
+        and len(list(node.get("arguments") or ())) >= 2
+    }
+    explicit_equipped_system = any(
+        isinstance(node, dict) and node.get("operation") == "combat.equipped_item"
+        for _phase, node in existing_graphs
+    )
+    player = next((
+        str(entity.get("name") or entity.get("id") or "")
+        for entity in entities if str(entity.get("role") or "") == "player"
+    ), "Player")
+    result: list[tuple[str, dict[str, Any]]] = []
+    actionable: list[dict[str, Any]] = []
+    for index, entity in enumerate(entities, start=1):
+        item = entity.get("item")
+        if not isinstance(item, dict):
+            continue
+        name = str(entity.get("name") or entity.get("id") or f"Item{index}")
+        item_id = str(item.get("item_id") or name).strip()
+        kind = str(item.get("kind") or item.get("category") or "misc").strip().casefold()
+        if not item_id or not kind:
+            continue
+        node_id = f"implicit_item_pickup_{name}"
+        if node_id not in existing_nodes and name not in explicit_pickups:
+            result.append(("tick", {
+                "node_id": node_id,
+                "operation": "gameplay.item_pickup",
+                "arguments": [
+                    player, name, item_id, kind,
+                    max(1, int(item.get("amount", 1) or 1)),
+                    max(0.1, float(item.get("pickup_radius", 1.65) or 1.65)),
+                    1 if bool(item.get("auto_equip", kind in {"sword", "gun", "throwable"})) else 0,
+                    max(0, int(item.get("magazine_capacity", 12) or 12)),
+                ],
+            }))
+        if kind in {"sword", "shield", "throwable", "gun"} and name not in explicit_pickups:
+            actionable.append(item)
+    action_node = "implicit_equipped_item_system"
+    if actionable and action_node not in existing_nodes and not explicit_equipped_system:
+        def maximum(field: str, default: float) -> float:
+            values = [float(item.get(field, default) or default) for item in actionable]
+            return max(values, default=default)
+
+        result.append(("tick", {
+            "node_id": action_node,
+            "operation": "combat.equipped_item",
+            "arguments": [
+                player,
+                maximum("damage", 42.0), maximum("range", 2.6),
+                maximum("throwable_damage", 68.0), maximum("projectile_speed", 16.0),
+                maximum("projectile_lifetime", 4.0), maximum("damage_reduction", 0.72),
+                maximum("gun_damage", 34.0), maximum("gun_projectile_speed", 42.0),
+                maximum("magazine_capacity", 12.0), maximum("cooldown", 0.18),
+            ],
+        }))
+    return result
 
 
 def _runtime_graphs(metadata: dict[str, Any], runtime: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
@@ -2681,11 +3794,83 @@ def _entity_records(entity: dict[str, Any], assets: list[dict[str, str]], warnin
         texture_ids = [stable_runtime_asset_id("texture", str(render.get(key))) if render.get(key) else "" for key in (
             "base_color_texture", "normal_texture", "roughness_texture", "metallic_texture", "emission_texture",
         )]
+        subsurface_color = _vector(render.get("subsurface_color"), 3, (1.0, 0.61, 0.53))
         records.append("\t".join((
             "RENDER", _encode(name), stable_runtime_asset_id("mesh", mesh), stable_runtime_asset_id("material", material),
             *map(_number, base), _number(render.get("metallic", 0.0)), _number(render.get("roughness", 0.45)), _flag(render.get("casts_shadow", True)), *texture_ids,
             _encode(str(render.get("skin_binding") or "")),
+            _encode(str(render.get("shading_model") or "pbr")),
+            _number(render.get("subsurface_weight", 0.0)), *map(_number, subsurface_color),
+            _number(render.get("clear_coat", 0.0)),
+            _number(render.get("clear_coat_roughness", 0.1)),
+            _number(render.get("sheen", 0.0)), _number(render.get("anisotropy", 0.0)),
+            _number(render.get("transmission", 0.0)), _number(render.get("ior", 1.5)),
+            _number(render.get("pupil_radius", 0.34)), _number(render.get("limbus_strength", 0.0)),
+            _number(render.get("iris_parallax", 0.0)), _number(render.get("caustic_strength", 0.0)),
+            _number(render.get("micro_normal_strength", 0.0)),
+            _number(render.get("detail_normal_strength", 0.0)),
+            _encode(str(render.get("surface_role") or "")),
+            _number(render.get("maximum_draw_distance", 0.0)),
+            _flag(render.get("hide_inside_camera_owner", False)),
+            stable_runtime_asset_id("texture", str(render.get("wrinkle_forehead_texture"))) if render.get("wrinkle_forehead_texture") else "",
+            stable_runtime_asset_id("texture", str(render.get("wrinkle_eye_texture"))) if render.get("wrinkle_eye_texture") else "",
+            stable_runtime_asset_id("texture", str(render.get("wrinkle_mouth_texture"))) if render.get("wrinkle_mouth_texture") else "",
+            _number(render.get("pupil_min_radius", 0.16)),
+            _number(render.get("pupil_max_radius", 0.58)),
+            _number(render.get("pupil_adaptation_speed", 2.5)),
+            _number(render.get("skin_primary_specular", 0.0)),
+            _number(render.get("skin_secondary_specular", 0.0)),
+            _number(render.get("skin_secondary_roughness", 0.24)),
+            _encode(str(render.get("character_surface_quality") or "")),
+            _encode(str(render.get("character_surface_fallback") or "")),
+            str(max(0, int(render.get("character_texture_limit", 0) or 0))),
+            _number(render.get("minimum_draw_distance", 0.0)),
         )))
+    groom_simulation = dict(entity.get("groom_simulation") or {})
+    if groom_simulation:
+        records.append("\t".join((
+            "GROOMSIM", _encode(name),
+            _encode(str(groom_simulation.get("solver") or "angular_spring")),
+            _number(groom_simulation.get("bend_stiffness", 0.12)),
+            _number(groom_simulation.get("damping", 0.12)),
+            _number(groom_simulation.get("gravity_scale", 0.12)),
+            _number(groom_simulation.get("maximum_displacement", 0.18)),
+            _number(groom_simulation.get("collision_radius", 0.08)),
+            _flag(groom_simulation.get("enabled", True)),
+            *map(_real, _vector(groom_simulation.get("representative_tip"), 3, (0.0, 0.0, 0.0))),
+        )))
+        collision_spheres = list(groom_simulation.get("collision_spheres") or ())
+        if len(collision_spheres) > 16:
+            raise ValueError(f"Runtime Groom {name!r} supports at most 16 collision spheres.")
+        for raw_sphere in collision_spheres:
+            sphere = dict(raw_sphere or {})
+            center = _vector(sphere.get("center"), 3, (0.0, 0.0, 0.0))
+            radius = float(sphere.get("radius", 0.08))
+            if not math.isfinite(radius) or not 0.001 <= radius <= 2.0:
+                raise ValueError(f"Runtime Groom {name!r} has an invalid collision-sphere radius.")
+            records.append("\t".join((
+                "GROOMCOLLIDER", _encode(name), _encode(str(sphere.get("joint_id") or "")),
+                *map(_real, center), _real(radius),
+            )))
+        collision_sdfs = list(groom_simulation.get("collision_sdfs") or ())
+        if len(collision_sdfs) > 4:
+            raise ValueError(f"Runtime Groom {name!r} supports at most 4 collision SDFs.")
+        for raw_sdf in collision_sdfs:
+            sdf = dict(raw_sdf or {})
+            source = str(sdf.get("source") or "").strip()
+            center = _vector(sdf.get("center"), 3, (0.0, 0.0, 0.0))
+            half_extents = _vector(sdf.get("half_extents"), 3, (0.25, 0.25, 0.25))
+            dimensions = tuple(int(value) for value in sdf.get("dimensions") or ())
+            if not source or len(dimensions) != 3 or any(value < 2 or value > 32 for value in dimensions):
+                raise ValueError(f"Runtime Groom {name!r} has an invalid collision SDF.")
+            if math.prod(dimensions) > 32_768 or any(
+                not math.isfinite(value) or not 0.001 <= value <= 10.0 for value in half_extents
+            ):
+                raise ValueError(f"Runtime Groom {name!r} has an invalid collision SDF extent or size.")
+            records.append("\t".join((
+                "GROOMSDF", _encode(name), _encode(str(sdf.get("joint_id") or "")), _encode(source),
+                *map(_real, center), *map(_real, half_extents), *map(str, dimensions),
+            )))
     rigid = dict(entity.get("rigid_body") or {})
     if rigid:
         velocity = _vector(rigid.get("velocity"), 3, (0.0, 0.0, 0.0))
@@ -2792,7 +3977,31 @@ def _graph_arguments(operation: str, instruction: dict[str, Any]) -> list[Any]:
         "ar.place": ("session", "placeable", "distance"),
         "ar.reset_session": ("session",),
         "combat.fire_hitscan": ("shooter", "damage", "range", "magazine_capacity", "cooldown"),
+        "combat.fire_penetrating_hitscan": (
+            "shooter", "damage", "range", "maximum_penetrations", "damage_retention",
+            "penetration_power", "magazine_capacity", "cooldown",
+        ),
         "combat.fire_projectile": ("shooter", "damage", "speed", "lifetime", "magazine_capacity", "cooldown"),
+        "combat.resolve_hit": (
+            "attacker", "target", "base_damage", "body_zone", "damage_multiplier", "armor",
+            "stagger_multiplier", "stagger_threshold", "knockdown_threshold", "sever_threshold",
+            "gore_mode", "trace_id",
+        ),
+        "combat.detach_body_zone": (
+            "target", "source_zone_entity", "body_zone", "detached_mesh_asset",
+            "wound_cap_mesh_asset", "skin_binding", "impulse_x", "impulse_y", "impulse_z",
+            "lifetime", "maximum_parts",
+        ),
+        "combat.restore_body_zones": ("target",),
+        "combat.directional_hit_reaction": (
+            "target", "front_light", "back_light", "left_light", "right_light",
+            "front_heavy", "back_heavy", "left_heavy", "right_heavy",
+            "front_knockdown", "back_knockdown", "left_knockdown", "right_knockdown",
+            "blend_seconds", "cooldown_seconds",
+        ),
+        "combat.melee_sweep": (
+            "attacker", "damage", "range", "radius", "arc_degrees", "maximum_targets", "cooldown",
+        ),
         "combat.weapon_state": (
             "shooter", "magazine_capacity", "reserve_capacity", "reload_seconds", "auto_reload",
             "camera", "hip_fov", "aim_fov", "aim_transition_speed", "hip_spread", "aim_spread",
@@ -2803,6 +4012,15 @@ def _graph_arguments(operation: str, instruction: dict[str, Any]) -> list[Any]:
             "secondary_damage", "secondary_speed", "secondary_cooldown",
         ),
         "combat.weapon_pickup": ("shooter", "pickup", "weapon_id", "radius"),
+        "gameplay.item_pickup": (
+            "player", "pickup", "item_id", "item_kind", "amount", "radius", "auto_equip",
+            "starting_ammo",
+        ),
+        "combat.equipped_item": (
+            "player", "sword_damage", "sword_range", "throwable_damage",
+            "throwable_speed", "throwable_lifetime", "shield_damage_reduction",
+            "gun_damage", "gun_projectile_speed", "gun_magazine_capacity", "gun_cooldown",
+        ),
         "gameplay.proximity_interactions": ("player", "pickup_radius", "jump_pad_radius", "jump_impulse", "magazine_capacity"),
         "gameplay.interact_nearby": ("player", "radius"),
         "ai.chase": ("target", "speed", "stop_distance"),
@@ -2838,6 +4056,9 @@ def _graph_arguments(operation: str, instruction: dict[str, Any]) -> list[Any]:
             "observer", "target", "sight_range", "memory_seconds", "field_of_view_degrees",
             "hearing_range", "hearing_threshold",
         ),
+        "ai.react_to_damage": (
+            "observer", "flee_health_fraction", "cover_damage_threshold", "memory_seconds", "move_speed",
+        ),
         "fighting.versus": (
             "player", "opponent", "round_seconds", "rounds_to_win",
             "attack_damage", "throw_damage", "range", "opponent_attack_cooldown",
@@ -2864,8 +4085,18 @@ def _graph_arguments(operation: str, instruction: dict[str, Any]) -> list[Any]:
         "actor.set_velocity": ("target", "velocity"),
         "time.accumulate": ("name",),
         "world.set_data_layer_state": ("layer", "state"),
-        "ui.set_text": ("text",), "audio.play": ("asset",), "save.write": (),
+        "ui.set_text": ("text",), "audio.play": ("asset",),
+        "presentation.event_fx": (
+            "event_prefix", "audio_asset", "effect_asset", "target",
+            "red", "green", "blue", "duration", "size",
+        ),
+        "save.write": (),
         "animation.play": ("clip", "restart"), "animation.stop": (), "animation.set_speed": ("speed",),
+        "facial.set_control": ("rig", "control", "value"),
+        "facial.look_at": (
+            "rig", "left_x", "left_y", "left_z", "right_x", "right_y", "right_z",
+            "target_x", "target_y", "target_z", "maximum_yaw", "maximum_pitch",
+        ),
         "animation.locomotion": (
             "target", "idle", "walk_forward", "walk_forward_right", "walk_right", "walk_backward_right",
             "walk_backward", "walk_backward_left", "walk_left", "walk_forward_left", "run", "jump", "land",
@@ -2893,6 +4124,9 @@ def _graph_arguments(operation: str, instruction: dict[str, Any]) -> list[Any]:
             values[22:] = [value or values[10] for value in values[22:]]
     if operation == "audio.play" and values:
         return [stable_runtime_asset_id("audio", str(values[0]))]
+    if operation == "presentation.event_fx" and len(values) >= 3:
+        values[1] = stable_runtime_asset_id("audio", str(values[1]))
+        values[2] = stable_runtime_asset_id("effect", str(values[2]))
     return values
 
 
@@ -2926,6 +4160,32 @@ def _collect_player_assets(manifest: Path, output: Path) -> None:
         manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+_PLAYER_EXECUTABLE_CACHE: dict[str, Path] = {}
+
+
+def _bounded_player_executable_candidates(native: Path, executable_name: str) -> list[Path]:
+    """Return standard player outputs without recursively walking build artifacts."""
+
+    candidates: list[Path] = []
+    packaged = native / "bin" / executable_name
+    if packaged.is_file():
+        candidates.append(packaged)
+    cmake_root = native / ".tech_connector" / "cmake"
+    try:
+        build_roots = [path for path in cmake_root.iterdir() if path.is_dir()]
+    except OSError:
+        build_roots = []
+    for root in build_roots:
+        for configuration in ("Release", "RelWithDebInfo", "Debug"):
+            candidate = root / configuration / executable_name
+            if candidate.is_file():
+                candidates.append(candidate)
+        direct = root / executable_name
+        if direct.is_file():
+            candidates.append(direct)
+    return candidates
+
+
 def _resolve_player_executable(
     value: str | Path | None, *, target: str = "windows",
 ) -> Path:
@@ -2934,17 +4194,19 @@ def _resolve_player_executable(
         if candidate.is_file():
             return candidate
         raise FileNotFoundError(f"TC player executable does not exist: {candidate}")
+    cached = _PLAYER_EXECUTABLE_CACHE.get(target)
+    if cached is not None and cached.is_file():
+        return cached
     native = Path(__file__).resolve().parents[1] / "native"
     executable_name = "tc_player.exe" if target == "windows" else "tc_player"
-    candidates = sorted(
-        native.glob(f".tech_connector/cmake/**/{executable_name}"),
-        key=lambda path: path.stat().st_mtime_ns, reverse=True,
-    )
+    # Play is a latency-sensitive action. A recursive glob over all hidden
+    # build/qualification trees took tens of seconds in real projects. Player
+    # builds have a bounded CMake layout, so inspect only those known depths.
+    candidates = _bounded_player_executable_candidates(native, executable_name)
+    candidates.sort(key=lambda path: path.stat().st_mtime_ns, reverse=True)
     if candidates:
+        _PLAYER_EXECUTABLE_CACHE[target] = candidates[0]
         return candidates[0]
-    packaged = native / "bin" / executable_name
-    if packaged.is_file():
-        return packaged
     raise FileNotFoundError(f"Build tc_player first; no {target} native player executable was found.")
 
 

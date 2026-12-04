@@ -6,6 +6,27 @@ import json
 import os
 
 
+def _asset_data_tags(data):
+    """Return serializable AssetData tags across Unreal Python API versions."""
+
+    if not data:
+        return {}
+    getter = getattr(data, "get_tags_and_values", None)
+    if callable(getter):
+        try:
+            values = getter()
+            return {str(key): str(value) for key, value in dict(values or {}).items()}
+        except Exception:
+            pass
+    values = getattr(data, "tags_and_values", None)
+    if values is not None:
+        try:
+            return {str(key): str(value) for key, value in dict(values).items()}
+        except Exception:
+            pass
+    return {}
+
+
 def object_path(asset_path):
     """Return an Unreal object path for either a package or object path input."""
 
@@ -111,7 +132,7 @@ def inspect_asset(asset_path):
         "name": asset.get_name() if asset else "",
         "class": asset.get_class().get_name() if asset else "",
         "package": package,
-        "tags": dict(data.tags_and_values) if data else {},
+        "tags": _asset_data_tags(data),
         "dependencies": json.loads(get_dependencies(asset_path)),
         "parity_checks": {
             "asset registry readback": bool(asset and data),

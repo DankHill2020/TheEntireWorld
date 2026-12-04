@@ -36,7 +36,12 @@ _EXPORT_GROUPS: dict[str, tuple[str, ...]] = {
     "physics_asset_service": ("RAGDOLL_PRESETS", "constraint_from_preset", "validate_constraint_properties", "validate_physics_asset_properties"),
     "character_asset_service": ("CHARACTER_PERFORMANCE_PROFILES", "generate_bone_lods", "recommended_mesh_lods", "validate_character_lods", "validate_skeleton_properties", "validate_skin_binding_properties"),
     "geometry_optimization_service": ("GEOMETRY_OPTIMIZATION_PRESETS", "GEOMETRY_PROCESSORS", "geometry_optimization_preset", "plan_geometry_optimization"),
-    "groom_asset_service": ("GROOM_GROUP_PRESETS", "HAIR_MATERIAL_PRESETS", "automatic_groom_lods", "hair_material_preset", "validate_groom_binding_properties", "validate_groom_properties"),
+    "groom_asset_service": (
+        "GROOM_GROUP_PRESETS", "HAIR_MATERIAL_PRESETS", "automatic_groom_lods",
+        "compile_groom_payload", "decode_groom_runtime_payload", "groom_runtime_geometry_summary",
+        "hair_material_preset", "validate_groom_binding_properties", "validate_groom_properties",
+        "validate_runtime_groom_geometry",
+    ),
     "effect_asset_service": (
         "EFFECT_PHASES", "MODULE_LIBRARY", "RENDERER_TYPES", "SIMULATION_TARGETS",
         "EffectAssetService", "effect_system_defaults", "normalize_effect_properties",

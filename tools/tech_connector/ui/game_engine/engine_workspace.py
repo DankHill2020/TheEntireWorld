@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import json
+import math
 import os
+import time
 from pathlib import Path
 from typing import Any, Callable
 
 from PySide6.QtCore import QByteArray, QEvent, QPoint, QUrl, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
+from PySide6.QtGui import QAction, QActionGroup, QColor, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDockWidget, QDoubleSpinBox, QFileDialog, QFormLayout,
-    QDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem,
+    QColorDialog, QDialog, QFrame, QGroupBox, QHBoxLayout, QInputDialog, QLabel, QLayout, QLineEdit, QListWidget, QListWidgetItem,
     QMainWindow, QMenu, QPlainTextEdit, QPushButton, QScrollArea, QSizePolicy, QToolBar, QToolButton, QTreeWidget,
     QTreeWidgetItem, QVBoxLayout, QWidget,
 )
@@ -19,6 +21,7 @@ from PySide6.QtWidgets import (
 from tech_connector.game_engine.assets import AssetDatabase, AssetTypeRegistry, PrefabService, builtin_asset_type_registry
 from tech_connector.game_engine.assets.sequence_asset_service import SequenceAssetService
 from tech_connector.game_engine.runtime.level_sequence_runtime_service import LevelSequenceRuntimeDirector, SequenceRuntimeCommand
+from tech_connector.game_engine.rendering.lighting_profile_service import lighting_profile_groups, resolve_sky_customization
 from tech_connector.game_engine.integration.editor_navigation_request_service import EditorNavigationRequestService
 from tech_connector.ui.game_engine.asset_browser import AssetBrowserWidget, TC_ASSET_MIME_TYPE
 from tech_connector.ui.game_engine.asset_picker import AssetPickerDialog
@@ -199,20 +202,75 @@ class WorldSettingsPanel(QWidget):
     changed = Signal()
 
     def __init__(self, project_root: str | Path | None = None, database: AssetDatabase | None = None, parent=None) -> None:
-        super().__init__(parent); self.project_root = Path(project_root).resolve() if project_root else Path.cwd(); self.database = database; root = QVBoxLayout(self); form = QFormLayout()
+        super().__init__(parent); self.project_root = Path(project_root).resolve() if project_root else Path.cwd(); self.database = database; self._loading = False; root = QVBoxLayout(self); form = QFormLayout()
         self.gravity_x = self._number(-100000, 100000, 0); self.gravity_y = self._number(-100000, 100000, -980); self.gravity_z = self._number(-100000, 100000, 0)
         gravity = QHBoxLayout(); gravity.addWidget(self.gravity_x); gravity.addWidget(self.gravity_y); gravity.addWidget(self.gravity_z)
         self.skybox = QLineEdit(self); self.game_ruleset = QLineEdit(self); self.time_of_day = self._number(0, 24, 12); self.exposure = self._number(-20, 20, 0)
         self.navigation = QCheckBox("Build and use navigation", self); self.navigation.setChecked(True)
         self.streaming = QComboBox(self); self.streaming.addItems(["world_partition", "sublevels", "disabled"])
-        form.addRow("Gravity XYZ", gravity); form.addRow("Skybox / Environment", self._asset_reference_row(self.skybox, ("tc.texture",), "Choose Environment Texture")); form.addRow("Default Game Ruleset", self._asset_reference_row(self.game_ruleset, ("tc.game_ruleset",), "Choose Game Ruleset")); form.addRow("Time of Day", self.time_of_day); form.addRow("Exposure", self.exposure); form.addRow("Level Streaming", self.streaming); form.addRow("Navigation", self.navigation)
-        root.addLayout(form); root.addStretch(1)
+        form.addRow("Gravity XYZ", gravity); form.addRow("Sky Texture (optional)", self._asset_reference_row(self.skybox, ("tc.texture",), "Choose Environment Texture")); form.addRow("Default Game Ruleset", self._asset_reference_row(self.game_ruleset, ("tc.game_ruleset",), "Choose Game Ruleset")); form.addRow("Time of Day", self.time_of_day); form.addRow("Exposure", self.exposure); form.addRow("Level Streaming", self.streaming); form.addRow("Navigation", self.navigation)
+        root.addLayout(form)
+
+        sky_group = QGroupBox("Sky Appearance", self); sky_form = QFormLayout(sky_group)
+        preset_row = QWidget(sky_group); preset_layout = QHBoxLayout(preset_row); preset_layout.setContentsMargins(0, 0, 0, 0)
+        self.sky_preset = QComboBox(preset_row)
+        for category, profiles in lighting_profile_groups():
+            for profile in profiles: self.sky_preset.addItem(f"{category} — {profile.display_name}", profile.profile_id)
+        self.reset_sky = QPushButton("Reset to preset", preset_row); self.reset_sky.setToolTip("Replace the custom sky values below with this preset")
+        preset_layout.addWidget(self.sky_preset, 1); preset_layout.addWidget(self.reset_sky); sky_form.addRow("Starting look", preset_row)
+        self.realistic_sky = QCheckBox("Atmosphere, sun disk, and clouds", sky_group); self.realistic_sky.setChecked(True); sky_form.addRow("Realistic sky", self.realistic_sky)
+        color_row = QWidget(sky_group); color_layout = QHBoxLayout(color_row); color_layout.setContentsMargins(0, 0, 0, 0)
+        self.sky_color = self._color_button("Zenith", (0.08, 0.18, 0.42)); self.horizon_color = self._color_button("Horizon", (0.47, 0.50, 0.60)); self.ground_color = self._color_button("Ground", (0.025, 0.035, 0.045)); self.sun_color = self._color_button("Sun", (1.0, 0.95, 0.86))
+        for button in (self.sky_color, self.horizon_color, self.ground_color, self.sun_color): color_layout.addWidget(button)
+        sky_form.addRow("Colors", color_row)
+        self.atmosphere_density = self._number(0.0, 4.0, 1.0); self.atmospheric_haze = self._number(0.0, 4.0, 0.75); self.horizon_falloff = self._number(0.1, 12.0, 4.0)
+        self.cloud_coverage = self._number(0.0, 1.0, 0.42); self.cloud_density = self._number(0.0, 2.0, 0.72); self.cloud_scale = self._number(0.1, 8.0, 1.35); self.cloud_speed = self._number(0.0, 1.0, 0.018)
+        self.sun_elevation = self._number(-90.0, 90.0, 62.0); self.sun_azimuth = self._number(-180.0, 180.0, 34.0); self.sun_intensity = self._number(0.0, 20.0, 4.2); self.sun_size = self._number(0.01, 10.0, 0.266)
+        sky_form.addRow("Atmosphere", self.atmosphere_density); sky_form.addRow("Haze", self.atmospheric_haze); sky_form.addRow("Horizon softness", self.horizon_falloff)
+        sky_form.addRow("Cloud coverage", self.cloud_coverage); sky_form.addRow("Cloud thickness", self.cloud_density); sky_form.addRow("Cloud size", self.cloud_scale); sky_form.addRow("Cloud movement", self.cloud_speed)
+        sky_form.addRow("Sun height", self.sun_elevation); sky_form.addRow("Sun direction", self.sun_azimuth); sky_form.addRow("Sun brightness", self.sun_intensity); sky_form.addRow("Sun disk size", self.sun_size)
+        root.addWidget(sky_group); root.addStretch(1)
         for widget in (self.gravity_x, self.gravity_y, self.gravity_z, self.time_of_day, self.exposure): widget.valueChanged.connect(self.changed)
         self.skybox.textChanged.connect(self.changed); self.game_ruleset.textChanged.connect(self.changed); self.navigation.toggled.connect(self.changed); self.streaming.currentTextChanged.connect(self.changed)
+        self.reset_sky.clicked.connect(self._apply_selected_sky_preset)
+        self.sky_preset.currentIndexChanged.connect(self._preset_selected)
+        self.realistic_sky.toggled.connect(self.changed)
+        for widget in (self.atmosphere_density, self.atmospheric_haze, self.horizon_falloff, self.cloud_coverage, self.cloud_density, self.cloud_scale, self.cloud_speed, self.sun_elevation, self.sun_azimuth, self.sun_intensity, self.sun_size): widget.valueChanged.connect(self.changed)
 
     @staticmethod
     def _number(minimum: float, maximum: float, value: float) -> QDoubleSpinBox:
         widget = QDoubleSpinBox(); widget.setRange(minimum, maximum); widget.setDecimals(3); widget.setValue(value); return widget
+
+    def _color_button(self, label: str, values: tuple[float, float, float]) -> QPushButton:
+        button = QPushButton(label, self); button.setMinimumWidth(76); self._set_color(button, values)
+        button.clicked.connect(lambda _checked=False, target=button: self._choose_color(target))
+        return button
+
+    @staticmethod
+    def _set_color(button: QPushButton, values: Any) -> None:
+        parts = list(values) if isinstance(values, (list, tuple)) else [0.0, 0.0, 0.0]
+        parts = (parts + [0.0, 0.0, 0.0])[:3]
+        color = QColor.fromRgbF(*(max(0.0, min(1.0, float(value))) for value in parts))
+        button.setProperty("skyColor", color); button.setStyleSheet(f"QPushButton {{ background:{color.name()}; color:{'#101820' if color.lightnessF() > 0.55 else '#ffffff'}; }}")
+
+    def _choose_color(self, button: QPushButton) -> None:
+        current = button.property("skyColor")
+        selected = QColorDialog.getColor(current if isinstance(current, QColor) else QColor("#ffffff"), self, f"Choose {button.text()} Color", QColorDialog.ShowAlphaChannel)
+        if selected.isValid(): self._set_color(button, selected.getRgbF()[:3]); self.changed.emit()
+
+    @staticmethod
+    def _color_values(button: QPushButton) -> list[float]:
+        color = button.property("skyColor"); color = color if isinstance(color, QColor) else QColor("#000000")
+        return [round(float(value), 6) for value in color.getRgbF()[:3]]
+
+    def _preset_selected(self, _index: int) -> None:
+        if not self._loading: self._apply_selected_sky_preset()
+
+    def _apply_selected_sky_preset(self) -> None:
+        profile_id = str(self.sky_preset.currentData() or "daylight")
+        rendering, sun = resolve_sky_customization({"lighting_profile": profile_id})
+        self._load_sky_values(rendering, sun)
+        if not self._loading: self.changed.emit()
 
     def _asset_reference_row(self, line_edit: QLineEdit, allowed_types: tuple[str, ...], title: str) -> QWidget:
         host = QWidget(self); layout = QHBoxLayout(host); layout.setContentsMargins(0, 0, 0, 0); layout.addWidget(line_edit, 1)
@@ -238,17 +296,68 @@ class WorldSettingsPanel(QWidget):
         line_edit.setText(picker.selected_asset_id)
         return True
 
-    def load_settings(self, values: dict[str, Any] | None) -> None:
-        data = dict(values or {}); gravity = list(data.get("gravity") or [0.0, -980.0, 0.0]); widgets = (self.gravity_x, self.gravity_y, self.gravity_z)
-        for widget in (*widgets, self.time_of_day, self.exposure): widget.blockSignals(True)
-        self.skybox.blockSignals(True); self.game_ruleset.blockSignals(True); self.navigation.blockSignals(True); self.streaming.blockSignals(True)
-        for widget, value in zip(widgets, gravity): widget.setValue(float(value))
-        self.skybox.setText(str(data.get("skybox_asset_id") or "")); self.game_ruleset.setText(str(data.get("game_ruleset_asset_id") or "")); self.time_of_day.setValue(float(data.get("time_of_day", 12.0))); self.exposure.setValue(float(data.get("exposure", 0.0))); self.navigation.setChecked(bool(data.get("navigation_enabled", True))); self.streaming.setCurrentText(str(data.get("streaming_mode") or "world_partition"))
-        for widget in (*widgets, self.time_of_day, self.exposure): widget.blockSignals(False)
-        self.skybox.blockSignals(False); self.game_ruleset.blockSignals(False); self.navigation.blockSignals(False); self.streaming.blockSignals(False)
+    @staticmethod
+    def _runtime_sun(runtime_world: dict[str, Any]) -> dict[str, Any]:
+        return next((
+            dict(entity.get("light") or {}) for entity in runtime_world.get("entities") or ()
+            if isinstance(entity, dict) and (
+                entity.get("role") == "directional_light"
+                or "directional" in str(dict(entity.get("light") or {}).get("type") or "").casefold()
+            )
+        ), {})
+
+    def _load_sky_values(self, rendering: dict[str, Any], sun: dict[str, Any]) -> None:
+        controls = (self.realistic_sky, self.atmosphere_density, self.atmospheric_haze, self.horizon_falloff, self.cloud_coverage, self.cloud_density, self.cloud_scale, self.cloud_speed, self.sun_elevation, self.sun_azimuth, self.sun_intensity, self.sun_size)
+        previous = [control.blockSignals(True) for control in controls]
+        try:
+            self.realistic_sky.setChecked(bool(rendering.get("realistic_sky", rendering.get("atmosphere_enabled", True))))
+            self._set_color(self.sky_color, rendering.get("sky_color") or (0.08, 0.18, 0.42)); self._set_color(self.horizon_color, rendering.get("horizon_color") or (0.47, 0.50, 0.60)); self._set_color(self.ground_color, rendering.get("ground_color") or (0.025, 0.035, 0.045)); self._set_color(self.sun_color, sun.get("color") or (1.0, 0.95, 0.86))
+            self.atmosphere_density.setValue(float(rendering.get("atmosphere_density", 1.0))); self.atmospheric_haze.setValue(float(rendering.get("atmospheric_haze", 0.75))); self.horizon_falloff.setValue(float(rendering.get("horizon_falloff", 4.0)))
+            self.cloud_coverage.setValue(float(rendering.get("cloud_coverage", 0.42))); self.cloud_density.setValue(float(rendering.get("cloud_density", 0.72))); self.cloud_scale.setValue(float(rendering.get("cloud_scale", 1.35))); self.cloud_speed.setValue(float(rendering.get("cloud_speed", 0.018)))
+            direction = [float(value) for value in list(sun.get("direction") or (-0.45, -1.0, -0.3))[:3]]; direction += [0.0] * (3 - len(direction)); length = max(1.0e-8, math.sqrt(sum(value * value for value in direction))); direction = [value / length for value in direction]
+            self.sun_elevation.setValue(math.degrees(math.asin(max(-1.0, min(1.0, -direction[1]))))); self.sun_azimuth.setValue(math.degrees(math.atan2(-direction[0], -direction[2]))); self.sun_intensity.setValue(float(sun.get("intensity", 4.2))); self.sun_size.setValue(float(sun.get("angular_radius_degrees", 0.266)))
+        finally:
+            for control, was_blocked in zip(controls, previous): control.blockSignals(was_blocked)
+
+    def load_settings(self, values: dict[str, Any] | None, runtime_world: dict[str, Any] | None = None) -> None:
+        data = dict(values or {}); runtime = dict(runtime_world or {}); runtime_rendering = dict(runtime.get("rendering") or {})
+        merged_rendering = dict(runtime_rendering); merged_rendering.update(dict(data.get("sky_rendering") or {})); profile_id = str(data.get("lighting_profile") or merged_rendering.get("lighting_profile") or "daylight")
+        merged_rendering["lighting_profile"] = profile_id; resolved_rendering, preset_sun = resolve_sky_customization(merged_rendering); runtime_sun = self._runtime_sun(runtime); preset_sun.update(runtime_sun); preset_sun.update(dict(data.get("sky_sun") or {}))
+        gravity = list(data.get("gravity") or [0.0, -980.0, 0.0]); widgets = (self.gravity_x, self.gravity_y, self.gravity_z)
+        self._loading = True
+        try:
+            for widget in (*widgets, self.time_of_day, self.exposure): widget.blockSignals(True)
+            self.skybox.blockSignals(True); self.game_ruleset.blockSignals(True); self.navigation.blockSignals(True); self.streaming.blockSignals(True)
+            for widget, value in zip(widgets, gravity): widget.setValue(float(value))
+            self.skybox.setText(str(data.get("skybox_asset_id") or runtime_rendering.get("environment_texture") or "")); self.game_ruleset.setText(str(data.get("game_ruleset_asset_id") or "")); self.time_of_day.setValue(float(data.get("time_of_day", 12.0))); self.exposure.setValue(float(data.get("exposure", resolved_rendering.get("exposure", 1.0)))); self.navigation.setChecked(bool(data.get("navigation_enabled", True))); self.streaming.setCurrentText(str(data.get("streaming_mode") or "world_partition"))
+            index = self.sky_preset.findData(profile_id); self.sky_preset.setCurrentIndex(max(0, index)); self._load_sky_values(resolved_rendering, preset_sun)
+        finally:
+            for widget in (*widgets, self.time_of_day, self.exposure): widget.blockSignals(False)
+            self.skybox.blockSignals(False); self.game_ruleset.blockSignals(False); self.navigation.blockSignals(False); self.streaming.blockSignals(False); self._loading = False
+
+    def sky_rendering_settings(self) -> dict[str, Any]:
+        return {
+            "lighting_profile": str(self.sky_preset.currentData() or "daylight"), "exposure": self.exposure.value(),
+            "environment_texture": self.skybox.text().strip(), "realistic_sky": self.realistic_sky.isChecked(), "atmosphere_enabled": self.realistic_sky.isChecked(),
+            "sky_color": self._color_values(self.sky_color), "horizon_color": self._color_values(self.horizon_color), "ground_color": self._color_values(self.ground_color),
+            "atmosphere_density": self.atmosphere_density.value(), "atmospheric_haze": self.atmospheric_haze.value(), "horizon_falloff": self.horizon_falloff.value(),
+            "cloud_coverage": self.cloud_coverage.value(), "cloud_density": self.cloud_density.value(), "cloud_scale": self.cloud_scale.value(), "cloud_speed": self.cloud_speed.value(),
+        }
+
+    def sky_sun_settings(self) -> dict[str, Any]:
+        elevation = math.radians(self.sun_elevation.value()); azimuth = math.radians(self.sun_azimuth.value()); horizontal = math.cos(elevation)
+        return {"direction": [-horizontal * math.sin(azimuth), -math.sin(elevation), -horizontal * math.cos(azimuth)], "color": self._color_values(self.sun_color), "intensity": self.sun_intensity.value(), "angular_radius_degrees": self.sun_size.value(), "casts_shadow": self.sun_intensity.value() > 0.0}
+
+    def apply_to_runtime_world(self, runtime_world: dict[str, Any] | None) -> dict[str, Any]:
+        runtime = dict(runtime_world or {}); rendering = dict(runtime.get("rendering") or {}); rendering.update(self.sky_rendering_settings()); runtime["rendering"] = rendering
+        entities = [dict(entity) if isinstance(entity, dict) else entity for entity in runtime.get("entities") or []]; sun = self.sky_sun_settings(); found = False
+        for entity in entities:
+            if isinstance(entity, dict) and (entity.get("role") == "directional_light" or "directional" in str(dict(entity.get("light") or {}).get("type") or "").casefold()): entity["light"] = {**dict(entity.get("light") or {}), **sun}; found = True; break
+        if not found: entities.append({"name": "Sun", "role": "directional_light", "light": sun})
+        runtime["entities"] = entities; return runtime
 
     def settings(self) -> dict[str, Any]:
-        return {"gravity": [self.gravity_x.value(), self.gravity_y.value(), self.gravity_z.value()], "skybox_asset_id": self.skybox.text().strip(), "game_ruleset_asset_id": self.game_ruleset.text().strip(), "time_of_day": self.time_of_day.value(), "exposure": self.exposure.value(), "navigation_enabled": self.navigation.isChecked(), "streaming_mode": self.streaming.currentText()}
+        return {"gravity": [self.gravity_x.value(), self.gravity_y.value(), self.gravity_z.value()], "skybox_asset_id": self.skybox.text().strip(), "game_ruleset_asset_id": self.game_ruleset.text().strip(), "time_of_day": self.time_of_day.value(), "exposure": self.exposure.value(), "navigation_enabled": self.navigation.isChecked(), "streaming_mode": self.streaming.currentText(), "lighting_profile": str(self.sky_preset.currentData() or "daylight"), "sky_rendering": self.sky_rendering_settings(), "sky_sun": self.sky_sun_settings()}
 
 
 class ActorDetailsPanel(QWidget):
@@ -615,6 +724,7 @@ class GardenGameHome(QWidget):
     viewLevelRequested = Signal()
     playRequested = Signal()
     openLevelRequested = Signal()
+    openReadinessRequested = Signal()
 
     def __init__(self, parent=None) -> None:
         super().__init__(parent)
@@ -666,6 +776,50 @@ class GardenGameHome(QWidget):
         card.addWidget(self.level_detail)
         root.addWidget(self.level_card)
 
+        readiness_heading = QHBoxLayout()
+        readiness_title = QLabel("Production path", self)
+        readiness_title.setStyleSheet("font-size:15px; font-weight:700; color:#eef8ff;")
+        readiness_heading.addWidget(readiness_title)
+        readiness_heading.addStretch(1)
+        self.readiness_button = QPushButton("Review Readiness…", self)
+        self.readiness_button.setAccessibleName("Review production readiness")
+        self.readiness_button.setToolTip("Inspect packaging, runtime, DCC, recovery, and release evidence.")
+        readiness_heading.addWidget(self.readiness_button)
+        root.addLayout(readiness_heading)
+
+        self.readiness_frame = QFrame(self)
+        self.readiness_frame.setObjectName("GardenReadinessFrame")
+        self.readiness_frame.setStyleSheet(
+            "QFrame#GardenReadinessFrame { background:#101a21; border:1px solid #233844; border-radius:8px; }"
+            "QFrame#GardenReadinessFrame QFrame { background:transparent; border:0; }"
+        )
+        readiness_row = QHBoxLayout(self.readiness_frame)
+        readiness_row.setContentsMargins(12, 10, 12, 10)
+        readiness_row.setSpacing(8)
+        self.readiness_lanes: dict[str, tuple[QLabel, QLabel]] = {}
+        for key, title_text in (
+            ("create_and_prototype", "CREATE & PROTOTYPE"),
+            ("produce_dcc_content", "PRODUCE CONTENT"),
+            ("ship_and_support", "SHIP & SUPPORT"),
+        ):
+            lane = QFrame(self.readiness_frame)
+            lane_layout = QVBoxLayout(lane)
+            lane_layout.setContentsMargins(9, 5, 9, 5)
+            lane_layout.setSpacing(3)
+            lane_title = QLabel(title_text, lane)
+            lane_title.setStyleSheet("color:#7f9aa9; font-size:10px; font-weight:700;")
+            lane_status = QLabel("Checking…", lane)
+            lane_status.setStyleSheet("color:#dbeaf2; font-weight:700;")
+            lane_detail = QLabel("", lane)
+            lane_detail.setWordWrap(True)
+            lane_detail.setStyleSheet("color:#8299a7; font-size:11px;")
+            lane_layout.addWidget(lane_title)
+            lane_layout.addWidget(lane_status)
+            lane_layout.addWidget(lane_detail)
+            readiness_row.addWidget(lane, 1)
+            self.readiness_lanes[key] = (lane_status, lane_detail)
+        root.addWidget(self.readiness_frame)
+
         primary = QHBoxLayout()
         self.make_template_button = QPushButton("Make Game Template…", self)
         self.make_template_button.setAccessibleName("Make Game Template")
@@ -708,6 +862,30 @@ class GardenGameHome(QWidget):
         self.view_level_button.clicked.connect(self.viewLevelRequested)
         self.play_button.clicked.connect(self.playRequested)
         self.open_level_button.clicked.connect(self.openLevelRequested)
+        self.readiness_button.clicked.connect(self.openReadinessRequested)
+
+    def set_competitive_readiness(self, report: dict[str, Any] | None) -> None:
+        """Render the shared API readiness contract without hiding limitations."""
+        workflows = {
+            str(item.get("id") or ""): dict(item)
+            for item in (report or {}).get("workflows", ())
+            if isinstance(item, dict)
+        }
+        status_labels = {
+            "usable": ("Ready to explore", "#65c98b"),
+            "partial": ("Needs qualification", "#e6a23c"),
+            "external_host_required": ("DCC host required", "#75d8ff"),
+            "not_qualified": ("Not shipping-ready", "#ef7777"),
+            "qualified": ("Qualified", "#65c98b"),
+        }
+        for key, widgets in self.readiness_lanes.items():
+            status_label, detail_label = widgets
+            workflow = workflows.get(key, {})
+            status = str(workflow.get("status") or "not_qualified")
+            label, color = status_labels.get(status, (status.replace("_", " ").title(), "#dbeaf2"))
+            status_label.setText(label)
+            status_label.setStyleSheet(f"color:{color}; font-weight:700;")
+            detail_label.setText(str(workflow.get("next_action") or workflow.get("summary") or "Readiness evidence is unavailable."))
 
     def set_level(self, path: str = "", *, loaded: bool = False) -> None:
         level_path = Path(path) if path else None
@@ -755,7 +933,7 @@ class EngineWorkspaceWindow(QMainWindow):
     modeChanged = Signal(str)
     levelChanged = Signal(str)
     statusMessage = Signal(str)
-    playRequested = Signal(str)
+    playRequested = Signal(object)
     stopRequested = Signal()
     ejectRequested = Signal()
     resetRequested = Signal(str)
@@ -894,6 +1072,7 @@ class EngineWorkspaceWindow(QMainWindow):
         self.game_home.viewLevelRequested.connect(self.view_current_level)
         self.game_home.playRequested.connect(self.play_current_level_in_editor)
         self.game_home.openLevelRequested.connect(self.open_level_dialog)
+        self.game_home.openReadinessRequested.connect(self.show_launch_readiness)
         self.central_pages = GardenCentralPages(self.viewport, self.game_home)
         self.viewport.installEventFilter(self)
         self._build_main_toolbar(); self._build_docks(); self._build_menus()
@@ -1161,6 +1340,7 @@ class EngineWorkspaceWindow(QMainWindow):
         self.launch_readiness = LaunchReadinessPanel(
             self.project_root, self.database, self, auto_refresh=False,
         ); self.launch_readiness.statusMessage.connect(self._status)
+        self.launch_readiness.workflowActionRequested.connect(self.open_competitive_workflow)
         self.launch_readiness_dock = self._dock("Launch Readiness", self.launch_readiness, Qt.RightDockWidgetArea, "EngineLaunchReadiness"); self.launch_readiness_dock.hide()
         self.tabifyDockWidget(self.content_dock, self.sequence_dock); self.tabifyDockWidget(self.sequence_dock, self.output_dock); self.tabifyDockWidget(self.output_dock, self.console_dock); self.tabifyDockWidget(self.console_dock, self.profiler_dock); self.tabifyDockWidget(self.profiler_dock, self.task_center_dock); self.tabifyDockWidget(self.task_center_dock, self.asset_audit_dock)
         # Garden should open directly to the level viewport.  Keep the Content
@@ -1312,7 +1492,48 @@ class EngineWorkspaceWindow(QMainWindow):
         if home is not None:
             current = self.current_level_path
             home.set_level(path, loaded=bool(path and current and Path(path) == Path(current)))
+            if not hasattr(self, "_competitive_readiness_cache"):
+                from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
+
+                self._competitive_readiness_cache = TCEditorAPI(
+                    self.project_root, database=self.database, registry=self.registry,
+                ).competitive_readiness_report()
+            home.set_competitive_readiness(self._competitive_readiness_cache)
         return path
+
+    def show_launch_readiness(self) -> bool:
+        """Leave Game Home and open the evidence-first release dashboard."""
+        self._show_level_viewport()
+        self.launch_readiness_dock.show()
+        self.launch_readiness_dock.raise_()
+        self._status("Launch Readiness opened. Choose Run Audit when you want a full evidence scan.")
+        return True
+
+    def open_competitive_workflow(self, action: str) -> bool:
+        """Route readiness guidance into the existing editor instead of a parallel UX."""
+        requested = str(action or "").strip()
+        if requested == "open_game_home":
+            return self.show_game_home()
+        self._show_level_viewport()
+        self.launch_readiness_dock.hide()
+        if requested == "open_dcc_authoring":
+            self.set_authoring_context("dcc")
+            self._status("DCC authoring tools are active. Connect a host or import a source scene to continue.")
+            return True
+        if requested == "open_engine_authoring":
+            self.set_authoring_context("engine")
+            if self.content_dock.isHidden():
+                self.toggle_content_browser()
+            self._status("Engine authoring tools and Content Browser are ready.")
+            return True
+        if requested == "open_build_and_deploy":
+            self.build_panel.refresh()
+            self.build_dock.show()
+            self.build_dock.raise_()
+            self._status("Build & Deploy opened. Validate the entry level before packaging.")
+            return True
+        self._status(f"Unknown readiness workflow action: {requested}")
+        return False
 
     def show_game_home(self) -> bool:
         self._refresh_game_home()
@@ -1473,7 +1694,7 @@ class EngineWorkspaceWindow(QMainWindow):
         loaded, message = loader(str(path), interactive=True)
         self._status(message or (f"Opened {Path(path).name}" if loaded else "Level load failed"))
         if loaded: self.levelChanged.emit(str(path))
-        if loaded: self.world_settings.load_settings(dict(getattr(self.viewport, "_engine_world_settings", {}) or {}))
+        if loaded: self.world_settings.load_settings(dict(getattr(self.viewport, "_engine_world_settings", {}) or {}), dict(getattr(self.viewport, "_runtime_world_state", {}) or {}))
         if loaded: self._update_runtime_controls()
         if loaded: self.editor_state.touch_level(path)
         if loaded: self._refresh_game_home()
@@ -1488,7 +1709,7 @@ class EngineWorkspaceWindow(QMainWindow):
         if not loaded:
             return
         self.levelChanged.emit(str(path))
-        self.world_settings.load_settings(dict(getattr(self.viewport, "_engine_world_settings", {}) or {}))
+        self.world_settings.load_settings(dict(getattr(self.viewport, "_engine_world_settings", {}) or {}), dict(getattr(self.viewport, "_runtime_world_state", {}) or {}))
         self._update_runtime_controls()
         self.editor_state.touch_level(path)
         self._refresh_game_home()
@@ -1498,6 +1719,14 @@ class EngineWorkspaceWindow(QMainWindow):
 
     def save_level(self) -> bool:
         path = self.current_level_path
+        lifecycle = getattr(self.viewport, "_scene_lifecycle", None)
+        # Play is allowed to reuse the authoritative saved level. Rebuilding
+        # and rewriting a clean scene archive (plus publishing live sync) on
+        # every click made the button feel frozen before the async player
+        # launch had even started.
+        if path and Path(path).is_file() and lifecycle is not None and not bool(getattr(lifecycle, "dirty", True)):
+            self._status("Level is already saved.")
+            return True
         saver = getattr(self.viewport, "_save_federated_scene_to_path", None)
         saved = bool(saver(path)) if path and callable(saver) else bool(getattr(self.viewport, "save_federated_scene_dialog", lambda: False)())
         self._status("Level saved." if saved else "Level was not saved.")
@@ -2021,16 +2250,46 @@ class EngineWorkspaceWindow(QMainWindow):
         self._status(f"Viewport: {self.view_mode.currentText()}")
 
     def set_mode(self, mode: str) -> bool:
+        request_started = time.perf_counter()
         value = str(mode).casefold()
         if value not in {"edit", "simulate", "play"}: raise ValueError(f"Unknown engine mode: {mode}")
-        if value == "play" and not self.save_level(): return False
+        play_request: object = self.current_level_path
+        if value == "play":
+            path = str(self.current_level_path or "")
+            if not path or not Path(path).is_file():
+                if not self.save_level(): return False
+                path = str(self.current_level_path or "")
+            lifecycle = getattr(self.viewport, "_scene_lifecycle", None)
+            builder = (
+                getattr(self.viewport, "build_play_in_editor_document", None)
+                or getattr(self.viewport, "build_federated_scene_document", None)
+            )
+            if lifecycle is not None and bool(getattr(lifecycle, "dirty", False)) and callable(builder):
+                # Unreal-style PIE uses an isolated in-memory copy. Do not
+                # synchronously rewrite the authoritative archive or publish
+                # live DCC state just to press Play.
+                snapshot_started = time.perf_counter()
+                document = builder()
+                from tech_connector.services.ui_performance_service import observe_ui_latency
+                observe_ui_latency("pie.snapshot", (time.perf_counter() - snapshot_started) * 1000.0)
+                play_request = {
+                    "scene_path": path,
+                    "document": document,
+                    "blobs": dict(getattr(self.viewport, "_federated_scene_blobs", {}) or {}),
+                    "snapshot_key": f"{Path(path).resolve()}:{int(getattr(lifecycle, 'revision', 0) or 0)}",
+                }
+            else:
+                play_request = path
         simulator = getattr(self.viewport, "set_simulation_playing", None)
         if callable(simulator): simulator(value == "simulate")
         self._mode = value; self._paused = False; self.modeChanged.emit(value); self.runtimeStateChanged.emit(value)
         self.edit_action.setChecked(value == "edit"); self.simulate_action.setChecked(value == "simulate"); self.play_action.setChecked(value == "play")
-        if value == "play": self.playRequested.emit(self.current_level_path)
+        if value == "play": self.playRequested.emit(play_request)
         self._update_runtime_controls()
         self._status({"edit": "Editing the authoritative level.", "simulate": "Simulating physics and effects in the editor viewport.", "play": "Playing an isolated runtime copy of the saved level."}[value])
+        if value == "play":
+            from tech_connector.services.ui_performance_service import observe_ui_latency
+            observe_ui_latency("pie.request", (time.perf_counter() - request_started) * 1000.0)
         return True
 
     def pause(self) -> None:
@@ -2149,9 +2408,14 @@ class EngineWorkspaceWindow(QMainWindow):
 
     def _world_settings_changed(self) -> None:
         self.viewport._engine_world_settings = self.world_settings.settings()
+        self.viewport._runtime_world_state = self.world_settings.apply_to_runtime_world(
+            dict(getattr(self.viewport, "_runtime_world_state", {}) or {})
+        )
+        sync = getattr(self.viewport, "sync_gpu_viewport", None)
+        if callable(sync): sync(full=False)
         lifecycle = getattr(self.viewport, "_scene_lifecycle", None)
         if lifecycle is not None and hasattr(lifecycle, "mark_dirty"): lifecycle.mark_dirty()
-        self.status_label.setText("World Settings changed • Save All to update the level")
+        self.status_label.setText("Sky preview updated • Save All to keep the level settings")
 
     def _status(self, message: str) -> None:
         text = str(message or ""); self.status_label.setText(text); self.output_log.appendPlainText(text); self.statusMessage.emit(text)

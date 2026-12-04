@@ -4,6 +4,7 @@ import json
 import os
 import shutil
 import subprocess
+import threading
 from pathlib import Path
 
 from tech_connector.services.credential_store import default_credential_store
@@ -37,6 +38,15 @@ _SECRET_SETTING_KEYS = frozenset(
         "xai_api_key",
     }
 )
+_settings_io_lock = threading.RLock()
+_last_settings_payload_text = ""
+_secret_values_by_store: dict[tuple[str, str], dict[str, str]] = {}
+
+
+def _credential_store_cache_key(store) -> tuple[str, str]:
+    root = getattr(store, "root", None)
+    identity = str(Path(root).expanduser()) if root is not None else str(id(store))
+    return (f"{type(store).__module__}.{type(store).__qualname__}", identity)
 
 
 def _relocate_legacy_app_path(value: object) -> object:
@@ -117,10 +127,16 @@ def best_config() -> str:
 
 
 def _write_settings_payload(data: dict) -> None:
-    APP_DIR.mkdir(parents=True, exist_ok=True)
-    temporary = SETTINGS_PATH.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    temporary.replace(SETTINGS_PATH)
+    global _last_settings_payload_text
+    payload = json.dumps(data, indent=2)
+    with _settings_io_lock:
+        if payload == _last_settings_payload_text and SETTINGS_PATH.exists():
+            return
+        APP_DIR.mkdir(parents=True, exist_ok=True)
+        temporary = SETTINGS_PATH.with_suffix(".json.tmp")
+        temporary.write_text(payload, encoding="utf-8")
+        temporary.replace(SETTINGS_PATH)
+        _last_settings_payload_text = payload
 
 
 def _credential_store(store=None):
@@ -128,6 +144,7 @@ def _credential_store(store=None):
 
 
 def load_settings(*, credential_store=None) -> dict:
+    global _last_settings_payload_text
     defaults = {
         "extra_dirs": [],
         "multi_root_index_version": 0,
@@ -381,8 +398,16 @@ def load_settings(*, credential_store=None) -> dict:
                 indexed_scope_version = 0
             if indexed_scope_version < 1:
                 merged["multi_root_index_pending"] = True
-            for key in _SECRET_SETTING_KEYS:
-                merged[key] = store.load(key)
+            loaded_secrets = {
+                key: str(store.load(key) or "")
+                for key in _SECRET_SETTING_KEYS
+            }
+            merged.update(loaded_secrets)
+            with _settings_io_lock:
+                _secret_values_by_store[
+                    _credential_store_cache_key(store)
+                ] = dict(loaded_secrets)
+                _last_settings_payload_text = json.dumps(data, indent=2)
             legacy_model_defaults = {
                 "router_local_plan": {"qwen3:4b-instruct": "qwen3.5:4b"},
                 "router_local_deep": {"qwen3:4b-instruct": "qwen3.5:9b"},
@@ -405,22 +430,42 @@ def load_settings(*, credential_store=None) -> dict:
         except Exception:
             pass
     store = _credential_store(credential_store)
-    for key in _SECRET_SETTING_KEYS:
-        defaults[key] = store.load(key)
+    loaded_secrets = {
+        key: str(store.load(key) or "")
+        for key in _SECRET_SETTING_KEYS
+    }
+    defaults.update(loaded_secrets)
+    with _settings_io_lock:
+        _secret_values_by_store[
+            _credential_store_cache_key(store)
+        ] = dict(loaded_secrets)
     return defaults
 
 
 def save_settings(data: dict, *, credential_store=None) -> None:
-    store = _credential_store(credential_store)
     sanitized = dict(data)
+    supplied_secrets: dict[str, str] = {}
     for key in _SECRET_SETTING_KEYS:
         if key not in sanitized:
             continue
-        value = str(sanitized.pop(key) or "")
-        if value:
-            store.save(key, value)
-        else:
-            store.delete(key)
+        supplied_secrets[key] = str(sanitized.pop(key) or "")
+    store = _credential_store(credential_store)
+    store_key = _credential_store_cache_key(store)
+    with _settings_io_lock:
+        known_secrets = _secret_values_by_store.setdefault(store_key, {})
+        changed_secrets = {
+            key: value
+            for key, value in supplied_secrets.items()
+            if known_secrets.get(key) != value
+        }
+    if changed_secrets:
+        with _settings_io_lock:
+            for key, value in changed_secrets.items():
+                if value:
+                    store.save(key, value)
+                else:
+                    store.delete(key)
+                known_secrets[key] = value
     _write_settings_payload(sanitized)
 
 

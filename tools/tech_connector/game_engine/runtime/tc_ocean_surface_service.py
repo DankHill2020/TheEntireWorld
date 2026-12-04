@@ -103,11 +103,9 @@ class OceanSurface:
         rows, columns = int(rows), int(columns)
         if not 2 <= rows <= 512 or not 2 <= columns <= 512: raise ValueError("Ocean patch rows and columns must be between 2 and 512.")
         extent = max(0.01, float(size))
-        grid_x, grid_z = np.meshgrid(
-            np.linspace(float(center[0]) - extent * 0.5, float(center[0]) + extent * 0.5, columns),
-            np.linspace(float(center[1]) - extent * 0.5, float(center[1]) + extent * 0.5, rows),
+        x, z = _patch_grid(
+            rows, columns, float(center[0]), float(center[1]), extent,
         )
-        x = grid_x.reshape(-1); z = grid_z.reshape(-1)
         displacement_x = np.zeros_like(x); displacement_z = np.zeros_like(z)
         height = np.zeros_like(x); slope_x = np.zeros_like(x); slope_z = np.zeros_like(z)
         vertical_velocity = np.zeros_like(x); crest = np.zeros_like(x)
@@ -208,6 +206,22 @@ def _patch_triangles(rows: int, columns: int) -> tuple[tuple[int, int, int], ...
                 (first + 1, first + columns, first + columns + 1),
             ))
     return tuple(triangles)
+
+
+@lru_cache(maxsize=64)
+def _patch_grid(
+    rows: int, columns: int, center_x: float, center_z: float, extent: float,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Reuse immutable ocean sample coordinates across runtime frames."""
+    grid_x, grid_z = np.meshgrid(
+        np.linspace(center_x - extent * 0.5, center_x + extent * 0.5, columns),
+        np.linspace(center_z - extent * 0.5, center_z + extent * 0.5, rows),
+    )
+    x = grid_x.reshape(-1)
+    z = grid_z.reshape(-1)
+    x.setflags(write=False)
+    z.setflags(write=False)
+    return x, z
 
 
 __all__ = ["OceanSample", "OceanSurface", "OceanWake", "OceanWave", "create_ocean_surface"]

@@ -1187,6 +1187,22 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
            << ",\"frame_ms\":" << profile.frame_ms
            << ",\"graph_ms\":" << profile.graph_ms
            << ",\"foot_placement_ms\":" << profile.foot_placement_ms
+           << ",\"facial_joint_ms\":" << profile.facial_joint_ms
+           << ",\"facial_gaze_ms\":" << profile.facial_gaze_ms
+           << ",\"facial_gaze_solves\":" << profile.facial_gaze_solves
+           << ",\"facial_driver_candidates\":" << profile.facial_driver_candidates
+           << ",\"facial_active_drivers\":" << profile.facial_active_drivers
+           << ",\"facial_lod_level\":" << profile.facial_lod_level
+           << ",\"facial_oral_contact_profiles\":" << profile.facial_oral_contact_profiles
+           << ",\"facial_oral_contact_corrections\":" << profile.facial_oral_contact_corrections
+           << ",\"groom_simulation_ms\":" << profile.groom_simulation_ms
+           << ",\"groom_simulated_entities\":" << profile.groom_simulated_entities
+           << ",\"groom_collision_corrections\":" << profile.groom_collision_corrections
+           << ",\"groom_collision_sdf_fields\":" << profile.groom_collision_sdf_fields
+           << ",\"groom_collision_sdf_bytes\":" << profile.groom_collision_sdf_bytes
+           << ",\"event_backlog\":" << profile.event_backlog
+           << ",\"event_log_pruned\":" << profile.event_log_pruned
+           << ",\"event_compaction_ms\":" << profile.event_compaction_ms
            << ",\"physics_ms\":" << profile.physics_ms
            << ",\"physics_integration_ms\":" << profile.physics_integration_ms
            << ",\"physics_joint_ms\":" << profile.physics_joint_ms
@@ -1280,6 +1296,14 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
     if (gpu && gpu->ready()) {
         const auto render = gpu->profile();
         const auto adapter = gpu->adapter_info();
+        const auto backend = gpu->backend();
+        const char* backend_name = backend == tc::runtime::RenderBackend::d3d12 ? "d3d12"
+            : backend == tc::runtime::RenderBackend::d3d11 ? "d3d11"
+            : backend == tc::runtime::RenderBackend::vulkan ? "vulkan"
+            : backend == tc::runtime::RenderBackend::metal ? "metal"
+            : backend == tc::runtime::RenderBackend::null_backend ? "null" : "automatic";
+        stream << ",\"renderer_backend\":";
+        append_json_string(stream, backend_name);
         stream << ",\"gpu_ms\":" << render.gpu_ms
                << ",\"present_wall_ms\":" << render.present_wall_ms
                << ",\"cpu_skin_wall_ms\":" << render.cpu_skin_wall_ms
@@ -1301,11 +1325,17 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
         }
         stream << ']';
         stream << ",\"gpu_skinned_draws\":" << render.gpu_skinned_draws
+               << ",\"gpu_morphed_draws\":" << render.gpu_morphed_draws
+               << ",\"gpu_morph_channels\":" << render.gpu_morph_channels
+               << ",\"gpu_morph_influences\":" << render.gpu_morph_influences
+               << ",\"gpu_morph_weight_updates\":" << render.gpu_morph_weight_updates
+               << ",\"gpu_morph_buffer_bytes\":" << render.gpu_morph_buffer_bytes
                << ",\"cpu_skinned_draws\":" << render.cpu_skinned_draws
                << ",\"gpu_skin_stream_sets\":" << render.gpu_skin_stream_sets
                << ",\"gpu_skin_palette_sets\":" << render.gpu_skin_palette_sets
                << ",\"submitted_geometry_draws\":" << render.submitted_geometry_draws
                << ",\"submitted_shadow_draws\":" << render.submitted_shadow_draws
+               << ",\"transparent_draws\":" << render.transparent_draws
                << ",\"render_job_worker_count\":" << render.render_job_worker_count
                << ",\"render_jobs_submitted\":" << render.render_jobs_submitted
                << ",\"render_jobs_completed\":" << render.render_jobs_completed
@@ -1316,6 +1346,7 @@ void append_profile(const Options& options, const Runtime& runtime, int frame,
                << ",\"cpu_skin_jobs_completed\":" << render.cpu_skin_jobs_completed
                << ",\"cpu_skin_source_vertices\":" << render.cpu_skin_source_vertices
                << ",\"cpu_skin_render_vertices\":" << render.cpu_skin_render_vertices
+               << ",\"temporal_transform_cache_entries\":" << render.temporal_transform_cache_entries
                << ",\"ui_compositions\":" << render.ui_compositions
                << ",\"ui_texture_creations\":" << render.ui_texture_creations
                << ",\"ui_image_decodes\":" << render.ui_image_decodes
@@ -1496,6 +1527,7 @@ int run_headless(const Options& options) {
     };
 #endif
     std::size_t consumed_traces = 0;
+    std::size_t consumed_events = 0;
     const int requested_frame_count = options.frames > 0 ? options.frames : 120;
     const bool timed_soak = options.soak_seconds > 0.0;
     const auto started = Clock::now();
@@ -1609,6 +1641,10 @@ int run_headless(const Options& options) {
 #endif
         append_profile(options, runtime, frame, nullptr, 0.0, 1.0 / 60.0);
         append_traces(options, runtime, consumed_traces);
+        if (options.trace_graph) {
+            while (consumed_events < runtime.world().events.size())
+                std::cout << "TC_EVENT " << runtime.world().events[consumed_events++] << '\n';
+        }
         if (options.network_frame_pacing_ms > 0)
             std::this_thread::sleep_for(std::chrono::milliseconds(options.network_frame_pacing_ms));
         ++completed_frames;
@@ -1978,6 +2014,17 @@ int run_headless(const Options& options) {
         std::cout << "TC_SAVE_BACKUP_PRESERVED\n";
     }
     for (const auto& trace : runtime.debug_trace()) std::cout << trace << '\n';
+    if (options.trace_graph) {
+        const auto player = runtime.world().find_entity("Player");
+        const auto player_transform = runtime.world().transforms.find(player);
+        if (player != 0U && player_transform != runtime.world().transforms.end()) {
+            const auto& position = player_transform->second.position;
+            std::cout << "TC_PLAYER_FINAL_PLAYER x=" << position.x
+                      << " y=" << position.y
+                      << " z=" << position.z
+                      << " yaw=" << player_transform->second.rotation.y << '\n';
+        }
+    }
     if (timed_soak)
         std::cout << "TC_SOAK_COMPLETE seconds=" << elapsed_seconds
                   << " requested_seconds=" << options.soak_seconds
@@ -2990,6 +3037,12 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
             return found == bindings.end() ? 0 : found->second;
         };
         if (state->options.scripted_template_tasks) {
+            // Exercise the first combat action while the character is grounded.
+            // The generic corpus jumps at frame 4 and remains airborne when its
+            // later primary-action slot arrives, which would send a correct
+            // forward ray above starter enemies instead of testing a real hit.
+            if (state->frame == 0) state->primary_action_pressed = true;
+            if (state->frame == 1) state->primary_action_pressed = false;
             static constexpr std::array<const char*,35> actions{
                 "move_forward","move_right","jump","crouch","crawl","walk","sprint","melee",
                 "attack","guard","throw","handbrake","headlights","reset_vehicle","teleport",
@@ -4020,13 +4073,26 @@ int run_windowed(const Options& options, HINSTANCE instance) {
     window_class.lpszClassName = class_name;
     RegisterClassW(&window_class);
     const std::wstring title = options.pie ? L"TC Play In Editor" : L"The Entire World Player";
-    HWND window = CreateWindowExW(0, class_name, title.c_str(),
-                                  (options.borderless ? WS_POPUP : WS_OVERLAPPEDWINDOW) | WS_VISIBLE,
+    // PIE is a companion window, not a mode switch for the editor. Creating
+    // it visible lets Windows activate the new process immediately, which can
+    // minimize a fullscreen/maximized Tech Connector window. Realize it
+    // hidden, then reveal it without activation; a user click activates it
+    // normally when they are ready to play.
+    const DWORD extended_style = options.pie ? WS_EX_APPWINDOW : 0;
+    HWND window = CreateWindowExW(extended_style, class_name, title.c_str(),
+                                  options.borderless ? WS_POPUP : WS_OVERLAPPEDWINDOW,
                                   options.borderless ? 0 : CW_USEDEFAULT,
                                   options.borderless ? 0 : CW_USEDEFAULT,
                                   options.window_width, options.window_height,
                                   nullptr, nullptr, instance, &state);
     if (window == nullptr) return 3;
+    if (options.pie) {
+        ShowWindow(window, SW_SHOWNOACTIVATE);
+        SetWindowPos(window, HWND_TOP, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    } else {
+        ShowWindow(window, SW_SHOW);
+    }
     MSG message{};
     while (GetMessageW(&message, nullptr, 0, 0) > 0) {
         TranslateMessage(&message);

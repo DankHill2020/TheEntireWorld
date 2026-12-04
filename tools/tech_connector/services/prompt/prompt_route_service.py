@@ -31,6 +31,79 @@ IMPLICIT_HOST_PATTERNS = {
     ),
 }
 
+
+def _native_game_template_prompt_args(text: str) -> dict[str, str]:
+    """Resolve common template language to the same IDs used by Game Home."""
+    lower = _normalize_prompt_for_routing(str(text or "").casefold())
+    choices = (
+        (("survival horror",), "first_person", "survival_horror"),
+        (("arena shooter",), "first_person", "arena_shooter"),
+        (("8 bit", "8-bit", "pixel platformer"), "pixel_platformer", "8bit"),
+        (("twin stick",), "top_down", "twin_stick"),
+        (("time trial",), "vehicle", "time_trial"),
+        (("offroad", "off road"), "vehicle", "offroad"),
+        (("fighting", "versus fighter"), "fighting", "versus"),
+        (("third person combat",), "third_person", "combat"),
+        (("third person platform",), "third_person", "platforming"),
+        (("third person side scroller",), "third_person", "side_scroller"),
+        (("third person",), "third_person", "none"),
+        (("first person",), "first_person", "none"),
+        (("side scroller", "platformer"), "side_scroller", "platformer"),
+        (("top down strategy",), "top_down", "strategy"),
+        (("top down",), "top_down", "none"),
+        (("vehicle", "driving"), "vehicle", "none"),
+        (("blank",), "blank", "none"),
+    )
+    template_id, variant_id = "playable_sandbox", "standard"
+    for phrases, candidate_template, candidate_variant in choices:
+        if any(phrase in lower for phrase in phrases):
+            template_id, variant_id = candidate_template, candidate_variant
+            break
+    result = {"template_id": template_id, "variant_id": variant_id}
+    name_match = re.search(
+        r"\b(?:named|called|project name)\s+(?:['\"]([^'\"]+)['\"]|([A-Za-z_][A-Za-z0-9_]*))",
+        str(text or ""), re.IGNORECASE,
+    )
+    if name_match:
+        result["project_name"] = str(name_match.group(1) or name_match.group(2) or "")
+    return result
+
+
+def _fast_native_workflow_operation(text: str) -> tuple[str, str, bool] | None:
+    """Resolve frequent engine workflows without importing the full editor API.
+
+    The returned operation keys remain the canonical native API operations; this
+    is only a lightweight recognition path for UI-critical first prompts.
+    """
+    normalized = " ".join(re.findall(r"[a-z0-9]+", str(text or "").casefold()))
+    if (
+        any(phrase in normalized for phrase in (
+            "launch readiness", "run readiness audit", "audit launch", "release readiness audit",
+        ))
+        and any(term in normalized for term in ("run", "audit", "check", "validate"))
+    ):
+        return "native.audit_launch_readiness", "audit_launch_readiness", False
+    if (
+        any(phrase in normalized for phrase in (
+            "competitive readiness", "production ready", "ready to ship", "ship this project",
+            "missing before this game", "missing before shipping", "what do i still need",
+            "external dcc tools", "standalone replacement",
+        ))
+        and any(term in normalized for term in (
+            "can", "check", "show", "report", "assess", "what", "which", "ready", "missing", "need", "ship",
+        ))
+    ):
+        return "native.competitive_readiness_report", "competitive_readiness_report", False
+    if "game template" in normalized or any(phrase in normalized for phrase in (
+        "fighting game", "third person game", "first person game", "side scroller game",
+        "top down game", "vehicle game", "8 bit platformer",
+    )):
+        if any(term in normalized for term in ("create", "make", "start", "new", "generate")):
+            return "native.create_game_project_from_template", "create_game_project_from_template", True
+        if any(term in normalized for term in ("list", "show", "available", "which", "what")):
+            return "native.available_game_templates", "available_game_templates", False
+    return None
+
 from tech_connector.services.prompt.prompt_route_rules import (
     PromptRouteDecision,
     _word_in,
@@ -108,6 +181,11 @@ def classify_prompt_route(
     host = _detect_host(text)
     hosts = _detect_hosts(text)
     no_execute = _has_no_execute_guard(lower)
+    if not host and (
+        re.search(r"\b(?:game template|fighting game|third person game|first person game|side scroller game|top down game|vehicle game|8[- ]?bit platformer)\b", lower)
+        or re.search(r"\b(?:launch readiness|competitive readiness|production ready|ready to ship|missing before shipping|external dcc tools)\b", lower)
+    ):
+        host = "tech_connector"
 
     if (
         re.search(r"\b[A-Za-z_][A-Za-z0-9_]*_ctrl\b", text, re.IGNORECASE)
@@ -142,6 +220,38 @@ def classify_prompt_route(
                 "Prompt asks for the conditional Maya rig prerequisite and approval sequence, not a source-code lookup.",
             ],
             rejected_routes=["project_search", "target_discovery", "dcc_execute"],
+        ), lower)
+
+    # Keep the most common engine workflows instant on a cold UI. These use
+    # the same canonical operation IDs as the full catalog and therefore flow
+    # through the same validation, permission, undo, and API layers.
+    fast_native_workflow = _fast_native_workflow_operation(text) if host == "tech_connector" else None
+    if fast_native_workflow is not None and not re.search(r"\bnative\.", lower):
+        operation_key, method_name, mutates_project = fast_native_workflow
+        params = (
+            _native_game_template_prompt_args(text)
+            if method_name == "create_game_project_from_template"
+            else {}
+        )
+        read_only = not mutates_project or no_execute
+        return _finalize_decision(PromptRouteDecision(
+            route="native_engine_capability",
+            provider="tech_connector",
+            intent_category="native_editor_operation",
+            host="tech_connector",
+            callable_name=f"TCEditorAPI.{method_name}",
+            target_identifier=operation_key,
+            keyword_args=params,
+            operation_mode="preview" if no_execute else "execute",
+            target_type="native_editor_operation",
+            mutation_scope="read_only" if read_only else "asset_mutation",
+            risk_level="low" if read_only else "medium",
+            confidence=0.99,
+            requires_confirmation=mutates_project and not no_execute,
+            required_context=["active_native_asset", "asset_database", "native_operation_catalog", "argument_validation"],
+            model_tier="none_deterministic",
+            reasons=[f"Natural-language prompt uniquely matches native editor operation: {operation_key}."],
+            rejected_routes=["target_discovery", "project_search", "dcc_execute"],
         ), lower)
 
     # User Tools labels are also first-class prompt phrases. This keeps the
@@ -483,14 +593,16 @@ def classify_prompt_route(
     )
     if host == "tech_connector" and not bespoke_native_compile:
         from tech_connector.game_engine.integration.native_editor_operation_service import (
-            native_editor_operation_catalog,
+            native_editor_operation,
             native_editor_operation_from_text,
         )
 
         natural_native_key = native_editor_operation_from_text(text)
-        natural_native_operation = native_editor_operation_catalog().get(natural_native_key)
+        natural_native_operation = native_editor_operation(natural_native_key)
         if natural_native_operation is not None:
             params: dict[str, Any] = {}
+            if natural_native_operation.method == "create_game_project_from_template":
+                params.update(_native_game_template_prompt_args(text))
             if "name" in natural_native_operation.required:
                 name_match = re.search(
                     r"\b(?:named|called|as)\s+(?:['\"]([^'\"]+)['\"]|([A-Za-z_][A-Za-z0-9_]*))",
@@ -1161,6 +1273,41 @@ def classify_prompt_route(
             rejected_routes=["llm", "dcc_execute", "project_search"],
         ))
 
+    from tech_connector.services.file_scope_requirement_service import (
+        is_context_bound_code_edit_request,
+    )
+
+    if (
+        not no_execute
+        and is_context_bound_code_edit_request(text, active_path=active_path or "")
+    ):
+        return _finalize_with_context(PromptRouteDecision(
+            route="target_discovery",
+            provider="target_discovery",
+            intent_category="context_bound_code_edit",
+            host=host,
+            confidence=0.97,
+            target_type="code",
+            target_identifier=str(active_path or ""),
+            operation_mode="edit",
+            mutation_scope="file_modification",
+            requires_confirmation=True,
+            requires_project_search=False,
+            requires_generation=True,
+            requires_validation=True,
+            required_context=[
+                "active_editor_snapshot",
+                "editor_selection",
+                "cursor_symbol",
+                "editor_diagnostics",
+            ],
+            model_tier="local_code",
+            reasons=[
+                "The mutation refers to the submitted editor context; keep that file and buffer snapshot authoritative."
+            ],
+            rejected_routes=["chat", "project_search", "dcc_execute"],
+        ))
+
     if _looks_like_staged_long_contract(text, lower):
         return _finalize_with_context(PromptRouteDecision(
             route="chat",
@@ -1261,7 +1408,22 @@ def classify_prompt_route(
             rejected_routes=["project_search", "dcc_execute"],
         ))
 
-    if (host == "maya" and not _is_explicit_source_code_mutation(text, lower)
+    code_authoring_request = bool(
+        re.search(
+            r"\b(?:how\s+(?:would|do|can|should)\s+i|plan|design|propose|"
+            r"write|implement|author|scaffold|"
+            r"(?:i|we)\s+(?:need|want|require|would\s+like))\b",
+            lower,
+        )
+        and re.search(
+            r"\b(?:ui|widget|dialog|panel|window|code|class|function|method|helper|module|script|"
+            r"wrapper|tool|application|app)\b",
+            lower,
+        )
+    )
+
+    if (host == "maya" and not code_authoring_request
+            and not _is_explicit_source_code_mutation(text, lower)
             and not _is_explicit_pipeline_build_request(lower)):
         try:
             from tech_connector.game_engine.integration.dcc_operation_service import (
@@ -1299,24 +1461,11 @@ def classify_prompt_route(
                 return _finalize_with_context(maya_rig_scene, lower)
 
     read_only_host_code_query = (
-        None if _is_explicit_pipeline_build_request(lower)
+        None if _is_explicit_pipeline_build_request(lower) or code_authoring_request
         else _read_only_host_code_query_decision(lower, host)
     )
     if read_only_host_code_query:
         return _finalize_with_context(read_only_host_code_query, lower)
-
-    code_authoring_request = bool(
-        re.search(
-            r"\b(?:how\s+(?:would|do|can|should)\s+i|plan|design|propose|"
-            r"write|implement|author|scaffold)\b",
-            lower,
-        )
-        and re.search(
-            r"\b(?:ui|widget|dialog|panel|window|code|class|module|script|"
-            r"wrapper|tool|application|app)\b",
-            lower,
-        )
-    )
 
     if (host == "maya" and not code_authoring_request
             and not _is_explicit_pipeline_build_request(lower)):
@@ -2366,7 +2515,15 @@ def classify_prompt_route(
             rejected_routes=["unreal_capability", "dcc_execute", "dcc_prototype", "pipeline_graph", "action_graph"],
         ))
 
-    if host == "unreal" and _is_unreal_graph_operation_planning_request(lower):
+    early_known_unreal_operation = (
+        _known_unreal_operation_from_text(text) if host == "unreal" else {}
+    )
+    if (
+        host == "unreal"
+        and _is_unreal_graph_operation_planning_request(lower)
+        and str((early_known_unreal_operation or {}).get("operation_key") or "")
+        not in {"project.snapshot", "blueprint.scan", "blueprint.assess_features", "assets.inspect"}
+    ):
         target_asset = ""
         try:
             from tech_connector.services.unreal.unreal_operation_service import extract_unreal_asset_name, extract_unreal_package_like_path

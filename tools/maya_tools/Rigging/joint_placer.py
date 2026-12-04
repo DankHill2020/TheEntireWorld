@@ -765,23 +765,6 @@ def refine_shoulder_landmarks(
         if segment.length() <= 1.0e-8:
             continue
 
-        # Keep the humeral root near the superior shoulder landmark. The
-        # transferred upperarm pivot can land low on the deltoid even when its
-        # lateral/depth section is correct. Use the fitted clavicle and target
-        # mesh height to lift it modestly, capped for unusual proportions.
-        logical_start = frame.world_to_logical(tuple(start))
-        logical_bounds = _logical_mesh_bounds(query.mesh, frame)
-        clavicle = result.get("{0}_clavicle".format(side))
-        shoulder_up = logical_start[1]
-        if clavicle and logical_bounds["height"] > 1.0e-8:
-            logical_clavicle = frame.world_to_logical(clavicle)
-            lift = logical_bounds["height"] * 0.005
-            maximum_lift = logical_bounds["height"] * 0.025
-            shoulder_up = min(
-                logical_start[1] + maximum_lift,
-                max(logical_start[1], logical_clavicle[1] - lift),
-            )
-
         chosen = None
         fallback_sections = []
         for step in range(36):
@@ -808,17 +791,16 @@ def refine_shoulder_landmarks(
             largest = max(up_span, depth_span)
             smallest = min(up_span, depth_span)
             roundness = smallest / max(largest, 1.0e-8)
-            chosen_values = list(frame.world_to_logical(candidate))
-            chosen_values[1] = shoulder_up
-            chosen_candidate = frame.logical_to_world(tuple(chosen_values))
+            # The local section center owns all three coordinates. Replacing
+            # its height with a clavicle-relative target put the humeral pivot
+            # on the superior skin edge on broad-shouldered characters.
+            chosen_candidate = candidate
             if amount >= 0.06 and query.point_inside(chosen_candidate):
                 compactness = largest / max(roundness, 0.20)
                 fallback_sections.append((compactness, amount, chosen_candidate))
             if largest <= maximum_span and roundness >= 0.82:
-                # Section centroids drift down into the armpit because the
-                # torso and deltoid are still connected here.  The authored
-                # shoulder height is a better humeral-head landmark; use the
-                # volume scan only for lateral/depth placement.
+                # This is the first compact, round section outside the joined
+                # torso/deltoid volume, so its centroid is the humeral pivot.
                 if query.point_inside(chosen_candidate):
                     chosen = chosen_candidate
                 break
@@ -839,6 +821,7 @@ def refine_leg_landmarks(
     points: Dict[str, Vector3],
     query: "MeshInteriorQuery",
     frame: Optional[PlacementFrame] = None,
+    preserve_thigh_roots: bool = False,
 ) -> Dict[str, Vector3]:
     """Solve hip height, knee line, and ankle line from limb morphology.
 
@@ -899,6 +882,20 @@ def refine_leg_landmarks(
         if "pelvis" in result:
             logical_thigh = frame.world_to_logical(result[thigh_name])
             logical_pelvis = frame.world_to_logical(result["pelvis"])
+            authored_root = frame.logical_to_world((
+                logical_thigh[0], logical_pelvis[1], logical_thigh[2]
+            ))
+            if preserve_thigh_roots and query.point_inside(authored_root):
+                # Exact-topology references already encode the hip sockets.
+                # A lateral ray below the pelvis can still cross a connected
+                # pants/crotch shell as one interval and recenter both sides
+                # to X=0. Preserve the authored side/depth and only equalize
+                # the shared pelvic height.
+                result[thigh_name] = authored_root
+                logical_thigh = frame.world_to_logical(authored_root)
+                preserve_root = True
+            else:
+                preserve_root = False
             probe_y = logical_pelvis[1] - (height * 0.075)
             probe = frame.logical_to_world(
                 (logical_thigh[0], probe_y, logical_thigh[2])
@@ -907,23 +904,22 @@ def refine_leg_landmarks(
                 probe, _clearance, _side_ok = query.recenter_axis(probe, side_axis)
                 probe, _clearance, _depth_ok = query.recenter_axis(probe, depth_axis)
             centered = frame.world_to_logical(probe)
-            # Transfer only the sampled cross-section center to the hip root;
-            # its authored pelvic height remains intact. Blend toward the
-            # section center only as far as this mesh can contain the root.
-            for amount in (1.0, 0.75, 0.5, 0.25):
-                candidate_logical = (
-                    logical_thigh[0] + ((centered[0] - logical_thigh[0]) * amount),
-                    logical_pelvis[1],
-                    logical_thigh[2] + ((centered[2] - logical_thigh[2]) * amount),
-                )
-                thigh_candidate = frame.logical_to_world(candidate_logical)
-                if query.point_inside(thigh_candidate):
-                    result[thigh_name] = thigh_candidate
-                    break
-            else:
-                result[thigh_name] = frame.logical_to_world(
-                    (logical_thigh[0], logical_pelvis[1], logical_thigh[2])
-                )
+            if not preserve_root:
+                # Transfer only the sampled cross-section center to the hip
+                # root; its authored pelvic height remains intact. Blend only
+                # for non-topology proposals whose socket is not authoritative.
+                for amount in (1.0, 0.75, 0.5, 0.25):
+                    candidate_logical = (
+                        logical_thigh[0] + ((centered[0] - logical_thigh[0]) * amount),
+                        logical_pelvis[1],
+                        logical_thigh[2] + ((centered[2] - logical_thigh[2]) * amount),
+                    )
+                    thigh_candidate = frame.logical_to_world(candidate_logical)
+                    if query.point_inside(thigh_candidate):
+                        result[thigh_name] = thigh_candidate
+                        break
+                else:
+                    result[thigh_name] = authored_root
 
         knee = _smallest_section(result[knee_name], 0.24, 0.36)
         ankle = _smallest_section(result[ankle_name], 0.055, 0.13)
@@ -2051,6 +2047,63 @@ def solve_topology_reference_points(
     for name in consensus_names:
         samples = [points[name] for points in transferred_sets if name in points]
         if len(samples) >= 3:
+            result[name] = tuple(
+                _median(sample[axis] for sample in samples)
+                for axis in range(3)
+            )
+
+    # Free affine fits are ill-conditioned on the nearly planar cheek and
+    # under-eye patches. They can preserve a tiny least-squares error while
+    # extrapolating the joint several centimeters in front of the face. Map
+    # these surface pivots by the same inverse-distance vertex correspondence
+    # used for eyelid tips, which keeps X/Y/depth tied to the target patch.
+    surface_pattern = re.compile(
+        r"^(?:l|r)_(?:under_?eye|cheek|temple|nasolabial)",
+        re.IGNORECASE,
+    )
+    surface_names = sorted({
+        name
+        for _distance, reference in selected
+        for name in (reference.get("detail_points") or {})
+        if surface_pattern.match(name)
+    })
+    surface_samples = {name: [] for name in surface_names}
+    for _distance, reference in selected:
+        topology = reference.get("topology") or {}
+        source_vertices = topology.get("vertices") or {}
+        joint_vertices = topology.get("joint_vertices") or {}
+        detail_points = reference.get("detail_points") or {}
+        for name in surface_names:
+            source_joint = detail_points.get(name)
+            if source_joint is None:
+                continue
+            source_joint_vector = om.MVector(*source_joint)
+            candidates = []
+            for raw_index in joint_vertices.get(name, []):
+                index = int(raw_index)
+                source_vertex = source_vertices.get(str(index))
+                target_vertex = target_vertices.get(index)
+                if source_vertex is None or target_vertex is None:
+                    continue
+                distance = (
+                    om.MVector(*source_vertex) - source_joint_vector
+                ).length()
+                candidates.append((distance, target_vertex))
+            candidates.sort(key=lambda item: item[0])
+            nearest = candidates[:8]
+            if not nearest:
+                continue
+            weights = [
+                1.0 / max(distance, 1.0e-6) ** 4
+                for distance, _target in nearest
+            ]
+            total_weight = sum(weights)
+            point = om.MVector()
+            for weight, (_distance_value, target) in zip(weights, nearest):
+                point += om.MVector(*target) * (weight / total_weight)
+            surface_samples[name].append((point.x, point.y, point.z))
+    for name, samples in surface_samples.items():
+        if samples:
             result[name] = tuple(
                 _median(sample[axis] for sample in samples)
                 for axis in range(3)
@@ -3591,7 +3644,10 @@ def solve_production_biped_points(
             # the torso, so sample each thigh slightly lower where the two
             # femoral volumes are distinct.
             topology_core = refine_leg_landmarks(
-                topology_core, query, frame=placement_frame
+                topology_core,
+                query,
+                frame=placement_frame,
+                preserve_thigh_roots=True,
             )
             topology_core = straighten_core_spine_points(topology_core, query)
             outside = validate_points_inside_mesh(mesh, topology_core, query=query)

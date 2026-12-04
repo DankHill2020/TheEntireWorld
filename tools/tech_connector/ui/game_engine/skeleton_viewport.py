@@ -103,6 +103,7 @@ class SkeletonViewportWidget(QWidget):
         self._mesh_vertices: list[tuple[float, float, float]] = []
         self._mesh_faces: list[tuple[int, int, int]] = []
         self._mesh_status = ""
+        self._hit_volumes: list[dict[str, Any]] = []
         self._mode = "lit"
         self._selected = ""
         self._yaw = -0.35
@@ -120,6 +121,11 @@ class SkeletonViewportWidget(QWidget):
 
     def set_selected_bone(self, name: str) -> None:
         self._selected = name if name in self._positions else ""
+        self.update()
+
+    def set_hit_volumes(self, volumes: list[dict[str, Any]]) -> None:
+        """Overlay authored combat volumes on their reference-pose bones."""
+        self._hit_volumes = [dict(volume) for volume in volumes if isinstance(volume, dict)]
         self.update()
 
     def set_mesh(self, vertices: list[tuple[float, float, float]], faces: list[tuple[int, int, int]], status: str = "") -> None:
@@ -193,6 +199,46 @@ class SkeletonViewportWidget(QWidget):
             painter.setPen(Qt.NoPen)
             painter.setBrush(QColor("#ffe29b" if selected else "#9cd9f6"))
             painter.drawEllipse(point, 5 if selected else 3, 5 if selected else 3)
+        for volume in self._hit_volumes:
+            if not bool(volume.get("enabled", True)):
+                continue
+            bone_name = str(volume.get("bone_id") or "")
+            bone_position = self._positions.get(bone_name)
+            if bone_position is None:
+                continue
+            offset = volume.get("center_offset") or (0.0, 0.0, 0.0)
+            try:
+                center_3d = tuple(bone_position[index] + float(offset[index]) for index in range(3))
+            except (TypeError, ValueError, IndexError):
+                center_3d = bone_position
+            center_2d = self._project(center_3d, center, scale)
+            raw_color = volume.get("color") or (0.75, 0.35, 1.0, 0.38)
+            try:
+                color = QColor.fromRgbF(*(float(raw_color[index]) for index in range(4)))
+            except (TypeError, ValueError, IndexError):
+                color = QColor(190, 90, 255, 105)
+            outline = QColor(color); outline.setAlpha(225)
+            painter.setPen(QPen(outline, 2.0)); painter.setBrush(color)
+            shape = str(volume.get("shape") or "capsule")
+            radius = max(3.0, float(volume.get("radius", 0.15)) * scale)
+            half_height = max(radius, float(volume.get("half_height", 0.25)) * scale)
+            if shape == "sphere":
+                painter.drawEllipse(center_2d, radius, radius)
+            elif shape == "box":
+                extents = volume.get("half_extents") or (0.15, 0.25, 0.15)
+                try:
+                    width = max(4.0, float(extents[0]) * scale * 2.0)
+                    height = max(4.0, float(extents[1]) * scale * 2.0)
+                except (TypeError, ValueError, IndexError):
+                    width, height = radius * 2.0, half_height * 2.0
+                painter.drawRect(center_2d.x() - width / 2.0, center_2d.y() - height / 2.0, width, height)
+            else:
+                painter.drawRoundedRect(
+                    center_2d.x() - radius, center_2d.y() - half_height,
+                    radius * 2.0, half_height * 2.0, radius, radius,
+                )
+            painter.setPen(outline)
+            painter.drawText(center_2d + QPointF(radius + 4.0, -4.0), str(volume.get("zone_id") or ""))
         if self._selected:
             point = self._screen_positions[self._selected]
             painter.setPen(QColor("#ffe29b"))

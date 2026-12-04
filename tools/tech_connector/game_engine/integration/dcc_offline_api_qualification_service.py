@@ -8,7 +8,9 @@ It does not claim that an uninstalled vendor application executed the work.
 
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import datetime, timezone
+from functools import lru_cache
 import hashlib
 from pathlib import Path
 from typing import Any
@@ -95,8 +97,9 @@ def _workflow_contract(host: str, workflow: Any) -> dict[str, Any]:
     }
 
 
-def qualify_offline_dcc_api_contracts(*, checked_at: str = "") -> dict[str, Any]:
-    """Qualify every external host without importing or launching vendor apps."""
+@lru_cache(maxsize=1)
+def _qualify_offline_dcc_api_contracts_cached() -> dict[str, Any]:
+    """Build the immutable structural receipt once per process."""
     manifest = build_dcc_capability_manifest()
     audit = {
         row["host"]: row
@@ -177,11 +180,10 @@ def qualify_offline_dcc_api_contracts(*, checked_at: str = "") -> dict[str, Any]
             "live_host_verified": False,
         })
 
-    timestamp = str(checked_at or datetime.now(timezone.utc).isoformat(timespec="seconds"))
     index_digest = hashlib.sha256(Path(INDEX_PATH).read_bytes()).hexdigest()
     return {
         "schema": OFFLINE_API_QUALIFICATION_SCHEMA,
-        "checked_at": timestamp,
+        "checked_at": "",
         "evidence_class": "offline_official_api_contract",
         "live_host_claim": False,
         "official_index": {
@@ -212,6 +214,31 @@ def qualify_offline_dcc_api_contracts(*, checked_at: str = "") -> dict[str, Any]
             "This receipt qualifies API and workflow contracts only; live-host receipts remain a separate evidence class.",
         ],
     }
+
+
+def qualify_offline_dcc_api_contracts(
+    *, checked_at: str = "", refresh: bool = False,
+) -> dict[str, Any]:
+    """Qualify every external host without importing or launching vendor apps.
+
+    Structural discovery is cached because the manifest and 28k-reference
+    index are process-stable in normal desktop use.  ``refresh=True`` is the
+    explicit development/reload path after bridge or registry source changes.
+    Every caller receives a deep copy so UI/API consumers cannot mutate the
+    cached receipt.
+    """
+    if refresh:
+        from tech_connector.game_engine.integration.dcc_capability_audit_service import (
+            _unreal_bridge_callable_contracts,
+        )
+
+        _unreal_bridge_callable_contracts.cache_clear()
+        _qualify_offline_dcc_api_contracts_cached.cache_clear()
+    report = deepcopy(_qualify_offline_dcc_api_contracts_cached())
+    report["checked_at"] = str(
+        checked_at or datetime.now(timezone.utc).isoformat(timespec="seconds")
+    )
+    return report
 
 
 __all__ = ["OFFLINE_API_QUALIFICATION_SCHEMA", "qualify_offline_dcc_api_contracts"]

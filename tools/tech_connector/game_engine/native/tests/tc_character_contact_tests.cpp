@@ -364,6 +364,89 @@ void scaled_level_geometry_supports_dynamic_bodies_without_the_fallback_floor() 
     assert(std::abs(world.rigid_bodies.at(body).velocity.y) < 0.2);
 }
 
+void character_ground_support_uses_walkable_normals_and_downward_sweep() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    world.simulation_settings.floor_enabled = false;
+    world.simulation_settings.gravity_meters_per_second_squared = {};
+    add_wall(runtime, "Platform", {0.0, -0.25, 0.0}, {3.0, 0.25, 3.0});
+    const auto player = world.create_entity("Player");
+    world.transforms[player].position = {0.0, 1.0, 0.0};
+    Collider capsule{};
+    capsule.shape = ColliderShape::capsule;
+    capsule.radius = 0.35;
+    capsule.half_height = 0.65;
+    capsule.half_extents = {0.35, 1.0, 0.35};
+    world.colliders[player] = capsule;
+    world.rigid_bodies[player] = RigidBody{};
+    world.tick = {
+        {"move", "character.move", {"Player", "5.5", "30", "38", "0.35", "free_3d", "0.25", "0.25", "45"}},
+        {"jump", "character.jump", {"Player", "6.5", "0.1", "0.12"}},
+    };
+    runtime.tick(1.0F / 60.0F);
+    runtime.set_jump_pressed(true);
+    runtime.tick(1.0F / 60.0F);
+    assert(world.rigid_bodies.at(player).velocity.y > 6.0);
+
+    Runtime wall_runtime;
+    auto& wall_world = wall_runtime.world();
+    wall_world.simulation_settings.floor_enabled = false;
+    wall_world.simulation_settings.gravity_meters_per_second_squared = {};
+    add_wall(wall_runtime, "Wall", {0.4, 1.0, 0.0}, {0.1, 2.0, 2.0});
+    const auto airborne = wall_world.create_entity("AirbornePlayer");
+    wall_world.transforms[airborne].position = {0.0, 1.0, 0.0};
+    wall_world.colliders[airborne] = capsule;
+    wall_world.rigid_bodies[airborne] = RigidBody{};
+    wall_world.tick = {
+        {"move", "character.move", {"AirbornePlayer", "5.5", "30", "38", "0.35", "free_3d", "0.25", "0.25", "45"}},
+        {"jump", "character.jump", {"AirbornePlayer", "6.5", "0.1", "0.12"}},
+    };
+    wall_runtime.tick(1.0F / 60.0F);
+    wall_runtime.set_jump_pressed(true);
+    wall_runtime.tick(1.0F / 60.0F);
+    assert(wall_world.rigid_bodies.at(airborne).velocity.y == 0.0);
+}
+
+void held_movement_interrupts_long_landing_pose_without_foot_slide() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    const auto player = world.create_entity("Player");
+    world.transforms[player].position = {0.0, 4.0, 0.0};
+    world.rigid_bodies[player] = RigidBody{};
+    world.rigid_bodies[player].gravity_scale = 0.0F;
+    world.colliders[player] = Collider{};
+    std::vector<std::string> args{
+        "Player", "idle", "walk", "run", "air", "land", "0.15", "3.4",
+    };
+    for (const auto& name : args) {
+        if (name == "Player" || name == "0.15" || name == "3.4") continue;
+        AnimationClip clip{};
+        clip.id = name;
+        clip.end_frame = name == "land" ? 240.0 : 30.0;
+        clip.frame_rate = 24.0;
+        clip.reference_speed = name == "walk" ? 2.0 : (name == "run" ? 5.0 : 0.0);
+        world.animation_clips[name] = clip;
+    }
+    world.tick = {
+        {"move", "character.move", {"Player", "5.5", "30", "38", "0.35", "free_3d", "0.25", "0.25", "45"}},
+        {"locomotion", "animation.locomotion", args},
+    };
+    world.simulation_settings.floor_enabled = false;
+    world.rigid_bodies[player].velocity.y = -2.0;
+    runtime.set_input_axis(0.0F, 1.0F);
+    runtime.tick(1.0F / 60.0F);
+    assert(runtime.active_animation_id() == "air");
+
+    world.simulation_settings.floor_enabled = true;
+    world.transforms[player].position.y = 0.5;
+    world.rigid_bodies[player].velocity = {};
+    runtime.tick(1.0F / 60.0F);
+    assert(runtime.active_animation_id() == "land");
+    for (int frame = 0; frame < 6; ++frame) runtime.tick(1.0F / 60.0F);
+    assert(runtime.active_animation_id() == "walk" || runtime.active_animation_id() == "run");
+    assert(world.rigid_bodies[player].velocity.z > 0.1);
+}
+
 void trigger_overlaps_emit_stable_begin_end_lifecycle() {
     Runtime runtime;
     auto& world = runtime.world();
@@ -947,6 +1030,9 @@ void arena_projectiles_spawn_travel_collide_damage_and_cleanup() {
     assert(world.roles.at(respawned_enemy) == "enemy");
     assert(world.colliders.contains(respawned_enemy));
     assert(world.rigid_bodies.contains(respawned_enemy));
+    assert(world.renderables.contains(respawned_enemy));
+    assert(world.renderables.at(respawned_enemy).mesh_asset == "builtin:cube");
+    assert(near(world.transforms.at(respawned_enemy).scale.y, 1.8));
     assert(world.variables.at("ProjectileEnemy.health") == 100.0);
     assert(std::find(world.events.begin(), world.events.end(),
                      "EnemyRespawned:ProjectileEnemy") != world.events.end());
@@ -1572,6 +1658,108 @@ void third_person_combat_locks_combos_dodges_and_exchanges_damage() {
     assert(world.rigid_bodies.at(player).velocity.x > 10.0);
     assert(world.variables.at("Player.dodge_cooldown") > 0.5);
     assert(std::find(world.events.begin(), world.events.end(), "CombatDodge:Player") != world.events.end());
+}
+
+void shared_items_pick_up_equip_block_swing_and_throw_natively() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    world.simulation_settings.gravity_meters_per_second_squared = {};
+    world.simulation_settings.floor_enabled = false;
+    const auto player = world.create_entity("Player");
+    world.rigid_bodies[player] = RigidBody{};
+    const auto enemy = world.create_entity("Enemy");
+    world.roles[enemy] = "enemy";
+    world.transforms[enemy].position = {0.0, 0.0, 1.5};
+    world.rigid_bodies[enemy] = RigidBody{};
+    world.variables["Enemy.health"] = 100.0;
+
+    const auto sword = world.create_entity("SwordPickup");
+    world.roles[sword] = "item_pickup";
+    world.transforms[sword].position = {0.5, 0.0, 0.0};
+    world.tick = {
+        {"sword_pickup", "gameplay.item_pickup", {"Player", "SwordPickup", "sword", "sword", "1", "1.65", "1"}},
+        {"items", "combat.equipped_item", {"Player", "42", "2.6", "68", "16", "4", "0.72"}},
+    };
+    runtime.set_interaction_actions(false, true);
+    runtime.tick(0.1F);
+    assert(world.find_entity("SwordPickup") == 0U);
+    assert(world.variables.at("Player.inventory.sword") == 1.0);
+    assert(std::find(world.events.begin(), world.events.end(),
+                     "ItemEquipped:Player:sword") != world.events.end());
+    runtime.set_interaction_actions(false, false);
+    runtime.set_combat_actions(true, false);
+    runtime.tick(0.1F);
+    assert(world.variables.at("Enemy.health") == 58.0);
+    assert(std::find(world.events.begin(), world.events.end(),
+                     "SwordHit:Enemy") != world.events.end());
+    runtime.set_combat_actions(false, false);
+    runtime.tick(0.5F);
+
+    const auto shield = world.create_entity("ShieldPickup");
+    world.roles[shield] = "item_pickup";
+    world.transforms[shield].position = {0.5, 0.0, 0.0};
+    world.tick = {
+        {"shield_pickup", "gameplay.item_pickup", {"Player", "ShieldPickup", "shield", "shield", "1", "1.65", "0"}},
+        {"items", "combat.equipped_item", {"Player", "42", "2.6", "68", "16", "4", "0.72"}},
+        {"enemy_attack", "ai.melee_attack", {"Player", "1.8", "10", "0"}},
+    };
+    runtime.set_interaction_actions(false, true);
+    runtime.set_strategy_actions(true);
+    runtime.tick(0.1F);
+    assert(world.find_entity("ShieldPickup") == 0U);
+    assert(world.variables.at("Player.shielding") == 1.0);
+    assert(near(world.variables.at("Player.health"), 97.2));
+
+    const auto grenade = world.create_entity("GrenadePickup");
+    world.roles[grenade] = "item_pickup";
+    world.transforms[grenade].position = {0.5, 0.0, 0.0};
+    world.tick = {
+        {"grenade_pickup", "gameplay.item_pickup", {"Player", "GrenadePickup", "grenade", "throwable", "3", "1.65", "1"}},
+        {"items", "combat.equipped_item", {"Player", "42", "2.6", "68", "16", "4", "0.72"}},
+    };
+    runtime.set_strategy_actions(false);
+    runtime.set_interaction_actions(false, false);
+    runtime.tick(0.1F);
+    runtime.set_interaction_actions(false, true);
+    runtime.tick(0.1F);
+    assert(world.variables.at("Player.inventory.grenade") == 3.0);
+    runtime.set_interaction_actions(false, false);
+    runtime.set_combat_actions(true, false);
+    runtime.tick(0.1F);
+    assert(world.variables.at("Player.inventory.grenade") == 2.0);
+    assert(std::any_of(world.roles.begin(), world.roles.end(), [](const auto& row) {
+        return row.second == "throwable_projectile";
+    }));
+    assert(std::find(world.events.begin(), world.events.end(),
+                     "ItemThrown:Player:grenade") != world.events.end());
+
+    runtime.set_combat_actions(false, false);
+    runtime.tick(0.7F);
+    const auto gun = world.create_entity("PistolPickup");
+    world.roles[gun] = "item_pickup";
+    world.transforms[gun].position = {0.5, 0.0, 0.0};
+    world.tick = {
+        {"gun_pickup", "gameplay.item_pickup", {"Player", "PistolPickup", "pistol", "gun", "1", "1.65", "1", "6"}},
+        {"items", "combat.equipped_item", {"Player", "42", "2.6", "68", "16", "4", "0.72", "34", "42", "6", "0.18"}},
+    };
+    runtime.set_interaction_actions(false, true);
+    runtime.tick(0.1F);
+    runtime.set_interaction_actions(false, false);
+    assert(world.variables.at("Player.quick_item_count") == 3.0);
+    runtime.set_combat_weapon_switch(-1);
+    runtime.tick(0.1F);
+    assert(world.variables.at("Player.active_quick_slot") == 2.0);
+    runtime.set_combat_weapon_switch(1);
+    runtime.tick(0.1F);
+    assert(world.variables.at("Player.active_quick_slot") == 3.0);
+    runtime.set_combat_actions(true, false);
+    runtime.tick(0.1F);
+    assert(world.variables.at("Player.inventory.pistol.ammo") == 5.0);
+    assert(std::any_of(world.roles.begin(), world.roles.end(), [](const auto& row) {
+        return row.second == "item_projectile";
+    }));
+    assert(std::find(world.events.begin(), world.events.end(),
+                     "GunFired:Player:pistol") != world.events.end());
 }
 
 void third_person_platforming_dashes_and_wall_jumps() {
@@ -2464,6 +2652,79 @@ void gamepad_routes_right_stick_triggers_and_shoulders_to_gameplay_actions() {
     assert(!reload_actions.crawl);
 }
 
+void detached_body_zone_hides_source_spawns_physics_and_restores_atomically() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    const auto target = world.create_entity("Enemy");
+    world.roles[target] = "enemy";
+    const auto source = world.create_entity("EnemyHeadZone");
+    world.transforms[source].position = {1.0, 2.0, 3.0};
+    tc::runtime::Renderable source_renderable{};
+    source_renderable.mesh_asset = "mesh:enemy_head";
+    source_renderable.material_asset = "material:enemy_skin";
+    source_renderable.skin_binding = "skin:enemy_head";
+    source_renderable.base_color = {0.5F, 0.25F, 0.2F};
+    world.renderables[source] = source_renderable;
+
+    world.tick.push_back({
+        "detach_head", "combat.detach_body_zone",
+        {"Enemy", "EnemyHeadZone", "head", "mesh:detached_head", "mesh:neck_cap",
+         "skin:detached_head", "1.0", "3.0", "0.5", "20.0", "12"},
+    });
+    runtime.tick(1.0F / 60.0F);
+    assert(!world.renderables.contains(source));
+    const auto detached = world.find_entity("__tc_detached_head_1");
+    const auto cap = world.find_entity("__tc_wound_cap_head_1");
+    assert(detached != 0U && cap != 0U);
+    assert(world.roles.at(detached) == "detached_body_part");
+    assert(world.renderables.at(detached).mesh_asset == "mesh:detached_head");
+    assert(world.renderables.at(detached).skin_binding == "skin:detached_head");
+    assert(world.rigid_bodies.at(detached).velocity.y > 2.8);
+    assert(world.variables.at("Enemy.zone_disabled.head") == 1.0);
+
+    world.tick = {{"restore_enemy", "combat.restore_body_zones", {"Enemy"}}};
+    runtime.tick(1.0F / 60.0F);
+    assert(world.renderables.contains(source));
+    assert(world.renderables.at(source).mesh_asset == "mesh:enemy_head");
+    assert(world.find_entity("__tc_wound_cap_head_1") == 0U);
+    assert(world.variables.at("Enemy.zone_disabled.head") == 0.0);
+    assert(world.variables.at("Enemy.restored_body_zone_count") == 1.0);
+    assert(std::find(world.events.begin(), world.events.end(),
+                     "CombatDetached:Enemy:head") != world.events.end());
+    assert(std::find(world.events.begin(), world.events.end(),
+                     "CombatBodyZonesRestored:Enemy") != world.events.end());
+}
+
+void directional_hit_reaction_selects_severity_and_local_attack_side_once() {
+    Runtime runtime;
+    auto& world = runtime.world();
+    const auto target = world.create_entity("Enemy");
+    world.transforms[target].rotation.y = 0.0F;
+    world.animation_clips["react_left_heavy"].id = "react_left_heavy";
+    world.variables["Enemy.damage_stimulus_sequence"] = 1.0;
+    world.variables["Enemy.damage_source_x"] = -4.0;
+    world.variables["Enemy.damage_source_y"] = 0.0;
+    world.variables["Enemy.damage_source_z"] = 0.0;
+    world.variables["Enemy.damage_stimulus_strength"] = 32.0;
+    world.variables["Enemy.staggered"] = 1.0;
+    world.variables["Enemy.knocked_down"] = 0.0;
+    world.tick.push_back({
+        "directional_reaction", "combat.directional_hit_reaction",
+        {"Enemy", "react_front_light", "react_back_light", "react_left_light", "react_right_light",
+         "react_front_heavy", "react_back_heavy", "react_left_heavy", "react_right_heavy",
+         "react_front_knockdown", "react_back_knockdown", "react_left_knockdown", "react_right_knockdown",
+         "0.06", "0.12"},
+    });
+    runtime.tick(1.0F / 60.0F);
+    assert(runtime.active_animation_id() == "react_left_heavy");
+    assert(world.variables.at("Enemy.hit_reaction_direction") == 2.0);
+    assert(world.variables.at("Enemy.hit_reaction_severity") == 1.0);
+    const std::string expected = "CombatHitReaction:Enemy:left:heavy:react_left_heavy";
+    assert(std::count(world.events.begin(), world.events.end(), expected) == 1);
+    runtime.tick(0.2F);
+    assert(std::count(world.events.begin(), world.events.end(), expected) == 1);
+}
+
 }  // namespace
 
 int main() {
@@ -2478,6 +2739,8 @@ int main() {
     overlaps_are_deterministic_and_filter_layers();
     transform_scale_and_center_offsets_affect_every_primitive_query();
     scaled_level_geometry_supports_dynamic_bodies_without_the_fallback_floor();
+    character_ground_support_uses_walkable_normals_and_downward_sweep();
+    held_movement_interrupts_long_landing_pose_without_foot_slide();
     trigger_overlaps_emit_stable_begin_end_lifecycle();
     reset_volume_restores_spawn_transform_and_motion_state();
     penetration_is_reported_and_resolved();
@@ -2507,6 +2770,7 @@ int main() {
     twin_stick_aim_is_independent_and_drives_projectile_heading();
     survival_horror_stamina_flashlight_and_doors_execute_natively();
     third_person_combat_locks_combos_dodges_and_exchanges_damage();
+    shared_items_pick_up_equip_block_swing_and_throw_natively();
     third_person_platforming_dashes_and_wall_jumps();
     side_scroller_collects_pickups_and_drops_through_platforms();
     top_down_click_move_sets_and_follows_a_cursor_destination();
@@ -2528,6 +2792,8 @@ int main() {
     fighting_versus_guards_attacks_throws_scores_and_frames_both_fighters();
     fighting_local_players_have_independent_controls_and_ai_fallback();
     gamepad_routes_right_stick_triggers_and_shoulders_to_gameplay_actions();
+    detached_body_zone_hides_source_spawns_physics_and_restores_atomically();
+    directional_hit_reaction_selects_severity_and_local_attack_side_once();
     std::cout << "TC_CHARACTER_CONTACT_TESTS_OK\n";
     return 0;
 }

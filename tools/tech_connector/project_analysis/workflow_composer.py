@@ -18,6 +18,7 @@ from tech_connector.project_analysis.capability_registry import (
     register_capability,
     compose_workflow,
 )
+from tech_connector.services.capability_platform import CapabilityCompileError
 
 # ---------------------------------------------------------------------------
 # Data types
@@ -109,14 +110,10 @@ class WorkflowComposer:
                     description=cap.get("docstring", "")[:100],
                 ))
             else:
-                stub = self._generate_stub(cap_name, app=app)
-                resolved_steps.append(WorkflowStep(
-                    name=cap_name,
-                    source="generated",
-                    adapter_code=stub,
-                    description=f"Auto-generated stub for missing capability `{cap_name}`",
-                ))
-                missing.append(cap_name)
+                raise CapabilityCompileError(
+                    f"Missing capability {cap_name!r}. Stage it through capability acquisition, "
+                    "validate it, and explicitly promote it before composing this workflow."
+                )
 
         composed_code = self._assemble(title, resolved_steps)
         risk = self._calculate_risk(resolved_steps)
@@ -156,22 +153,10 @@ class WorkflowComposer:
     # ------------------------------------------------------------------
 
     def _generate_stub(self, name: str, app: Optional[str] = None) -> str:
-        """Generate a Python stub function for a missing capability."""
-        docstring = (
-            f'"""Auto-generated stub for: {name}\n\n'
-            f'    TODO: Implement this function.\n'
-            f'    App context: {app or "General"}\n    """\n'
+        """Refuse placeholder code; acquisition and promotion own missing capabilities."""
+        raise CapabilityCompileError(
+            f"Missing capability {name!r} for {app or 'General'}; placeholder source is prohibited."
         )
-        stub = textwrap.dedent(f"""\
-            def {name}(*args, **kwargs):
-                {docstring}
-                raise NotImplementedError(
-                    f"{name} has not been implemented yet. "
-                    "Replace this stub with the real implementation."
-                )
-        """)
-        self._generated_stubs[name] = stub
-        return stub
 
     def _generate_adapter(
         self,

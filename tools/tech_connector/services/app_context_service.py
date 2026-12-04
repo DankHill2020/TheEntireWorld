@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import re
+import threading
+import time
 from typing import Iterable
 
 
@@ -39,6 +41,13 @@ BUILTIN_APP_CONTEXTS: tuple[AppContext, ...] = (
 
 
 SLASH_RE = re.compile(r"(^|\s)/([A-Za-z][A-Za-z0-9_-]*)")
+_INSTALLED_CONTEXT_CACHE_SECONDS = 300.0
+_installed_context_cache: tuple[float, tuple[AppContext, ...]] = (
+    0.0,
+    BUILTIN_APP_CONTEXTS,
+)
+_installed_context_lock = threading.Lock()
+_installed_context_refreshing = False
 
 
 def _normalize(value: str) -> str:
@@ -69,7 +78,42 @@ def _contexts_from_packages(packages: Iterable[dict]) -> list[AppContext]:
     return contexts
 
 
-def installed_app_contexts() -> list[AppContext]:
+def installed_app_contexts(*, refresh: bool = False) -> list[AppContext]:
+    global _installed_context_cache, _installed_context_refreshing
+    now = time.monotonic()
+    with _installed_context_lock:
+        cached_at, cached = _installed_context_cache
+        if not refresh and cached and now - cached_at < _INSTALLED_CONTEXT_CACHE_SECONDS:
+            return list(cached)
+        if not refresh and cached:
+            if not _installed_context_refreshing:
+                _installed_context_refreshing = True
+
+                def refresh_in_background():
+                    global _installed_context_cache, _installed_context_refreshing
+                    try:
+                        result = tuple(_load_installed_app_contexts())
+                        with _installed_context_lock:
+                            _installed_context_cache = (time.monotonic(), result)
+                    finally:
+                        with _installed_context_lock:
+                            _installed_context_refreshing = False
+
+                threading.Thread(
+                    target=refresh_in_background,
+                    name="tc-app-context-refresh",
+                    daemon=True,
+                ).start()
+            return list(cached)
+    result = tuple(_load_installed_app_contexts())
+    with _installed_context_lock:
+        _installed_context_cache = (time.monotonic(), result)
+    return list(result)
+
+
+def _load_installed_app_contexts() -> list[AppContext]:
+    """Load optional packages away from latency-sensitive context lookups."""
+
     contexts = list(BUILTIN_APP_CONTEXTS)
     try:
         from tech_connector.services.integration_package_service import load_integration_packages
@@ -114,7 +158,8 @@ def active_app_context(text: str, cursor_pos: int | None = None, contexts: Itera
 def window_app_context(window, text: str = "") -> AppContext | None:
     """Resolve explicit or already-visible application state without live queries."""
 
-    explicit = active_app_context(text)
+    contexts = installed_app_contexts()
+    explicit = active_app_context(text, contexts=contexts)
     if explicit is not None:
         return explicit
     candidates: list[str] = []
@@ -144,11 +189,11 @@ def window_app_context(window, text: str = "") -> AppContext | None:
     except Exception:
         pass
     for candidate in candidates:
-        context = app_context_for_token(candidate)
+        context = app_context_for_token(candidate, contexts=contexts)
         if context is not None:
             return context
         normalized = _normalize(candidate)
-        for known in installed_app_contexts():
+        for known in contexts:
             if any(alias and alias in normalized for alias in known.aliases):
                 return known
     return None

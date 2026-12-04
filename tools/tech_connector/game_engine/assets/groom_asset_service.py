@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 from dataclasses import asdict, dataclass
+import base64
+import hashlib
 import json
 import math
+import struct
 from typing import Any, Iterable, Mapping, Sequence
 
 
@@ -24,6 +27,13 @@ HAIR_SOLVERS = {
     "cosserat_rod": {"display_name": "Cosserat Rod", "maturity": "experimental"},
     "position_based": {"display_name": "Position Based", "maturity": "authoring_preview"},
 }
+
+
+def _simulation_cluster_count(simulation: Mapping[str, Any]) -> int:
+    try:
+        return int(simulation.get("cluster_count", 1))
+    except (TypeError, ValueError):
+        return 0
 
 HAIR_MATERIAL_PRESETS: dict[str, dict[str, Any]] = {
     "black_hair": {"base_color": [0.012, 0.008, 0.006], "melanin": 0.95, "melanin_redness": 0.15,
@@ -52,6 +62,15 @@ GROOM_GROUP_PRESETS: dict[str, dict[str, Any]] = {
     "fur": {"width_mm": 0.08, "root_scale": 1.0, "tip_scale": 0.25, "simulation": True,
             "solver": "position_based", "bend_stiffness": 0.16, "stretch_stiffness": 0.95, "damping": 0.16},
 }
+
+
+def _finite_vector(value: Any, size: int) -> bool:
+    if not isinstance(value, (list, tuple)) or len(value) != size:
+        return False
+    try:
+        return all(math.isfinite(float(component)) for component in value)
+    except (TypeError, ValueError, OverflowError):
+        return False
 
 
 def hair_material_preset(name: str) -> dict[str, Any]:
@@ -99,6 +118,7 @@ def validate_groom_properties(properties: Mapping[str, Any]) -> list[GroomIssue]
     if not groups:
         issues.append(GroomIssue("error", "missing_groups", "A Groom needs at least one hair group."))
     names: set[str] = set()
+    simulated_group_count = 0
     for index, raw in enumerate(groups):
         group = dict(raw or {}); name = str(group.get("name") or f"Group {index}")
         if name in names: issues.append(GroomIssue("error", "duplicate_group", f"Duplicate hair group: {name}", name))
@@ -110,10 +130,66 @@ def validate_groom_properties(properties: Mapping[str, Any]) -> list[GroomIssue]
         simulation = dict(group.get("simulation") or {})
         if bool(simulation.get("enabled", False)) and guides <= 0:
             issues.append(GroomIssue("error", "missing_guides", "Simulated hair requires guide curves.", name))
+        if bool(simulation.get("enabled", False)):
+            simulated_group_count += 1
+            cluster_count = _simulation_cluster_count(simulation)
+            if not 1 <= cluster_count <= 8 or cluster_count > max(1, curves):
+                issues.append(GroomIssue(
+                    "error", "invalid_simulation_cluster_count",
+                    "Simulated hair needs one to eight spatial guide clusters, no more than its curve count.", name,
+                ))
         if str(simulation.get("solver") or "angular_spring") not in HAIR_SOLVERS:
             issues.append(GroomIssue("error", "unknown_solver", "Hair group uses an unknown solver.", name))
+        for field, minimum, maximum in (
+            ("bend_stiffness", 0.0, 1.0), ("damping", 0.0, 1.0),
+            ("gravity_scale", 0.0, 2.0), ("maximum_displacement", 0.001, 2.0),
+            ("collision_radius", 0.0, 1.0),
+        ):
+            if field not in simulation:
+                continue
+            try:
+                value = float(simulation[field])
+            except (TypeError, ValueError):
+                value = float("nan")
+            if not math.isfinite(value) or not minimum <= value <= maximum:
+                issues.append(GroomIssue(
+                    "error", "invalid_simulation_setting",
+                    f"Hair group {field} must be between {minimum:g} and {maximum:g}.", name,
+                ))
         if float(group.get("width_mm", 0.0) or 0.0) <= 0.0:
             issues.append(GroomIssue("error", "invalid_width", "Hair width must be greater than zero.", name))
+        embedded_curves = list(group.get("curves") or ())
+        embedded_points = 0
+        for curve_index, curve in enumerate(embedded_curves):
+            curve_points = list(curve or ())
+            embedded_points += len(curve_points)
+            if len(curve_points) < 2:
+                issues.append(GroomIssue("error", "invalid_curve", f"Curve {curve_index} needs at least two points.", name))
+            for point_index, point in enumerate(curve_points):
+                if not _finite_vector(point, 3):
+                    issues.append(GroomIssue(
+                        "error", "invalid_curve_point",
+                        f"Curve {curve_index} point {point_index} must be a finite 3D position.", name,
+                    ))
+        if embedded_curves and curves != len(embedded_curves):
+            issues.append(GroomIssue("error", "curve_count_mismatch", "Embedded curves do not match Curve Count.", name))
+        if embedded_curves and points != embedded_points:
+            issues.append(GroomIssue("error", "point_count_mismatch", "Embedded curve points do not match Point Count.", name))
+        if not embedded_curves:
+            issues.append(GroomIssue(
+                "warning", "strand_data_not_embedded",
+                "Curve counts are authoring metadata only; embed curve points or import source curves before runtime qualification.", name,
+            ))
+    static_group_count = len(groups) - simulated_group_count
+    simulation_batch_count = sum(
+        max(0, _simulation_cluster_count(dict(group.get("simulation") or {})))
+        for group in groups if bool(dict(group.get("simulation") or {}).get("enabled", False))
+    ) + int(simulated_group_count > 0 and static_group_count > 0)
+    if simulation_batch_count > 16:
+        issues.append(GroomIssue(
+            "error", "too_many_simulation_batches",
+            "A runtime Groom supports at most 16 independently simulated or static strand batches.",
+        ))
     lods = list(properties.get("lods") or ())
     if not lods: issues.append(GroomIssue("error", "missing_lods", "Create at least one Groom LOD."))
     previous = float("inf")
@@ -129,7 +205,206 @@ def validate_groom_properties(properties: Mapping[str, Any]) -> list[GroomIssue]
     cards = dict(properties.get("cards") or {})
     if any(str(lod.get("geometry_type")) == "cards" for lod in lods) and not cards.get("entries"):
         issues.append(GroomIssue("warning", "cards_not_built", "Card LODs are configured but card geometry has not been imported or generated."))
+    for representation, container in (("card", cards), ("mesh", dict(properties.get("meshes") or {}))):
+        for index, entry in enumerate(container.get("entries") or ()):
+            issues.extend(_validate_groom_geometry_entry(dict(entry or {}), representation, index))
     return issues
+
+
+def _validate_groom_geometry_entry(entry: Mapping[str, Any], representation: str, index: int) -> list[GroomIssue]:
+    issues: list[GroomIssue] = []
+    vertices = list(entry.get("vertices") or ())
+    indices = list(entry.get("indices") or ())
+    label = str(entry.get("group") or f"{representation.title()} {index}")
+    if not vertices or not indices:
+        return [GroomIssue(
+            "warning", f"{representation}_geometry_not_embedded",
+            f"{representation.title()} entry has no embedded vertices and indices.", label,
+        )]
+    for vertex_index, vertex in enumerate(vertices):
+        if not _finite_vector(vertex, 3):
+            issues.append(GroomIssue(
+                "error", f"invalid_{representation}_vertex",
+                f"Vertex {vertex_index} must be a finite 3D position.", label,
+            ))
+    normalized_indices: list[int] = []
+    for raw in indices:
+        try:
+            normalized_indices.append(int(raw))
+        except (TypeError, ValueError):
+            issues.append(GroomIssue("error", f"invalid_{representation}_index", "Geometry indices must be integers.", label))
+            break
+    if normalized_indices and (
+        len(normalized_indices) % 3 != 0
+        or min(normalized_indices) < 0 or max(normalized_indices) >= len(vertices)
+    ):
+        issues.append(GroomIssue(
+            "error", f"invalid_{representation}_topology",
+            "Geometry needs in-range triangle indices.", label,
+        ))
+    uvs = list(entry.get("uvs") or ())
+    if uvs and (len(uvs) != len(vertices) or any(not _finite_vector(uv, 2) for uv in uvs)):
+        issues.append(GroomIssue(
+            "error", f"invalid_{representation}_uvs",
+            "UVs must provide one finite 2D coordinate per vertex.", label,
+        ))
+    return issues
+
+
+def validate_runtime_groom_geometry(properties: Mapping[str, Any]) -> list[GroomIssue]:
+    """Require actual render data instead of trusting authored counts."""
+
+    issues = [issue for issue in validate_groom_properties(properties) if issue.severity == "error"]
+    groups = list(properties.get("groups") or ())
+    if not groups or any(not list(dict(group or {}).get("curves") or ()) for group in groups):
+        issues.append(GroomIssue(
+            "error", "runtime_strands_missing",
+            "Every Groom group needs embedded or imported strand points for runtime cooking.",
+        ))
+    geometry_by_type = {
+        "cards": list(dict(properties.get("cards") or {}).get("entries") or ()),
+        "mesh": list(dict(properties.get("meshes") or {}).get("entries") or ()),
+    }
+    required_types = {str(dict(row or {}).get("geometry_type") or "") for row in properties.get("lods") or ()}
+    for geometry_type, key in (("cards", "cards"), ("mesh", "mesh")):
+        if geometry_type not in required_types:
+            continue
+        entries = geometry_by_type[key]
+        if not any(dict(entry or {}).get("vertices") and dict(entry or {}).get("indices") for entry in entries):
+            issues.append(GroomIssue(
+                "error", f"runtime_{geometry_type}_missing",
+                f"A {geometry_type} LOD is configured but no playable {geometry_types_label(geometry_type)} geometry is embedded.",
+            ))
+    return issues
+
+
+def geometry_types_label(value: str) -> str:
+    return "hair-card" if value == "cards" else "hair-mesh"
+
+
+def groom_runtime_geometry_summary(properties: Mapping[str, Any]) -> dict[str, Any]:
+    groups = [dict(group or {}) for group in properties.get("groups") or ()]
+    simulation_groups = [
+        {
+            "name": str(group.get("name") or ""),
+            "solver": str(dict(group.get("simulation") or {}).get("solver") or "angular_spring"),
+            "curve_count": len(group.get("curves") or ()),
+            "cluster_count": _simulation_cluster_count(dict(group.get("simulation") or {})),
+        }
+        for group in groups if bool(dict(group.get("simulation") or {}).get("enabled", False))
+    ]
+    static_group_count = len(groups) - len(simulation_groups)
+    cards = [dict(entry or {}) for entry in dict(properties.get("cards") or {}).get("entries") or ()]
+    meshes = [dict(entry or {}) for entry in dict(properties.get("meshes") or {}).get("entries") or ()]
+    runtime_issues = validate_runtime_groom_geometry(properties)
+    return {
+        "geometry_complete": not any(issue.severity == "error" for issue in runtime_issues),
+        "group_count": len(groups),
+        "simulation_group_count": len(simulation_groups),
+        "simulation_batch_count": sum(row["cluster_count"] for row in simulation_groups)
+        + int(bool(simulation_groups) and static_group_count > 0),
+        "simulation_groups": simulation_groups,
+        "curve_count": sum(len(group.get("curves") or ()) for group in groups),
+        "point_count": sum(len(curve or ()) for group in groups for curve in group.get("curves") or ()),
+        "card_vertex_count": sum(len(entry.get("vertices") or ()) for entry in cards),
+        "card_index_count": sum(len(entry.get("indices") or ()) for entry in cards),
+        "mesh_vertex_count": sum(len(entry.get("vertices") or ()) for entry in meshes),
+        "mesh_index_count": sum(len(entry.get("indices") or ()) for entry in meshes),
+        "runtime_issues": [asdict(issue) for issue in runtime_issues],
+    }
+
+
+def _encoded_buffer(values: Iterable[float | int], format_code: str) -> dict[str, Any]:
+    normalized = list(values)
+    payload = struct.pack("<" + format_code * len(normalized), *normalized) if normalized else b""
+    return {
+        "encoding": f"{format_code}_little_endian_base64",
+        "count": len(normalized),
+        "sha256": hashlib.sha256(payload).hexdigest(),
+        "data": base64.b64encode(payload).decode("ascii"),
+    }
+
+
+def _pack_groom_runtime_geometry(properties: Mapping[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    compiled_properties = deepcopy(dict(properties))
+    strand_streams: list[dict[str, Any]] = []
+    for group in compiled_properties.get("groups") or ():
+        curves = list(group.pop("curves", []) or ())
+        offsets = [0]
+        positions: list[float] = []
+        for curve in curves:
+            for point in curve:
+                positions.extend(float(component) for component in point)
+            offsets.append(offsets[-1] + len(curve))
+        strand_streams.append({
+            "group": str(group.get("name") or ""),
+            "curve_offsets": _encoded_buffer(offsets, "I"),
+            "positions_xyz": _encoded_buffer(positions, "d"),
+        })
+
+    representations: dict[str, list[dict[str, Any]]] = {"cards": [], "meshes": []}
+    for container_name in representations:
+        container = dict(compiled_properties.get(container_name) or {})
+        compact_entries: list[dict[str, Any]] = []
+        for raw in container.get("entries") or ():
+            entry = deepcopy(dict(raw or {}))
+            vertices = entry.pop("vertices", []) or ()
+            indices = entry.pop("indices", []) or ()
+            uvs = entry.pop("uvs", []) or ()
+            compact_entries.append(entry)
+            representations[container_name].append({
+                "group": str(entry.get("group") or ""), "lod": int(entry.get("lod", 0) or 0),
+                "positions_xyz": _encoded_buffer(
+                    (float(component) for vertex in vertices for component in vertex), "d",
+                ),
+                "triangle_indices": _encoded_buffer((int(value) for value in indices), "I"),
+                "uvs": _encoded_buffer((float(component) for uv in uvs for component in uv), "d"),
+            })
+        container["entries"] = compact_entries
+        compiled_properties[container_name] = container
+    return compiled_properties, {"strands": strand_streams, **representations}
+
+
+def _decode_buffer(buffer: Mapping[str, Any], format_code: str) -> list[float | int]:
+    expected_encoding = f"{format_code}_little_endian_base64"
+    if str(buffer.get("encoding") or "") != expected_encoding:
+        raise ValueError(f"Unsupported Groom buffer encoding: {buffer.get('encoding')!r}")
+    payload = base64.b64decode(str(buffer.get("data") or ""), validate=True)
+    if hashlib.sha256(payload).hexdigest() != str(buffer.get("sha256") or ""):
+        raise ValueError("Groom geometry buffer failed its integrity hash.")
+    count = int(buffer.get("count", 0) or 0)
+    item_size = struct.calcsize("<" + format_code)
+    if len(payload) != count * item_size:
+        raise ValueError("Groom geometry buffer byte count is inconsistent.")
+    return list(struct.unpack("<" + format_code * count, payload)) if count else []
+
+
+def decode_groom_runtime_payload(payload: bytes | bytearray | memoryview | str) -> dict[str, Any]:
+    """Decode and integrity-check cooked geometry without retaining duplicate JSON arrays."""
+
+    raw = payload.encode("utf-8") if isinstance(payload, str) else bytes(payload)
+    compiled = json.loads(raw)
+    if compiled.get("schema") != "tech_connector.groom_runtime.v2":
+        raise ValueError("Unsupported Groom runtime payload schema.")
+    decoded: dict[str, Any] = {"strands": [], "cards": [], "meshes": []}
+    streams = dict(compiled.get("geometry_streams") or {})
+    for row in streams.get("strands") or ():
+        offsets = [int(value) for value in _decode_buffer(dict(row["curve_offsets"]), "I")]
+        flat = [float(value) for value in _decode_buffer(dict(row["positions_xyz"]), "d")]
+        points = [flat[index:index + 3] for index in range(0, len(flat), 3)]
+        curves = [points[offsets[index]:offsets[index + 1]] for index in range(max(0, len(offsets) - 1))]
+        decoded["strands"].append({"group": str(row.get("group") or ""), "curves": curves})
+    for container_name in ("cards", "meshes"):
+        for row in streams.get(container_name) or ():
+            flat_positions = [float(value) for value in _decode_buffer(dict(row["positions_xyz"]), "d")]
+            flat_uvs = [float(value) for value in _decode_buffer(dict(row["uvs"]), "d")]
+            decoded[container_name].append({
+                "group": str(row.get("group") or ""), "lod": int(row.get("lod", 0) or 0),
+                "vertices": [flat_positions[index:index + 3] for index in range(0, len(flat_positions), 3)],
+                "indices": [int(value) for value in _decode_buffer(dict(row["triangle_indices"]), "I")],
+                "uvs": [flat_uvs[index:index + 2] for index in range(0, len(flat_uvs), 2)],
+            })
+    return {"metadata": compiled, "geometry": decoded}
 
 
 def validate_groom_binding_properties(properties: Mapping[str, Any]) -> list[GroomIssue]:
@@ -144,6 +419,23 @@ def validate_groom_binding_properties(properties: Mapping[str, Any]) -> list[Gro
     maximum = float(properties.get("maximum_projection_distance", 0.05) or 0.05)
     if any(float(item.get("distance", 0.0)) > maximum for item in projections):
         issues.append(GroomIssue("warning", "distant_root_projection", "Some strand roots project beyond the configured safe distance."))
+    influences = list(properties.get("root_influences") or ())
+    if influences:
+        if len(influences) != len(projections):
+            issues.append(GroomIssue("error", "root_influence_count_mismatch", "Every projected root needs one joint-influence row."))
+        for index, raw in enumerate(influences):
+            row = dict(raw or {})
+            weights = dict(row.get("weights") or {})
+            try:
+                values = [float(value) for value in weights.values()]
+            except (TypeError, ValueError, OverflowError):
+                values = [float("nan")]
+            if int(row.get("root", -1)) != index or not weights or len(weights) > 8:
+                issues.append(GroomIssue("error", "invalid_root_influences", f"Root {index} needs one to eight named joint weights."))
+            elif any(not joint or not math.isfinite(value) or value <= 0.0 for joint, value in zip(weights, values)):
+                issues.append(GroomIssue("error", "invalid_root_influence_weight", f"Root {index} contains an invalid joint weight."))
+            elif abs(sum(values) - 1.0) > 1.0e-4:
+                issues.append(GroomIssue("error", "unnormalized_root_influences", f"Root {index} joint weights must sum to one."))
     return issues
 
 
@@ -212,7 +504,20 @@ def _compile(type_id: str, properties: Mapping[str, Any], validator, *, platform
 
 
 def compile_groom_payload(properties: Mapping[str, Any], *, platform: str = "desktop", quality: str = "high") -> bytes:
-    return _compile("groom_runtime", properties, validate_groom_properties, platform=platform, quality=quality)
+    issues = validate_groom_properties(properties)
+    errors = [issue.message for issue in issues if issue.severity == "error"]
+    if errors:
+        raise ValueError("Invalid groom_runtime: " + "; ".join(errors))
+    compiled_properties, geometry_streams = _pack_groom_runtime_geometry(properties)
+    payload = {
+        "schema": "tech_connector.groom_runtime.v2",
+        "platform": str(platform), "quality": str(quality),
+        "properties": compiled_properties,
+        "geometry": groom_runtime_geometry_summary(properties),
+        "geometry_streams": geometry_streams,
+        "diagnostics": [asdict(issue) for issue in issues],
+    }
+    return json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
 
 
 def compile_groom_binding_payload(properties: Mapping[str, Any], *, platform: str = "desktop", quality: str = "high") -> bytes:
@@ -226,6 +531,8 @@ def compile_hair_material_payload(properties: Mapping[str, Any], *, platform: st
 __all__ = [
     "GROOM_GROUP_PRESETS", "HAIR_BINDING_TYPES", "HAIR_GEOMETRY_TYPES", "HAIR_MATERIAL_PRESETS", "HAIR_SOLVERS",
     "GroomIssue", "automatic_groom_lods", "compile_groom_binding_payload", "compile_groom_payload",
+    "decode_groom_runtime_payload",
     "compile_hair_material_payload", "groom_group_preset", "hair_material_preset", "project_groom_roots",
-    "validate_groom_binding_properties", "validate_groom_properties", "validate_hair_material_properties",
+    "groom_runtime_geometry_summary", "validate_groom_binding_properties", "validate_groom_properties",
+    "validate_hair_material_properties", "validate_runtime_groom_geometry",
 ]

@@ -39,5 +39,3 @@ def test_cross_dcc_fk_controls_default_hidden_without_hiding_ik_controls():
     assert "switchControl.showFkControls then 1.0 else 0.0" in max_source
     assert "control.setDisplayFlag(False)" in houdini
     assert 'attributes["visibility"] = False' in tc_graph
-
-

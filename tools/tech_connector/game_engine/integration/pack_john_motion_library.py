@@ -15,6 +15,7 @@ if str(REPO) not in sys.path:
     sys.path.insert(0, str(REPO))
 
 from tech_connector.game_engine.scene.native_fbx_service import import_native_fbx  # noqa: E402
+from tech_connector.game_engine.assets.pose_cache_service import compress_pose_cache  # noqa: E402
 
 
 def _sha256(path: Path) -> str:
@@ -47,6 +48,8 @@ def pack(source_dir: Path, output_dir: Path) -> dict:
         "attributions": attributions,
         "sources": sources,
         "source_url": source_url, "source_sha256": source_sha256, "clips": {},
+        "source_release": str(report.get("source_release") or ""),
+        "source_archive_sha256": str(report.get("source_archive_sha256") or ""),
     }
     expected_names: list[str] | None = None
     for role, metadata in report["clips"].items():
@@ -67,12 +70,25 @@ def pack(source_dir: Path, output_dir: Path) -> dict:
                 raise ValueError(f"No exact baked pose for {role} frame {frame}")
             values = np.frombuffer(pose["skeletons"][0]["joint_matrices_f32"], dtype=np.float32)
             matrices.frombytes(values.tobytes())
-        output = output_dir / f"{role}.pose.f32"
-        output.write_bytes(matrices.tobytes())
+        raw_output = output_dir / f"{role}.pose.f32"
+        raw_output.write_bytes(matrices.tobytes())
+        output = output_dir / f"{role}.pose.tcpc"
+        compression = compress_pose_cache(
+            raw_output, output,
+            frame_count=frame_end - frame_start + 1,
+            joint_count=len(expected_names or ()),
+        )
+        raw_output.unlink()
         library["clips"][role] = {
             "file": output.name, "frames": frame_end - frame_start + 1,
             "fps": float(native.manifest["fps"]), "loop": bool(metadata["loop"]),
-            "sha256": _sha256(output), "source_action": metadata["source_action"],
+            "sha256": compression["compressed_sha256"],
+            "uncompressed_sha256": compression["uncompressed_sha256"],
+            "uncompressed_bytes": compression["uncompressed_bytes"],
+            "compressed_bytes": compression["compressed_bytes"],
+            "pose_cache_schema": compression["schema"],
+            "codec": compression["codec"], "chunk_frames": compression["chunk_frames"],
+            "runtime_file": f"{role}.pose.f32", "source_action": metadata["source_action"],
             "reference_speed": float(metadata.get("reference_speed", 0.0) or 0.0),
         }
         print(f"TC_JOHN_POSE_CACHE {role} {library['clips'][role]['frames']}", flush=True)

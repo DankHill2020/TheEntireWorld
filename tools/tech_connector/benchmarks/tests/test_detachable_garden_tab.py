@@ -55,7 +55,7 @@ class DetachableGardenTabTests(unittest.TestCase):
             host.resize(1200, 760)
             host.show()
             self.app.processEvents()
-            gpu_id = id(garden.viewport.gpu_viewport)
+            gpu_viewport = garden.viewport.gpu_viewport
             for _cycle in range(4):
                 started = time.perf_counter()
                 tabs.detach_tab_by_index(0)
@@ -66,8 +66,13 @@ class DetachableGardenTabTests(unittest.TestCase):
                 self.assertEqual(0, tabs.count())
                 self.assertTrue(garden.isVisible())
                 self.assertTrue(garden._document_state_timer.isActive())
-                self.assertNotEqual(gpu_id, id(garden.viewport.gpu_viewport))
-                gpu_id = id(garden.viewport.gpu_viewport)
+                if gpu_viewport is None:
+                    # Game Home intentionally keeps Quick 3D unallocated. A
+                    # tab move must not defeat that startup optimization.
+                    self.assertIsNone(garden.viewport.gpu_viewport)
+                else:
+                    self.assertIsNot(gpu_viewport, garden.viewport.gpu_viewport)
+                gpu_viewport = garden.viewport.gpu_viewport
 
                 tabs.reattach_tab("The Garden")
                 QTest.qWait(180)
@@ -77,8 +82,11 @@ class DetachableGardenTabTests(unittest.TestCase):
                 self.assertIs(tabs.widget(0), garden)
                 self.assertTrue(garden.isVisible())
                 self.assertTrue(garden.updatesEnabled())
-                self.assertNotEqual(gpu_id, id(garden.viewport.gpu_viewport))
-                gpu_id = id(garden.viewport.gpu_viewport)
+                if gpu_viewport is None:
+                    self.assertIsNone(garden.viewport.gpu_viewport)
+                else:
+                    self.assertIsNot(gpu_viewport, garden.viewport.gpu_viewport)
+                gpu_viewport = garden.viewport.gpu_viewport
             host.close()
 
 

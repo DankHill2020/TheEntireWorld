@@ -13,6 +13,7 @@ from typing import Any, Mapping
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
+from tech_connector.game_engine.runtime.audio_production_runtime_service import execute_audio_production
 
 
 AUDIO_PRODUCTION_SCHEMA = "tech_connector.audio_production.v1"
@@ -130,6 +131,11 @@ class AudioProductionAssetService:
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return self.database.store_derived(asset_id, f"audio_production:{platform}:{quality}", encoded,
                                            metadata={"type_id": record.asset_type, "platform": platform, "quality": quality, "native_backend_qualified": False}, extension=".tcaudio")
+
+    def execute(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        record = self._require(asset_id); errors = [item.message for item in self.validate(asset_id) if item.severity == "error"]
+        if errors: raise ValueError("Audio production asset is not executable: " + " ".join(errors))
+        return execute_audio_production(record.asset_type, self.properties(asset_id), context)
 
     def rebuild_dependencies(self, asset_id: str) -> tuple[tuple[str, str], ...]:
         record = self._require(asset_id); return self._register_dependencies(record, self.properties(asset_id))

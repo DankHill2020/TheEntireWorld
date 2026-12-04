@@ -16,6 +16,9 @@ from tech_connector.game_engine.assets.asset_type_registry import builtin_asset_
 from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
 from tech_connector.game_engine.assets.effect_asset_service import effect_system_defaults, effect_world_from_properties
 from tech_connector.game_engine.assets.simulation_asset_service import SIMULATION_ASSET_TYPES, SimulationAssetService
+from tech_connector.game_engine.runtime.tc_effect_system_service import create_effect_world
+from tech_connector.game_engine.runtime.tc_gpu_compute_service import gpu_world_eligibility
+from tech_connector.game_engine.runtime.tc_gpu_compute_service import gpu_compute_capabilities
 from tech_connector.game_engine.runtime.tc_simulation_runtime_service import SimulationRuntimeInstance
 from tech_connector.ui.game_engine.asset_editor_workspace import EDITOR_PAGES
 
@@ -50,10 +53,78 @@ class SimulationFoundationAssetTests(unittest.TestCase):
         self.assertEqual(packet.diagnostics["state_hash"], "")
         self.assertGreater(len(runtime.world.particles), 0)
 
+    def test_runtime_health_separates_backend_work_from_orchestration(self) -> None:
+        world = effect_world_from_properties(effect_system_defaults(preset="sparks"))
+        runtime = SimulationRuntimeInstance(world)
+        runtime.compiled.metadata["execution_history"] = [
+            {"elapsed_ms": 10.0, "stage_ms": {"dispatch": 2.0, "constraints": 1.0}},
+            {"elapsed_ms": 20.0, "stage_ms": {"dispatch": 4.0, "constraints": 2.0}},
+        ]
+
+        health = runtime.health_snapshot()
+
+        self.assertEqual(health.average_ms, 15.0)
+        self.assertEqual(health.p95_ms, 20.0)
+        self.assertEqual(health.backend_work_average_ms, 4.5)
+        self.assertEqual(health.backend_work_p95_ms, 6.0)
+
+    def test_realtime_jello_uses_stable_low_latency_solve(self) -> None:
+        world = create_effect_world("jello", quality="realtime", seed=17)
+        self.assertEqual(world.substeps, 2)
+        self.assertEqual(world.constraint_iterations, 2)
+        self.assertFalse(world.self_collision)
+        runtime = SimulationRuntimeInstance(world, profile="realtime", backend="native_cpu")
+        for _ in range(120):
+            runtime.advance(1.0 / 60.0)
+        self.assertTrue(all(
+            all(abs(float(value)) < 1.0e6 for value in particle.position)
+            for particle in runtime.world.particles
+        ))
+        self.assertTrue(all(
+            float(particle.position[1]) + 1.0e-6 >= float(particle.radius)
+            for particle in runtime.world.particles
+        ))
+
+    def test_native_gpu_eligibility_uses_required_state_not_only_profile_label(self) -> None:
+        for preset in ("earthquake", "fog", "refractive_bubbles", "mudslide", "avalanche", "jello"):
+            eligible, reason = gpu_world_eligibility(
+                create_effect_world(preset, quality="realtime", seed=23)
+            )
+            self.assertTrue(eligible, f"{preset}: {reason}")
+        for preset in ("ocean",):
+            eligible, _reason = gpu_world_eligibility(
+                create_effect_world(preset, quality="realtime", seed=23)
+            )
+            self.assertFalse(eligible, preset)
+
+    def test_mudslide_gpu_path_covers_contact_adhesion(self) -> None:
+        world = create_effect_world("mudslide", quality="realtime", seed=29)
+        self.assertTrue(any(material.adhesion > 0.0 for material in world.materials.values()))
+        self.assertTrue(world.plane_colliders)
+        eligible, reason = gpu_world_eligibility(world)
+        self.assertTrue(eligible, reason)
+
+    def test_gpu_capability_contract_exposes_material_kernels_and_limits(self) -> None:
+        contract = gpu_compute_capabilities(probe_device=False)
+        self.assertEqual(contract["schema"], "tech_connector.gpu_compute_capabilities.v1")
+        self.assertIn("spatial_hash_material_neighbors", contract["qualified_stages"])
+        self.assertIn("material_contact_adhesion", contract["qualified_stages"])
+        self.assertIn("area_constraints", contract["qualified_stages"])
+        self.assertIn("volume_constraint", contract["qualified_stages"])
+        self.assertIn("mudslide", contract["qualified_realtime_presets"])
+        self.assertIn("jello", contract["qualified_realtime_presets"])
+        self.assertIn("ocean", contract["native_cpu_preferred_presets"])
+        with TemporaryDirectory() as directory:
+            api = TCEditorAPI(Path(directory))
+            self.assertIn("gpu_compute_capabilities", api.capability_contract()["simulation_asset_operations"])
+            self.assertEqual(
+                api.gpu_compute_capabilities(probe_device=False)["backend"], "gpu_compute"
+            )
+
     def test_every_simulation_product_has_schema_editor_and_api_path(self) -> None:
         with TemporaryDirectory() as directory:
             api = TCEditorAPI(Path(directory)); registry = builtin_asset_type_registry()
-            self.assertEqual(len(registry.all()), 265)
+            self.assertEqual(len(registry.all()), 267)
             self.assertEqual(len(SIMULATION_ASSET_TYPES), 20)
             for index, type_id in enumerate(SIMULATION_ASSET_TYPES):
                 descriptor = registry.require(type_id)

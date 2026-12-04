@@ -5,6 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import subprocess
 from typing import Any
 
 from tech_connector.game_engine.assets.starter_character_service import (
@@ -14,9 +15,12 @@ from tech_connector.game_engine.assets.starter_character_service import (
 )
 from tech_connector.game_engine.authoring.tc_rig_template_service import expanded_tc_rig_template_joints
 from tech_connector.game_engine.scene.federated_scene_service import FederatedSceneDocument
+from tech_connector.game_engine.integration.playable_project_qualification_service import (
+    playable_project_source_fingerprint,
+)
 
 
-SCHEMA = "tech_connector.action_motion_facial_qualification.v1"
+SCHEMA = "tech_connector.action_motion_facial_qualification.v2"
 BENCHMARK_ID = "unreal-5.8-action-motion-facial-runtime-v1"
 
 REQUIRED_ACTION_CLIPS = frozenset({
@@ -39,6 +43,8 @@ def qualify_action_motion_facial(
     output_directory: str | Path,
     *,
     unreal_reference: str = "5.8",
+    native_test_executable: str | Path | None = None,
+    native_manifest: str | Path | None = None,
 ) -> dict[str, Any]:
     """Audit authored breadth and prove whether facial motion reaches the native player."""
 
@@ -75,17 +81,91 @@ def qualify_action_motion_facial(
         )
         for target in targets
     }
-    facial_animation_keys = sum(len(target.get("animation_keys") or ()) for target in targets)
+    facial_animation_key_counts = {
+        str(target.get("target_id") or ""): len(target.get("animation_keys") or ())
+        for target in targets
+    }
+    facial_animation_keys = sum(facial_animation_key_counts.values())
 
     build_source = (source / "tech_connector/game_engine/runtime/tc_player_build_service.py").read_text(encoding="utf-8")
     runtime_header = (source / "tech_connector/game_engine/native/include/tc_runtime_core.h").read_text(encoding="utf-8")
     runtime_source = (source / "tech_connector/game_engine/native/src/tc_runtime_core.cpp").read_text(encoding="utf-8")
     renderer_source = (source / "tech_connector/game_engine/native/src/tc_gpu_renderer.cpp").read_text(encoding="utf-8")
-    native_morph_records = '"MORPH"' in build_source and 'type=="MORPH"' in runtime_source
+    native_morph_records = '"MORPHTARGET"' in build_source and 'type=="MORPHTARGET"' in runtime_source
     native_morph_state = "MorphTarget" in runtime_header or "morph_targets" in runtime_header
     renderer_morph_deformation = "morph" in renderer_source.casefold() and (
         "morph_delta" in renderer_source.casefold() or "morph target" in renderer_source.casefold()
+        or "morph_offsets" in renderer_source.casefold()
     )
+    native_morph_curves_compiled = "animation_keys" in build_source and "len(animation_keys)" in build_source
+    native_morph_curves_loaded = "MorphAnimationKey" in runtime_header and "animation_keys" in runtime_source
+    native_morph_curves_sampled = (
+        "sample_morph_animation_keys" in runtime_source
+        and "animation_weight" in runtime_source
+        and "animation_weight" in renderer_source
+    )
+    native_oral_contact_compiled = '"ORALCAVITY"' in build_source
+    native_oral_contact_loaded = "OralCavityProfile" in runtime_header and "oral_cavity_profiles" in runtime_header
+    native_oral_contact_evaluated = (
+        "facial_oral_contact_corrections" in runtime_source
+        and "mouth_floor_y" in runtime_source and "maximum_forward" in runtime_source
+    )
+    native_mouth_surface_response = (
+        'surface_role=="tongue"' in runtime_source
+        and 'surface_role=="teeth"' in runtime_source
+        and "tongue_activity" in runtime_source
+    )
+    native_facial_lod_evaluation = (
+        "lod_tier" in runtime_header and "facial_lod_level" in runtime_header
+        and "resolve_facial_lod_level" in runtime_header and "facial_camera_distance" in runtime_source
+        and "driver.lod_tier < profile_.facial_lod_level" in runtime_source
+    )
+    native_binocular_gaze = (
+        '"facial.look_at"' in build_source
+        and "look_at_facial_target" in runtime_header
+        and 'item.operation=="facial.look_at"' in runtime_source
+        and "directional_controls<4" in runtime_source
+    )
+    native_runtime_execution: dict[str, Any] = {
+        "status": "not_executed",
+        "reason": "Provide both native_test_executable and native_manifest to record packaged runtime sampling.",
+    }
+    if native_test_executable is not None or native_manifest is not None:
+        if native_test_executable is None or native_manifest is None:
+            native_runtime_execution = {
+                "status": "invalid_request",
+                "reason": "Both native_test_executable and native_manifest are required.",
+            }
+        else:
+            executable = Path(native_test_executable).expanduser().resolve()
+            manifest = Path(native_manifest).expanduser().resolve()
+            try:
+                command = [str(executable), str(manifest)]
+                if executable.stem.casefold() == "tcplayer":
+                    command = [
+                        str(executable), "--headless", "--scene", str(manifest),
+                        "--frames", "30",
+                    ]
+                completed = subprocess.run(
+                    command, capture_output=True, text=True,
+                    timeout=60, check=False,
+                )
+                native_runtime_execution = {
+                    "status": "passed" if completed.returncode == 0 else "failed",
+                    "exit_code": completed.returncode,
+                    "executable": str(executable),
+                    "manifest": str(manifest),
+                    "command": command,
+                    "stdout": completed.stdout.strip(),
+                    "stderr": completed.stderr.strip(),
+                }
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                native_runtime_execution = {
+                    "status": "failed",
+                    "executable": str(executable),
+                    "manifest": str(manifest),
+                    "error": str(exc),
+                }
 
     checks = {
         "action_clip_family_complete": REQUIRED_ACTION_CLIPS <= clip_ids,
@@ -93,10 +173,23 @@ def qualify_action_motion_facial(
         "root_motion_actions_present": {"tc_dodge_left", "tc_dodge_right", "tc_vault", "tc_mantle"} <= set(root_motion_actions),
         "starter_face_targets_present": REQUIRED_STARTER_FACE_TARGETS <= target_ids,
         "starter_face_targets_have_deltas": all(target_delta_counts.get(key, 0) > 0 for key in REQUIRED_STARTER_FACE_TARGETS),
-        "facial_animation_curves_present": facial_animation_keys > 0,
+        "facial_animation_curves_present": all(
+            facial_animation_key_counts.get(key, 0) >= 2
+            for key in REQUIRED_STARTER_FACE_TARGETS
+            | {"viseme_aa", "viseme_ee", "viseme_ih", "viseme_oh", "viseme_ou"}
+        ),
         "native_morph_records_compiled": native_morph_records,
         "native_morph_state_loaded": native_morph_state,
         "native_renderer_applies_morphs": renderer_morph_deformation,
+        "native_morph_curves_compiled": native_morph_curves_compiled,
+        "native_morph_curves_loaded": native_morph_curves_loaded,
+        "native_morph_curves_sampled": native_morph_curves_sampled,
+        "native_oral_contact_compiled": native_oral_contact_compiled,
+        "native_oral_contact_loaded": native_oral_contact_loaded,
+        "native_oral_contact_evaluated": native_oral_contact_evaluated,
+        "native_mouth_surface_response": native_mouth_surface_response,
+        "native_facial_lod_evaluation": native_facial_lod_evaluation,
+        "native_binocular_gaze_evaluation": native_binocular_gaze,
         # A phoneme/viseme set is required before speech animation can be
         # compared to Unreal's production facial workflows.
         "speech_viseme_set_present": len(target_ids & {"viseme_aa", "viseme_ee", "viseme_ih", "viseme_oh", "viseme_ou"}) == 5,
@@ -108,6 +201,7 @@ def qualify_action_motion_facial(
         "unreal_reference": str(unreal_reference),
         "status": "passed" if passed else "failed",
         "verified_at": datetime.now(timezone.utc).isoformat(),
+        "source_fingerprint": playable_project_source_fingerprint(source),
         "checks": checks,
         "failed_checks": [name for name, value in checks.items() if not value],
         "metrics": {
@@ -129,9 +223,20 @@ def qualify_action_motion_facial(
         "facial_animation": {
             "targets": sorted(target_ids),
             "target_delta_counts": target_delta_counts,
+            "animation_key_counts": facial_animation_key_counts,
             "native_morph_records": native_morph_records,
             "native_morph_state": native_morph_state,
             "native_renderer_deformation": renderer_morph_deformation,
+            "native_curve_serialization": native_morph_curves_compiled,
+            "native_curve_loading": native_morph_curves_loaded,
+            "native_curve_sampling": native_morph_curves_sampled,
+            "native_oral_contact_compilation": native_oral_contact_compiled,
+            "native_oral_contact_loading": native_oral_contact_loaded,
+            "native_oral_contact_evaluation": native_oral_contact_evaluated,
+            "native_mouth_surface_response": native_mouth_surface_response,
+            "native_facial_lod_evaluation": native_facial_lod_evaluation,
+            "native_binocular_gaze_evaluation": native_binocular_gaze,
+            "native_runtime_execution": native_runtime_execution,
         },
         "claim": (
             "Action motion and facial animation meet the qualification contract."

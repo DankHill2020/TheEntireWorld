@@ -16,7 +16,7 @@ import time
 from dataclasses import asdict, dataclass, is_dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Any, Callable, Iterable
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 from tech_connector.licensing.context import LicensingContext
 from tech_connector.models.constants import APP_DIR, APP_ROOT, APP_VERSION
@@ -114,6 +114,337 @@ def dcc_api_status(host: str = "") -> dict[str, Any]:
     return dcc_api_host_status(host) if str(host or "").strip() else dcc_api_health_status()
 
 
+def industry_readiness_report(*, refresh: bool = False) -> dict[str, Any]:
+    """Return the shared Engine, DCC, FX, qualification, and performance assessment."""
+    from tech_connector.game_engine.integration.industry_readiness_report_service import (
+        build_industry_readiness_report,
+    )
+
+    return build_industry_readiness_report(refresh=refresh)
+
+
+def gpu_compute_capabilities(*, probe_device: bool = True) -> dict[str, Any]:
+    """Return qualified GPU solver stages, presets, limits, and optional device health."""
+    from tech_connector.game_engine.runtime.tc_gpu_compute_service import (
+        gpu_compute_capabilities as _capabilities,
+    )
+
+    return _capabilities(probe_device=probe_device)
+
+
+def fx_debugger_capabilities() -> dict[str, Any]:
+    """Return native FX preview, inspection, profiling, and breakpoint support."""
+    from tech_connector.game_engine.runtime.tc_fx_debugger_service import (
+        fx_debugger_capabilities as _capabilities,
+    )
+
+    return _capabilities()
+
+
+def debug_effect_properties(
+    properties: Mapping[str, Any],
+    *,
+    frame_count: int = 60,
+    frame_rate: float = 60.0,
+    breakpoints: Iterable[Mapping[str, Any]] = (),
+    particle_limit: int = 256,
+    capture_every: int = 1,
+) -> dict[str, Any]:
+    """Trace authored effect properties through the same runtime used by Garden."""
+    from tech_connector.game_engine.runtime.tc_fx_debugger_service import (
+        run_fx_debug_session,
+    )
+
+    return run_fx_debug_session(
+        properties,
+        frame_count=frame_count,
+        frame_rate=frame_rate,
+        breakpoints=breakpoints,
+        particle_limit=particle_limit,
+        capture_every=capture_every,
+    )
+
+
+def inspect_effect_particles(
+    debug_session: Mapping[str, Any],
+    *,
+    frame: int = -1,
+    emitter_id: str = "",
+    attributes: Sequence[str] = (),
+    limit: int = 256,
+) -> dict[str, Any]:
+    """Filter particle attributes from a native FX debug-session capture."""
+    from tech_connector.game_engine.runtime.tc_fx_debugger_service import (
+        inspect_fx_particles,
+    )
+
+    return inspect_fx_particles(
+        debug_session,
+        frame=frame,
+        emitter_id=emitter_id,
+        attributes=attributes,
+        limit=limit,
+    )
+
+
+def qualify_fx_authoring(
+    source_root: str | Path, output_directory: str | Path,
+) -> dict[str, Any]:
+    """Qualify native FX traces, inspection, profiling, and breakpoints."""
+    from tech_connector.game_engine.integration.fx_authoring_qualification_service import (
+        qualify_fx_authoring as _qualify,
+    )
+
+    return _qualify(source_root, output_directory)
+
+
+def qualify_character_production(
+    source_root: str | Path, output_directory: str | Path,
+) -> dict[str, Any]:
+    """Qualify FACS, facial performance, groom, and scalable character LODs."""
+    from tech_connector.game_engine.integration.character_production_qualification_service import (
+        qualify_character_production as _qualify,
+    )
+
+    return _qualify(source_root, output_directory)
+
+
+def qualify_default_character() -> dict[str, Any]:
+    """Verify the bundled character, source binding, and DCC-free native cache."""
+    from tech_connector.game_engine.assets.default_character_service import (
+        qualify_default_character as _qualify,
+    )
+
+    return _qualify()
+
+
+def build_default_character_native_cache(
+    output_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Rebuild the deterministic native character cache used by release packages."""
+    from tech_connector.game_engine.assets.default_character_service import (
+        build_default_character_native_cache as _build,
+    )
+
+    return _build(output_path)
+
+
+def character_surface_material_profile(*, quality: str = "cinematic") -> dict[str, Any]:
+    """Return the editable production skin, eye, mouth, and hair material set."""
+    from tech_connector.game_engine.assets.character_surface_material_service import (
+        default_character_surface_material_set,
+    )
+
+    return default_character_surface_material_set(quality=quality)
+
+
+def evaluate_character_surface_material_profile(
+    profile: Mapping[str, Any], controls: Mapping[str, float], **options: Any,
+) -> dict[str, Any]:
+    """Resolve facial controls into wrinkle, skin, eye, and mouth shading values."""
+    from tech_connector.game_engine.assets.character_surface_material_service import (
+        evaluate_character_surface_materials,
+    )
+
+    return evaluate_character_surface_materials(profile, controls, **options)
+
+
+def resolve_character_surface_material_lod(
+    profile: Mapping[str, Any], *, distance_m: float = 0.0,
+    requested_quality: str | None = None, platform: str = "desktop",
+) -> dict[str, Any]:
+    """Resolve character material quality, fallbacks, and texture budget at runtime."""
+    from tech_connector.game_engine.assets.character_surface_material_service import (
+        resolve_character_surface_runtime_profile,
+    )
+
+    return resolve_character_surface_runtime_profile(
+        profile, distance_m=distance_m, requested_quality=requested_quality,
+        platform=platform,
+    )
+
+
+def plan_character_surface_bindings(
+    mesh_slots: Sequence[str | Mapping[str, Any]], *,
+    material_set: Mapping[str, Any] | None = None,
+    overrides: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Infer imported skin, eye, mouth, and hair slots without guessing ambiguous rows."""
+    from tech_connector.game_engine.assets.character_surface_material_service import (
+        infer_character_surface_bindings,
+    )
+
+    return infer_character_surface_bindings(
+        mesh_slots, material_set=material_set, overrides=overrides,
+    )
+
+
+def validate_character_surface_bindings(plan: Mapping[str, Any]) -> list[dict[str, str]]:
+    """Return blocking ambiguity/errors and non-blocking missing-surface warnings."""
+    from tech_connector.game_engine.assets.character_surface_material_service import (
+        validate_character_surface_bindings as _validate,
+    )
+
+    return _validate(plan)
+
+
+def facial_corrective_joint_rig() -> dict[str, Any]:
+    """Return the default layered facial corrective skeleton and driver network."""
+    from tech_connector.game_engine.authoring.facial_corrective_joint_service import (
+        build_facial_corrective_joint_rig,
+    )
+
+    return build_facial_corrective_joint_rig()
+
+
+def evaluate_facial_corrective_joint_rig(
+    rig: Mapping[str, Any], controls: Mapping[str, float], *,
+    corrective_weights: Mapping[str, float] | None = None,
+    lod_level: int = 0,
+) -> dict[str, Any]:
+    """Evaluate additive corrective-joint transforms from semantic controls."""
+    from tech_connector.game_engine.authoring.facial_corrective_joint_service import (
+        evaluate_facial_corrective_joints,
+    )
+
+    return evaluate_facial_corrective_joints(
+        rig, controls, corrective_weights=corrective_weights, lod_level=lod_level,
+    )
+
+
+def calibrate_facial_corrective_joint_rig(
+    rig: Mapping[str, Any], landmarks: Mapping[str, Sequence[float]], **options: Any,
+) -> dict[str, Any]:
+    """Fit the corrective skeleton and driver scale to head-local anatomical landmarks."""
+    from tech_connector.game_engine.authoring.facial_corrective_joint_service import (
+        calibrate_facial_corrective_joint_rig as _calibrate,
+    )
+
+    return _calibrate(rig, landmarks, **options)
+
+
+def evaluate_facial_performance(
+    rig: Mapping[str, Any], controls: Mapping[str, float] | None = None, **options: Any,
+) -> dict[str, Any]:
+    """Evaluate FACS, expressions, corrective joints, wrinkles, skin, eyes, and mouth together."""
+    from tech_connector.game_engine.authoring.facial_performance_service import (
+        evaluate_facial_performance as _evaluate,
+    )
+
+    return _evaluate(rig, controls, **options)
+
+
+def compile_facial_evaluation_plan(rig: Mapping[str, Any]) -> dict[str, Any]:
+    """Compile immutable facial data for fast repeated in-process evaluation."""
+    from tech_connector.game_engine.authoring.facs_facial_rig_service import (
+        compile_facs_evaluation_plan,
+    )
+
+    return compile_facs_evaluation_plan(rig)
+
+
+def resolve_facial_control_interactions(controls: Mapping[str, float]) -> dict[str, Any]:
+    """Reconcile contradictory directional, eyelid, jaw, and lip controls."""
+    from tech_connector.game_engine.authoring.facial_corrective_joint_service import (
+        resolve_facial_control_interactions as _resolve,
+    )
+
+    return _resolve(controls)
+
+
+def solve_eye_gaze(
+    left_eye: Sequence[float], right_eye: Sequence[float], target: Sequence[float], **options: Any,
+) -> dict[str, Any]:
+    """Solve bounded binocular rotation, vergence, and eyelid-follow values."""
+    from tech_connector.game_engine.authoring.facial_performance_service import solve_eye_gaze as _solve
+
+    return _solve(left_eye, right_eye, target, **options)
+
+
+def evaluate_eye_gaze_controls(
+    gaze_solution: Mapping[str, Any], **options: Any,
+) -> dict[str, Any]:
+    """Convert a gaze solution into collision-safe semantic FACS controls."""
+    from tech_connector.game_engine.authoring.facial_performance_service import eye_gaze_facs_controls
+
+    return eye_gaze_facs_controls(gaze_solution, **options)
+
+
+def solve_tongue_oral_contact(
+    tongue_solution: Mapping[str, Any], **options: Any,
+) -> dict[str, Any]:
+    """Constrain a tongue solution against the oral cavity without changing volume."""
+    from tech_connector.game_engine.authoring.facial_performance_service import (
+        solve_tongue_oral_contact as _solve,
+    )
+
+    return _solve(tongue_solution, **options)
+
+
+def evaluate_eye_pupil_adaptation(
+    iris_profile: Mapping[str, Any], *, scene_luminance_lux: float, **options: Any,
+) -> dict[str, Any]:
+    """Evaluate temporal light and near-focus pupil adaptation."""
+    from tech_connector.game_engine.assets.character_surface_material_service import (
+        evaluate_eye_pupil_adaptation as _evaluate,
+    )
+
+    return _evaluate(iris_profile, scene_luminance_lux=scene_luminance_lux, **options)
+
+
+def facial_expression_controls(
+    rig: Mapping[str, Any], expression: str | Mapping[str, Any], *, weight: float = 1.0,
+) -> dict[str, float]:
+    """Resolve a named or inline facial expression into bounded semantic controls."""
+    from tech_connector.game_engine.authoring.facial_performance_service import (
+        facial_expression_controls as _resolve,
+    )
+
+    return _resolve(rig, expression, weight=weight)
+
+
+def build_facial_dcc_transfer_package(
+    rig: Mapping[str, Any], destination: str,
+) -> dict[str, Any]:
+    """Package FACS, correctives, calibration, wrinkles, and surfaces without silent loss."""
+    from tech_connector.game_engine.authoring.facs_facial_rig_service import (
+        build_facial_dcc_transfer_package as _build,
+    )
+
+    return _build(rig, destination)
+
+
+def validate_facial_dcc_transfer_package(
+    package: Mapping[str, Any],
+) -> list[dict[str, str]]:
+    """Verify facial transfer completeness, feature routes, and content integrity."""
+    from tech_connector.game_engine.authoring.facs_facial_rig_service import (
+        validate_facial_dcc_transfer_package as _validate,
+    )
+
+    return _validate(package)
+
+
+def build_facial_dcc_application_plan(package: Mapping[str, Any]) -> dict[str, Any]:
+    """Return transactional host/export steps and their required readback proof."""
+    from tech_connector.game_engine.authoring.facs_facial_rig_service import (
+        build_facial_dcc_application_plan as _build,
+    )
+
+    return _build(package)
+
+
+def verify_facial_dcc_readback(
+    package: Mapping[str, Any], readback: Mapping[str, Any],
+) -> dict[str, Any]:
+    """Fail closed unless the destination readback proves every facial layer."""
+    from tech_connector.game_engine.authoring.facs_facial_rig_service import (
+        verify_facial_dcc_readback as _verify,
+    )
+
+    return _verify(package, readback)
+
+
 def unreal_parity_scorecard(
     source_root: str | Path,
     *,
@@ -177,6 +508,22 @@ def qualify_prompt_context_parity(
     return qualify_prompt_context_resolution(
         output_directory,
         unreal_reference=unreal_reference,
+    )
+
+
+def qualify_code_edit_prompt_reliability(
+    output_directory: str | Path,
+    *,
+    active_path: str | Path = "C:/qualification/sample.py",
+) -> dict[str, Any]:
+    """Qualify editor actions and context-aware code-edit prompt routing."""
+    from tech_connector.game_engine.integration.code_edit_prompt_qualification_service import (
+        qualify_code_edit_prompts,
+    )
+
+    return qualify_code_edit_prompts(
+        output_directory,
+        active_path=active_path,
     )
 
 
@@ -411,6 +758,19 @@ def qualify_world_ai_runtime_parity(
     )
 
 
+def qualify_content_production(
+    source_root: str | Path, output_directory: str | Path, *, maximum_total_seconds: float = 30.0,
+) -> dict[str, Any]:
+    """Qualify deterministic authoring, cook, and runtime execution for production asset families."""
+    from tech_connector.game_engine.integration.content_production_qualification_service import (
+        qualify_content_production as _qualify,
+    )
+
+    return _qualify(
+        source_root, output_directory, maximum_total_seconds=maximum_total_seconds,
+    )
+
+
 def qualify_rendering_runtime_parity(
     source_root: str | Path, output_directory: str | Path,
     content_production_qualification: str | Path,
@@ -618,6 +978,98 @@ def qualify_physics_runtime_parity(
     )
 
 
+def build_runtime_player(
+    scene_path: str | Path, output_directory: str | Path, *, target: str,
+) -> dict[str, Any]:
+    """Build a content-bound runtime player for an explicitly supported target."""
+    from tech_connector.game_engine.runtime.tc_player_build_service import build_player_for_target
+    receipt = build_player_for_target(scene_path, output_directory, target=target)
+    return {
+        "scene": str(receipt.scene), "runtime_manifest": str(receipt.runtime_manifest),
+        "player_executable": str(receipt.player_executable),
+        "output_directory": str(receipt.output_directory), "assets": list(receipt.assets),
+        "entities": receipt.entities, "graph_operations": receipt.graph_operations,
+        "warnings": list(receipt.warnings), "validation": dict(receipt.validation),
+    }
+
+
+def build_android_debug_apk(
+    bundle_directory: str | Path, output_directory: str | Path, *,
+    package_name: str = "com.techconnector.runtime.qualification", target_sdk: int = 36,
+) -> dict[str, Any]:
+    """Build a debug-only APK without claiming production signing or store readiness."""
+    from tech_connector.game_engine.integration.android_apk_build_service import build_android_debug_apk_from_bundle
+    return build_android_debug_apk_from_bundle(
+        bundle_directory, output_directory, package_name=package_name, target_sdk=target_sdk,
+    )
+
+
+def build_android_debug_app_bundle(
+    apk_build_report: str | Path, output_directory: str | Path, *, bundletool_jar: str | Path,
+) -> dict[str, Any]:
+    """Build a debug AAB and universal APK set from a qualified debug APK."""
+    from tech_connector.game_engine.integration.android_apk_build_service import build_android_debug_app_bundle as _build
+    return _build(apk_build_report, output_directory, bundletool_jar=bundletool_jar)
+
+
+def qualify_android_runtime(
+    package_directory: str | Path, output_directory: str | Path, *,
+    adb_executable: str | Path = "adb", serial: str = "", frames: int = 120,
+    timeout_seconds: float = 180.0,
+) -> dict[str, Any]:
+    """Execute a native Android bundle on one selected device."""
+    from tech_connector.game_engine.integration.android_runtime_qualification_service import qualify_android_headless_runtime
+    return qualify_android_headless_runtime(
+        package_directory, output_directory, adb_executable=adb_executable,
+        serial=serial, frames=frames, timeout_seconds=timeout_seconds,
+    )
+
+
+def qualify_android_apk(
+    apk_build_report: str | Path, output_directory: str | Path, *,
+    adb_executable: str | Path = "adb", serial: str = "", timeout_seconds: float = 120.0,
+) -> dict[str, Any]:
+    """Qualify a debug APK's runtime, renderer, input, storage, audio, and lifecycle."""
+    from tech_connector.game_engine.integration.android_runtime_qualification_service import qualify_android_apk_lifecycle
+    return qualify_android_apk_lifecycle(
+        apk_build_report, output_directory, adb_executable=adb_executable,
+        serial=serial, timeout_seconds=timeout_seconds,
+    )
+
+
+def qualify_android_app_bundle(
+    aab_build_report: str | Path, output_directory: str | Path, *, bundletool_jar: str | Path,
+    adb_executable: str | Path = "adb", serial: str = "", timeout_seconds: float = 120.0,
+) -> dict[str, Any]:
+    """Qualify deployment and execution of an AAB-derived APK set."""
+    from tech_connector.game_engine.integration.android_runtime_qualification_service import qualify_android_app_bundle as _qualify
+    return _qualify(
+        aab_build_report, output_directory, bundletool_jar=bundletool_jar,
+        adb_executable=adb_executable, serial=serial, timeout_seconds=timeout_seconds,
+    )
+
+
+def qualify_web_runtime(
+    package_directory: str | Path, output_directory: str | Path, *,
+    browser_executable: str | Path | None = None, renderer_mode: str = "hardware",
+    timeout_seconds: float = 30.0,
+) -> dict[str, Any]:
+    """Execute and qualify a WebAssembly/WebGL player in a real browser."""
+    from tech_connector.game_engine.integration.web_runtime_qualification_service import qualify_web_runtime as _qualify
+    return _qualify(
+        package_directory, output_directory, browser_executable=browser_executable,
+        renderer_mode=renderer_mode, timeout_seconds=timeout_seconds,
+    )
+
+
+def qualify_web_browser_matrix(
+    qualification_reports: Sequence[str | Path], output_directory: str | Path,
+) -> dict[str, Any]:
+    """Combine browser receipts without overstating cross-engine coverage."""
+    from tech_connector.game_engine.integration.web_runtime_qualification_service import qualify_web_browser_matrix as _qualify
+    return _qualify(tuple(qualification_reports), output_directory)
+
+
 def assess_runtime_platform_matrix(
     output_directory: str | Path,
     *,
@@ -626,6 +1078,7 @@ def assess_runtime_platform_matrix(
     android_aab_qualification: str | Path | None = None,
     web_runtime_qualification: str | Path | None = None,
     web_browser_matrix_qualification: str | Path | None = None,
+    windows_renderer_qualification: str | Path | None = None,
     frames: int = 60,
     unreal_reference: str = "5.8",
 ) -> dict[str, Any]:
@@ -640,6 +1093,7 @@ def assess_runtime_platform_matrix(
         android_aab_qualification=android_aab_qualification,
         web_runtime_qualification=web_runtime_qualification,
         web_browser_matrix_qualification=web_browser_matrix_qualification,
+        windows_renderer_qualification=windows_renderer_qualification,
         frames=frames, unreal_reference=unreal_reference,
     )
 
@@ -659,17 +1113,301 @@ def qualify_networked_runtime(
     )
 
 
+def qualify_fighting_rollback_runtime(
+    output_dir: str | Path | None = None,
+    *,
+    frames: int = 240,
+) -> dict[str, Any]:
+    """Qualify deterministic two-player late-input rollback and convergence."""
+    from tech_connector.game_engine.integration.network_runtime_qualification_service import (
+        qualify_fighting_rollback_runtime as _qualify,
+    )
+
+    return _qualify(frames=frames, output_dir=output_dir)
+
+
+def qualify_multiplayer_session_continuity(
+    output_dir: str | Path | None = None,
+) -> dict[str, Any]:
+    """Qualify lobby identity, host migration, travel, and reconnect safety."""
+    from tech_connector.game_engine.integration.network_runtime_qualification_service import (
+        qualify_multiplayer_session_continuity as _qualify,
+    )
+
+    return _qualify(output_dir=output_dir)
+
+
+def qualify_combat_replication_runtime(
+    output_dir: str | Path | None = None,
+    *, seed: int = 24051984,
+) -> dict[str, Any]:
+    """Qualify authoritative combat health and presentation under adverse networking."""
+    from tech_connector.game_engine.integration.network_runtime_qualification_service import (
+        qualify_combat_replication_runtime as _qualify,
+    )
+
+    return _qualify(seed=seed, output_dir=output_dir)
+
+
+def temporal_debug_capture() -> dict[str, Any]:
+    """Return the shared bounded cross-subsystem runtime timeline."""
+    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+        default_temporal_debug_recorder,
+    )
+
+    return default_temporal_debug_recorder().capture()
+
+
+def temporal_debug_query(
+    *, start_frame: int = 0, end_frame: int | None = None,
+    subsystems: Sequence[str] = (), entity_id: str = "",
+    correlation_id: str = "", limit: int = 1000,
+) -> list[dict[str, Any]]:
+    """Query the shared temporal timeline without pausing runtime producers."""
+    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+        default_temporal_debug_recorder,
+    )
+
+    return default_temporal_debug_recorder().query(
+        start_frame=start_frame, end_frame=end_frame, subsystems=subsystems,
+        entity_id=entity_id, correlation_id=correlation_id, limit=limit,
+    )
+
+
+def temporal_debug_rewind(frame: int) -> dict[str, Any]:
+    """Reconstruct the nearest checkpoint and events leading to a frame."""
+    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+        default_temporal_debug_recorder,
+    )
+
+    return default_temporal_debug_recorder().rewind(frame)
+
+
+def temporal_debug_why(field_path: str, *, frame: int | None = None) -> dict[str, Any]:
+    """Explain the most recent recorded change to an exact runtime field."""
+    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+        default_temporal_debug_recorder,
+    )
+
+    return default_temporal_debug_recorder().why(field_path, frame=frame)
+
+
+def temporal_debug_frame(frame: int) -> dict[str, Any]:
+    """Summarize correlated subsystem and thread work for one frame."""
+    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+        default_temporal_debug_recorder,
+    )
+
+    return default_temporal_debug_recorder().frame_summary(frame)
+
+
+def inspect_network_replication(
+    *, entity_id: str = "", correlation_id: str = "", limit: int = 1000,
+) -> dict[str, Any]:
+    """Inspect recorded replication, ownership, travel, reconnect, and rollback events."""
+    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+        default_temporal_debug_recorder,
+    )
+
+    return default_temporal_debug_recorder().network_replication_inspector(
+        entity_id=entity_id, correlation_id=correlation_id, limit=limit,
+    )
+
+
+def temporal_debug_memory(*, correlation_id: str = "") -> dict[str, Any]:
+    """Summarize recorded allocation and free events."""
+    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+        default_temporal_debug_recorder,
+    )
+
+    return default_temporal_debug_recorder().memory_summary(correlation_id=correlation_id)
+
+
+def export_temporal_debug_capture(path: str | Path) -> dict[str, Any]:
+    """Export the shared temporal timeline as portable JSON."""
+    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+        default_temporal_debug_recorder,
+    )
+
+    return default_temporal_debug_recorder().export(path)
+
+
+def clear_temporal_debug_capture() -> dict[str, Any]:
+    """Clear temporal debug history without modifying project assets."""
+    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+        default_temporal_debug_recorder,
+    )
+
+    recorder = default_temporal_debug_recorder()
+    before = recorder.capture()
+    recorder.clear()
+    return {"cleared": True, "removed_event_count": before["event_count"], "removed_checkpoint_count": before["checkpoint_count"]}
+
+
+def qualify_temporal_debug_runtime(
+    output_dir: str | Path | None = None, *, maximum_record_p95_ms: float = 1.0,
+) -> dict[str, Any]:
+    """Qualify bounded cross-subsystem capture, rewind, causality, and export."""
+    from tech_connector.game_engine.runtime.tc_temporal_debug_service import (
+        qualify_temporal_debug_runtime as _qualify,
+    )
+
+    return _qualify(output_dir=output_dir, maximum_record_p95_ms=maximum_record_p95_ms)
+
+
+def capture_local_crash_report(
+    output_directory: str | Path, *, exception_type: str, message: str,
+    traceback_text: str = "", app_version: str = "", build_id: str = "",
+    context: Mapping[str, Any] | None = None, breadcrumb_limit: int = 200,
+) -> dict[str, Any]:
+    """Capture a redacted local crash report without uploading it."""
+    from tech_connector.game_engine.integration.crash_reporting_service import write_local_crash_report
+    from tech_connector.game_engine.runtime.tc_temporal_debug_service import default_temporal_debug_recorder
+
+    return write_local_crash_report(
+        output_directory, exception_type=exception_type, message=message,
+        traceback_text=traceback_text, app_version=app_version, build_id=build_id,
+        context=context, temporal_recorder=default_temporal_debug_recorder(),
+        breadcrumb_limit=breadcrumb_limit,
+    )
+
+
+def create_symbol_manifest(
+    build_directory: str | Path, output_path: str | Path, *,
+    product_id: str, version: str, build_id: str,
+) -> dict[str, Any]:
+    """Hash local debug symbols into a deterministic, non-uploading manifest."""
+    from tech_connector.game_engine.integration.crash_reporting_service import create_symbol_manifest as _create
+
+    return _create(
+        build_directory, output_path, product_id=product_id,
+        version=version, build_id=build_id,
+    )
+
+
+def qualify_crash_reporting_runtime(output_directory: str | Path) -> dict[str, Any]:
+    """Qualify crash redaction, temporal breadcrumbs, and symbol hashing."""
+    from tech_connector.game_engine.integration.crash_reporting_service import qualify_crash_reporting_runtime as _qualify
+
+    return _qualify(output_directory)
+
+
+def create_release_channel_manifest(
+    package_manifest: str | Path, output_path: str | Path, *,
+    channel: str, rollout_percent: float = 100.0,
+    minimum_supported_version: str = "0.0.0", rollout_salt: str,
+) -> dict[str, Any]:
+    """Bind a deterministic staged-rollout policy to a shipping manifest."""
+    from tech_connector.game_engine.integration.release_channel_service import create_release_channel_manifest as _create
+
+    return _create(
+        package_manifest, output_path, channel=channel,
+        rollout_percent=rollout_percent,
+        minimum_supported_version=minimum_supported_version,
+        rollout_salt=rollout_salt,
+    )
+
+
+def release_update_decision(
+    channel_manifest: str | Path, *, installation_id: str,
+    current_version: str, requested_channel: str,
+) -> dict[str, Any]:
+    """Evaluate update-channel eligibility without downloading or activating it."""
+    from tech_connector.game_engine.integration.release_channel_service import release_update_decision as _decide
+
+    return _decide(
+        channel_manifest, installation_id=installation_id,
+        current_version=current_version, requested_channel=requested_channel,
+    )
+
+
+def qualify_release_channel_runtime(output_directory: str | Path) -> dict[str, Any]:
+    """Qualify deterministic channel and staged-rollout selection."""
+    from tech_connector.game_engine.integration.release_channel_service import qualify_release_channel_runtime as _qualify
+
+    return _qualify(output_directory)
+
+
+def qualify_template_runtime_contracts(
+    output_directory: str | Path, *, unreal_reference: str = "5.8",
+) -> dict[str, Any]:
+    """Qualify inputs, roles, native operations, targets, and defaults for every template."""
+    from tech_connector.game_engine.integration.template_runtime_contract_qualification_service import (
+        qualify_template_runtime_contracts as _qualify,
+    )
+
+    return _qualify(output_directory, unreal_reference=unreal_reference)
+
+
+def qualify_combat_templates(
+    output_directory: str | Path, *, unreal_reference: str = "5.8",
+) -> dict[str, Any]:
+    """Qualify combat-template wiring, bounded presentation, and inspection speed."""
+    from tech_connector.game_engine.integration.combat_template_qualification_service import (
+        qualify_combat_templates as _qualify,
+    )
+
+    return _qualify(output_directory, unreal_reference=unreal_reference)
+
+
+def create_template_playtest_campaign(
+    output_directory: str | Path, *, sessions_per_template: int = 5,
+) -> dict[str, Any]:
+    """Create the full 20-template human playtest collection plan."""
+    from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
+        create_playtest_campaign,
+    )
+    return create_playtest_campaign(output_directory, sessions_per_template=sessions_per_template)
+
+
+def create_combat_playtest_campaign(
+    output_directory: str | Path, *, sessions_per_template: int = 5,
+) -> dict[str, Any]:
+    """Create a real-participant campaign for combat feel and presentation."""
+    from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
+        create_combat_playtest_campaign as _create,
+    )
+    return _create(output_directory, sessions_per_template=sessions_per_template)
+
+
+def create_template_playtest_session(
+    output_directory: str | Path, template_id: str, *, player_id: str,
+) -> dict[str, Any]:
+    """Start one real participant session for a representative template."""
+    from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
+        create_playtest_session,
+    )
+    return create_playtest_session(output_directory, template_id, player_id=player_id)
+
+
+def evaluate_template_playtests(output_directory: str | Path) -> dict[str, Any]:
+    """Report remaining human sessions and fail-closed fun-parity status."""
+    from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
+        evaluate_template_playtests as _evaluate,
+    )
+    return _evaluate(output_directory)
+
+
+def evaluate_combat_playtests(output_directory: str | Path) -> dict[str, Any]:
+    """Fail closed until real sessions observe every required combat behavior."""
+    from tech_connector.game_engine.integration.template_playtest_evaluation_service import (
+        evaluate_combat_playtests as _evaluate,
+    )
+    return _evaluate(output_directory)
+
+
 def qualify_renderer_visibility_runtime(
     package_directory: str | Path,
     *,
     output_directory: str | Path | None = None,
     executable: str | Path | None = None,
     frames: int = 60,
-    visible_count: int = 32,
-    culled_count: int = 32,
+    visible_count: int = 256,
+    culled_count: int = 256,
     maximum_p95_preparation_ms: float = 5.0,
+    renderer_backend: str = "d3d11",
 ) -> dict[str, Any]:
-    """Qualify native parallel visibility preparation in a real D3D11 player."""
+    """Qualify native parallel visibility preparation on D3D11 or D3D12."""
     from tech_connector.game_engine.runtime.tc_renderer_visibility_qualification_service import (
         qualify_renderer_visibility_runtime as _qualify,
     )
@@ -678,6 +1416,7 @@ def qualify_renderer_visibility_runtime(
         package_directory, output_directory=output_directory, executable=executable,
         frames=frames, visible_count=visible_count, culled_count=culled_count,
         maximum_p95_preparation_ms=maximum_p95_preparation_ms,
+        renderer_backend=renderer_backend,
     )
 
 
@@ -700,6 +1439,34 @@ def qualify_cpu_skinning_runtime(
         package_directory, scene=scene, output_directory=output_directory,
         executable=executable, frames=frames, warmup_frames=warmup_frames,
         maximum_p95_skinning_ms=maximum_p95_skinning_ms,
+    )
+
+
+def qualify_gpu_morph_runtime(
+    package_directory: str | Path,
+    *,
+    scene: str | Path | None = None,
+    output_directory: str | Path | None = None,
+    executable: str | Path | None = None,
+    frames: int = 120,
+    warmup_frames: int = 15,
+    minimum_active_fraction: float = 0.25,
+    maximum_p95_render_ms: float = 5.0,
+    maximum_p95_gpu_ms: float = 10.0,
+    maximum_private_growth_bytes: int = 8 * 1024 * 1024,
+) -> dict[str, Any]:
+    """Qualify sparse GPU facial morphs, frame cost, resources, and memory stability."""
+    from tech_connector.game_engine.runtime.tc_renderer_visibility_qualification_service import (
+        qualify_gpu_morph_runtime as _qualify,
+    )
+
+    return _qualify(
+        package_directory, scene=scene, output_directory=output_directory,
+        executable=executable, frames=frames, warmup_frames=warmup_frames,
+        minimum_active_fraction=minimum_active_fraction,
+        maximum_p95_render_ms=maximum_p95_render_ms,
+        maximum_p95_gpu_ms=maximum_p95_gpu_ms,
+        maximum_private_growth_bytes=maximum_private_growth_bytes,
     )
 
 
@@ -2352,6 +3119,7 @@ class TechConnectorHeadlessAPI:
                 "access_contract": self.kingdom.access_contract,
                 "editor_capabilities": self.kingdom.editor_capabilities,
                 "capability_report": self.kingdom.capability_report,
+                "competitive_readiness_report": self.kingdom.competitive_readiness_report,
                 "editor_describe": self.kingdom.editor_describe,
                 "editor_call": self.kingdom.editor_call,
                 "configure_runtime": self.kingdom.configure_runtime,
@@ -3294,9 +4062,9 @@ class DccHostAPINamespace:
         manifest = self.capabilities()
         return list((manifest.get("hosts", {}).get(self._host, {}) or {}).get("workflows") or [])
 
-    def offline_qualification(self) -> dict[str, Any]:
+    def offline_qualification(self, *, refresh: bool = False) -> dict[str, Any]:
         """Qualify this host against official API and workflow contracts without launching it."""
-        return self._api.dcc.offline_qualification(self._host)
+        return self._api.dcc.offline_qualification(self._host, refresh=refresh)
 
     def native_catalog(self, namespace: str = "", *, limit: int = 0) -> APIResult:
         """List callable official Python members in an already connected host.
@@ -3458,13 +4226,13 @@ class DccAPINamespace:
             for workflow in row.get("workflows") or []
         ]
 
-    def offline_qualification(self, host: str = "") -> dict[str, Any]:
+    def offline_qualification(self, host: str = "", *, refresh: bool = False) -> dict[str, Any]:
         """Run host-free official API, schema, safety, and workflow-contract checks."""
         from tech_connector.game_engine.integration.dcc_offline_api_qualification_service import (
             qualify_offline_dcc_api_contracts,
         )
 
-        report = qualify_offline_dcc_api_contracts()
+        report = qualify_offline_dcc_api_contracts(refresh=refresh)
         if not str(host or "").strip():
             return report
         key = _normalize_host(host)
@@ -3480,6 +4248,64 @@ class DccAPINamespace:
             "typed_operation_count": sum(int(row.get("typed_operation_count") or 0) for row in selected),
             "workflow_count": sum(len(row.get("workflows") or []) for row in selected),
         }}
+
+    def release_readiness(self, host: str = "", *, verify_live_sessions: bool = False) -> dict[str, Any]:
+        """Read durable host, source-parity, and production-workflow evidence.
+
+        ``verify_live_sessions=False`` validates signed, fingerprint-bound
+        receipts without requiring every vendor application to be open at the
+        same time. Set it to ``True`` for an active-session continuity check.
+        """
+        from tech_connector.game_engine.integration.dcc_release_readiness_service import (
+            audit_dcc_release_readiness,
+        )
+
+        report = audit_dcc_release_readiness(
+            verify_live_host_sessions=bool(verify_live_sessions),
+            verify_live_source_sessions=bool(verify_live_sessions),
+        )
+        if not str(host or "").strip():
+            return report
+        key = _normalize_host(host)
+        selected = [row for row in report.get("hosts") or [] if row.get("host") == key]
+        if not selected:
+            raise ValueError(f"Unsupported DCC capability host: {host}")
+        return {
+            **report,
+            "hosts": selected,
+            "summary": {
+                "host_count": 1,
+                "release_qualified": sum(row.get("status") == "release_qualified" for row in selected),
+                "structural": sum(row.get("status") == "structural" for row in selected),
+                "incomplete": sum(row.get("status") == "incomplete" for row in selected),
+            },
+        }
+
+    def qualify_release_host(
+        self,
+        host: str,
+        *,
+        workspace: str | Path,
+        session_port: int | None = None,
+        confirm_mutating: bool = False,
+        install_recovery_verified: bool = False,
+    ) -> dict[str, Any]:
+        """Collect live release evidence against one selected host session.
+
+        Identity and source-parity stages are read-only. Production workflow
+        mutations remain disabled unless ``confirm_mutating=True`` is supplied.
+        """
+        from tech_connector.game_engine.integration.dcc_release_qualification_runner import (
+            qualify_dcc_release_host,
+        )
+
+        return qualify_dcc_release_host(
+            _normalize_host(host),
+            workspace=workspace,
+            session_port=session_port,
+            confirm_mutating=bool(confirm_mutating),
+            install_recovery_verified=bool(install_recovery_verified),
+        )
 
     def native_catalog(self, host: str, namespace: str = "", *, limit: int = 0) -> APIResult:
         """Discover official Python callables from a connected DCC host."""
@@ -3591,6 +4417,14 @@ class GameEngineAPINamespace:
             "kingdom.capability_report",
             lambda: self._editor_api().capability_report(),
             schema=f"{API_SCHEMA}.game_engine.capability_report",
+        )
+
+    def competitive_readiness_report(self) -> APIResult:
+        """Explain adopter-ready workflows, external dependencies, and shipping gaps."""
+        return self._run(
+            "kingdom.competitive_readiness_report",
+            lambda: self._editor_api().competitive_readiness_report(),
+            schema=f"{API_SCHEMA}.game_engine.competitive_readiness",
         )
 
     def editor_describe(self, operation: str = "") -> APIResult:
@@ -4671,6 +5505,26 @@ def run_reasoning_chain(prompts: str | list[str] | tuple[str, ...], **kwargs: An
 reason = run_reasoning
 
 
+def ui_performance_health() -> dict[str, Any]:
+    """Return recent p50/p95/max interaction latency and budget violations."""
+
+    from tech_connector.services.ui_performance_service import (
+        ui_performance_health as _health,
+    )
+
+    return _health()
+
+
+def local_model_performance_health() -> dict[str, Any]:
+    """Return bounded local inference latency and repair-waste diagnostics."""
+
+    from tech_connector.services.local_model_performance_service import (
+        local_model_performance_health as _health,
+    )
+
+    return _health()
+
+
 def list_runtime_tools(**kwargs: Any) -> APIResult:
     return _reasoning_api_from_kwargs(kwargs).reasoning.tools()
 
@@ -4686,4 +5540,117 @@ def execute_runtime_tool(
         arguments,
         approved=bool(kwargs.pop("approved", False)),
         dry_run=bool(kwargs.pop("dry_run", False)),
+    )
+
+
+def capability_platform(
+    *, project_root: str | Path | None = None, state_directory: str | Path | None = None
+):
+    """Return the unified capability platform used by prompts, DCCs, engine, and API."""
+
+    from tech_connector.services.capability_platform import CapabilityPlatform
+
+    root = Path(project_root or Path.cwd())
+    state = Path(state_directory) if state_directory else root / ".tech_connector" / "capability-platform"
+    return CapabilityPlatform(state)
+
+
+def register_capability_spec(
+    spec: dict[str, Any], *, project_root: str | Path | None = None,
+    state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Register a validated v2 capability contract."""
+
+    from tech_connector.services.capability_platform import CapabilitySpec
+
+    parsed = CapabilitySpec.from_dict(spec)
+    stored = capability_platform(project_root=project_root, state_directory=state_directory).registry.upsert(parsed)
+    return {"ok": stored, "capability_id": parsed.id, "version": parsed.version, "digest": parsed.digest}
+
+
+def compile_capability_program(
+    program: dict[str, Any], *, project_root: str | Path | None = None,
+    state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Validate and compile a configuration program without executing it."""
+
+    from dataclasses import asdict
+
+    plan = capability_platform(project_root=project_root, state_directory=state_directory).compile(program)
+    return {
+        "program_id": plan.program_id,
+        "fingerprint": plan.fingerprint,
+        "steps": [asdict(step) for step in plan.ordered_steps],
+        "capability_ids": [spec.id for spec in plan.specs],
+        "requires_approval": any(call.requires_approval for call in plan.calls),
+    }
+
+
+def execute_capability_program(
+    program: dict[str, Any], *, approved: bool = False,
+    context: dict[str, Any] | None = None, project_root: str | Path | None = None,
+    state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Execute a deterministic program through registered functions and approval boundaries."""
+
+    receipt = capability_platform(project_root=project_root, state_directory=state_directory).execute(
+        program, approval_granted=approved, context=context
+    )
+    return receipt.to_dict()
+
+
+def preview_capability_program(
+    program: dict[str, Any], *, context: dict[str, Any] | None = None,
+    project_root: str | Path | None = None, state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Return the presentation-ready context, safety, trust, and action preview card."""
+
+    return capability_platform(project_root=project_root, state_directory=state_directory).preview(
+        program, context=context
+    ).to_dict()
+
+
+def search_capabilities(
+    query: str = "", *, category: str = "", limit: int = 50,
+    project_root: str | Path | None = None, state_directory: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Search canonical capability contracts rather than raw indexed symbols."""
+
+    platform = capability_platform(project_root=project_root, state_directory=state_directory)
+    return [spec.to_dict() for spec in platform.registry.search(query, category=category, limit=limit)]
+
+
+def bootstrap_capability_catalogs(
+    *, hosts: list[str] | tuple[str, ...] | None = None, include_native: bool = True,
+    project_root: str | Path | None = None, state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Import the current typed native-engine and DCC catalogs into the canonical registry."""
+
+    from dataclasses import asdict
+
+    report = capability_platform(project_root=project_root, state_directory=state_directory).bootstrap_existing_catalogs(
+        include_native=include_native,
+        hosts=tuple(hosts) if hosts is not None else None,
+    )
+    return {**asdict(report), "total": report.total}
+
+
+def discover_capabilities(
+    query: str, *, host: str = "", limit: int = 20,
+    project_root: str | Path | None = None, state_directory: str | Path | None = None,
+) -> list[dict[str, Any]]:
+    """Return ranked, host-aware capability suggestions with safety and trust labels."""
+
+    platform = capability_platform(project_root=project_root, state_directory=state_directory)
+    return [item.to_dict() for item in platform.suggest(query, host=host, limit=limit)]
+
+
+def capability_platform_health(
+    *, sample_limit: int = 500, project_root: str | Path | None = None,
+    state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Return execution success, failure categories, latency, and recovery guidance."""
+
+    return capability_platform(project_root=project_root, state_directory=state_directory).health(
+        sample_limit=sample_limit
     )

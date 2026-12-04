@@ -35,6 +35,8 @@ class MainWindow(
     vcs_status_ready = Signal(object)
     integrations_status_ready = Signal(object)
     autocomplete_suggestions_ready = Signal(int, int, int, object)
+    editor_diagnostics_ready = Signal(int, str, int, object)
+    editor_structure_ready = Signal(int, str, int, bool, object)
     startup_warmup_finished = Signal()
 
 

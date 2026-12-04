@@ -8,6 +8,13 @@ CustomMaterial {
     property real tcMetalness: 0.0
     property real tcOpacity: 1.0
     property color tcEmission: "#000000"
+    property int tcShadingModel: 0
+    property real tcSubsurfaceWeight: 0.0
+    property color tcSubsurfaceColor: "#ff9b88"
+    property real tcClearcoat: 0.0
+    property real tcClearcoatRoughness: 0.1
+    property real tcSheen: 0.0
+    property real tcAnisotropy: 0.0
     property url tcBaseColorTexture: ""
     property var tcBaseColorTextureSource: ({})
     property bool tcUseBaseColorTexture: false

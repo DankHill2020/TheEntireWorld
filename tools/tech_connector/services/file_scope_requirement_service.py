@@ -4,9 +4,92 @@ import re
 from typing import Any, Mapping
 
 
+def references_active_editor_file(text: str) -> bool:
+    """Return whether the request explicitly locks work to the open editor file."""
+
+    return bool(re.search(
+        r"\b(?:this\s+|(?:(?:the|our|my)\s+)?(?:(?:current|active|open|selected|highlighted)\s+){1,3})"
+        r"(?:(?:code|source|editor)\s+)?"
+        r"(?:file|script|module|buffer|tab)\b|"
+        r"\b(?:this\s+|(?:(?:the|our|my)\s+)?(?:(?:current|active|open|selected)\s+){1,3})editor\b|"
+        r"\bin\s+(?:this\s+|(?:(?:the|our|my)\s+)?(?:(?:current|active|open|selected)\s+){1,3})"
+        r"(?:(?:code|source|editor)\s+)?(?:file|script|module|buffer|tab)\b",
+        str(text or ""),
+        flags=re.IGNORECASE,
+    ))
+
+
+def references_active_editor_context(text: str) -> bool:
+    """Return whether a prompt points at the submitted editor snapshot."""
+
+    value = str(text or "")
+    if references_active_editor_file(value):
+        return True
+    return bool(re.search(
+        r"\b(?:this\s+|(?:(?:the|our|my)\s+)?(?:(?:current|active|open|selected|highlighted)\s+){1,3})"
+        r"(?:code|selection|text|lines?|block|function|method|callable|class|"
+        r"imports?|docstring|statement|expression|handler|helper|call|async)\b|"
+        r"\b(?:function|method|class|line|code|statement|call|symbol)\s+"
+        r"(?:at|under)\s+the\s+cursor\b|"
+        r"\b(?:here|highlighted|selected)\b",
+        value,
+        flags=re.IGNORECASE,
+    ))
+
+
+def is_context_bound_code_edit_request(text: str, *, active_path: str = "") -> bool:
+    """Identify a mutation whose write target is the active editor snapshot."""
+
+    value = " ".join(str(text or "").split())
+    if not active_path or not references_active_editor_context(value):
+        return False
+    mutation = bool(re.search(
+        r"\b(?:add|change|clean\s+up|comment|convert|create|createa|delete|extract|fix|guard|"
+        r"handle|implement|inline|insert|make|modify|move|optimi[sz]e|patch|"
+        r"refactor|remove|rename|repair|replace|rewrite|update|wrap|write)\b|"
+        r"\b(?:add|apply)\s+(?:logging|type\s+hints?|annotations?)\b|"
+        r"\b(?:i|we)\s+(?:need|want|require|would\s+like)\b"
+        r"[^.!?\n]{0,80}\b(?:new\s+)?(?:function|method|class|helper)\b",
+        value,
+        flags=re.IGNORECASE,
+    ))
+    code_subject = bool(re.search(
+        r"\b(?:async|annotation|bug|call|callable|class|code|docstring|error|"
+        r"exception|function|handler|helper|import|line|logging|method|module|none|"
+        r"null|parser|script|selection|statement|test|traceback|type\s+hint|"
+        r"warning|block)\b",
+        value,
+        flags=re.IGNORECASE,
+    ))
+    if not (mutation and code_subject):
+        return False
+    creative_subject = bool(re.search(
+        r"\b(?:actors?|assets?|blueprints?|controls?|materials?|meshes?|nodes?|"
+        r"objects?|rigs?|scenes?)\b",
+        value,
+        flags=re.IGNORECASE,
+    ))
+    explicit_source_surface = bool(re.search(
+        r"\b(?:file|script|module|function|method|class|code|source|imports?|"
+        r"docstring|tests?)\b",
+        value,
+        flags=re.IGNORECASE,
+    ))
+    return not creative_subject or explicit_source_surface
+
+
 def is_file_scope_requirement(text: str) -> bool:
     """Identify a file-target directive with no executable behavior clause."""
 
+    if references_active_editor_file(text) and not re.search(
+        r"[,;.!?]|\b(?:add|create|define|implement|write|fix|change|update)\b",
+        text,
+        flags=re.IGNORECASE,
+    ):
+        # Context resolvers may split requests such as
+        # "in the current file, write a function ..." at the comma. The first
+        # clause constrains the target; it is not executable module behavior.
+        return True
     if re.fullmatch(
         r"\s*(?:modify|edit|change|touch)\s+only\s+"
         r"(?:(?:those|these|the\s+(?:named|listed|specified|requested))\s+)?"

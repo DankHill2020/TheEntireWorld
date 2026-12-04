@@ -7,6 +7,7 @@ import hashlib
 import json
 from pathlib import Path
 import platform
+import shutil
 import time
 from typing import Any, Mapping
 
@@ -34,6 +35,7 @@ def qualify_playable_project(
     *,
     frames: int = 120,
     budgets_ms: Mapping[str, float] | None = None,
+    resume: bool = True,
 ) -> dict[str, Any]:
     """Generate, package, and execute every catalog template through the native player.
 
@@ -53,12 +55,22 @@ def qualify_playable_project(
         )
     budgets = dict(DEFAULT_BUDGETS_MS); budgets.update({str(key): float(value) for key, value in dict(budgets_ms or {}).items()})
     variants = list(available_game_templates())
-    run_id = f"run-{time.time_ns()}"
-    run_root = output / "runs" / run_id
     report = output / "playable_project_qualification.json"
     source_fingerprint = playable_project_source_fingerprint(source)
+    run_id = f"run-{time.time_ns()}"
     rows: list[dict[str, Any]] = []
-    for variant in variants:
+    if resume:
+        prior = load_playable_project_qualification(report)
+        resumed = _resumable_rows(
+            prior, variants, player, frames, budgets, source_fingerprint,
+        )
+        if resumed is not None:
+            run_id = str(prior["run_id"])
+            rows = resumed
+    runs_root = output / "runs"
+    _prune_stale_run_directories(runs_root, keep_run_id=run_id)
+    run_root = runs_root / run_id
+    for variant in variants[len(rows):]:
         rows.append(_qualify_template_variant(variant, run_root, player, frames, budgets))
         _write_qualification_report(report, _qualification_receipt(
             source, player, run_id, frames, budgets, rows, len(variants), source_fingerprint,
@@ -70,6 +82,53 @@ def qualify_playable_project(
     )
     _write_qualification_report(report, receipt)
     return receipt | {"report": str(report)}
+
+
+def _prune_stale_run_directories(runs_root: Path, *, keep_run_id: str) -> None:
+    """Bound generated qualification data to the active resumable run.
+
+    The final receipt is stored outside ``runs_root``.  Older run directories
+    contain copied workspaces and packaged players only, and can otherwise grow
+    by gigabytes on every qualification pass.
+    """
+
+    if not runs_root.is_dir():
+        return
+    resolved_root = runs_root.resolve()
+    for candidate in runs_root.iterdir():
+        if not candidate.is_dir() or candidate.name == keep_run_id:
+            continue
+        resolved_candidate = candidate.resolve()
+        if resolved_candidate.parent != resolved_root:
+            raise RuntimeError(
+                f"Refusing to prune qualification data outside {resolved_root}: "
+                f"{resolved_candidate}"
+            )
+        shutil.rmtree(resolved_candidate)
+
+
+def _resumable_rows(
+    receipt: Mapping[str, Any], variants: list[Mapping[str, Any]], player: Path,
+    frames: int, budgets: Mapping[str, float], source_fingerprint: str,
+) -> list[dict[str, Any]] | None:
+    """Return the verified completed prefix from an interrupted matrix run."""
+    if (
+        receipt.get("schema") != PLAYABLE_PROJECT_QUALIFICATION_SCHEMA
+        or receipt.get("status") != "running"
+        or str(receipt.get("source_fingerprint") or "") != source_fingerprint
+        or str(receipt.get("player_executable") or "") != str(player)
+        or str(receipt.get("player_sha256") or "") != _file_hash(player)
+        or int(receipt.get("frames") or 0) != max(2, int(frames))
+        or dict(receipt.get("budgets_ms") or {}) != dict(budgets)
+        or int(receipt.get("total_variants") or 0) != len(variants)
+    ):
+        return None
+    rows = [dict(row) for row in receipt.get("variants") or () if isinstance(row, Mapping)]
+    expected_prefix = [str(variant["qualified_id"]) for variant in variants[:len(rows)]]
+    observed_prefix = [str(row.get("qualified_id") or "") for row in rows]
+    if len(rows) >= len(variants) or observed_prefix != expected_prefix:
+        return None
+    return rows
 
 
 def _qualification_receipt(
@@ -115,6 +174,13 @@ def _qualify_template_variant(
     slug = qualified_id.replace("/", "_")
     workspace = run_root / "workspaces" / slug
     package = run_root / "packages" / slug
+    # A bounded qualification process may stop between project creation and
+    # receipt persistence.  Re-running that one row must start from a clean
+    # generated workspace instead of reporting the interrupted project as a
+    # duplicate template failure.
+    for generated_root in (workspace, package):
+        if generated_root.exists():
+            shutil.rmtree(generated_root)
     started = time.perf_counter()
     device_runtime_pending = str(variant["template_id"]) in {"virtual_reality", "handheld_ar"}
     requires_character_render = str(variant["template_id"]) not in {
@@ -210,9 +276,11 @@ def _qualify_template_variant(
         )
         row["graphical_profile_summary"] = graphical["profile_summary"]
         row["graphical_screenshot"] = graphical["screenshot"]
+        gpu_work = dict(graphical["profile_summary"].get("gpu_work") or {})
+        gpu_raw = dict(graphical["profile_summary"].get("gpu") or {})
         checks["gpu_budget"] = (
             checks["windowed_d3d11"] and
-            float(dict(graphical["profile_summary"].get("gpu") or {}).get("p95_ms") or 0.0)
+            float((gpu_work or gpu_raw).get("p95_ms") or 0.0)
             <= budgets["gpu_p95"]
         )
         row["status"] = "passed" if all(checks.values()) else "blocked"

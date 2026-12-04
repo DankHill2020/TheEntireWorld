@@ -1262,9 +1262,13 @@ class ThreeDMeshPainterViewportMixin03:
             and gpu is not None
             and gpu.isVisible()
             and gpu.ready
-            and geometry is not None
-            and geometry.index_count > 0
-            and geometry.vertex_count == len(getattr(self.mesh, "vertices", []) or [])
+            and (
+                bool(geometry is not None and geometry.index_count > 0)
+                or bool(
+                    getattr(gpu, "skin_geometry", None) is not None
+                    and getattr(gpu.skin_geometry, "index_count", 0) > 0
+                )
+            )
         )
 
     @Slot(str)
@@ -1511,9 +1515,23 @@ class ThreeDMeshPainterViewportMixin03:
             )
         material = self._representative_gpu_material()
         gpu.set_viewport_mode(str(getattr(self, "_viewport_display_preset", "shaded") or "shaded"))
-        gpu.set_lighting_profile(self.viewport_lighting_profile)
+        runtime = dict(getattr(self, "_runtime_world_state", {}) or {})
+        runtime_rendering = runtime.get("rendering") if isinstance(runtime.get("rendering"), dict) else None
+        runtime_sun = next((
+            dict(entity.get("light") or {})
+            for entity in runtime.get("entities") or ()
+            if isinstance(entity, dict) and (
+                entity.get("role") == "directional_light"
+                or "directional" in str(dict(entity.get("light") or {}).get("type") or "").casefold()
+            )
+        ), None)
+        if not gpu.set_runtime_rendering(runtime_rendering, runtime_sun):
+            gpu.set_lighting_profile(self.viewport_lighting_profile)
         material["environment_texture"] = str(self.viewport_environment_texture or "")
-        material["exposure"] = float(self.viewport_environment_exposure)
+        material["exposure"] = float(
+            runtime_rendering.get("exposure", self.viewport_environment_exposure)
+            if runtime_rendering else self.viewport_environment_exposure
+        )
         gpu.set_material(**material)
         self.sync_gpu_camera()
         sync_editor = getattr(self, "sync_gpu_editor_state", None)

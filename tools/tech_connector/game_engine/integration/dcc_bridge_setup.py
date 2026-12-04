@@ -233,14 +233,24 @@ def install_gimp_bridge() -> DCCSetupResult:
         gimp_plugins = app_data / "GIMP" / "2.10" / "plug-ins"
         gimp_plugins.mkdir(parents=True, exist_ok=True)
 
-        from tech_connector.bridges.gimp.gimp_bridge import PLUGIN_FILENAME, PLUGIN_SOURCE_CODE
+        from tech_connector.bridges.gimp.gimp_bridge import (
+            PLUGIN_FILENAME,
+            PLUGIN_SOURCE_CODE,
+            default_gimp3_plugin_dir,
+            install_gimp3_bridge,
+        )
         target_file = gimp_plugins / PLUGIN_FILENAME
         target_file.write_text(PLUGIN_SOURCE_CODE, encoding="utf-8")
+        gimp3_target = install_gimp3_bridge(default_gimp3_plugin_dir(app_data))
 
         return DCCSetupResult(
             host="GIMP",
             ok=True,
-            message=f"Successfully installed GIMP bridge plugin to {target_file}",
+            installed_versions=[str(target_file), str(gimp3_target)],
+            message=(
+                "Installed the GIMP 2.10 and GIMP 3 bridge plug-ins to "
+                f"{target_file} and {gimp3_target}."
+            ),
             restart_required=True,
         )
     except Exception as exc:

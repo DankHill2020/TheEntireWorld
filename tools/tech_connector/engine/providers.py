@@ -2181,12 +2181,11 @@ class TargetDiscoveryEditProvider:
             or route_decision.get("target_identifier")
             or ""
         ).strip()
-        prompt_locks_active_file = bool(re.search(
-            r"\b(?:this|current|active|open|selected)\s+(?:file|script|module|buffer)\b|"
-            r"\bin\s+(?:this|the current|the active)\s+file\b",
-            context.text or "",
-            re.IGNORECASE,
-        ))
+        from tech_connector.services.file_scope_requirement_service import (
+            references_active_editor_context,
+        )
+
+        prompt_locks_active_file = references_active_editor_context(context.text)
         if not explicit_target and not prompt_locks_active_file:
             from tech_connector.services.project_service import discover_edit_targets
 
@@ -2256,7 +2255,13 @@ class TargetDiscoveryEditProvider:
                 status="info",
             )
 
-        report("Starting shared project-edit workflow")
+        if active_path:
+            report(
+                f"Locked edit target: {Path(active_path).name}. "
+                "Building its implementation plan."
+            )
+        else:
+            report("Starting shared project-edit workflow")
         grounding_evidence = []
         if discovery:
             from tech_connector.services.project_service import (
@@ -2287,6 +2292,7 @@ class TargetDiscoveryEditProvider:
             status_callback=report,
             approved_plan_id=approved_plan_id,
             original_prompt=context.text,
+            require_plan_approval=False,
             grounding_evidence=grounding_evidence,
         )
         readiness = workflow.readiness_snapshot()
@@ -2304,7 +2310,6 @@ class TargetDiscoveryEditProvider:
             "approval_id": workflow.approval_id,
             "implementation_plan": workflow.implementation_plan,
             "production_readiness": readiness,
-            "generated_candidate": workflow.candidate,
             "validation_errors": list(workflow.errors),
             "changes": list(workflow.preview.changes if workflow.preview else []),
         }
@@ -2350,16 +2355,7 @@ class TargetDiscoveryEditProvider:
             return EngineResult(
                 action="answer",
                 label="Validated Preview",
-                text=(
-                    result_context
-                    + (
-                        "\n\n### Generated Candidate\n\n```text\n"
-                        + workflow.candidate
-                        + "\n```"
-                        if workflow.candidate
-                        else ""
-                    )
-                ),
+                text=result_context,
                 metadata={
                     **base_metadata,
                     "result_type": "project_changes",
@@ -2372,13 +2368,6 @@ class TargetDiscoveryEditProvider:
             text=(
                 result_context
                 + ("\n\n### Validation Findings\n\n" + findings if findings else "")
-                + (
-                    "\n\n### Generated Candidate\n\n```text\n"
-                    + workflow.candidate
-                    + "\n```"
-                    if workflow.candidate
-                    else ""
-                )
             ),
             metadata={
                 **base_metadata,

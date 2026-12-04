@@ -173,6 +173,43 @@ def _is_self_contained_standard_library_request(prompt: str) -> bool:
     )
 
 
+def _is_active_file_local_host_edit(prompt: str, active_path: str) -> bool:
+    """Use selected source as sufficient grounding for a local host-context edit."""
+
+    text = str(prompt or "")
+    if not str(active_path or "").strip():
+        return False
+    from tech_connector.services.file_scope_requirement_service import (
+        references_active_editor_file,
+    )
+
+    if not references_active_editor_file(text):
+        return False
+    if not re.search(
+        r"\b(?:(?:add|create|createa|define|implement|provide|write)|"
+        r"(?:(?:i|we)\s+(?:need|want|require|would\s+like)))\b"
+        r"[^.!?\n]{0,80}\b(?:function|method|helper|class)\b",
+        text,
+        flags=re.IGNORECASE,
+    ):
+        return False
+    if not re.search(
+        r"\b(?:maya|blender|unreal|motionbuilder|houdini|scene|hierarchy|selection)\b",
+        text,
+        flags=re.IGNORECASE,
+    ):
+        return False
+    return not bool(re.search(
+        r"\b(?:official|installed|third[- ]party)\b[^.!?\n]{0,80}"
+        r"\b(?:API|SDK|plugin|adapter|bridge)\b|"
+        r"\b(?:API|SDK|plugin|adapter|bridge)\b[^.!?\n]{0,80}"
+        r"\b(?:official|installed|third[- ]party)\b|"
+        r"\b[A-Za-z_]\w*(?:\.[A-Za-z_]\w*){2,}\s*\(",
+        text,
+        flags=re.IGNORECASE,
+    ))
+
+
 def _is_file_scope_requirement(text: str) -> bool:
     """Identify exact file-only directives through the shared plan contract policy."""
     from tech_connector.services.file_scope_requirement_service import is_file_scope_requirement
@@ -388,6 +425,15 @@ class _ProjectEditPlanningPhase:
         """
         "Run the shared one-or-many-file stages used by every project editor."
         self.settings = dict(self.settings or {})
+        if self.status_callback:
+            target_label = (
+                _deps.Path(self.active_path).name
+                if str(self.active_path or "").strip()
+                else "the requested project files"
+            )
+            self.status_callback(
+                f"Planning changes for {target_label}; resolving the configured model route."
+            )
         self.resolved_route = _deps.resolve_llm_provider_route(
             self.selected_model, self.settings
         )
@@ -837,6 +883,9 @@ class _ProjectEditPlanningPhase:
                 or _is_local_code_cleanup_request(self.user_prompt)
                 or _is_local_documentation_request(self.user_prompt)
                 or _is_self_contained_standard_library_request(self.user_prompt)
+                or _is_active_file_local_host_edit(
+                    self.user_prompt, self.active_path or ""
+                )
             )
             if self.requires_external_grounding and self.supplied_exact_grounding:
                 self.preplan_grounding = {
@@ -2702,13 +2751,27 @@ class _ProjectEditPlanningPhase:
             if str(chunk.get("owner") or "") != "<module>"
         }
         self.method_contract_errors: list[str] = []
+        from tech_connector.services.file_scope_requirement_service import (
+            references_active_editor_context,
+        )
+
+        active_file_new_callable = bool(
+            references_active_editor_context(self.user_prompt)
+            and _deps.re.search(
+                r"\b(?:new\s+)?(?:function|method|class|helper)\b",
+                self.user_prompt,
+                flags=_deps.re.IGNORECASE,
+            )
+        )
         self.internal_adapter_evidence_required = bool(
             _deps.re.search(
                 "\\b(?:internal|existing|project|our)\\s+(?:[A-Za-z0-9_.+-]+\\s+){0,6}(?:adapter|bridge|capability|function|method|api|tool|service)s?\\b|\\b(?:internal|existing|project|our)\\b[^.!?\\n]{0,120}\\b(?:[A-Z][A-Za-z0-9_]*?(?:Adapter|Bridge)|capability|function|method|api|tool|service)\\b|\\bthrough\\s+(?:the\\s+)?(?:internal|existing|project)\\s+(?:[A-Za-z0-9_.+-]+\\s+){0,4}(?:adapter|bridge)\\b|\\bour\\b[^,.;]{0,80}\\b(?:function|method|api|tool|service)\\b|\\b(?:without|rather\\s+than|instead\\s+of)\\s+importing\\s+(?:maya\\.cmds|unreal|bpy|pyfbsdk)\\b",
                 self.user_prompt,
                 flags=_deps.re.IGNORECASE,
             )
-        ) and not _is_local_documentation_request(self.user_prompt)
+        ) and not active_file_new_callable and not _is_local_documentation_request(
+            self.user_prompt
+        )
         self.evidence_project_root = (
             _deps.Path(__file__).resolve().parents[2]
             if self.internal_adapter_evidence_required
@@ -2750,6 +2813,10 @@ class _ProjectEditPlanningPhase:
         def _requires_callable_evidence(text: str) -> bool:
             lowered_text = text.casefold()
             if self.explicit_delegation_spec is not None:
+                return False
+            if _is_active_file_local_host_edit(
+                self.user_prompt, self.active_path or ""
+            ):
                 return False
             if _is_local_documentation_request(text):
                 return False

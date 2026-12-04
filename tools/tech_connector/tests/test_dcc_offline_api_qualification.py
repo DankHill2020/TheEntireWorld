@@ -4,6 +4,10 @@ from tech_connector.game_engine.integration.dcc_offline_api_qualification_servic
     OFFLINE_API_QUALIFICATION_SCHEMA,
     qualify_offline_dcc_api_contracts,
 )
+from tech_connector.game_engine.integration.dcc_capability_audit_service import (
+    _callable_contract_exists,
+    _unreal_bridge_callable_contracts,
+)
 from tech_connector.services.host_mcp_facade_service import HostMcpFacade
 
 
@@ -18,7 +22,7 @@ def test_every_host_passes_offline_official_api_qualification() -> None:
         "offline_api_qualified": 11,
         "failed": 0,
         "official_reference_count": 28027,
-        "typed_operation_count": 322,
+        "typed_operation_count": 327,
         "workflow_count": 11,
         "live_host_verified": 0,
     }
@@ -52,3 +56,28 @@ def test_host_mcp_exposes_offline_qualification_without_live_bridge() -> None:
     assert result["live_host_claim"] is False
     assert result["host"]["host"] == "maya"
     assert result["host"]["status"] == "offline_api_qualified"
+
+
+def test_split_unreal_cpp_bridge_contracts_are_verified() -> None:
+    expected = {
+        "qualify_pose_search_decisions",
+        "sample_animation_pose",
+        "qualify_chaos_ccd_and_substepping",
+        "qualify_control_rig_execution",
+    }
+
+    assert expected <= _unreal_bridge_callable_contracts()
+    for name in expected:
+        assert _callable_contract_exists(
+            f"unreal.AIStudioBridgeLibrary.{name}", host="unreal"
+        )
+
+
+def test_offline_qualification_cache_returns_isolated_receipts() -> None:
+    first = qualify_offline_dcc_api_contracts(checked_at="first", refresh=True)
+    first["hosts"][0]["gates"].append("consumer_mutation")
+
+    second = qualify_offline_dcc_api_contracts(checked_at="second")
+
+    assert second["checked_at"] == "second"
+    assert "consumer_mutation" not in second["hosts"][0]["gates"]

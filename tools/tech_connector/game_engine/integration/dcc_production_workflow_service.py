@@ -977,7 +977,29 @@ def _normalize_execution_result(raw: Any) -> tuple[bool, dict[str, Any]]:
         ok, payload = bool(raw[0]), raw[1]
     else:
         ok, payload = True, raw
+
+    def decode(value: Any) -> Any:
+        decoded = value
+        for _depth in range(4):
+            if not isinstance(decoded, str):
+                break
+            text = decoded.strip()
+            if not text:
+                break
+            try:
+                decoded = json.loads(text)
+            except (TypeError, ValueError, json.JSONDecodeError):
+                break
+        return decoded
+
+    payload = decode(payload)
     output = dict(payload) if isinstance(payload, dict) else {"result": payload}
+    nested = decode(output.get("result"))
+    if isinstance(nested, dict):
+        # Keep transport metadata but expose operation readback at the level
+        # consumed by parity, artifact, and failure gates.
+        output = {**output, **nested}
+        output.pop("result", None)
     if output.get("ok") is False:
         ok = False
     return ok, output

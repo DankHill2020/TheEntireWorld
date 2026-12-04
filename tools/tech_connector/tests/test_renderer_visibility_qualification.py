@@ -4,9 +4,106 @@ import json
 
 from tech_connector.game_engine.runtime.tc_renderer_visibility_qualification_service import (
     summarize_cpu_skinning_profile,
+    summarize_gpu_morph_profile,
     summarize_renderer_visibility_profile,
     write_renderer_visibility_stress_manifest,
 )
+
+
+def test_gpu_morph_profile_requires_sparse_gpu_execution_and_bounded_memory(tmp_path):
+    profile = tmp_path / "gpu_morph.jsonl"
+    rows = []
+    for frame in range(1, 61):
+        row = {
+            "type": "frame", "frame": frame,
+            "gpu_skinned_draws": 2, "cpu_skinned_draws": 0, "cpu_skin_wall_ms": 0.0,
+            "gpu_morphed_draws": 2 if frame % 3 else 0,
+            "gpu_morph_channels": 13 if frame % 3 else 0,
+            "gpu_morph_influences": 5092 if frame % 3 else 0,
+            "gpu_morph_buffer_bytes": 81_524 if frame % 3 else 0,
+            "gpu_morph_weight_updates": 1,
+            "gpu_skin_stream_sets": 15, "gpu_skin_palette_sets": 15,
+            "history_allocations": 1, "inverse_bind_reads": 0,
+            "render_wall_ms": 0.42, "gpu_ms": 2.3,
+        }
+        if frame in {20, 40, 60}:
+            row.update({
+                "working_set_bytes": 135_000_000 + frame * 1_000,
+                "private_bytes": 220_000_000 + frame * 2_000,
+            })
+        rows.append(row)
+    profile.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+
+    receipt = summarize_gpu_morph_profile(profile)
+
+    assert receipt["qualified"] is True
+    assert all(receipt["checks"].values())
+    assert receipt["active_morph_frames"] == 36
+    assert receipt["morph_channels"] == 13
+    assert receipt["morph_influences"] == 5092
+    assert receipt["morph_buffer_bytes"] == 81_524
+    assert receipt["gpu_skin_stream_sets"] == 15
+    assert receipt["gpu_skin_palette_sets"] == 15
+    assert receipt["private_memory_growth_bytes"] == 80_000
+    assert receipt["private_memory_peak_growth_bytes"] == 80_000
+    assert receipt["render_maximum_ms"] == 0.42
+
+
+def test_gpu_morph_profile_rejects_cpu_fallback_and_resource_growth(tmp_path):
+    profile = tmp_path / "gpu_morph_failed.jsonl"
+    rows = [{
+        "type": "frame", "frame": frame,
+        "gpu_skinned_draws": 0, "cpu_skinned_draws": 1, "cpu_skin_wall_ms": 0.5,
+        "gpu_morphed_draws": 0, "gpu_morph_channels": 0, "gpu_morph_influences": 0,
+        "gpu_morph_buffer_bytes": 0,
+        "gpu_morph_weight_updates": 0,
+        "gpu_skin_stream_sets": frame, "gpu_skin_palette_sets": frame,
+        "history_allocations": frame, "inverse_bind_reads": 1,
+        "render_wall_ms": 0.5, "gpu_ms": 2.0,
+        "working_set_bytes": 100_000_000,
+        "private_bytes": 100_000_000 + frame * 10_000_000,
+    } for frame in range(1, 4)]
+    profile.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
+
+    receipt = summarize_gpu_morph_profile(
+        profile, minimum_frames=3, warmup_frames=0, maximum_private_growth_bytes=1_000_000,
+    )
+
+    assert receipt["qualified"] is False
+    assert receipt["checks"]["gpu_skinning_only"] is False
+    assert receipt["checks"]["morph_animation_exercised"] is False
+    assert receipt["checks"]["renderer_resources_stable"] is False
+    assert receipt["checks"]["bounded_private_memory_growth"] is False
+    assert receipt["checks"]["bounded_private_memory_peak"] is False
+
+
+def test_gpu_morph_qualification_is_exposed_to_apis_and_prompts(tmp_path, monkeypatch):
+    from tech_connector import api
+    from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
+    from tech_connector.game_engine.integration.native_editor_operation_service import (
+        native_editor_operation_catalog,
+        native_editor_operation_from_text,
+    )
+    from tech_connector.game_engine.runtime import tc_renderer_visibility_qualification_service as service
+
+    calls = []
+
+    def fake(package_directory, **kwargs):
+        calls.append((package_directory, kwargs))
+        return {"qualified": True, "report": str(kwargs.get("output_directory", ""))}
+
+    monkeypatch.setattr(service, "qualify_gpu_morph_runtime", fake)
+    assert api.qualify_gpu_morph_runtime(tmp_path / "package", frames=90)["qualified"] is True
+    editor = TCEditorAPI(tmp_path / "project")
+    assert editor.qualify_gpu_morph_runtime(tmp_path / "package", frames=100)["qualified"] is True
+    operation = native_editor_operation_catalog()["native.qualify_gpu_morph_runtime"]
+    assert operation.mutates_project is False
+    assert native_editor_operation_from_text(
+        "Qualify GPU facial morph performance"
+    ) == "native.qualify_gpu_morph_runtime"
+    assert calls[0][1]["frames"] == 90
+    assert calls[1][1]["frames"] == 100
+    assert str(calls[1][1]["output_directory"]).endswith("gpu_morph")
 
 
 def test_renderer_visibility_manifest_crosses_job_grain_and_has_culled_objects(tmp_path):
@@ -34,16 +131,39 @@ def test_renderer_visibility_profile_requires_completed_jobs_culling_draw_parity
             "visible_draws": visible, "culled_draws": culled,
             "submitted_geometry_draws": visible,
             "visibility_preparation_ms": 0.2 + frame * 0.001,
+            "renderer_backend": "d3d12",
         })
     profile.write_text("\n".join(json.dumps(row) for row in rows) + "\n", encoding="utf-8")
     screenshot = tmp_path / "capture.bmp"
     screenshot.write_bytes(b"BM" + bytes(128))
 
-    receipt = summarize_renderer_visibility_profile(profile, screenshot_path=screenshot)
+    receipt = summarize_renderer_visibility_profile(
+        profile, screenshot_path=screenshot, required_backend="d3d12",
+    )
     assert receipt["qualified"] is True
     assert all(receipt["checks"].values())
     assert receipt["jobs_completed"] == 70
     assert receipt["culled_draws"] == 32
+    assert receipt["renderer_backend"] == "d3d12"
+    assert receipt["checks"]["requested_backend_executed"] is True
+
+
+def test_renderer_visibility_profile_rejects_backend_fallback(tmp_path):
+    profile = tmp_path / "profile.jsonl"
+    profile.write_text(json.dumps({
+        "type": "frame", "frame": 1, "draw_calls": 2,
+        "render_job_worker_count": 1, "render_jobs_submitted": 1,
+        "render_jobs_completed": 1, "visible_draws": 1, "culled_draws": 1,
+        "submitted_geometry_draws": 1, "visibility_preparation_ms": 0.1,
+        "renderer_backend": "d3d11",
+    }) + "\n", encoding="utf-8")
+
+    receipt = summarize_renderer_visibility_profile(
+        profile, minimum_frames=1, minimum_renderables=2,
+        required_backend="d3d12",
+    )
+    assert receipt["qualified"] is False
+    assert receipt["checks"]["requested_backend_executed"] is False
 
 
 def test_renderer_visibility_profile_fails_closed_on_incomplete_or_mismatched_work(tmp_path):
@@ -74,14 +194,20 @@ def test_renderer_visibility_qualification_is_exposed_through_public_and_editor_
         return {"qualified": True, "report": str(kwargs.get("output_directory", ""))}
 
     monkeypatch.setattr(service, "qualify_renderer_visibility_runtime", fake)
-    direct = api.qualify_renderer_visibility_runtime(tmp_path / "package", frames=40)
+    direct = api.qualify_renderer_visibility_runtime(
+        tmp_path / "package", frames=40, renderer_backend="d3d12",
+    )
     editor = TCEditorAPI(tmp_path / "project")
-    exposed = editor.qualify_renderer_visibility_runtime(tmp_path / "package", frames=45)
+    exposed = editor.qualify_renderer_visibility_runtime(
+        tmp_path / "package", frames=45, renderer_backend="d3d12",
+    )
 
     assert direct["qualified"] is True
     assert exposed["qualified"] is True
     assert calls[0][1]["frames"] == 40
     assert calls[1][1]["frames"] == 45
+    assert calls[0][1]["renderer_backend"] == "d3d12"
+    assert calls[1][1]["renderer_backend"] == "d3d12"
     assert str(calls[1][1]["output_directory"]).endswith("renderer_visibility")
 
 

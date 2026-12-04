@@ -4,6 +4,10 @@
   "display_name": "John",
   "source": "john_version1.fbx",
   "sha256": "cb74c65dd8a0cd3561bb694498901bc5fb9e880bf4ad35165a4c1f2f9a6d7201",
+  "native_cache": {
+    "file": "john_version1.tcnative",
+    "sha256": "4ab12f69f734ebd822497b83dd8cd19750c82a55598ef0ac8ed9b761a0b0584a"
+  },
   "skeleton_id": "Armature",
   "source_units_per_meter": 100.0,
   "source_up_axis": "z",

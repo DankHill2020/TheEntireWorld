@@ -95,6 +95,7 @@ TC_GPU_COMPUTE_API int tc_gpu_session_dispatch_particles(
     float plane_offset,
     float plane_friction,
     float plane_restitution,
+    float plane_adhesion,
     std::uint32_t plane_enabled,
     float sphere_center_x,
     float sphere_center_y,
@@ -102,6 +103,7 @@ TC_GPU_COMPUTE_API int tc_gpu_session_dispatch_particles(
     float sphere_radius,
     float sphere_friction,
     float sphere_restitution,
+    float sphere_adhesion,
     std::uint32_t sphere_enabled,
     char* message,
     std::size_t message_size);
@@ -160,6 +162,19 @@ TC_GPU_COMPUTE_API int tc_gpu_session_dispatch_self_collision(
     char* message,
     std::size_t message_size);
 
+TC_GPU_COMPUTE_API int tc_gpu_session_dispatch_material_neighbors(
+    tc_gpu_session_handle session,
+    float cell_size,
+    float delta_time,
+    float interaction_scale,
+    float viscosity,
+    float cohesion,
+    float surface_tension,
+    float yield_strength,
+    std::uint32_t maximum_bucket_visits,
+    char* message,
+    std::size_t message_size);
+
 TC_GPU_COMPUTE_API int tc_gpu_session_upload_distance_constraints(
     tc_gpu_session_handle session,
     const std::uint32_t* endpoint_pairs,
@@ -171,6 +186,44 @@ TC_GPU_COMPUTE_API int tc_gpu_session_upload_distance_constraints(
     std::size_t message_size);
 
 TC_GPU_COMPUTE_API int tc_gpu_session_dispatch_distance_constraints(
+    tc_gpu_session_handle session,
+    float delta_time,
+    std::uint32_t iteration_count,
+    char* message,
+    std::size_t message_size);
+
+TC_GPU_COMPUTE_API int tc_gpu_session_upload_volume_constraint(
+    tc_gpu_session_handle session,
+    const std::uint32_t* particle_indices,
+    const float* particle_weights,
+    std::uint32_t particle_count,
+    const std::uint32_t* faces_xyzw,
+    std::uint32_t face_count,
+    char* message,
+    std::size_t message_size);
+
+TC_GPU_COMPUTE_API int tc_gpu_session_dispatch_volume_constraint(
+    tc_gpu_session_handle session,
+    float rest_volume,
+    float compliance,
+    float pressure,
+    float delta_time,
+    std::uint32_t iteration_count,
+    char* message,
+    std::size_t message_size);
+
+TC_GPU_COMPUTE_API int tc_gpu_session_upload_area_constraints(
+    tc_gpu_session_handle session,
+    const std::uint32_t* indices_xyzw,
+    const float* constraint_data_xyzw,
+    const float* particle_weights_xyzw,
+    std::uint32_t constraint_count,
+    const std::uint32_t* color_offsets,
+    std::uint32_t color_count,
+    char* message,
+    std::size_t message_size);
+
+TC_GPU_COMPUTE_API int tc_gpu_session_dispatch_area_constraints(
     tc_gpu_session_handle session,
     float delta_time,
     std::uint32_t iteration_count,

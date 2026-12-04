@@ -114,3 +114,49 @@ def test_animation_runtime_is_prompt_accessible():
     operation = native_editor_operation_catalog()["native.execute_animation_production_asset"]
     assert operation.mutates_project is False
     assert native_editor_operation_from_text("Debug this animation montage at the current time") == "native.execute_animation_production_asset"
+
+
+def test_animation_take_layers_and_additive_channels_execute(tmp_path):
+    api = _api(tmp_path)
+    skeleton = api.create_asset("tc.skeleton", "HeroSkeleton", properties={
+        "bones": [{"name": "root", "parent": ""}],
+    })
+    base = api.create_animation_production_asset("tc.animation_take", "BaseTake", properties={
+        "skeleton_asset_id": skeleton.asset_id, "frame_range": [0, 30], "sample_rate": 30.0,
+        "channels": [{"name": "root.x", "keys": [{"frame": 0, "value": 0.0}, {"frame": 30, "value": 10.0}]}],
+    })
+    source = api.create_animation_production_asset("tc.animation_take", "SourceTake", properties={
+        "skeleton_asset_id": skeleton.asset_id, "frame_range": [0, 30], "sample_rate": 30.0,
+        "channels": [{"name": "root.x", "keys": [{"frame": 0, "value": 0.0}, {"frame": 30, "value": 14.0}]}],
+    })
+    additive = api.create_animation_production_asset("tc.additive_animation", "LeanAdditive", properties={
+        "source_asset_id": source.asset_id, "base_asset_id": base.asset_id, "space": "local",
+    })
+    layers = api.create_animation_production_asset("tc.animation_layer_stack", "LayeredTake", properties={
+        "skeleton_asset_id": skeleton.asset_id,
+        "layers": [
+            {"name": "Base", "asset_id": base.asset_id, "mode": "override", "weight": 1.0, "muted": False},
+            {"name": "Lean", "asset_id": additive.asset_id, "mode": "additive", "weight": 0.5, "muted": False},
+        ],
+    })
+
+    assert api.execute_animation_production_asset(base.asset_id, context={"time_seconds": 0.5})["sampled_channels"]["root.x"] == 5.0
+    assert api.execute_animation_production_asset(additive.asset_id, context={"time_seconds": 0.5})["additive_channels"]["root.x"] == 2.0
+    assert api.execute_animation_production_asset(layers.asset_id, context={"time_seconds": 0.5})["sampled_channels"]["root.x"] == 6.0
+    assert {edge[0] for edge in api.database.dependency_edges(layers.asset_id)} == {base.asset_id, additive.asset_id, skeleton.asset_id}
+
+
+def test_sync_markers_resolve_neighboring_markers_and_phase(tmp_path):
+    api = _api(tmp_path)
+    markers = api.create_animation_production_asset("tc.sync_marker_set", "WalkMarkers", properties={
+        "markers": [
+            {"name": "LeftPlant", "time": 0.0},
+            {"name": "RightPlant", "time": 0.5},
+            {"name": "LeftPlantEnd", "time": 1.0},
+        ],
+    })
+
+    result = api.execute_animation_production_asset(markers.asset_id, context={"time_seconds": 0.25})
+    assert result["previous_marker"]["name"] == "LeftPlant"
+    assert result["next_marker"]["name"] == "RightPlant"
+    assert result["phase"] == 0.5

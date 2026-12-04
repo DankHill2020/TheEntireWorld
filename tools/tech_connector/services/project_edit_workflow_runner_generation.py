@@ -6,6 +6,28 @@ from tech_connector.services import project_edit_workflow_runner_dependencies as
 from tech_connector.services.project_edit_workflow_runner_control import _WorkflowReturn
 
 
+def _should_pause_for_plan_approval(
+    *,
+    plan_only: bool,
+    require_plan_approval: bool,
+    approved_plan_id: str,
+    actual_plan_id: str,
+) -> bool:
+    """Return whether code generation must wait at the planning checkpoint."""
+
+    approval_mismatch = bool(
+        approved_plan_id and approved_plan_id != actual_plan_id
+    )
+    return bool(
+        plan_only
+        or approval_mismatch
+        or (
+            require_plan_approval
+            and approved_plan_id != actual_plan_id
+        )
+    )
+
+
 def _meaningful_dependency_corrections(rows: list[Any]) -> list[Any]:
     """Drop explicit no-dependency rows while retaining malformed rows for audit."""
 
@@ -1632,9 +1654,11 @@ class _ProjectEditGenerationPhase:
             if self.status_callback:
                 self.status_callback("Approved plan candidate persisted")
         if self.status_callback:
-            self.status_callback(
-                f"Implementation plan ready for approval: {self.approval_id[:12]}"
-            )
+            if self.plan_only or getattr(self, "require_plan_approval", True):
+                message = "Implementation plan ready for approval"
+            else:
+                message = "Implementation plan complete; generating validated preview"
+            self.status_callback(f"{message}: {self.approval_id[:12]}")
         if self.unresolved_plan_evidence:
             self.acquisition_requests = list(
                 self.implementation_plan.get("capability_acquisition_requests") or []
@@ -1656,7 +1680,14 @@ class _ProjectEditGenerationPhase:
                     approval_id="",
                 )
             )
-        if self.plan_only or self.approved_plan_id != self.approval_id:
+        if _should_pause_for_plan_approval(
+            plan_only=self.plan_only,
+            require_plan_approval=getattr(
+                self, "require_plan_approval", True
+            ),
+            approved_plan_id=self.approved_plan_id,
+            actual_plan_id=self.approval_id,
+        ):
             self.approval_errors: list[str] = []
             if self.approved_plan_id and self.approved_plan_id != self.approval_id:
                 self.approval_errors.append(

@@ -1306,7 +1306,14 @@ def load_federated_scene(
             if total > int(max_blob_bytes):
                 raise ValueError("The Tech Connector scene binary cache exceeds the safety limit.")
             blobs[key] = archive.read(info)
-    return FederatedSceneDocument.from_dict(manifest), blobs
+    document = FederatedSceneDocument.from_dict(manifest)
+    # Template upgrades are additive and in-memory: older projects immediately
+    # gain safe starter-runtime fixes without replacing their authored level.
+    from tech_connector.game_engine.authoring.game_template_upgrade_service import (
+        upgrade_template_metadata,
+    )
+    upgrade_template_metadata(document.metadata)
+    return document, blobs
 
 
 def source_file_fingerprint(path: str | os.PathLike[str]) -> dict[str, Any]:

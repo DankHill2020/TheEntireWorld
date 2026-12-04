@@ -6,6 +6,8 @@ from pathlib import Path
 
 from tech_connector.game_engine.integration.unreal_parity_scorecard_service import (
     PARITY_DIMENSIONS,
+    PRODUCTION_SOAK_BENCHMARK_ID,
+    PRODUCTION_SOAK_CORE_SLICES,
     UNREAL_PARITY_EVIDENCE_SCHEMA,
     build_unreal_parity_scorecard,
     load_latest_playable_project_qualification,
@@ -27,6 +29,12 @@ def _receipt(
         "metrics": {"success_rate": 1.0},
         "artifacts": [f"artifact:{gate_id}"],
     }
+    if gate_id == "production.soak_golden":
+        receipt["benchmark_id"] = PRODUCTION_SOAK_BENCHMARK_ID
+        receipt["metrics"] = {
+            "representative_project_count": 7,
+            "qualified_template_ids": sorted(PRODUCTION_SOAK_CORE_SLICES),
+        }
     if artifact_root is not None:
         artifact_root.mkdir(parents=True, exist_ok=True)
         stem = f"{gate_id.replace('.', '_')}-{age_days}"
@@ -92,6 +100,27 @@ def test_every_gate_requires_fresh_versioned_artifact_evidence(tmp_path):
     # Automatic template runtime and desktop qualification remain independent blockers.
     assert rows["starter_templates"]["score"] == 55
     assert report["overall"]["score"] == 55
+
+
+def test_legacy_soak_receipt_cannot_skip_core_vertical_slices(tmp_path):
+    receipt = _receipt("production.soak_golden", artifact_root=tmp_path)
+    receipt["benchmark_id"] = "unreal-5.8-five-project-300-second-soak-v1"
+    receipt["metrics"] = {
+        "representative_project_count": 5,
+        "qualified_template_ids": ["third_person/combat"],
+    }
+    artifact = Path(receipt["artifacts"][0])
+    artifact.write_text(json.dumps(receipt), encoding="utf-8")
+
+    report = build_unreal_parity_scorecard(tmp_path, receipts=[receipt])
+    production = next(
+        row for row in report["dimensions"] if row["dimension_id"] == "production_depth"
+    )
+    soak = next(
+        gate for gate in production["gates"] if gate["gate_id"] == "production.soak_golden"
+    )
+
+    assert soak["status"] == "blocked"
 
 
 def test_fresh_full_template_matrix_promotes_runtime_contracts_and_desktop_matrix(tmp_path, monkeypatch):

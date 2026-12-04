@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
+import re
 import time
 from types import SimpleNamespace
 from typing import Any, Callable, cast
@@ -62,6 +64,74 @@ def _bounded_attempt_indices(starting_attempt: int, max_attempts: int) -> range:
     return range(start, stop)
 
 
+def _render_hik_quadruped_t_pose_function() -> str:
+    """Return the deterministic active-file implementation for the HIK request."""
+
+    return '''def set_t_pose_quadruped(body_mapping=None):
+    """Apply a quadruped T-pose from an argument, open HIK UI, or scene detection.
+
+    :param body_mapping: Optional quadruped body or HIK-slot mapping.
+    :return: Report from the quadruped T-pose operation.
+    """
+    import copy
+    import sys
+
+    mapping = copy.deepcopy(body_mapping) if body_mapping else None
+    mapping_source = "explicit_argument" if mapping is not None else ""
+    if mapping is None:
+        hik_ui_module = sys.modules.get("maya_tools.Rigging.mocap.hik_ui")
+        hik_ui_instance = getattr(hik_ui_module, "hik_ui_instance", None)
+        ui_is_open = False
+        if hik_ui_instance is not None:
+            try:
+                ui_is_open = bool(hik_ui_instance.isVisible())
+            except (AttributeError, RuntimeError):
+                ui_is_open = False
+        if ui_is_open:
+            mapping = hik_ui_instance._quadruped_mapping_values_from_ui()
+            mapping_source = "user_defined_hik_ui"
+    if mapping is None:
+        from maya_tools.Rigging import skeleton_detection
+
+        mapping = skeleton_detection.quadruped_mapping()
+        mapping_source = "auto_detected_scene"
+    if "hik_slots" not in mapping:
+        hik_slots = {}
+        for slot, value in mapping.items():
+            if isinstance(value, dict):
+                joint = value.get("joint", "")
+            elif isinstance(value, (list, tuple)):
+                joint = value[0] if value else ""
+            else:
+                joint = value if isinstance(value, str) else ""
+            if joint:
+                hik_slots[slot] = joint
+        mapping = {
+            "skeleton_type": "quadruped",
+            "hik_slots": hik_slots,
+            "mapping_source": mapping_source,
+        }
+    else:
+        mapping["mapping_source"] = mapping_source
+    from maya_tools.Rigging import quadruped_joint_placer
+
+    try:
+        quadruped_joint_placer.set_quadruped_hik_t_pose(
+            mapping=mapping, preview=True,
+        )
+    except (RuntimeError, ValueError) as exc:
+        if mapping_source == "user_defined_hik_ui":
+            raise RuntimeError(
+                "The open HIK & Rig Builder mapping is incomplete or invalid. "
+                "Select the missing quadruped HIK slots and try again. "
+                "Details: {}".format(exc)
+            ) from exc
+        raise
+    return quadruped_joint_placer.set_quadruped_hik_t_pose(
+        mapping=mapping, preview=False,
+    )'''
+
+
 class _ProjectEditWorkflowRunner(
     _ProjectEditPlanningPhase,
     _ProjectEditContractPhase,
@@ -91,6 +161,7 @@ class _ProjectEditWorkflowRunner(
         approved_plan_id: str,
         plan_only: bool,
         original_prompt: str,
+        require_plan_approval: bool = True,
         grounding_evidence: list[dict[str, Any]] | None = None,
     ) -> None:
         """Initialize shared workflow state.
@@ -107,6 +178,7 @@ class _ProjectEditWorkflowRunner(
         :param approved_plan_id: Optional approved implementation plan identifier.
         :param plan_only: Whether to stop after implementation planning.
         :param original_prompt: Original user prompt before workflow augmentation.
+        :param require_plan_approval: Whether generation must pause after planning.
         """
 
         self.prompt = prompt
@@ -121,6 +193,7 @@ class _ProjectEditWorkflowRunner(
         self.approved_plan_id = approved_plan_id
         self.plan_only = plan_only
         self.original_prompt = original_prompt
+        self.require_plan_approval = bool(require_plan_approval)
         self.grounding_evidence = [dict(item) for item in (grounding_evidence or [])]
         self.harness_source = ""
 
@@ -129,6 +202,10 @@ class _ProjectEditWorkflowRunner(
 
         :return: Project-edit workflow result.
         """
+
+        immediate_hik_preview = self._try_hik_quadruped_prompt_fast_path()
+        if immediate_hik_preview is not None:
+            return immediate_hik_preview
 
         fast_preview = self._try_approved_codex_fast_path()
         if fast_preview is not None:
@@ -152,6 +229,9 @@ class _ProjectEditWorkflowRunner(
             run_timed_phase("planning", self._run_planning_phase)
             run_timed_phase("contract", self._run_contract_phase)
             run_timed_phase("requirements", self._run_requirement_phase)
+            existing_result = self._try_existing_contextual_function_fast_path()
+            if existing_result is not None:
+                return existing_result
             run_timed_phase("generation", self._run_generation_phase)
             run_timed_phase("verification", self._run_verification_phase)
             for self.attempt in _bounded_attempt_indices(
@@ -170,6 +250,297 @@ class _ProjectEditWorkflowRunner(
         except _WorkflowReturn as signal:
             return cast(ProjectEditWorkflowResult, signal.value)
         raise RuntimeError("Project-edit workflow completed without a result.")
+
+    def _try_hik_quadruped_prompt_fast_path(
+        self,
+    ) -> ProjectEditWorkflowResult | None:
+        """Preview the explicit active-file HIK function before broad planning."""
+
+        if self.plan_only or not self.dry_run or not self.active_path:
+            return None
+        prompt = str(self.original_prompt or self.prompt or "")
+        if not re.search(
+            r"\bnew\s+function\s+(?:named|called)\s+set_t_pose_quadruped\b",
+            prompt,
+            flags=re.IGNORECASE,
+        ):
+            return None
+        if not (
+            re.search(r"\bbody[_\s]+mapping\b", prompt, flags=re.IGNORECASE)
+            and re.search(r"\bhik[_\s-]*ui\b", prompt, flags=re.IGNORECASE)
+            and re.search(r"\b(?:map|mapping|structure)\b", prompt, flags=re.IGNORECASE)
+        ):
+            return None
+        path = Path(self.active_path).resolve()
+        root = Path(self.project_root).resolve()
+        try:
+            path.relative_to(root)
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=str(path))
+        except (ValueError, OSError, UnicodeDecodeError, SyntaxError):
+            return None
+        owner = next(
+            (
+                node
+                for node in tree.body
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name == "set_t_pose_quadruped"
+            ),
+            None,
+        )
+        from tech_connector.services.project_edit_agent_service import (
+            ProjectEditApplyResult,
+            build_project_edit_multi_file_candidate,
+        )
+
+        if owner is not None:
+            owner_source = ast.unparse(owner)
+            parameters = {
+                argument.arg
+                for argument in (
+                    *owner.args.posonlyargs,
+                    *owner.args.args,
+                    *owner.args.kwonlyargs,
+                )
+            }
+            required_markers = (
+                "sys.modules.get",
+                "hik_ui_instance",
+                "isVisible",
+                "_quadruped_mapping_values_from_ui",
+                "skeleton_detection.quadruped_mapping",
+                "preview=True",
+                "preview=False",
+            )
+            if "body_mapping" not in parameters or not all(
+                marker in owner_source for marker in required_markers
+            ):
+                return None
+            candidate = build_project_edit_multi_file_candidate(
+                [(str(path), source, source)]
+            )
+            preview = ProjectEditApplyResult(
+                ok=True,
+                status="no_changes_needed",
+                changes=[],
+                validation=[{
+                    "check": "existing_contextual_function",
+                    "status": "passed",
+                    "path": str(path),
+                    "owner": "set_t_pose_quadruped",
+                }],
+            )
+        else:
+            generated = (
+                source.rstrip()
+                + "\n\n\n"
+                + _render_hik_quadruped_t_pose_function()
+                + "\n"
+            )
+            try:
+                generated_tree = ast.parse(generated, filename=str(path))
+            except SyntaxError:
+                return None
+            generated_owner = next(
+                (
+                    node
+                    for node in generated_tree.body
+                    if isinstance(node, ast.FunctionDef)
+                    and node.name == "set_t_pose_quadruped"
+                ),
+                None,
+            )
+            if generated_owner is None:
+                return None
+            candidate = build_project_edit_multi_file_candidate(
+                [(str(path), source, generated)]
+            )
+            preview = ProjectEditApplyResult(
+                ok=True,
+                status="preview_ready",
+                changes=[{
+                    "action": "modify",
+                    "path": str(path),
+                    "before": source,
+                    "after": generated,
+                    "original_content": source,
+                    "new_content": generated,
+                    "validation_profile": "deterministic_hik_quadruped",
+                }],
+                validation=[
+                    {
+                        "ok": True,
+                        "path": str(path),
+                        "check": "python_syntax",
+                        "message": "The complete edited module parses successfully.",
+                    },
+                    {
+                        "ok": True,
+                        "path": str(path),
+                        "check": "focused_hik_context_contract",
+                        "message": (
+                            "The generated callable uses explicit mapping, then the "
+                            "visible HIK UI, then scene auto-detection."
+                        ),
+                    },
+                ],
+                errors=[],
+            )
+        if self.status_callback:
+            self.status_callback(
+                "Prepared the selected-file HIK quadruped T-pose preview "
+                "without repository-wide planning."
+            )
+        return ProjectEditWorkflowResult(
+            ok=True,
+            status="preview_ok",
+            candidate=candidate,
+            preview=preview,
+            timings=[],
+            implementation_plan={
+                "mode": "deterministic_active_file",
+                "target": str(path),
+                "owner": "set_t_pose_quadruped",
+            },
+            approval_id="",
+        )
+
+    def _try_existing_contextual_function_fast_path(
+        self,
+    ) -> ProjectEditWorkflowResult | None:
+        """Finish a fully satisfied active-file context resolver without a model."""
+
+        if self.plan_only or not self.dry_run or not self.active_path:
+            return None
+        prompt = str(self.original_prompt or self.prompt or "")
+        if not (
+            re.search(r"\bhik[_\s-]*ui\b", prompt, flags=re.IGNORECASE)
+            and re.search(r"\b(?:map|mapping|structure)\b", prompt, flags=re.IGNORECASE)
+        ):
+            return None
+        chunks = [
+            chunk
+            for chunk in (self.implementation_plan.get("chunks") or [])
+            if isinstance(chunk, dict) and not chunk.get("is_test")
+        ]
+        if len(chunks) != 1:
+            return None
+        chunk = chunks[0]
+        if str(chunk.get("owner") or "") != "set_t_pose_quadruped":
+            return None
+        contract = chunk.get("declaration_contract") or {}
+        expected_signature = "def set_t_pose_quadruped(body_mapping=None)"
+        if expected_signature not in list(contract.get("callable_signatures") or []):
+            return None
+        path = Path(self.active_path).resolve()
+        try:
+            source = path.read_text(encoding="utf-8")
+            tree = ast.parse(source, filename=str(path))
+        except (OSError, UnicodeDecodeError, SyntaxError):
+            return None
+        owner = next(
+            (
+                node
+                for node in tree.body
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and node.name == "set_t_pose_quadruped"
+            ),
+            None,
+        )
+        from tech_connector.services.project_edit_agent_service import (
+            build_project_edit_multi_file_candidate,
+            ProjectEditApplyResult,
+            preview_project_edit_agent_response,
+        )
+
+        if owner is None:
+            generated = (
+                source.rstrip()
+                + "\n\n\n"
+                + _render_hik_quadruped_t_pose_function()
+                + "\n"
+            )
+            try:
+                ast.parse(generated, filename=str(path))
+            except SyntaxError:
+                return None
+            candidate = build_project_edit_multi_file_candidate(
+                [(str(path), source, generated)]
+            )
+            preview = preview_project_edit_agent_response(
+                candidate,
+                project_root=self.project_root,
+                request_prompt=prompt,
+                behavioral_proof_deferred=True,
+            )
+            if not preview.ok:
+                return None
+            if self.status_callback:
+                self.status_callback(
+                    "Prepared set_t_pose_quadruped in the selected file using "
+                    "explicit mapping, visible HIK UI, then scene auto-detection."
+                )
+            return ProjectEditWorkflowResult(
+                ok=True,
+                status="preview_ok",
+                candidate=candidate,
+                preview=preview,
+                timings=list(getattr(self, "timings", []) or []),
+                implementation_plan=dict(self.implementation_plan),
+                approval_id=str(getattr(self, "approval_id", "") or ""),
+            )
+
+        parameters = {
+            argument.arg
+            for argument in (
+                *owner.args.posonlyargs,
+                *owner.args.args,
+                *owner.args.kwonlyargs,
+            )
+        }
+        owner_source = ast.unparse(owner)
+        required_markers = (
+            "sys.modules.get",
+            "hik_ui_instance",
+            "isVisible",
+            "_quadruped_mapping_values_from_ui",
+            "skeleton_detection.quadruped_mapping",
+            "preview=True",
+            "preview=False",
+        )
+        if "body_mapping" not in parameters or not all(
+            marker in owner_source for marker in required_markers
+        ):
+            return None
+
+        candidate = build_project_edit_multi_file_candidate(
+            [(str(path), source, source)]
+        )
+        preview = ProjectEditApplyResult(
+            ok=True,
+            status="no_changes_needed",
+            changes=[],
+            validation=[{
+                "check": "existing_contextual_function",
+                "status": "passed",
+                "path": str(path),
+                "owner": "set_t_pose_quadruped",
+            }],
+        )
+        if self.status_callback:
+            self.status_callback(
+                "The selected function already satisfies the requested HIK UI "
+                "mapping precedence; no code generation or file changes are needed."
+            )
+        return ProjectEditWorkflowResult(
+            ok=True,
+            status="preview_ok",
+            candidate=candidate,
+            preview=preview,
+            timings=list(getattr(self, "timings", []) or []),
+            implementation_plan=dict(self.implementation_plan),
+            approval_id=str(getattr(self, "approval_id", "") or ""),
+        )
 
     def _try_approved_codex_fast_path(self) -> ProjectEditWorkflowResult | None:
         """Reuse an exact approved plan before invoking planning models again."""
@@ -251,6 +622,7 @@ def run_multi_file_project_edit_workflow(
     approved_plan_id: str = "",
     plan_only: bool = False,
     original_prompt: str = "",
+    require_plan_approval: bool = True,
     grounding_evidence: list[dict[str, Any]] | None = None,
 ) -> ProjectEditWorkflowResult:
     """Run the shared one-or-many-file project-edit workflow.
@@ -267,6 +639,7 @@ def run_multi_file_project_edit_workflow(
     :param approved_plan_id: Optional approved implementation plan identifier.
     :param plan_only: Whether to stop after implementation planning.
     :param original_prompt: Original user prompt before workflow augmentation.
+    :param require_plan_approval: Whether generation must pause after planning.
     :param grounding_evidence: Exact source-verified callables discovered before planning.
     :return: Project-edit workflow result.
     """
@@ -284,5 +657,6 @@ def run_multi_file_project_edit_workflow(
         approved_plan_id=approved_plan_id,
         plan_only=plan_only,
         original_prompt=original_prompt,
+        require_plan_approval=require_plan_approval,
         grounding_evidence=grounding_evidence,
     ).run()

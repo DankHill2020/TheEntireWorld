@@ -4040,7 +4040,11 @@ def _describe_top_level_symbols(
             for node in tree.body
             if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
         ]
-        descriptions.append(f"{Path(path).name}=[{', '.join(symbols)}]")
+        visible = symbols[:12]
+        suffix = f", ... +{len(symbols) - len(visible)}" if len(symbols) > len(visible) else ""
+        descriptions.append(
+            f"{Path(path).name}=[{', '.join(visible)}{suffix}]"
+        )
     return "; ".join(descriptions)
 
 

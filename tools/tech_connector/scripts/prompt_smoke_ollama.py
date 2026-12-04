@@ -11,6 +11,7 @@ import time
 import urllib.request
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -167,6 +168,9 @@ def _post_ollama_streamed(
         final_data.setdefault("done", False)
         final_data["stopped_by_timeout"] = True
         final_data["timeout_error"] = str(exc)
+        final_data["timeout_elapsed_seconds"] = max(
+            1, int(round(time.perf_counter() - started))
+        )
     final_data["message"] = {"content": "".join(content_parts)}
     return final_data, first_token_ms
 
@@ -210,9 +214,13 @@ def _assess_output(
         return "poor", ["empty_or_too_short"]
     if "[project search error]" in lower or "unable to open database" in lower:
         return "poor", ["project_index_error"]
-    if str(result_type or "").casefold() == "project_edit_plan":
+    normalized_result_type = str(result_type or "").casefold()
+    if normalized_result_type == "project_edit_plan":
         return "good", ["validated_safe_edit_plan"]
-    if _is_code_generation_request(prompt):
+    if (
+        _is_code_generation_request(prompt)
+        and normalized_result_type != "target_discovery_preview"
+    ):
         contract_failures = _requested_code_contract_failures(prompt, text)
         if not contract_failures:
             return "good", ["complete_code_contract"]
@@ -226,7 +234,10 @@ def _assess_output(
         notes.append("structured")
     if "which file should i modify" in lower or "could not find a confident edit target" in lower:
         notes.append("actionable_clarification")
-    if "what functions" in prompt.lower() and ("create_" in text or "function" in lower):
+    if (
+        re.search(r"\bwhat\b.{0,40}\bfunctions?\b", prompt.lower())
+        and ("create_" in lower or "function" in lower)
+    ):
         notes.append("answers_function_query")
     if "inspect" in prompt.lower() and ("found" in lower or "check" in lower or "search" in lower):
         notes.append("addresses_inspection")
@@ -248,6 +259,12 @@ def _is_code_generation_request(prompt: str) -> bool:
         re.search(r"\b(class|code|dialog|function|method|script|ui|widget)\b", lower)
     )
     return has_generation_verb and has_code_artifact
+
+
+def _requires_standalone_code_output(prompt: str, route: str) -> bool:
+    """Return whether this smoke lane owns complete code generation."""
+
+    return _is_code_generation_request(prompt) and route != "target_discovery"
 
 
 def _requested_code_contract_failures(prompt: str, output_text: str) -> list[str]:
@@ -280,8 +297,16 @@ def _requested_code_contract_failures(prompt: str, output_text: str) -> list[str
             flags=re.IGNORECASE,
         )
     )
+    # A descriptive phrase such as "existing Maya rigging function" does not
+    # name a declaration called ``rigging``.  Only treat the prefix form as an
+    # exact symbol contract when it is unambiguously identifier-like.  Plain
+    # names remain supported by the explicit "function named foo" form above.
     requested_callables.update(
-        re.findall(r"\b([A-Za-z_]\w*)\s+(?:function|method|callable)\b", prompt)
+        name
+        for name in re.findall(
+            r"\b([A-Za-z_]\w*_[A-Za-z0-9_]*)\s+(?:function|method|callable)\b",
+            prompt,
+        )
     )
     requested_callables = {
         name
@@ -456,7 +481,10 @@ def _score_result(
     for required in case.must_include or []:
         if str(required).lower() not in lower:
             failures.append(f"missing_required_text_{required}")
-    if str(result_type or "").casefold() != "project_edit_plan":
+    if (
+        str(result_type or "").casefold() != "project_edit_plan"
+        and route != "target_discovery"
+    ):
         failures.extend(_requested_code_contract_failures(case.prompt, output_text))
     return not failures, failures
 
@@ -645,6 +673,34 @@ def _headless_editor_context(
     )
 
 
+def _target_discovery_preview(question: str, active_path: str) -> SimpleNamespace:
+    """Ground synthesis smoke cases without executing the full edit workflow.
+
+    The production edit workflow already invokes its configured model and may
+    perform several bounded repair passes. Running it here and then invoking
+    Ollama again measures duplicate generation rather than prompt routing,
+    context retrieval, and synthesis latency.
+    """
+
+    from tech_connector.services.project_service import (
+        discover_edit_targets,
+        format_edit_target_context,
+    )
+
+    discovery = discover_edit_targets(question, active_path=active_path, limit=8)
+    return SimpleNamespace(
+        action="answer",
+        label="Edit Target Discovery",
+        text=format_edit_target_context(discovery),
+        prompt="",
+        metadata={
+            "engine_path": "prompt_smoke.target_discovery_preview",
+            "result_type": "target_discovery_preview",
+            "discovery": discovery,
+        },
+    )
+
+
 def _compact_editor_evidence(
     context: dict[str, Any],
     *,
@@ -710,7 +766,13 @@ def run_prompt(
             },
         },
     )
-    engine_result = RequestEngine(progress=lambda _event: None, activity=lambda _event: None).process(context)
+    synthesis_requested = bool(force_ollama) or (case.llm_mode or "").lower() in {
+        "required", "synthesis", "force", "must",
+    }
+    if decision.route == "target_discovery" and synthesis_requested:
+        engine_result = _target_discovery_preview(prompt, active_path)
+    else:
+        engine_result = RequestEngine(progress=lambda _event: None, activity=lambda _event: None).process(context)
     deterministic_ms = int((time.perf_counter() - started) * 1000)
 
     model_route = AIRouter().route_prompt(
@@ -758,7 +820,14 @@ def run_prompt(
             installed_models,
             model_tier=budget.model_tier,
         )
-        standalone_code_request = _is_code_generation_request(prompt)
+        # Target-discovery smoke cases qualify routing, retrieval, and grounded
+        # synthesis. The full edit workflow has its own generation/validation
+        # qualification and intentionally is not executed here, so do not ask
+        # a second model call to fabricate a complete patch from preview-only
+        # evidence.
+        standalone_code_request = _requires_standalone_code_output(
+            prompt, decision.route
+        )
         if active_context_guidance:
             system_prompt = (
                 "You are the Tech Connector active-editor evaluator. Treat the prepared editor "
@@ -779,7 +848,8 @@ def run_prompt(
                 "You are the Tech Connector local prompt evaluator. Answer from the provided project/route facts. "
                 "Be concise, concrete, and do not invent files or APIs. "
                 "If a Best target path is provided, treat it as the primary candidate unless the user explicitly asked for a different layer. "
-                "If Indexed symbols are provided, treat the first symbol under the Best target as the primary callable unless it is clearly unsuitable."
+                "If Indexed symbols are provided, treat the first symbol under the Best target as the primary callable unless it is clearly unsuitable. "
+                "When candidates include numeric relevance scores, recommend the highest-scoring candidate; never choose a lower score without explicit contradictory evidence."
             )
         grounding = _grounding_packet(engine_result, prompt)
         response_contract = (
@@ -816,6 +886,7 @@ def run_prompt(
             effective_timeout = max(timeout, budget.timeout_seconds)
             if case_timeout:
                 effective_timeout = min(effective_timeout, case_timeout)
+            code_output_tokens = 768 if standalone_code_request else 384
             data, ollama_first_token_ms = _post_ollama_streamed(
                 ollama_model,
                 system_prompt,
@@ -825,13 +896,30 @@ def run_prompt(
                 # unbounded plan restatement measures verbosity rather than
                 # interactive reliability. The production router may use a
                 # larger budget when the user asks for full generation.
-                num_predict=min(budget.num_predict, 384),
+                num_predict=min(budget.num_predict, code_output_tokens),
                 timeout=effective_timeout,
             )
+            # A connection that produced no token is safe to retry once. This
+            # covers an Ollama worker/model activation stall without repeating
+            # or merging a partially generated answer.
+            if data.get("stopped_by_timeout") and not str(
+                (data.get("message") or {}).get("content") or ""
+            ).strip():
+                data, ollama_first_token_ms = _post_ollama_streamed(
+                    ollama_model,
+                    system_prompt,
+                    user_prompt,
+                    num_ctx=budget.num_ctx,
+                    num_predict=min(budget.num_predict, code_output_tokens),
+                    timeout=effective_timeout,
+                )
             ollama_ms = int((time.perf_counter() - model_started) * 1000)
             output_text = ((data.get("message") or {}).get("content") or "").strip()
             if data.get("stopped_by_timeout"):
-                suffix = f"\n\n[OLLAMA STOPPED BY TIMEOUT after {effective_timeout}s]"
+                elapsed_timeout = int(
+                    data.get("timeout_elapsed_seconds") or effective_timeout
+                )
+                suffix = f"\n\n[OLLAMA STOPPED BY TIMEOUT after {elapsed_timeout}s]"
                 output_text = f"{output_text}{suffix}" if output_text else suffix.strip()
             prompt_eval_count = int(data.get("prompt_eval_count") or 0)
             eval_count = int(data.get("eval_count") or 0)
@@ -1080,7 +1168,17 @@ def main() -> int:
             model_tier="standard",
         )
         print(f"[prompt-smoke] Pre-warming local model {warm_model}.", flush=True)
-        warm_ollama_model(warm_model, ollama_keep_alive(warm_settings))
+        warmed = warm_ollama_model(
+            warm_model,
+            ollama_keep_alive(warm_settings),
+            timeout_seconds=min(20.0, max(5.0, float(args.timeout))),
+        )
+        if not warmed:
+            print(
+                "[prompt-smoke] Model warm-up did not complete; continuing with "
+                "bounded per-request activation.",
+                flush=True,
+            )
     print(
         f"[prompt-smoke] Starting {total_runs} case run(s) with model={args.model}; "
         "completed cases are checkpointed immediately.",

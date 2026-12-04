@@ -9,7 +9,10 @@ from tech_connector.scripts.prompt_smoke_ollama import (
     _enforce_engine_action_success,
     _force_synthesis_cases,
     _post_ollama_streamed,
+    _requested_code_contract_failures,
+    _requires_standalone_code_output,
     _score_result,
+    _target_discovery_preview,
     _write_incremental_reports,
 )
 
@@ -132,3 +135,69 @@ def test_validated_project_edit_plan_is_not_mistaken_for_generated_code():
 
     assert passed is True
     assert failures == []
+
+
+def test_descriptive_function_phrase_is_not_mistaken_for_exact_callable_name():
+    output = """```python
+class RigDialog:
+    def build(self):
+        return True
+```"""
+
+    failures = _requested_code_contract_failures(
+        "Build a Maya UI around an existing rigging function.", output
+    )
+
+    assert "missing_requested_callable_rigging" not in failures
+
+
+def test_explicit_snake_case_function_contract_is_still_enforced():
+    failures = _requested_code_contract_failures(
+        "Write a set_t_pose_quadruped function.",
+        "```python\ndef other():\n    return True\n```",
+    )
+
+    assert "missing_requested_callable_set_t_pose_quadruped" in failures
+
+
+def test_target_discovery_smoke_does_not_duplicate_full_code_generation():
+    prompt = "Find an existing rigging function and build a Maya UI around it."
+
+    assert _requires_standalone_code_output(prompt, "target_discovery") is False
+    assert _requires_standalone_code_output(prompt, "passthrough") is True
+
+    passed, failures = _score_result(
+        case=PromptEvalCase(
+            id="preview", prompt=prompt, min_usability="mixed", llm_mode="required"
+        ),
+        route="target_discovery",
+        deterministic_ms=1,
+        prompt_build_ms=1,
+        ollama_first_token_ms=1,
+        ollama_ms=1,
+        total_ms=3,
+        output_text="Use the indexed build_rig callable in rig.py.",
+        usability="mixed",
+        result_type="target_discovery_preview",
+    )
+    assert passed is True
+    assert failures == []
+
+
+def test_target_discovery_preview_does_not_execute_project_edit_workflow(monkeypatch):
+    discovery = {
+        "project_roots": ["C:/project"], "scope": "project", "active_path": "C:/project/a.py",
+        "terms": ["rig"], "confidence": "high",
+        "best_target": {"path": "C:/project/rig.py", "score": 100},
+        "candidates": [{"path": "C:/project/rig.py", "score": 100, "symbols": [], "chunks": []}],
+    }
+    monkeypatch.setattr(
+        "tech_connector.services.project_service.discover_edit_targets",
+        lambda *_args, **_kwargs: discovery,
+    )
+
+    result = _target_discovery_preview("Build a rig UI", "C:/project/a.py")
+
+    assert result.action == "answer"
+    assert result.metadata["discovery"] == discovery
+    assert "C:/project/rig.py" in result.text

@@ -12,6 +12,7 @@ from typing import Any, Mapping
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
+from tech_connector.game_engine.runtime.physics_product_runtime_service import execute_physics_product
 
 
 PHYSICS_PRODUCT_SCHEMA = "tech_connector.physics_product.v1"
@@ -126,6 +127,12 @@ class PhysicsProductService:
         return self.database.store_derived(asset_id, f"physics_product:{platform}:{quality}", encoded,
                                            metadata={"type_id": record.asset_type, "platform": platform, "quality": quality},
                                            extension=".tcphysicsproduct")
+
+    def execute(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        record = self._require(asset_id)
+        errors = [issue.message for issue in self.validate(asset_id) if issue.severity == "error"]
+        if errors: raise ValueError("Physics product is not executable: " + " ".join(errors))
+        return execute_physics_product(record.asset_type, self.properties(asset_id), context)
 
     def rebuild_dependencies(self, asset_id: str) -> tuple[tuple[str, str], ...]:
         record = self._require(asset_id)

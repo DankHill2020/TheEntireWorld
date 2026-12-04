@@ -225,6 +225,40 @@ def render_structured_interaction_summary(metadata: dict[str, Any] | None) -> st
         blocks.append(plan_text)
     if result_text:
         blocks.append(result_text)
+    capability = metadata.get("capability_experience")
+    if isinstance(capability, dict) and capability:
+        lines = ["Capability Preview", str(capability.get("headline") or "Ready")]
+        chips = []
+        for chip in capability.get("context_chips") or []:
+            if not isinstance(chip, dict):
+                continue
+            confidence = round(float(chip.get("confidence") or 0.0) * 100)
+            lock = " locked" if chip.get("locked") else ""
+            chips.append(f"{chip.get('label')}: {chip.get('value')} ({confidence}%{lock})")
+        if chips:
+            lines.append("Context: " + " | ".join(chips))
+        for index, step in enumerate(capability.get("steps") or [], start=1):
+            if isinstance(step, dict):
+                lines.append(f"{index}. {step.get('label') or step.get('capability_id')}")
+        effects = [str(item) for item in capability.get("effects") or []]
+        if effects:
+            lines.append("Effects: " + ", ".join(effects))
+        lines.append("Safety: " + (
+            "approval required before changes" if capability.get("requires_approval") else "read-only / direct"
+        ))
+        lines.append("Trust: " + str(capability.get("trust") or "unknown").replace("_", " "))
+        if capability.get("target_lock"):
+            lines.append("Target lock: active; changing files, symbols, or scene targets requires a new review.")
+        if str(metadata.get("result_type") or "") == "capability_program_preview":
+            lines.append("Action: [Review & Apply](action://capability_apply) · [Cancel](action://capability_cancel)")
+        else:
+            lines.append("Action: " + str(capability.get("apply_label") or "Run"))
+        receipt = metadata.get("capability_receipt")
+        if isinstance(receipt, dict):
+            lines.append("Result: " + str(receipt.get("status") or "unknown").replace("_", " "))
+            if receipt.get("undo"):
+                lines.append("Undo: available")
+        blocks.append("\n".join(lines))
     return "\n\n".join(blocks)
 
 

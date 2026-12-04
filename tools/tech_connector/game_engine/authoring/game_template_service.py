@@ -37,11 +37,15 @@ from tech_connector.game_engine.authoring.game_experience_service import (
     attach_game_experience,
     create_game_experience_profile,
 )
+from tech_connector.game_engine.authoring.game_template_upgrade_service import (
+    first_person_viewmodel_entities,
+)
 from tech_connector.game_engine.authoring.presentation_profile_service import (
     compile_presentation_plan,
     create_presentation_profile,
     validate_presentation_profile,
 )
+from tech_connector.game_engine.rendering.lighting_profile_service import lighting_profile
 from tech_connector.game_engine.runtime.tc_player_build_service import compile_tcscene_for_runtime
 from tech_connector.game_engine.scene.federated_scene_service import load_federated_scene, save_federated_scene
 
@@ -49,6 +53,75 @@ from tech_connector.game_engine.scene.federated_scene_service import load_federa
 GAME_TEMPLATE_SCHEMA = "tech_connector.game_template_catalog.v1"
 GAME_TEMPLATE_RECEIPT_SCHEMA = "tech_connector.game_template_instantiation.v1"
 PLAY_READINESS_SCHEMA = "tech_connector.play_readiness.v1"
+
+_STARTER_TEMPLATE_ART = Path(__file__).resolve().parents[1] / "assets" / "starter_template_art"
+_TEMPLATE_TEXTURES = {
+    "stone": _STARTER_TEMPLATE_ART / "stone_tile_v1.png",
+    "arena_metal": _STARTER_TEMPLATE_ART / "arena_metal_tile_v1.png",
+    "platform_grass_stone": _STARTER_TEMPLATE_ART / "platform_grass_stone_tile_v1.png",
+    "scifi_panel": _STARTER_TEMPLATE_ART / "scifi_panel_tile_v1.png",
+    "asphalt": _STARTER_TEMPLATE_ART / "asphalt_road_tile_v1.png",
+}
+_STARTER_TEMPLATE_AUDIO = Path(__file__).resolve().parents[1] / "assets" / "starter_template_audio"
+_STARTER_TEMPLATE_EFFECTS = Path(__file__).resolve().parents[1] / "assets" / "starter_template_effects"
+_TEMPLATE_PRESENTATION_ASSETS = {
+    ("third_person", "none"): (
+        _STARTER_TEMPLATE_AUDIO / "adventure_ridge_theme_v1.wav",
+        _STARTER_TEMPLATE_EFFECTS / "adventure_beacon_fx_v1.json",
+    ),
+    ("first_person", "arena_shooter"): (
+        _STARTER_TEMPLATE_AUDIO / "reactor_arena_theme_v1.wav",
+        _STARTER_TEMPLATE_EFFECTS / "arena_combat_fx_v1.json",
+    ),
+    ("fighting", "versus"): (
+        _STARTER_TEMPLATE_AUDIO / "versus_stage_theme_v1.wav",
+        _STARTER_TEMPLATE_EFFECTS / "versus_impact_fx_v1.json",
+    ),
+    ("side_scroller", "platformer"): (
+        _STARTER_TEMPLATE_AUDIO / "canopy_run_theme_v1.wav",
+        _STARTER_TEMPLATE_EFFECTS / "canopy_motion_fx_v1.json",
+    ),
+    ("vehicle", "time_trial"): (
+        _STARTER_TEMPLATE_AUDIO / "switchback_circuit_theme_v1.wav",
+        _STARTER_TEMPLATE_EFFECTS / "switchback_race_fx_v1.json",
+    ),
+}
+_TEMPLATE_RUNTIME_FEEDBACK = {
+    ("third_person", "none"): {
+        "pickup": "PickupCollected:", "objective_complete": "PickupCollected:",
+        "fall": "CharacterReset:", "respawn": "CharacterReset:",
+        "pickup_burst": "PickupCollected:", "objective_pulse": "PickupCollected:",
+        "respawn_flash": "CharacterReset:",
+    },
+    ("first_person", "arena_shooter"): {
+        "weapon_fire": "WeaponFired:", "weapon_reload": "WeaponReloaded:",
+        "enemy_hit": "EnemyHit:", "player_hit": "PlayerDamaged:",
+        "respawn": "PlayerRespawned:", "match_end": "MatchEnded:",
+        "muzzle_flash": "WeaponFired:", "impact_spark": "EnemyHit:",
+        "damage_vignette": "PlayerDamaged:", "respawn_flash": "PlayerRespawned:",
+    },
+    ("fighting", "versus"): {
+        "round_start": "FightingRoundStarted", "hit_light": "FightingHit:",
+        "hit_heavy": "FightingHit:", "guard": "FightingGuard:",
+        "throw": "FightingThrow:", "knockout": "FightingRoundWon:",
+        "hit_spark": "FightingHit:", "guard_flash": "FightingGuard:",
+        "camera_shake": "FightingHit:", "knockout_freeze": "FightingRoundWon:",
+    },
+    ("side_scroller", "platformer"): {
+        "jump": "CharacterJump:", "dash": "CharacterDash:", "coin": "PickupCollected:",
+        "fall": "CharacterReset:", "respawn": "CharacterReset:",
+        "route_complete": "PickupCollected:", "dash_trail": "CharacterDash:",
+        "coin_burst": "PickupCollected:", "landing_dust": "CharacterJump:",
+        "route_complete_burst": "PickupCollected:",
+    },
+    ("vehicle", "time_trial"): {
+        "engine_idle": "RaceCheckpoint:", "engine_load": "RaceCheckpoint:",
+        "tire_scrub": "VehicleReset:", "checkpoint": "RaceCheckpoint:",
+        "lap_complete": "RaceLapComplete:", "tire_dust": "RaceCheckpoint:",
+        "brake_light": "VehicleReset:", "checkpoint_flash": "RaceCheckpoint:",
+        "lap_complete_burst": "RaceLapComplete:",
+    },
+}
 
 
 @dataclass(frozen=True)
@@ -132,6 +205,7 @@ _TEMPLATES: tuple[GameTemplateVariant, ...] = (
     GameTemplateVariant(
         "playable_sandbox", "standard", "Playable Sandbox", "A safe, lit physics playground that starts in Play immediately.",
         "3d", ("sandbox", "action"), "third_person", "free_3d",
+        features=("character_movement", "jump", "orbit_camera", "physics_playground"),
     ),
     GameTemplateVariant(
         "third_person", "none", "Third Person", "Over-the-shoulder traversal with a reusable player prefab and basic scene geometry.",
@@ -166,7 +240,7 @@ _TEMPLATES: tuple[GameTemplateVariant, ...] = (
     GameTemplateVariant(
         "first_person", "survival_horror", "First Person — Survival Horror", "A dark traversal level with flashlight, automatic doors, sprint stamina, and stamina UI.",
         "3d", ("action", "horror"), "first_person", "free_3d", maturity="preview", unreal_variant="Survival Horror",
-        features=("character_movement", "jump", "first_person_camera", "flashlight", "automatic_doors", "sprint_stamina", "stamina_ui", "horror_lighting"),
+        features=("character_movement", "jump", "first_person_camera", "first_person_body", "flashlight", "automatic_doors", "sprint_stamina", "stamina_ui", "horror_lighting"),
     ),
     GameTemplateVariant(
         "side_scroller", "platformer", "Side Scroller — Platformer", "A constrained movement plane with a side-on camera and platforming assists.",
@@ -529,6 +603,7 @@ class GameTemplateService:
             self._author_level(
                 level.asset_id, recipe, style, player.asset_id, inputs.asset_id,
                 locomotion.asset_id, physics.asset_id, character, quality,
+                platform=platform,
                 behavior_tree_asset_id=behavior_tree_asset_id,
                 blackboard_asset_id=blackboard_asset_id,
                 environment_query_asset_id=environment_query_asset_id,
@@ -871,7 +946,8 @@ class GameTemplateService:
                     ))
             if recipe is not None and (recipe.template_id, recipe.variant_id) == ("first_person", "arena_shooter"):
                 missing_arena_runtime = sorted({
-                    "combat.weapon_state", "combat.weapon_inventory", "combat.weapon_pickup", "combat.fire_projectile",
+                    "combat.weapon_state", "combat.weapon_inventory", "combat.weapon_pickup",
+                    "combat.fire_penetrating_hitscan", "ai.react_to_damage",
                     "gameplay.proximity_interactions", "gameplay.arena_match", "gameplay.player_respawn",
                     "ai.chase", "ai.navigate_to", "ai.melee_attack", "ai.perception",
                     "ai.evaluate_environment_query", "ai.move_to_environment_query",
@@ -912,8 +988,9 @@ class GameTemplateService:
                     ))
             if recipe is not None and (recipe.template_id, recipe.variant_id) == ("third_person", "combat"):
                 missing_third_person_combat = sorted({
-                    "combat.target_lock", "combat.melee_combo", "combat.dodge",
-                    "ai.chase", "ai.melee_attack",
+                    "combat.target_lock", "combat.melee_sweep", "combat.dodge",
+                    "ai.chase", "ai.melee_attack", "ai.react_to_damage",
+                    "ai.respawn_enemy", "gameplay.player_respawn",
                 } - runtime_operations)
                 if missing_third_person_combat:
                     issues.append(_issue(
@@ -1074,6 +1151,7 @@ class GameTemplateService:
         character: StarterCharacterReceipt,
         quality: GameQualityProfile,
         *,
+        platform: str = "windows",
         behavior_tree_asset_id: str = "",
         blackboard_asset_id: str = "",
         environment_query_asset_id: str = "",
@@ -1141,8 +1219,38 @@ class GameTemplateService:
             ] = environment_query_asset_id
         runtime_world["motion_database"] = build_starter_motion_database(document)
         document.metadata["runtime_world"] = runtime_world
+        active_camera = next((
+            entity for entity in runtime_world.get("entities") or ()
+            if isinstance(entity, dict) and dict(entity.get("camera") or {}).get("active")
+        ), None)
+        if active_camera is not None:
+            camera_data = dict(active_camera.get("camera") or {})
+            camera_position = list(dict(active_camera.get("transform") or {}).get("position") or (0.0, 3.0, -12.0))
+            camera_target = list(camera_data.get("look_at") or (0.0, 1.0, 0.0))
+            if recipe.camera_mode == "side":
+                # The editor should open on a useful level-composition view,
+                # not a distant generic DCC camera. Runtime follow still takes
+                # over when Play starts.
+                camera_position = [7.0, 4.2, 18.0]
+                camera_target = [7.0, 1.6, 0.0]
+            document.viewport = {
+                **dict(document.viewport or {}),
+                "display_source": "compiled",
+                "coordinate_system": "maya",
+                "camera": {
+                    "eye": camera_position,
+                    "target": camera_target,
+                    "up": [0.0, 1.0, 0.0],
+                    "fov_degrees": float(camera_data.get("field_of_view", 58.0)),
+                    "aspect_ratio": 16.0 / 9.0,
+                    "near_clip": 0.1,
+                    "far_clip": 100000.0,
+                },
+            }
         if recipe.template_id not in {"blank", "vehicle", "virtual_reality", "handheld_ar"}:
-            default_character = attach_default_character(document, self.project_root)
+            default_character = attach_default_character(
+                document, self.project_root, quality=quality.profile_id, platform=platform,
+            )
             blobs.update(default_character["blobs"])
         save_federated_scene(record.source_path, document, blobs=blobs)
         self.database.register_asset(
@@ -1320,7 +1428,17 @@ def _input_properties(recipe: GameTemplateVariant) -> dict[str, Any]:
             "PlaceObject": ("button", "Touch1", "GamepadSouth"), "ResetARSession": ("button", "R", "GamepadWest"),
         },
     }
-    selected_variant_actions = variant_actions.get((recipe.template_id, recipe.variant_id), {})
+    selected_variant_actions = dict(variant_actions.get((recipe.template_id, recipe.variant_id), {}))
+    if (recipe.template_id, recipe.variant_id) in {
+        ("playable_sandbox", "standard"),
+        ("first_person", "none"),
+        ("third_person", "none"),
+        ("third_person", "platforming"),
+        ("third_person", "side_scroller"),
+        ("side_scroller", "platformer"),
+        ("pixel_platformer", "8bit"),
+    }:
+        selected_variant_actions.setdefault("Attack", ("button", "MouseLeft", "RightTrigger"))
     if selected_variant_actions:
         context.append({"id": "TemplateVariant", "priority": 10, "enabled": True})
     for name, (value_type, keyboard_key, gamepad_key) in selected_variant_actions.items():
@@ -1365,13 +1483,27 @@ def _player_entity(
         "name": "Player", "role": "player",
         "transform": {
             "position": [0.0, 0.04, 0.0],
-            "rotation": [-90.0, 0.0, 0.0] if character is not None else [0.0, 0.0, 0.0],
+            "rotation": (
+                [-90.0, 90.0, 0.0] if recipe.movement_mode == "plane_2d"
+                else [-90.0, 0.0, 0.0]
+            ) if character is not None else [0.0, 0.0, 0.0],
         },
         "render": {
             "mesh": mesh_source, "skin_binding": STARTER_SKIN_RUNTIME_ID if character is not None else "",
+            "material": character.material_asset_id if character is not None else "builtin:default_pbr",
             "material_asset_id": character.material_asset_id if character is not None else "",
             "base_color_texture": character.texture_source_path if character is not None else "",
             "base_color": [0.12, 0.48, 0.82], "roughness": 0.42, "metallic": 0.05,
+            "shading_model": (
+                "unlit" if character is not None and character.presentation_variant == "pixel_8bit"
+                else "subsurface_profile" if character is not None else "pbr"
+            ),
+            "subsurface_weight": 0.32 if character is not None and character.presentation_variant != "pixel_8bit" else 0.0,
+            "subsurface_color": [1.0, 0.61, 0.53],
+            "clear_coat": 0.12 if character is not None and character.presentation_variant != "pixel_8bit" else 0.0,
+            "clear_coat_roughness": 0.24, "sheen": 0.08, "anisotropy": 0.0,
+            "micro_normal_strength": 0.22 if character is not None else 0.0,
+            "detail_normal_strength": 0.35 if character is not None else 0.0,
             "presentation_variant": character.presentation_variant if character is not None else "proxy",
         },
         "rigid_body": {"mass": 80.0, "dynamic": True, "continuous_collision": True, "linear_damping": 0.08},
@@ -1422,16 +1554,53 @@ def _stalker_behavior_nodes() -> list[dict[str, Any]]:
     ]
 
 
+def _template_lighting_profile(recipe: GameTemplateVariant) -> str:
+    """Choose an art-directed shared lighting preset for each playable genre."""
+
+    key = (recipe.template_id, recipe.variant_id)
+    return {
+        ("blank", "none"): "studio_neutral",
+        ("playable_sandbox", "standard"): "daylight",
+        ("third_person", "none"): "golden_hour",
+        ("third_person", "combat"): "cinematic_teal_orange",
+        ("third_person", "platforming"): "anime_day",
+        ("third_person", "side_scroller"): "toon",
+        ("first_person", "none"): "daylight",
+        ("first_person", "arena_shooter"): "sci_fi",
+        ("first_person", "survival_horror"): "horror",
+        ("side_scroller", "platformer"): "toon",
+        ("pixel_platformer", "8bit"): "toon",
+        ("fighting", "versus"): "neon_night",
+        ("top_down", "none"): "overcast",
+        ("top_down", "strategy"): "midday_hard",
+        ("top_down", "twin_stick"): "sci_fi",
+        ("vehicle", "none"): "daylight",
+        ("vehicle", "time_trial"): "golden_hour",
+        ("vehicle", "offroad"): "desert",
+        ("virtual_reality", "standard"): "studio_softbox",
+        ("handheld_ar", "standard"): "daylight",
+    }.get(key, "daylight")
+
+
 def _runtime_world(
     recipe: GameTemplateVariant, visual_style: str, locomotion_controller_id: str,
     character: StarterCharacterReceipt, quality: GameQualityProfile,
 ) -> dict[str, Any]:
+    authored_lighting = lighting_profile(_template_lighting_profile(recipe))
+    lighting_rendering = deepcopy(dict(authored_lighting.rendering))
+    lighting_rendering["lighting_profile"] = authored_lighting.profile_id
+    lighting_sun = deepcopy(dict(authored_lighting.sun))
+    sky_color = list(lighting_rendering.get("sky_color") or (0.08, 0.18, 0.42))[:3]
+    sun_color = list(lighting_sun.get("color") or (1.0, 0.95, 0.86))[:3]
+    lighting_rendering["horizon_color"] = [
+        float(sky_color[index]) * 0.58 + float(sun_color[index]) * 0.42 for index in range(3)
+    ]
     camera_position = {
-        "first_person": [0.0, 1.65, 0.05], "side": [0.0, 3.0, -14.0],
+        "first_person": [0.0, 1.65, 0.05], "side": [0.0, 2.6, -8.5],
         "fighting": [0.0, 3.2, -13.0], "third_person": [0.0, 4.2, -9.5],
         "top_down": [0.0, 13.0, -7.0],
     }[recipe.camera_mode]
-    pixel = visual_style.casefold().startswith("pixel_")
+    pixel = visual_style.casefold().startswith("pixel_") or recipe.template_id == "pixel_platformer"
     native_motion_preview = pixel or quality.profile_id in {"high", "cinematic"}
     toon = visual_style.casefold() in {"toon", "vector_flat", "hand_painted", "low_poly", "retro_3d"}
     world = {
@@ -1444,6 +1613,7 @@ def _runtime_world(
         "save_slot": f"{recipe.template_id}_{recipe.variant_id}_autosave",
         "locomotion_controller_asset_id": str(locomotion_controller_id),
         "rendering": {
+            **lighting_rendering,
             "upscaler": "native" if native_motion_preview else "tc_temporal",
             "quality": "native" if native_motion_preview else {
                 "cinematic": "quality", "high": "quality", "balanced": "balanced",
@@ -1453,11 +1623,26 @@ def _runtime_world(
             "scalability": quality.scalability,
             "output_width": 320 if visual_style == "pixel_8bit" else quality.output_width,
             "output_height": 180 if visual_style == "pixel_8bit" else quality.output_height,
-            "sharpness": 0.0 if pixel else 0.18, "exposure": 1.05,
-            "lighting_model": "toon" if toon else "stylized_pbr",
-            "global_illumination": "probe", "dynamic_diffuse_gi": not pixel,
-            "sky_color": [0.12, 0.28, 0.58], "ground_color": [0.035, 0.05, 0.075],
-            "atmosphere_enabled": not pixel, "target_frame_ms": quality.target_frame_ms,
+            "sharpness": 0.0 if pixel else 0.18,
+            "lighting_model": "toon" if toon else lighting_rendering.get("lighting_model", "physically_based"),
+            "dynamic_diffuse_gi": not pixel and quality.profile_id in {"cinematic", "high"},
+            "target_frame_ms": quality.target_frame_ms,
+            "dynamic_resolution": quality.profile_id in {"balanced", "performance", "low_spec"},
+            "minimum_render_scale": 0.72 if quality.profile_id == "balanced" else 0.6,
+            "maximum_render_scale": 1.0,
+            "bloom_intensity": 0.0 if pixel else (0.22 if quality.profile_id == "cinematic" else 0.14),
+            "bloom_threshold": 1.05,
+            "color_saturation": 1.05 if not pixel else 1.0,
+            "color_contrast": 1.04 if not pixel else 1.0,
+            "vignette_intensity": 0.07 if not pixel else 0.0,
+            "realistic_sky": not pixel,
+            "cloud_coverage": 0.0 if pixel else (
+                0.68 if recipe.variant_id == "survival_horror" else
+                0.52 if recipe.variant_id in {"offroad", "time_trial"} else 0.42
+            ),
+            "cloud_density": 0.0 if pixel else 0.72,
+            "cloud_scale": 1.35,
+            "cloud_speed": 0.018,
         },
         "simulation": {
             "domain": "everyday", "meters_per_world_unit": 1.0,
@@ -1502,7 +1687,7 @@ def _runtime_world(
             },
             {
                 "name": "Sun", "role": "directional_light",
-                "light": {"direction": [-0.35, -1.0, 0.65], "color": [1.0, 0.96, 0.88], "intensity": 5.5, "casts_shadow": True},
+                "light": lighting_sun,
             },
         ],
         "begin_play": [
@@ -1512,7 +1697,8 @@ def _runtime_world(
         "tick": [
             {"node_id": "player_move", "operation": "character.move", "arguments": [
                 "Player", 7.4, 30.0, 38.0, 0.35, recipe.movement_mode,
-                0.25 if recipe.movement_mode != "plane_2d" else 0.0, 0.25, 45.0,
+                0.25 if recipe.movement_mode != "plane_2d" else 0.12, 0.3, 45.0,
+                "face_travel" if recipe.camera_mode == "side" else "directional",
             ]},
             {"node_id": "player_jump", "operation": "character.jump", "arguments": ["Player", 6.5, 0.1, 0.12]},
             {"node_id": "locomotion_animation", "operation": "animation.locomotion", "arguments": [
@@ -1530,10 +1716,11 @@ def _runtime_world(
                 "tc_crawl_forward_right", "tc_crawl_right", "tc_crawl_backward_right",
                 "tc_crawl_backward", "tc_crawl_backward_left", "tc_crawl_left",
                 "tc_crawl_forward_left",
+                "face_travel" if recipe.camera_mode == "side" else "directional",
             ]},
             {"node_id": "camera_follow", "operation": "camera.follow", "arguments": [
                 "RuntimeCamera", "Player", *({
-                    "first_person": [0.0, 0.7, 0.05], "side": [0.0, 2.2, -12.0],
+                    "first_person": [0.0, 0.7, 0.05], "side": [0.0, 1.6, -8.5],
                     "fighting": [0.0, 2.4, -11.0], "third_person": [0.0, 1.8, -4.2],
                     "top_down": [0.0, 12.0, -6.0],
                 }[recipe.camera_mode]), 1.0, 5.0 if recipe.camera_mode == "first_person" else 0.0, 14.0,
@@ -1543,6 +1730,15 @@ def _runtime_world(
     _apply_template_variant_defaults(world, recipe)
     if recipe.movement_mode == "plane_2d":
         world["movement_constraints"] = {"player": "Player", "locked_axis": "z", "plane_origin": 0.0}
+    if recipe.camera_mode == "side":
+        world["entities"] = [
+            entity for entity in world["entities"]
+            if entity.get("name") not in {"Ramp", "PhysicsCube"}
+        ]
+        ground = next(entity for entity in world["entities"] if entity.get("name") == "Ground")
+        ground["transform"] = {"position": [7.0, -0.5, 0.0], "scale": [36.0, 1.0, 6.0]}
+        camera = next(entity for entity in world["entities"] if entity.get("name") == "RuntimeCamera")
+        camera["camera"]["field_of_view"] = 50.0
     return world
 
 
@@ -1572,9 +1768,16 @@ def _template_contract(recipe: GameTemplateVariant) -> dict[str, Any]:
     requirements: dict[
         tuple[str, str], tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]]
     ] = {
+        ("playable_sandbox", "standard"): (
+            ("Attack",), ("enemy",), ("ai.chase", "ai.melee_attack", "ai.respawn_enemy"),
+        ),
+        ("first_person", "none"): (
+            ("Attack",), ("enemy",), ("ai.chase", "ai.melee_attack", "ai.respawn_enemy"),
+        ),
         ("first_person", "arena_shooter"): (
             ("Fire", "Aim", "Reload"), ("enemy", "weapon_pickup", "jump_pad", "player_spawn"),
-            ("combat.weapon_state", "combat.weapon_inventory", "combat.weapon_pickup", "combat.fire_projectile",
+            ("combat.weapon_state", "combat.weapon_inventory", "combat.weapon_pickup",
+            "combat.fire_penetrating_hitscan", "ai.react_to_damage",
             "gameplay.proximity_interactions", "gameplay.arena_match", "gameplay.player_respawn",
             "ai.chase", "ai.navigate_to", "ai.melee_attack", "ai.perception",
             "ai.evaluate_environment_query", "ai.move_to_environment_query",
@@ -1582,30 +1785,39 @@ def _template_contract(recipe: GameTemplateVariant) -> dict[str, Any]:
         ),
         ("first_person", "survival_horror"): (
             ("Flashlight", "Interact", "Sprint"),
-            ("flashlight", "automatic_door", "enemy", "navigation_obstacle"),
+            ("flashlight", "automatic_door", "enemy", "navigation_obstacle", "first_person_viewmodel"),
             ("survival.stamina", "light.toggle", "interaction.automatic_doors",
              "ai.perception", "ai.evaluate_behavior", "ai.guard_behavior"),
         ),
         ("third_person", "combat"): (
             ("Attack", "TargetLock", "Dodge"), ("enemy",),
-            ("combat.target_lock", "combat.melee_combo", "combat.dodge", "ai.chase", "ai.melee_attack"),
+            ("combat.target_lock", "combat.melee_sweep", "combat.dodge", "ai.chase",
+             "ai.melee_attack", "ai.react_to_damage", "ai.respawn_enemy", "gameplay.player_respawn"),
+        ),
+        ("third_person", "none"): (
+            ("Attack",), ("enemy",), ("ai.chase", "ai.melee_attack", "ai.respawn_enemy"),
         ),
         ("third_person", "platforming"): (
-            ("Dash", "WallJump"), ("platforming_obstacle",), ("character.dash", "character.wall_jump"),
+            ("Dash", "WallJump", "Attack"), ("platforming_obstacle", "enemy"),
+            ("character.dash", "character.wall_jump", "ai.chase", "ai.melee_attack", "ai.respawn_enemy"),
         ),
         ("third_person", "side_scroller"): (
-            ("DropThrough", "Interact"), ("pickup", "drop_through_platform", "interactable"),
-            ("gameplay.collect_pickups", "platform.drop_through", "gameplay.interact_nearby"),
+            ("DropThrough", "Interact", "Attack"),
+            ("pickup", "drop_through_platform", "interactable", "enemy"),
+            ("gameplay.collect_pickups", "platform.drop_through", "gameplay.interact_nearby",
+             "ai.chase", "ai.melee_attack", "ai.respawn_enemy"),
         ),
         ("side_scroller", "platformer"): (
-            ("Dash", "WallJump", "DropThrough"),
-            ("pickup", "drop_through_platform", "platforming_obstacle"),
-            ("gameplay.collect_pickups", "platform.drop_through", "character.dash", "character.wall_jump"),
+            ("Dash", "WallJump", "DropThrough", "Attack"),
+            ("pickup", "drop_through_platform", "platforming_obstacle", "enemy"),
+            ("gameplay.collect_pickups", "platform.drop_through", "character.dash", "character.wall_jump",
+             "ai.chase", "ai.melee_attack", "ai.respawn_enemy"),
         ),
         ("pixel_platformer", "8bit"): (
-            ("Dash", "WallJump", "DropThrough"),
-            ("pickup", "drop_through_platform", "platforming_obstacle"),
-            ("gameplay.collect_pickups", "platform.drop_through", "character.dash", "character.wall_jump"),
+            ("Dash", "WallJump", "DropThrough", "Attack"),
+            ("pickup", "drop_through_platform", "platforming_obstacle", "enemy"),
+            ("gameplay.collect_pickups", "platform.drop_through", "character.dash", "character.wall_jump",
+             "ai.chase", "ai.melee_attack", "ai.respawn_enemy"),
         ),
         ("fighting", "versus"): ((
             "Attack", "Guard", "Throw", "Player2Move", "Player2Jump",
@@ -1642,6 +1854,8 @@ def _template_contract(recipe: GameTemplateVariant) -> dict[str, Any]:
     runtime_status = "scaffolded" if actions or roles else "playable"
     if recipe.template_id == "blank":
         runtime_status = "playable"
+    elif key == ("playable_sandbox", "standard"):
+        runtime_status = "playable_core"
     elif recipe.template_id == "vehicle":
         runtime_status = "playable_core"
     elif recipe.template_id in {"virtual_reality", "handheld_ar"}:
@@ -1680,7 +1894,7 @@ def _template_contract(recipe: GameTemplateVariant) -> dict[str, Any]:
 
 def _template_default_state(recipe: GameTemplateVariant) -> dict[str, Any]:
     camera_position = {
-        "first_person": [0.0, 1.65, 0.05], "side": [0.0, 3.0, -14.0],
+        "first_person": [0.0, 1.65, 0.05], "side": [0.0, 2.6, -8.5],
         "fighting": [0.0, 3.2, -13.0], "third_person": [0.0, 4.2, -9.5],
         "top_down": [0.0, 13.0, -7.0],
     }[recipe.camera_mode]
@@ -1696,6 +1910,11 @@ def _template_default_state(recipe: GameTemplateVariant) -> dict[str, Any]:
     elif recipe.camera_mode == "fighting":
         spawn = {
             "name": "Player", "role": "player", "position": [-3.0, 0.04, 0.0],
+            "rotation": [-90.0, 90.0, 0.0],
+        }
+    elif recipe.camera_mode == "side":
+        spawn = {
+            "name": "Player", "role": "player", "position": [0.0, 0.04, 0.0],
             "rotation": [-90.0, 90.0, 0.0],
         }
     else:
@@ -1721,13 +1940,16 @@ def _template_default_state(recipe: GameTemplateVariant) -> dict[str, Any]:
             "FightingStage", "StageBackdrop", "StageLeftPillar", "StageRightPillar",
             "RuntimeCamera", "Sun",
         ]
+    elif recipe.movement_mode == "plane_2d":
+        starter_entities = ["Ground", "KillVolume", "RuntimeCamera", "Sun"]
     elif recipe.template_id != "blank":
         starter_entities.extend(["Ramp", "PhysicsCube", "KillVolume"])
     return {
         "spawn": spawn,
         "camera": {
             "name": "RuntimeCamera", "role": "player_camera", "mode": recipe.camera_mode,
-            "field_of_view": 58.0, "position": camera_position,
+            "field_of_view": 50.0 if recipe.camera_mode == "side" else 58.0,
+            "position": camera_position,
         },
         "controller": controller,
         "starter_entities": starter_entities,
@@ -1797,6 +2019,10 @@ def _template_operation_entity_arguments(operation: str) -> tuple[int, ...]:
         "camera.follow": (0, 1), "character.aim": (0,), "character.dash": (0,),
         "character.wall_jump": (0,), "combat.weapon_state": (0,), "combat.weapon_inventory": (0,),
         "combat.weapon_pickup": (0, 1),
+        "combat.melee_sweep": (0,), "combat.fire_penetrating_hitscan": (0,),
+        "combat.restore_body_zones": (0,), "combat.directional_hit_reaction": (0,),
+        "ai.react_to_damage": (0,),
+        "gameplay.item_pickup": (0, 1), "combat.equipped_item": (0,),
         "ai.respawn_enemy": (0,),
         "gameplay.arena_match": (0,),
         "gameplay.player_respawn": (0,),
@@ -1815,6 +2041,7 @@ def _template_operation_entity_arguments(operation: str) -> tuple[int, ...]:
         "strategy.control_groups": (0,), "strategy.camera_zoom": (0,),
         "fighting.versus": (0, 1), "camera.frame_pair": (0, 1, 2),
         "vehicle.drive": (0,), "vehicle.suspension": (0,), "race.time_trial": (0,),
+        "presentation.event_fx": (3,),
         "xr.teleport": (0,), "xr.grab": (0,), "ar.place": (0, 1), "ar.reset_session": (0,),
     }.get(str(operation), ())
 
@@ -1838,6 +2065,85 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
         item.update(extra)
         entities.append(item)
 
+    def gameplay_item(
+        name: str,
+        item_id: str,
+        kind: str,
+        position: list[float],
+        color: list[float],
+        *,
+        amount: int = 1,
+        scale: list[float] | None = None,
+        mesh: str = "builtin:cube",
+        auto_equip: bool = True,
+        automatic: bool = False,
+    ) -> None:
+        """Place one visible item using the shared native inventory contract."""
+
+        role = f"{kind}_pickup" if kind in {"health", "ammo", "weapon"} else "item_pickup"
+        if automatic:
+            role = "pickup"
+        prop(
+            name, role, list(position), list(color),
+            item={
+                "item_id": item_id, "kind": kind, "amount": int(amount),
+                "auto_equip": bool(auto_equip), "pickup_radius": 1.65,
+            },
+            transform={"position": list(position), "scale": list(scale or [0.5, 0.5, 0.5])},
+            render={
+                "mesh": mesh, "base_color": list(color), "roughness": 0.34,
+                "metallic": 0.58 if kind in {"sword", "shield", "gun"} else 0.08,
+            },
+            collider={
+                "shape": "sphere" if mesh == "builtin:sphere" else "box",
+                "radius": 0.42, "half_extents": [0.45, 0.45, 0.45],
+                "trigger": True, "layer": 8,
+            },
+        )
+
+    def combat_test_encounter(
+        enemy_position: list[float], pickup_position: list[float],
+    ) -> None:
+        """Add one repeatable, visible encounter to a general-purpose template."""
+
+        bindings.update({"attack": "MOUSE_LEFT", "interact": "E", "guard": "Q"})
+        world["gameplay_state"].update({"health": 100.0, "alive": True, "score": 0})
+        prop(
+            "TrainingEnemy", "enemy", list(enemy_position), [0.86, 0.1, 0.08],
+            health=100, ai_profile="training_melee",
+            transform={"position": list(enemy_position), "scale": [0.9, 1.8, 0.9]},
+            rigid_body={
+                "mass": 80.0, "dynamic": True, "continuous_collision": True,
+                "linear_damping": 0.14, "angular_damping": 0.9,
+            },
+            navigation_agent={"radius": 0.45, "allowed_link_modes": ["walk"]},
+        )
+        gameplay_item(
+            "TrainingSwordPickup", "training_sword", "sword", list(pickup_position),
+            [0.78, 0.84, 0.94], scale=[0.14, 0.14, 1.15],
+        )
+        for widget in ("health_bar", "inventory_bar", "score_counter"):
+            if widget not in world["ui"]["widgets"]:
+                world["ui"]["widgets"].append(widget)
+        world["tick"].extend([
+            {
+                "node_id": "training_enemy_chase", "operation": "ai.chase",
+                "arguments": ["Player", 2.35, 1.7],
+            },
+            {
+                "node_id": "training_enemy_attack", "operation": "ai.melee_attack",
+                "arguments": ["Player", 1.85, 10.0, 1.1],
+            },
+            {
+                "node_id": "training_enemy_respawn", "operation": "ai.respawn_enemy",
+                "arguments": ["TrainingEnemy", *list(enemy_position), 100.0, 3.0],
+            },
+        ])
+        world["hud_text"] = (
+            f"{world['hud_text']} · Pick up the training sword, click to attack; "
+            "the red training enemy respawns"
+        )
+
     if key == ("blank", "none"):
         world["hud_text"] = "Blank — add gameplay, actors, and rules from the editor"
         world["entities"] = [
@@ -1849,25 +2155,62 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
         world["input_bindings"] = {}
         world["template_contract"]["runtime_status"] = "playable"
     elif key == ("first_person", "arena_shooter"):
-        bindings.update({"fire": "MOUSE_LEFT", "aim": "MOUSE_RIGHT", "reload": "R"})
-        world["hud_text"] = "Arena Shooter — WASD move, mouse aim, fire, R reload, wheel/D-pad switch"
+        bindings.update({
+            "fire": "MOUSE_LEFT", "aim": "MOUSE_RIGHT", "reload": "R",
+            "interact": "E", "guard": "Q",
+        })
+        world["hud_text"] = (
+            "Arena Shooter — survive 5:00 and build score · WASD move, mouse aim, "
+            "fire, R reload, wheel/D-pad switch"
+        )
         world["gameplay_state"].update({
             "health": 100.0, "alive": True, "deaths": 0,
             "ammo": 30, "reserve_ammo": 120, "score": 0,
         })
+        world["combat"] = {
+            "damage_profile": "humanoid_default", "gore_mode": "reduced",
+            "hit_volume_preview": True, "authoritative_damage": True,
+            "surface_marks": {"impact_limit": 128, "blood_pool_limit": 128},
+        }
         world["ui"]["widgets"] = [
             "crosshair", "match_timer", "health_bar", "ammo_counter", "weapon_slot", "score_counter",
         ]
-        prop("ArenaEnemy", "enemy", [7.0, 1.0, 6.0], [0.82, 0.1, 0.08], health=100,
+        # Put the first opponent on the initial sight line so a new player can
+        # immediately verify firing, damage, reaction, and scoring before the
+        # navigation encounter spreads enemies through the arena.
+        prop("ArenaEnemy", "enemy", [0.0, 1.0, 6.0], [0.82, 0.1, 0.08], health=100,
+             transform={"position": [0.0, 1.1, 6.0], "scale": [0.9, 2.2, 0.9]},
              rigid_body={"mass": 80.0, "dynamic": True, "linear_damping": 0.1},
              navigation_agent={"radius": 0.45, "allowed_link_modes": ["walk"]})
         prop("ArenaRangedEnemy", "enemy", [-6.0, 1.0, 8.0], [0.72, 0.18, 0.08], health=100,
+             transform={"position": [-6.0, 1.1, 8.0], "scale": [0.9, 2.2, 0.9]},
              rigid_body={"mass": 80.0, "dynamic": True, "linear_damping": 0.1},
              navigation_agent={"radius": 0.45, "allowed_link_modes": ["walk"]})
         prop("ArenaCover", "navigation_obstacle", [3.5, 1.0, 3.0], [0.28, 0.3, 0.38],
              transform={"position": [3.5, 1.0, 3.0], "scale": [2.0, 2.0, 3.0]},
              navigation_obstacle=True)
-        prop("HeavyLauncherPickup", "weapon_pickup", [-5.0, 0.75, 4.0], [0.1, 0.8, 0.28], weapon_id="heavy_launcher")
+        prop(
+            "HeavyLauncherPickup", "weapon_pickup", [-5.0, 0.75, 4.0], [0.1, 0.8, 0.28],
+            weapon_id="heavy_launcher",
+            item={"item_id": "heavy_launcher", "kind": "gun", "amount": 1, "auto_equip": True},
+            transform={"position": [-5.0, 0.75, 4.0], "scale": [0.28, 0.3, 1.15]},
+        )
+        gameplay_item(
+            "GrenadePickup", "grenade", "throwable", [-2.5, 0.55, 5.0], [0.22, 0.48, 0.12],
+            amount=3, scale=[0.42, 0.42, 0.42], mesh="builtin:sphere",
+        )
+        gameplay_item(
+            "RiotShieldPickup", "shield", "shield", [3.0, 0.85, 5.5], [0.08, 0.42, 0.78],
+            scale=[0.18, 1.0, 0.72], auto_equip=False,
+        )
+        gameplay_item(
+            "AmmoPickup", "rifle_ammo", "ammo", [1.5, 0.45, 1.5], [0.95, 0.68, 0.12],
+            amount=45, scale=[0.65, 0.35, 0.5], auto_equip=False,
+        )
+        gameplay_item(
+            "MedkitPickup", "medkit", "health", [-1.5, 0.45, 1.5], [0.82, 0.12, 0.16],
+            amount=35, scale=[0.55, 0.35, 0.55], auto_equip=False,
+        )
         prop("JumpPad", "jump_pad", [0.0, 0.15, 8.0], [0.12, 0.6, 1.0], launch_impulse=12.0)
         entities.extend([
             {"name": "ArenaPlayerStartA", "role": "player_spawn", "transform": {"position": [0.0, 1.0, -8.0]}},
@@ -1894,12 +2237,12 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
             "arguments": ["Player", 30, 120, 1.5, 1, "RuntimeCamera", 58.0, 42.0, 72.0, 1.25, 0.18],
         })
         world["tick"].append({
-            "node_id": "arena_fire", "operation": "combat.fire_projectile",
-            "arguments": ["Player", 34.0, 42.0, 3.0, 30, 0.12],
+            "node_id": "arena_fire", "operation": "combat.fire_penetrating_hitscan",
+            "arguments": ["Player", 42.0, 120.0, 2, 0.72, 3.0, 30, 0.12],
         })
         world["tick"].append({
             "node_id": "arena_enemy_respawn", "operation": "ai.respawn_enemy",
-            "arguments": ["ArenaEnemy", 7.0, 1.0, 6.0, 100.0, 3.0],
+            "arguments": ["ArenaEnemy", 0.0, 1.0, 6.0, 100.0, 3.0],
         })
         world["tick"].append({
             "node_id": "arena_ranged_enemy_respawn", "operation": "ai.respawn_enemy",
@@ -1907,7 +2250,7 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
         })
         world["tick"].append({
             "node_id": "arena_match", "operation": "gameplay.arena_match",
-            "arguments": ["Player", 180.0, 1000.0, 5.0],
+            "arguments": ["Player", 300.0, 1000.0, 5.0],
         })
         world["tick"].append({
             "node_id": "arena_interactions", "operation": "gameplay.proximity_interactions",
@@ -1924,6 +2267,10 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
         world["tick"].append({
             "node_id": "arena_enemy_attack", "operation": "ai.melee_attack",
             "arguments": ["Player", 1.8, 20.0, 0.8],
+        })
+        world["tick"].append({
+            "node_id": "arena_enemy_damage_reaction", "operation": "ai.react_to_damage",
+            "arguments": ["ArenaEnemy", 0.18, 30.0, 6.0, 4.8],
         })
         world["tick"].append({
             "node_id": "arena_ranged_enemy_perception", "operation": "ai.perception",
@@ -1943,6 +2290,10 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
             "arguments": ["ArenaRangedEnemy", "Player", 28.0, 14.0, 1.25, 18.0],
         })
         world["tick"].append({
+            "node_id": "arena_ranged_enemy_damage_reaction", "operation": "ai.react_to_damage",
+            "arguments": ["ArenaRangedEnemy", 0.22, 26.0, 7.0, 5.2],
+        })
+        world["tick"].append({
             "node_id": "arena_player_respawn", "operation": "gameplay.player_respawn",
             "arguments": ["Player", 100.0, 3.0, 1.5, 0.0, 1.0, -8.0],
         })
@@ -1953,6 +2304,7 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
         world["gameplay_state"].update({"stamina": 100.0, "flashlight_enabled": True})
         world["ui"]["widgets"] = ["stamina_meter", "interaction_prompt"]
         world["rendering"].update({"exposure": 0.45, "sky_color": [0.015, 0.02, 0.035]})
+        entities.extend(first_person_viewmodel_entities())
         entities.append({"name": "PlayerFlashlight", "role": "flashlight", "light": {
             "type": "spot", "direction": [0.0, -0.08, 1.0], "intensity": 8.0,
             "range": 18.0, "inner_cone_degrees": 22.0, "outer_cone_degrees": 36.0,
@@ -1965,7 +2317,10 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
             "transform": {"position": [0.0, 3.2, 7.0]},
             "light": {
                 "type": "point", "color": [1.0, 0.08, 0.025], "intensity": 5.0,
-                "range": 12.0, "casts_shadow": True, "enabled": True,
+                # Keep the moving player flashlight as the single shadowed local light.
+                # A second overlapping dynamic shadow map pushed this starter scene over
+                # the pinned Unreal-relative GPU envelope without improving navigation.
+                "range": 12.0, "casts_shadow": False, "enabled": True,
             },
         })
         prop("AutomaticDoor", "automatic_door", [0.0, 1.5, 10.0], [0.16, 0.18, 0.2], trigger_distance=2.5)
@@ -2003,21 +2358,97 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
                 -6.0, 1.0, 8.0, 6.0, 1.0, 8.0, 6.0, 1.0, -6.0, -6.0, 1.0, -6.0,
             ]},
         ])
+    elif key == ("third_person", "none"):
+        world["hud_text"] = (
+            "Third Person Adventure — collect all 5 trail beacons · WASD move, Space jump, mouse camera"
+        )
+        world["gameplay_state"].update({"pickups_collected": 0, "pickup_goal": 5})
+        world["ui"]["widgets"] = ["objective_tracker", "pickup_counter"]
+        for index, position in enumerate((
+            [-5.0, 1.0, 4.0], [-1.0, 1.0, 8.0], [4.0, 1.6, 7.0],
+            [8.0, 2.7, 5.0], [11.0, 3.8, 8.0],
+        ), start=1):
+            prop(
+                f"TrailBeacon{index}", "pickup", list(position),
+                [0.08, 0.82, 1.0], pickup_value=1,
+                transform={"position": list(position), "scale": [0.45, 0.45, 0.45]},
+            )
+        for index, (position, scale) in enumerate((
+            ((-2.0, 0.25, 7.0), (4.0, 0.5, 3.0)),
+            ((4.0, 0.55, 7.0), (3.0, 1.1, 3.0)),
+            ((8.0, 0.9, 5.0), (3.0, 1.8, 3.0)),
+            ((11.0, 1.35, 8.0), (3.0, 2.7, 3.0)),
+        ), start=1):
+            prop(
+                f"AdventurePlatform{index}", "walkable_surface", list(position),
+                [0.16, 0.34, 0.48],
+                transform={"position": list(position), "scale": list(scale)},
+            )
+        world["tick"].append({
+            "node_id": "adventure_pickups", "operation": "gameplay.collect_pickups",
+            "arguments": ["Player", 1.5],
+        })
     elif key == ("third_person", "combat"):
-        bindings.update({"attack": "MOUSE_LEFT", "target_lock": "MOUSE_MIDDLE", "dodge": "LEFT_ALT"})
-        world["gameplay_state"].update({"health": 100.0, "combo_count": 0, "target": ""})
-        world["ui"]["widgets"] = ["health_bar", "target_reticle", "combo_counter"]
-        prop("CombatEnemy", "enemy", [5.0, 1.0, 5.0], [0.75, 0.12, 0.1], health=100, ai_profile="melee",
+        bindings.update({
+            "attack": "MOUSE_LEFT", "target_lock": "MOUSE_MIDDLE", "dodge": "LEFT_ALT",
+            "interact": "E", "guard": "Q",
+        })
+        world["hud_text"] = (
+            "Third Person Combat — E pick up sword, shield, bombs, and healing · "
+            "left click use equipped item, Q shield, middle click lock, Left Alt dodge"
+        )
+        world["gameplay_state"].update({
+            "health": 100.0, "combo_count": 0, "target": "", "inventory_count": 0,
+        })
+        world["combat"] = {
+            "damage_profile": "humanoid_default", "gore_mode": "reduced",
+            "hit_volume_preview": True, "authoritative_damage": True,
+            "melee_trace": {"shape": "capsule_sweep", "arc_degrees": 112.0},
+        }
+        world["ui"]["widgets"] = ["health_bar", "target_reticle", "combo_counter", "inventory_bar"]
+        # Start within the forward melee sweep so the template's first attack
+        # visibly demonstrates hit detection and AI damage response.
+        prop("CombatEnemy", "enemy", [0.0, 1.0, 2.2], [0.75, 0.12, 0.1], health=100, ai_profile="melee",
              rigid_body={"mass": 80.0, "dynamic": True, "linear_damping": 0.1})
+        gameplay_item(
+            "SwordPickup", "sword", "sword", [1.5, 0.65, 1.0], [0.78, 0.82, 0.9],
+            scale=[0.14, 0.14, 1.25],
+        )
+        gameplay_item(
+            "ShieldPickup", "shield", "shield", [-1.5, 0.85, 1.0], [0.12, 0.38, 0.76],
+            scale=[0.18, 1.05, 0.78], auto_equip=False,
+        )
+        gameplay_item(
+            "BombPickup", "bomb", "throwable", [0.0, 0.5, 2.5], [0.18, 0.42, 0.12],
+            amount=4, scale=[0.42, 0.42, 0.42], mesh="builtin:sphere",
+        )
+        gameplay_item(
+            "HealthPotionPickup", "health_potion", "health", [3.0, 0.45, 1.5], [0.88, 0.08, 0.22],
+            amount=30, scale=[0.35, 0.55, 0.35], mesh="builtin:sphere", auto_equip=False,
+        )
         world["tick"].extend([
             {"node_id": "combat_target_lock", "operation": "combat.target_lock", "arguments": ["Player", 18.0]},
-            {"node_id": "combat_melee", "operation": "combat.melee_combo", "arguments": ["Player", 38.0, 2.4, 0.8]},
+            {"node_id": "combat_melee", "operation": "combat.melee_sweep", "arguments": [
+                "Player", 38.0, 2.55, 0.5, 112.0, 4, 0.42,
+            ]},
             {"node_id": "combat_dodge", "operation": "combat.dodge", "arguments": ["Player", 11.0, 0.65]},
             {"node_id": "combat_enemy_chase", "operation": "ai.chase", "arguments": ["Player", 2.8, 1.6]},
             {"node_id": "combat_enemy_attack", "operation": "ai.melee_attack", "arguments": ["Player", 1.8, 12.0, 1.0]},
+            {"node_id": "combat_enemy_damage_reaction", "operation": "ai.react_to_damage", "arguments": [
+                "CombatEnemy", 0.2, 30.0, 6.0, 4.6,
+            ]},
+            {"node_id": "combat_enemy_respawn", "operation": "ai.respawn_enemy", "arguments": [
+                "CombatEnemy", 0.0, 1.0, 2.2, 100.0, 3.0,
+            ]},
+            {"node_id": "combat_player_respawn", "operation": "gameplay.player_respawn", "arguments": [
+                "Player", 100.0, 2.5, 1.25, 0.0, 1.0, 0.0,
+            ]},
         ])
     elif key == ("third_person", "platforming"):
         bindings.update({"dash": "LEFT_SHIFT", "wall_jump": "SPACE"})
+        world["hud_text"] = (
+            "Third Person Platforming — WASD move, Space jump or wall-jump, Left Shift dash"
+        )
         for index, position in enumerate(([3.0, 1.0, 4.0], [6.0, 2.2, 5.0], [9.0, 3.4, 6.0])):
             prop(f"Platform{index + 1}", "platforming_obstacle", list(position), [0.18, 0.55, 0.85])
         world["gameplay_state"].update({"dash_charges": 1, "wall_jump_enabled": True})
@@ -2032,20 +2463,56 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
         ("side_scroller", "platformer"),
         ("pixel_platformer", "8bit"),
     }:
-        bindings.update({"drop_through": "S", "interact": "E"})
+        bindings.update({"drop_through": "S", "interact": "E", "attack": "MOUSE_LEFT"})
         if recipe.template_id != "third_person":
             bindings.update({"dash": "LEFT_SHIFT", "wall_jump": "SPACE"})
-        prop("Coin", "pickup", [4.0, 1.5, 0.0], [1.0, 0.75, 0.05], pickup_value=1)
-        prop("DropPlatform", "drop_through_platform", [7.0, 2.0, 0.0], [0.28, 0.65, 0.42], one_way=True)
+        for index, position in enumerate((
+            [2.5, 1.3, 0.0], [5.0, 2.2, 0.0], [7.0, 3.0, 0.0],
+            [9.5, 3.8, 0.0], [12.5, 2.0, 0.0],
+        ), start=1):
+            prop(
+                f"Coin{index}", "pickup", list(position), [1.0, 0.72, 0.06],
+                pickup_value=1,
+                transform={"position": list(position), "scale": [0.28, 0.28, 0.28]},
+                render={"mesh": "builtin:sphere", "base_color": [1.0, 0.72, 0.06],
+                        "roughness": 0.24, "metallic": 0.55},
+                collider={"shape": "sphere", "radius": 0.28, "trigger": True, "layer": 8},
+            )
+        gameplay_item(
+            "HealthPickup", "health_potion", "health", [6.0, 2.15, 0.0], [0.9, 0.08, 0.2],
+            amount=25, scale=[0.34, 0.46, 0.34], mesh="builtin:sphere",
+            auto_equip=False, automatic=True,
+        )
+        gameplay_item(
+            "ThrowingOrbPickup", "throwing_orb", "throwable", [10.5, 3.1, 0.0], [0.3, 0.65, 1.0],
+            amount=3, scale=[0.38, 0.38, 0.38], mesh="builtin:sphere",
+        )
+        prop(
+            "DropPlatform", "drop_through_platform", [7.0, 2.25, 0.0], [0.24, 0.58, 0.28],
+            one_way=True,
+            transform={"position": [7.0, 2.25, 0.0], "scale": [2.8, 0.3, 2.0]},
+        )
         if recipe.template_id != "third_person":
-            for index, position in enumerate(([2.5, 1.0, 0.0], [5.0, 2.2, 0.0], [9.0, 3.4, 0.0])):
-                prop(f"Platform{index + 1}", "platforming_obstacle", list(position), [0.18, 0.55, 0.85])
-        world["gameplay_state"]["pickups_collected"] = 0
+            for index, (position, scale) in enumerate((
+                ([2.5, 0.35, 0.0], [3.2, 0.7, 2.0]),
+                ([5.0, 1.15, 0.0], [2.2, 0.45, 2.0]),
+                ([9.5, 2.05, 0.0], [2.8, 0.45, 2.0]),
+                ([13.0, 0.75, 0.0], [3.0, 1.5, 2.0]),
+            )):
+                prop(
+                    f"Platform{index + 1}", "platforming_obstacle", list(position),
+                    [0.18, 0.48, 0.22], transform={"position": list(position), "scale": list(scale)},
+                )
+        world["gameplay_state"].update({"pickups_collected": 0, "pickup_goal": 5})
+        world["ui"]["widgets"].extend(["objective_tracker", "pickup_counter"])
         world["tick"].extend([
             {"node_id": "side_scroller_pickups", "operation": "gameplay.collect_pickups", "arguments": ["Player", 1.5]},
             {"node_id": "side_scroller_drop", "operation": "platform.drop_through", "arguments": ["Player", 0.35]},
         ])
         if recipe.template_id == "third_person":
+            world["hud_text"] = (
+                "Third Person Side Scroller — A/D move, Space jump, S drop through, E interact"
+            )
             prop("InteractionSwitch", "interactable", [2.0, 1.0, 0.0], [0.95, 0.35, 0.12], active=False)
             world["tick"].append({
                 "node_id": "side_scroller_interact", "operation": "gameplay.interact_nearby",
@@ -2059,13 +2526,21 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
                 ]},
             ])
         if recipe.template_id == "pixel_platformer":
-            world["hud_text"] = "8-Bit Platformer — A/D move, Space jump, Shift dash, S drop through"
+            world["hud_text"] = (
+                "8-Bit Platformer — collect all 5 coins · A/D move, Space jump, Shift dash, S drop through"
+            )
             world["rendering"].update({
                 "upscaler": "native", "quality": "native", "quality_profile": "retro",
                 "scalability": "retro", "output_width": 320, "output_height": 180,
                 "sharpness": 0.0, "dynamic_diffuse_gi": False, "atmosphere_enabled": False,
                 "texture_filter": "nearest", "integer_scale": True, "motion_blur": False,
+                "realistic_sky": False, "cloud_coverage": 0.0, "cloud_density": 0.0,
             })
+        elif recipe.template_id == "side_scroller":
+            world["hud_text"] = (
+                "Side Scroller — collect all 5 coins · A/D move, Space jump or wall-jump, "
+                "Shift dash, S drop through"
+            )
     elif key == ("fighting", "versus"):
         for action in ("crouch", "crawl", "walk", "sprint", "melee"):
             bindings.pop(action, None)
@@ -2133,6 +2608,11 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
             "player_health": 100.0, "opponent_health": 100.0,
             "player_rounds": 0, "opponent_rounds": 0, "round_time": 90.0,
         })
+        world["combat"] = {
+            "damage_profile": "fighter_default", "gore_mode": "none",
+            "hit_volume_preview": True, "authoritative_damage": True,
+            "directional_reactions": True, "rollback_safe": True,
+        }
         world["ui"]["widgets"] = ["player_health_bar", "opponent_health_bar", "round_timer", "round_score"]
         world["tick"] = [
             row for row in world["tick"] if row.get("operation") != "camera.follow"
@@ -2147,6 +2627,7 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
         ])
     elif key == ("top_down", "none"):
         bindings["click_move"] = "MOUSE_LEFT"
+        world["hud_text"] = "Top Down — left click a reachable point to move; WASD also moves directly"
         prop("MoveTarget", "navigation_target", [5.0, 0.1, 5.0], [0.1, 0.75, 0.9], visible_in_game=False)
         prop("NavigationBlocker", "navigation_obstacle", [4.0, 1.0, 0.0], [0.48, 0.2, 0.16],
              transform={"position": [4.0, 1.0, 0.0], "scale": [2.0, 2.0, 6.0]}, navigation_obstacle=True)
@@ -2232,6 +2713,7 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
         ])
     elif key == ("top_down", "twin_stick"):
         bindings.update({"aim": "MOUSE_POSITION", "fire": "MOUSE_LEFT"})
+        world["hud_text"] = "Twin Stick — WASD move, mouse or right stick aim, left click or trigger fire"
         prop("TwinStickEnemy", "enemy", [6.0, 0.75, 6.0], [0.82, 0.1, 0.08], health=50,
              rigid_body={"mass": 60.0, "dynamic": True, "linear_damping": 0.1})
         world["gameplay_state"].update({"aim_mode": "independent", "projectile_speed": 24.0})
@@ -2287,15 +2769,21 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
                 "RuntimeCamera", "PlayerVehicle", 0.0, 3.0, -8.0, 1.0, 0.0, 10.0,
             ]},
         ]
-        world["hud_text"] = "Vehicle — W/S accelerate and brake, A/D steer, Space handbrake, Backspace reset"
+        world["hud_text"] = (
+            "Vehicle — W/S accelerate and brake, A/D steer, Space handbrake, "
+            "L headlights, Backspace reset"
+        )
         world["gameplay_state"] = {"template": recipe.qualified_id, "speed_kph": 0.0, "headlights": False}
         world["ui"]["widgets"] = ["speedometer"]
         if recipe.variant_id == "time_trial":
             world["gameplay_state"].update({"lap_time": 0.0, "best_time": None, "checkpoint": 0})
             world["ui"]["widgets"].extend(["lap_timer", "best_time"])
-            for index, z in enumerate((8.0, 18.0, 28.0)):
+            for index, (x, z) in enumerate((
+                (0.0, 8.0), (4.0, 16.0), (-4.0, 24.0),
+                (0.0, 34.0), (5.0, 44.0), (0.0, 56.0),
+            )):
                 prop(
-                    f"Checkpoint{index + 1}", "race_checkpoint", [0.0, 1.0, z],
+                    f"Checkpoint{index + 1}", "race_checkpoint", [x, 1.0, z],
                     [0.1, 0.85, 0.3], checkpoint_index=index,
                     collider={
                         "shape": "box", "half_extents": [3.0, 2.0, 0.6],
@@ -2328,7 +2816,10 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
             ]},
         ]
         bindings.update({"teleport": "SPACE", "grab": "F"})
-        world["hud_text"] = "VR — point and teleport; grip with either controller to grab"
+        world["hud_text"] = (
+            "VR — point and teleport; grip with either controller to grab · "
+            "desktop preview: Space teleport, F grab"
+        )
         prop("GrabCube", "grabbable", [1.2, 1.0, 2.0], [0.9, 0.35, 0.08], grabbable=True)
     elif key == ("handheld_ar", "standard"):
         player = next(entity for entity in entities if entity.get("role") == "player")
@@ -2348,26 +2839,433 @@ def _apply_template_variant_defaults(world: dict[str, Any], recipe: GameTemplate
             ]},
         ]
         bindings.update({"place_object": "SPACE", "reset_ar_session": "F"})
-        world["hud_text"] = "Handheld AR — scan a surface, then tap to place"
+        world["hud_text"] = (
+            "Handheld AR — scan a surface, tap to place, reset the session from the AR menu · "
+            "desktop preview: Space place, F reset"
+        )
         prop("PlaceableObject", "ar_placeable", [0.0, 0.5, 2.0], [0.15, 0.7, 0.9], placement_mode="detected_plane")
 
+    combat_test_layouts = {
+        ("playable_sandbox", "standard"): ([6.0, 0.9, 6.0], [1.5, 0.65, 1.2]),
+        ("first_person", "none"): ([6.0, 0.9, 6.0], [1.5, 0.65, 1.2]),
+        ("third_person", "none"): ([6.0, 0.9, 2.0], [1.5, 0.65, 1.2]),
+        ("third_person", "platforming"): ([5.0, 0.9, 1.5], [1.5, 0.65, 1.0]),
+        ("third_person", "side_scroller"): ([4.0, 0.9, 0.0], [1.2, 0.65, 0.0]),
+        ("side_scroller", "platformer"): ([4.0, 0.9, 0.0], [1.2, 0.65, 0.0]),
+        ("pixel_platformer", "8bit"): ([4.0, 0.9, 0.0], [1.2, 0.65, 0.0]),
+    }
+    if key in combat_test_layouts:
+        combat_test_encounter(*combat_test_layouts[key])
+
+    world["vertical_slice"] = _representative_vertical_slice(world, recipe)
+    world["level_map"] = _representative_level_map(world, recipe)
+    widgets = world["ui"].setdefault("widgets", [])
+    if "minimap" not in widgets:
+        widgets.append("minimap")
+    _apply_representative_materials(world, recipe)
+    _apply_representative_presentation(world, recipe)
+    world["player_experience"] = _template_player_experience(world, recipe)
     widget_ids = list(dict(world.get("ui") or {}).get("widgets") or ())
     if widget_ids:
         world["ui_document"] = _template_ui_document(widget_ids)
+
+
+def _template_player_experience(world: Mapping[str, Any], recipe: GameTemplateVariant) -> dict[str, Any]:
+    """Describe the playable first minute using the same authored bindings as runtime."""
+
+    objectives = {
+        ("blank", "none"): "Build the first playable rule or actor in this intentionally empty level.",
+        ("playable_sandbox", "standard"): "Move, jump, pick up the sword, and defeat the respawning training enemy.",
+        ("third_person", "none"): "Explore the level, collect the beacons, and defeat the training enemy.",
+        ("third_person", "combat"): "Lock onto the enemy, evade its attacks, and complete a melee combo.",
+        ("third_person", "platforming"): "Defeat the training enemy, then reach the highest platform using jumps, wall-jumps, and the air dash.",
+        ("third_person", "side_scroller"): "Defeat the training enemy, collect the pickup, use the switch, and cross the one-way platform.",
+        ("first_person", "none"): "Pick up the sword and defeat the respawning enemy while testing first-person movement.",
+        ("first_person", "arena_shooter"): "Defeat enemies, collect the heavy launcher, and build score before time expires.",
+        ("first_person", "survival_horror"): "Manage stamina and the flashlight while reaching the automatic door past the stalker.",
+        ("side_scroller", "platformer"): "Defeat the training enemy and clear the platform route with dash and wall-jump.",
+        ("pixel_platformer", "8bit"): "Defeat the training enemy and clear the pixel-perfect route without falling.",
+        ("fighting", "versus"): "Win two rounds using movement, attacks, guard, and throws.",
+        ("top_down", "none"): "Click a reachable destination and navigate around the obstacle.",
+        ("top_down", "strategy"): "Select the squad, assign a control group, and command it across the tactical route.",
+        ("top_down", "twin_stick"): "Move independently from aim and defeat the pursuing enemy with projectiles.",
+        ("vehicle", "none"): "Drive the course, test steering and handbrake control, then reset the vehicle.",
+        ("vehicle", "time_trial"): "Pass every checkpoint in order and improve the recorded lap time.",
+        ("vehicle", "offroad"): "Cross the uneven obstacle route while keeping the vehicle under control.",
+        ("virtual_reality", "standard"): "Teleport through the space and pick up the grabbable cube.",
+        ("handheld_ar", "standard"): "Detect a surface, place the object, and verify session reset.",
+    }
+    key = (recipe.template_id, recipe.variant_id)
+    bindings = dict(world.get("input_bindings") or {})
+    roles = {str(row.get("role") or "") for row in world.get("entities") or () if isinstance(row, Mapping)}
+    if recipe.template_id == "blank":
+        recovery = "Use editor undo or reset the scene after authoring changes."
+    elif recipe.template_id == "vehicle":
+        recovery = "Press Backspace to restore the vehicle to its starting transform."
+    elif recipe.template_id == "handheld_ar":
+        recovery = "Reset the AR session from the device menu; use F in desktop preview."
+    elif recipe.template_id == "virtual_reality":
+        recovery = "Teleport back to a valid floor location; desktop preview uses Space."
+    elif "reset_volume" in roles:
+        recovery = "Falling out of the level restores the player to the authored spawn."
+    else:
+        recovery = "Restart Play in Editor to restore the authored starting state."
+    widgets = list(dict(world.get("ui") or {}).get("widgets") or ())
+    return {
+        "first_play_ready": True,
+        "objective": objectives[key],
+        "controls": [
+            {"action": str(action), "binding": str(binding)}
+            for action, binding in sorted(bindings.items())
+        ],
+        "hud_hint": str(world.get("hud_text") or ""),
+        "feedback": widgets or ["world_motion", "camera_response"],
+        "recovery": recovery,
+    }
+
+
+def _representative_vertical_slice(world: Mapping[str, Any], recipe: GameTemplateVariant) -> dict[str, Any]:
+    """Define the complete five-minute loop for showcase starter projects."""
+
+    key = (recipe.template_id, recipe.variant_id)
+    profiles: dict[tuple[str, str], dict[str, Any]] = {
+        ("third_person", "none"): {
+            "loop": "exploration_collectathon", "objective_seconds": 300,
+            "steps": ["learn_movement", "cross_ramp", "collect_5_beacons", "reach_high_platform"],
+            "success": "Player.pickups_collected >= 5", "failure": "enter_reset_volume",
+            "restart": "automatic_spawn_restore",
+            "audio_events": ["pickup", "objective_complete", "fall", "respawn"],
+            "effect_events": ["pickup_burst", "objective_pulse", "respawn_flash"],
+        },
+        ("first_person", "arena_shooter"): {
+            "loop": "five_minute_arena", "objective_seconds": 300,
+            "steps": ["collect_heavy_launcher", "survive_enemy_pressure", "build_score", "finish_match"],
+            "success": "Player.match_over and Player.score > 0", "failure": "Player.health <= 0",
+            "restart": "timed_safe_spawn_respawn",
+            "audio_events": ["weapon_fire", "weapon_reload", "enemy_hit", "player_hit", "respawn", "match_end"],
+            "effect_events": ["muzzle_flash", "impact_spark", "damage_vignette", "respawn_flash"],
+        },
+        ("fighting", "versus"): {
+            "loop": "best_of_three_fight", "objective_seconds": 300,
+            "steps": ["approach", "attack_or_throw", "guard_or_evade", "win_two_rounds"],
+            "success": "Player.rounds >= 2 or Opponent.rounds >= 2", "failure": "round_health_reaches_zero",
+            "restart": "automatic_round_reset",
+            "audio_events": ["round_start", "hit_light", "hit_heavy", "guard", "throw", "knockout"],
+            "effect_events": ["hit_spark", "guard_flash", "camera_shake", "knockout_freeze"],
+        },
+        ("side_scroller", "platformer"): {
+            "loop": "five_coin_platform_route", "objective_seconds": 300,
+            "steps": ["learn_jump", "collect_5_coins", "use_dash", "wall_jump", "reach_route_end"],
+            "success": "Player.pickups_collected >= 5", "failure": "enter_reset_volume",
+            "restart": "automatic_spawn_restore",
+            "audio_events": ["jump", "dash", "coin", "fall", "respawn", "route_complete"],
+            "effect_events": ["dash_trail", "coin_burst", "landing_dust", "route_complete_burst"],
+        },
+        ("vehicle", "time_trial"): {
+            "loop": "six_checkpoint_time_trial", "objective_seconds": 300,
+            "steps": ["launch", "clear_6_checkpoints", "finish_lap", "beat_best_time"],
+            "success": "PlayerVehicle.lap_count >= 1", "failure": "vehicle_stalled_or_overturned",
+            "restart": "reset_vehicle_action",
+            "audio_events": ["engine_idle", "engine_load", "tire_scrub", "checkpoint", "lap_complete"],
+            "effect_events": ["tire_dust", "brake_light", "checkpoint_flash", "lap_complete_burst"],
+        },
+    }
+    profile = profiles.get(key)
+    if profile is None:
+        profile = {
+            "loop": f"{recipe.template_id}_{recipe.variant_id}_five_minute_loop",
+            "objective_seconds": 300,
+            "steps": ["learn_controls", "enter_play_space", "attempt_objective", "recover_or_complete"],
+            "success": "template_objective_completed",
+            "failure": "template_failure_condition_reached",
+            "restart": "restart_or_authored_recovery_action",
+            "audio_events": ["template_start", "objective_progress", "failure", "restart"],
+            "effect_events": ["template_start_burst", "objective_pulse", "restart_flash"],
+        }
+    return {"enabled": True, "status": "five_minute_slice", **profile}
+
+
+def _representative_level_map(world: Mapping[str, Any], recipe: GameTemplateVariant) -> dict[str, Any]:
+    """Return an authored or entity-derived objective map for every catalog template."""
+
+    profiles: dict[tuple[str, str], dict[str, Any]] = {
+        ("third_person", "none"): {
+            "map_id": "adventure_ridge", "display_name": "Adventure Ridge",
+            "bounds": [-16.0, -12.0, 16.0, 18.0], "spawn": [0.0, 1.0, -6.0],
+            "landmarks": [
+                {"id": "spawn", "label": "Trailhead", "kind": "spawn", "position": [0.0, 0.0, -6.0]},
+                {"id": "ramp", "label": "Training Ramp", "kind": "traversal", "position": [0.0, 0.0, 3.0]},
+                {"id": "beacons", "label": "Beacon Trail", "kind": "objective", "position": [4.0, 0.0, 7.0]},
+                {"id": "summit", "label": "Ridge Summit", "kind": "goal", "position": [11.0, 0.0, 8.0]},
+            ],
+            "objective_route": ["spawn", "ramp", "beacons", "summit"],
+            "recovery_zones": [{"id": "ridge_fall_reset", "bounds": [-18.0, -14.0, 18.0, 20.0], "reset_height": -8.0}],
+        },
+        ("first_person", "arena_shooter"): {
+            "map_id": "reactor_arena", "display_name": "Reactor Arena",
+            "bounds": [-24.0, -24.0, 24.0, 24.0], "spawn": [0.0, 1.0, -8.0],
+            "landmarks": [
+                {"id": "south_spawn", "label": "South Spawn", "kind": "spawn", "position": [0.0, 0.0, -8.0]},
+                {"id": "launcher", "label": "Heavy Launcher", "kind": "weapon", "position": [-5.0, 0.0, 4.0]},
+                {"id": "cover", "label": "Central Cover", "kind": "combat", "position": [3.5, 0.0, 3.0]},
+                {"id": "jump_pad", "label": "North Jump Pad", "kind": "traversal", "position": [0.0, 0.0, 8.0]},
+            ],
+            "objective_route": ["south_spawn", "launcher", "cover", "jump_pad"],
+            "recovery_zones": [{"id": "arena_respawn", "bounds": [-26.0, -26.0, 26.0, 26.0], "reset_height": -5.0}],
+        },
+        ("fighting", "versus"): {
+            "map_id": "versus_stage", "display_name": "Versus Stage",
+            "bounds": [-7.0, -3.0, 7.0, 3.0], "spawn": [-3.0, 0.04, 0.0],
+            "landmarks": [
+                {"id": "p1", "label": "Player 1", "kind": "spawn", "position": [-3.0, 0.0, 0.0]},
+                {"id": "center", "label": "Center Ring", "kind": "combat", "position": [0.0, 0.0, 0.0]},
+                {"id": "p2", "label": "Player 2", "kind": "spawn", "position": [3.0, 0.0, 0.0]},
+                {"id": "boundary", "label": "Stage Boundary", "kind": "hazard", "position": [6.5, 0.0, 0.0]},
+            ],
+            "objective_route": ["p1", "center", "p2", "boundary"],
+            "recovery_zones": [{"id": "round_reset", "bounds": [-8.0, -4.0, 8.0, 4.0], "reset_height": -4.0}],
+        },
+        ("side_scroller", "platformer"): {
+            "map_id": "canopy_run", "display_name": "Canopy Run",
+            "bounds": [-4.0, -2.0, 16.0, 2.0], "spawn": [0.0, 1.0, 0.0],
+            "landmarks": [
+                {"id": "start", "label": "Start", "kind": "spawn", "position": [0.0, 0.0, 0.0]},
+                {"id": "low_platforms", "label": "Lower Platforms", "kind": "traversal", "position": [3.0, 0.0, 0.0]},
+                {"id": "drop_platform", "label": "Drop Platform", "kind": "traversal", "position": [7.0, 0.0, 0.0]},
+                {"id": "finish", "label": "Route Finish", "kind": "goal", "position": [12.0, 0.0, 0.0]},
+            ],
+            "objective_route": ["start", "low_platforms", "drop_platform", "finish"],
+            "recovery_zones": [{"id": "platform_fall_reset", "bounds": [-5.0, -3.0, 17.0, 3.0], "reset_height": -6.0}],
+        },
+        ("vehicle", "time_trial"): {
+            "map_id": "switchback_circuit", "display_name": "Switchback Circuit",
+            "bounds": [-14.0, -8.0, 14.0, 64.0], "spawn": [0.0, 1.0, 0.0],
+            "landmarks": [
+                {"id": "start", "label": "Start Line", "kind": "spawn", "position": [0.0, 0.0, 0.0]},
+                {"id": "turn_one", "label": "Checkpoint 2", "kind": "checkpoint", "position": [4.0, 0.0, 16.0]},
+                {"id": "switchback", "label": "Checkpoint 3", "kind": "checkpoint", "position": [-4.0, 0.0, 24.0]},
+                {"id": "finish", "label": "Finish Gate", "kind": "goal", "position": [0.0, 0.0, 56.0]},
+            ],
+            "objective_route": ["start", "turn_one", "switchback", "finish"],
+            "recovery_zones": [{"id": "track_reset", "bounds": [-16.0, -10.0, 16.0, 66.0], "reset_height": -5.0}],
+        },
+    }
+    profile = profiles.get((recipe.template_id, recipe.variant_id))
+    if profile is None:
+        positioned = []
+        for entity in world.get("entities") or ():
+            if not isinstance(entity, Mapping):
+                continue
+            transform = entity.get("transform")
+            position = list(dict(transform or {}).get("position") or ())
+            if len(position) != 3:
+                continue
+            role = str(entity.get("role") or "landmark")
+            if role in {"player_camera", "directional_light"}:
+                continue
+            positioned.append((str(entity.get("name") or f"Landmark{len(positioned) + 1}"), role, position))
+        spawn_entity = next((row for row in positioned if row[1] in {
+            "player", "player_vehicle", "xr_origin", "ar_session",
+        }), positioned[0] if positioned else ("Spawn", "spawn", [0.0, 1.0, 0.0]))
+        xs = [float(row[2][0]) for row in positioned] or [0.0]
+        zs = [float(row[2][2]) for row in positioned] or [0.0]
+        bounds = [min(xs) - 8.0, min(zs) - 8.0, max(xs) + 8.0, max(zs) + 8.0]
+        landmarks = [
+            {
+                "id": re.sub(r"[^a-z0-9]+", "_", name.casefold()).strip("_") or f"landmark_{index}",
+                "label": name, "kind": role,
+                "position": [float(position[0]), 0.0, float(position[2])],
+            }
+            for index, (name, role, position) in enumerate(positioned[:6], start=1)
+        ]
+        while len(landmarks) < 4:
+            index = len(landmarks)
+            anchor_positions = (
+                [bounds[0] + 2.0, 0.0, bounds[1] + 2.0],
+                [bounds[2] - 2.0, 0.0, bounds[1] + 2.0],
+                [bounds[2] - 2.0, 0.0, bounds[3] - 2.0],
+                [bounds[0] + 2.0, 0.0, bounds[3] - 2.0],
+            )
+            landmarks.append({
+                "id": f"route_anchor_{index + 1}", "label": f"Route Anchor {index + 1}",
+                "kind": "navigation", "position": anchor_positions[index],
+            })
+        map_id = re.sub(r"[^a-z0-9]+", "_", recipe.qualified_id.casefold()).strip("_")
+        profile = {
+            "map_id": map_id, "display_name": f"{recipe.display_name} Map",
+            "bounds": bounds, "spawn": [float(value) for value in spawn_entity[2]],
+            "landmarks": landmarks,
+            "objective_route": [row["id"] for row in landmarks[:4]],
+            "recovery_zones": [{
+                "id": f"{map_id}_recovery", "bounds": [
+                    bounds[0] - 2.0, bounds[1] - 2.0, bounds[2] + 2.0, bounds[3] + 2.0,
+                ], "reset_height": min(float(spawn_entity[2][1]) - 10.0, -5.0),
+            }],
+        }
+    return {"enabled": True, "minimap_enabled": True, "coordinate_system": "world_xz", **profile}
+
+
+def _apply_representative_materials(world: dict[str, Any], recipe: GameTemplateVariant) -> None:
+    """Attach portable source textures to authored showcase environment geometry."""
+
+    key = (recipe.template_id, recipe.variant_id)
+    selections = {
+        ("third_person", "none"): ("stone", {"Ground", "Ramp"}, {"walkable_surface"}),
+        ("first_person", "arena_shooter"): ("scifi_panel", {"Ground", "Ramp", "ArenaCover"}, {"navigation_obstacle"}),
+        ("fighting", "versus"): ("arena_metal", {"FightingStage", "StageBackdrop", "StageLeftPillar", "StageRightPillar"}, set()),
+        ("side_scroller", "platformer"): ("platform_grass_stone", {"Ground", "DropPlatform"}, {"platforming_obstacle", "drop_through_platform"}),
+        ("vehicle", "time_trial"): ("asphalt", {"Ground", "Ramp"}, {"walkable_surface"}),
+    }
+    selection = selections.get(key)
+    if selection is None:
+        if recipe.template_id == "vehicle":
+            texture_id = "asphalt"
+        elif recipe.template_id in {"first_person", "top_down", "virtual_reality", "handheld_ar"}:
+            texture_id = "scifi_panel"
+        elif recipe.template_id in {"side_scroller", "pixel_platformer"}:
+            texture_id = "platform_grass_stone"
+        elif recipe.template_id == "fighting":
+            texture_id = "arena_metal"
+        else:
+            texture_id = "stone"
+        selection = (texture_id, {"Ground", "Ramp"}, {
+            "walkable_surface", "platforming_obstacle", "drop_through_platform",
+            "navigation_obstacle", "offroad_obstacle",
+        })
+    texture_id, names, roles = selection
+    texture_path = _TEMPLATE_TEXTURES[texture_id]
+    palette = {
+        "stone": ([0.18, 0.24, 0.3], 0.78, 0.02),
+        "arena_metal": ([0.16, 0.19, 0.24], 0.38, 0.48),
+        "platform_grass_stone": ([0.16, 0.42, 0.2], 0.72, 0.0),
+        "scifi_panel": ([0.16, 0.23, 0.32], 0.42, 0.32),
+        "asphalt": ([0.12, 0.13, 0.15], 0.86, 0.02),
+    }
+    base_color, roughness, metallic = palette[texture_id]
+    world.setdefault("assets", []).append({"type": "texture", "source": str(texture_path)})
+    for entity in world.get("entities") or ():
+        if entity.get("name") not in names and entity.get("role") not in roles:
+            continue
+        render = entity.get("render")
+        if not isinstance(render, dict):
+            continue
+        # Built-in primitives do not yet have face-aware material slots. A
+        # platform-wall atlas wrapped over every cube face produced stretched,
+        # over-bright floors and pillars. Package the authored texture, but use
+        # a coherent PBR fallback until a mesh supplies suitable UVs.
+        render.pop("base_color_texture", None)
+        render["base_color"] = list(base_color)
+        render["roughness"] = roughness
+        render["metallic"] = metallic
+        render["source_texture"] = str(texture_path)
+        render["material_source"] = "starter_template_art"
+    if not any(
+        dict(entity.get("render") or {}).get("material_source") == "starter_template_art"
+        for entity in world.get("entities") or () if isinstance(entity, Mapping)
+    ):
+        fallback = next((
+            entity for entity in world.get("entities") or ()
+            if isinstance(entity, dict) and isinstance(entity.get("render"), dict)
+        ), None)
+        if fallback is not None:
+            fallback["render"].pop("base_color_texture", None)
+            fallback["render"]["base_color"] = list(base_color)
+            fallback["render"]["roughness"] = roughness
+            fallback["render"]["metallic"] = metallic
+            fallback["render"]["source_texture"] = str(texture_path)
+            fallback["render"]["material_source"] = "starter_template_art"
+
+
+def _apply_representative_presentation(world: dict[str, Any], recipe: GameTemplateVariant) -> None:
+    """Package real audio/effect sources and bind them to the slice's runtime events."""
+
+    key = (recipe.template_id, recipe.variant_id)
+    sources = _TEMPLATE_PRESENTATION_ASSETS.get(key)
+    if sources is None:
+        family_key = (
+            ("vehicle", "time_trial") if recipe.template_id == "vehicle" else
+            ("fighting", "versus") if recipe.template_id == "fighting" else
+            ("first_person", "arena_shooter") if recipe.template_id in {
+                "first_person", "top_down", "virtual_reality", "handheld_ar",
+            } else
+            ("side_scroller", "platformer") if recipe.template_id in {
+                "side_scroller", "pixel_platformer",
+            } else ("third_person", "none")
+        )
+        sources = _TEMPLATE_PRESENTATION_ASSETS[family_key]
+    audio_path, effect_path = sources
+    world.setdefault("assets", []).extend([
+        {"type": "audio", "source": str(audio_path)},
+        {"type": "effect", "source": str(effect_path)},
+    ])
+    vertical_slice = dict(world.get("vertical_slice") or {})
+    feedback = _TEMPLATE_RUNTIME_FEEDBACK.get(key, {})
+    world["presentation_event_bindings"] = [
+        {"event": str(event), "runtime_event_prefix": feedback.get(str(event), "TemplateStarted:"),
+         "asset_type": "audio", "source": str(audio_path)}
+        for event in vertical_slice.get("audio_events") or ()
+    ] + [
+        {"event": str(event), "runtime_event_prefix": feedback.get(str(event), "TemplateStarted:"),
+         "asset_type": "effect", "source": str(effect_path)}
+        for event in vertical_slice.get("effect_events") or ()
+    ]
+    world.setdefault("begin_play", []).extend([{
+        "node_id": "template_started_event", "operation": "event.emit",
+        "arguments": [f"TemplateStarted:{recipe.qualified_id}"],
+    }, {
+        "node_id": "template_intro_audio", "operation": "audio.play", "arguments": [str(audio_path)],
+    }])
+    entity_names = {
+        str(entity.get("name") or "") for entity in world.get("entities") or ()
+        if isinstance(entity, Mapping)
+    }
+    preferred = (
+        "PlayerVehicle" if recipe.template_id == "vehicle" else
+        "Opponent" if recipe.template_id == "fighting" else
+        "XROrigin" if recipe.template_id == "virtual_reality" else
+        "ARSession" if recipe.template_id == "handheld_ar" else "Player"
+    )
+    target = preferred if preferred in entity_names else next(iter(entity_names), "RuntimeCamera")
+    colors = {
+        ("third_person", "none"): (0.08, 0.82, 1.0),
+        ("first_person", "arena_shooter"): (1.0, 0.38, 0.06),
+        ("fighting", "versus"): (1.0, 0.82, 0.16),
+        ("side_scroller", "platformer"): (0.52, 0.92, 0.22),
+        ("vehicle", "time_trial"): (0.95, 0.6, 0.08),
+    }
+    red, green, blue = colors.get(key, (
+        (0.95, 0.6, 0.08) if recipe.template_id == "vehicle" else
+        (1.0, 0.38, 0.06) if recipe.template_id in {"first_person", "top_down"} else
+        (0.52, 0.92, 0.22) if recipe.template_id in {"side_scroller", "pixel_platformer"} else
+        (0.08, 0.82, 1.0)
+    ))
+    effect_prefixes = sorted({
+        row["runtime_event_prefix"] for row in world["presentation_event_bindings"]
+        if row["asset_type"] == "effect"
+    })
+    for index, event_prefix in enumerate(effect_prefixes, start=1):
+        phase = "begin_play" if event_prefix == "TemplateStarted:" else "tick"
+        world.setdefault(phase, []).append({
+            "node_id": f"template_event_fx_{index}", "operation": "presentation.event_fx",
+            "arguments": [event_prefix, str(audio_path), str(effect_path), target,
+                          red, green, blue, 0.42, 0.18],
+        })
 
 
 def _template_ui_document(widget_ids: list[str]) -> dict[str, Any]:
     """Lower starter HUD declarations into the runtime's real UI document contract."""
 
     labels = {
-        "crosshair": "+", "match_timer": "03:00", "ammo_counter": "Ammo 30", "weapon_slot": "Weapon 1 / 1", "score_counter": "Score 0",
+        "crosshair": "+", "match_timer": "05:00", "ammo_counter": "Ammo 30", "weapon_slot": "Weapon 1 / 1", "score_counter": "Score 0",
         "stamina_meter": "Stamina 100", "interaction_prompt": "E  Interact",
         "health_bar": "Health 100", "target_reticle": "Target", "combo_counter": "Combo 0",
+        "inventory_bar": "Items 0 · E pick up · Click use · Q shield",
         "selection_marquee": "Selection", "command_panel": "Commands", "control_group_status": "Group 0",
-        "minimap": "Minimap",
+        "minimap": "MAP\n●  ━  ●  ━  ●  ━  ◆",
         "aim_reticle": "+", "speedometer": "0 km/h", "lap_timer": "Lap 00:00.000",
         "best_time": "Best --:--.---", "player_health_bar": "P1  100",
         "opponent_health_bar": "P2  100", "round_timer": "90", "round_score": "0  -  0",
+        "objective_tracker": "Objective: in progress", "pickup_counter": "Collected 0 / 5",
     }
     bindings: dict[str, dict[str, Any]] = {
         "ammo_counter": {
@@ -2382,7 +3280,11 @@ def _template_ui_document(widget_ids: list[str]) -> dict[str, Any]:
         "match_timer": {"binding": "Player.match_remaining", "value_format": "clock"},
         "stamina_meter": {"binding": "Player.stamina", "prefix": "Stamina "},
         "health_bar": {"binding": "Player.health", "prefix": "Health "},
+        "pickup_counter": {
+            "binding": "Player.pickups_collected", "prefix": "Collected ", "suffix": " / 5",
+        },
         "combo_counter": {"binding": "Player.combo_count", "prefix": "Combo "},
+        "inventory_bar": {"binding": "Player.inventory_count", "prefix": "Items "},
         "command_panel": {"binding": "Player.selected_unit_count", "prefix": "Selected ", "suffix": " units"},
         "control_group_status": {"binding": "Player.active_control_group", "prefix": "Group "},
         "speedometer": {"binding": "PlayerVehicle.speed_kph", "suffix": " km/h"},
@@ -2409,8 +3311,15 @@ def _template_ui_document(widget_ids: list[str]) -> dict[str, Any]:
             anchor, pivot, offset, size = [0.5, 0], [0.5, 0], [0, 24], [100, 40]
         elif identifier == "round_score":
             anchor, pivot, offset, size = [0.5, 0], [0.5, 0], [0, 68], [160, 34]
+        elif identifier == "objective_tracker":
+            anchor, pivot, offset, size = [0, 0], [0, 0], [28, 24], [360, 34]
+        elif identifier == "pickup_counter":
+            anchor, pivot, offset, size = [0, 0], [0, 0], [28, 62], [240, 34]
+        elif identifier == "minimap":
+            anchor, pivot, offset, size = [1, 1], [1, 1], [-28, -28], [250, 86]
         widgets.append({
-            "id": identifier, "type": "text", "parent_id": "", "anchor": anchor,
+            "id": identifier, "type": "panel" if identifier == "minimap" else "text",
+            "parent_id": "", "anchor": anchor,
             "pivot": pivot, "offset": offset, "size": size,
             "text": labels.get(identifier, identifier.replace("_", " ").title()),
             "accessible_name": identifier.replace("_", " ").title(),

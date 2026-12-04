@@ -137,7 +137,7 @@ def qualify_dcc_release_host(
                 workspace=root / workflow.key.replace(".", "_"),
                 session_port=selected_port,
                 confirm_mutating=True,
-                cancellation_event=cancellation_event,
+                cancel_token=cancellation_event,
                 progress_callback=progress_callback,
             )
             workflow_receipts[workflow.key] = receipt.to_dict()

@@ -368,6 +368,8 @@ class MainWindowChatCapabilityMixin:
         prompt = getattr(result, "prompt", "") or ""
         metadata = dict(getattr(result, "metadata", None) or {})
         self._last_engine_result_metadata = metadata
+        if str(metadata.get("result_type") or "") == "capability_program_preview":
+            self._pending_capability_preview = dict(metadata)
         self._update_active_operation_memory_from_result(result)
 
         route_decision = dict(metadata.get("route_decision") or {})
@@ -395,6 +397,8 @@ class MainWindowChatCapabilityMixin:
             self.last_assistant_output = text
             self.service.last_assistant_output = text
             self.append(f"\nASSISTANT [{label}]:\n{text}\n")
+            if self._open_engine_project_diff(metadata):
+                self.set_live_process("Code preview ready for review")
             self._apply_engine_ui_action(metadata)
             self._append_structured_interaction_cards(result)
             self._store_pending_chat_continuation(result, text)
@@ -522,6 +526,107 @@ class MainWindowChatCapabilityMixin:
         self.set_live_process(f"{label} failed")
         self.append(f"\n[{label} Error]\n{text or 'Unknown request preparation error.'}\n")
         self._append_structured_interaction_cards(result)
+
+    def _apply_pending_capability_preview(self) -> None:
+        pending = dict(getattr(self, "_pending_capability_preview", None) or {})
+        program = dict(pending.get("capability_program") or {})
+        experience = dict(pending.get("capability_experience") or {})
+        if not program:
+            self.append("\n[Capability] There is no reviewed plan waiting to be applied.\n")
+            return
+        try:
+            from dataclasses import replace
+            from tech_connector.engine import snapshot_from_window, RequestPreparationWorker
+
+            program["metadata"] = {
+                **dict(program.get("metadata") or {}),
+                "target_lock": str(experience.get("target_lock") or ""),
+            }
+            base_context = snapshot_from_window(self, str(getattr(self, "last_user_prompt", "") or "Apply reviewed capability plan"))
+            extras = dict(base_context.extras or {})
+            extras.update({
+                "capability_program": program,
+                "capability_approval_granted": True,
+                "capability_preview_only": False,
+            })
+            context = replace(base_context, extras=extras)
+            decision = {
+                "route": "capability_program", "provider": "capability_platform",
+                "execution_route": "capability.program",
+                "handler_id": "DeterministicCapabilityProgramHandler",
+                "operation_mode": "execute", "can_execute_directly": True,
+            }
+            self._pending_capability_preview = None
+            self.set_live_process("Applying reviewed capability plan")
+            self.request_preparation_worker = RequestPreparationWorker(context, self)
+            self.request_preparation_worker.progress.connect(self.set_live_process)
+            if hasattr(self.request_preparation_worker, "activity"):
+                self.request_preparation_worker.activity.connect(self.handle_engine_activity)
+            self.request_preparation_worker.finished_result.connect(self.on_intelligence_engine_result)
+            self.request_preparation_worker.start()
+            self._last_prompt_route_decision = decision
+        except Exception as exc:
+            self._append_runtime_error("Could not apply the reviewed capability plan", exc)
+
+    def _cancel_pending_capability_preview(self) -> None:
+        self._pending_capability_preview = None
+        self.set_live_process("Capability plan cancelled")
+        self.append("\n[Capability] Reviewed plan cancelled. Nothing was changed.\n")
+
+    def _open_engine_project_diff(self, metadata: dict) -> bool:
+        """Open a successful chat code-edit payload in the existing diff viewer."""
+
+        if str((metadata or {}).get("result_type") or "") != "project_changes":
+            return False
+        changes = []
+        for item in list((metadata or {}).get("changes") or []):
+            if not isinstance(item, dict):
+                continue
+            path = str(item.get("path") or "")
+            action = str(item.get("action") or "modify")
+            before_value = item.get("before")
+            after_value = item.get("after")
+            before = str(
+                before_value
+                if before_value is not None
+                else item.get("original_content") or ""
+            )
+            after = str(
+                after_value
+                if after_value is not None
+                else item.get("new_content") or ""
+            )
+            if not path or (action == "modify" and before == after):
+                continue
+            changes.append({
+                "path": path,
+                "action": action,
+                "original_content": before,
+                "new_content": after,
+                "validation_profile": str(
+                    item.get("validation_profile") or ""
+                ),
+            })
+        if not changes:
+            return False
+        try:
+            self.workspace_tabs.setCurrentIndex(1)
+            self.normal_editor_widget.setVisible(False)
+            self.editor_diff_widget.set_changes(changes)
+            readiness = dict((metadata or {}).get("production_readiness") or {})
+            self.editor_diff_widget.set_validation_evidence({
+                "summary": str(readiness.get("summary") or ""),
+                "validation": list(readiness.get("validation") or []),
+                "errors": list((metadata or {}).get("validation_errors") or []),
+            })
+            self.editor_diff_widget.setVisible(True)
+            self.append(
+                "\n[Status] Proposed code changes are ready in Editor Diff.\n"
+            )
+            return True
+        except Exception as exc:
+            self.append(f"\n[Diff Preview Error] {exc}\n")
+            return False
 
     def _apply_engine_ui_action(self, metadata: dict) -> None:
         """Apply explicit engine-requested UI navigation on the Qt thread."""
@@ -1142,6 +1247,7 @@ class MainWindowChatCapabilityMixin:
             from tech_connector.services.chat_continuation_service import (
                 apply_continuation_modifier,
                 classify_continuation_reply,
+                continuation_resume_prompt,
                 validate_continuation_context,
             )
             from tech_connector.services.reasoning.clarification_service import bind_clarification_response
@@ -1238,9 +1344,12 @@ class MainWindowChatCapabilityMixin:
             ).strip()
 
             original_prompt = str((pending_state.get("execution_request") or {}).get("original_prompt") or "")
-            clarified_prompt = original_prompt
-            if reply:
-                clarified_prompt = f"{original_prompt}\n\nClarification answer: {reply}".strip()
+            clarified_prompt = continuation_resume_prompt(
+                original_prompt,
+                reply,
+                pending_kind=str(pending_state.get("kind") or ""),
+                binding_action=str(binding.get("action") or ""),
+            )
             base_context = snapshot_from_window(self, clarified_prompt)
             self._pending_editor_prompt_context = None
             if resolved_target and str(pending_execution.get("operation_mode") or "").strip().lower() == "plan":
@@ -1272,7 +1381,13 @@ class MainWindowChatCapabilityMixin:
                     self._clear_pending_chat_continuation("Clarification stale")
                 return True
 
-            self.append(f"\nYOU [Clarification]:\n{reply}\n")
+            response_label = (
+                "Plan Approval"
+                if pending_state.get("kind") == "confirmation"
+                and binding.get("action") == "confirm"
+                else "Clarification"
+            )
+            self.append(f"\nYOU [{response_label}]:\n{reply}\n")
             self._clear_pending_chat_continuation("Resuming clarified request")
             extras = dict(base_context.extras or {})
             extras["prompt_route_decision"] = route_decision
@@ -2876,6 +2991,12 @@ class MainWindowChatCapabilityMixin:
             except Exception:
                 suggestions = []
             duration_ms = int((time.perf_counter() - started) * 1000)
+            try:
+                from tech_connector.services.ui_performance_service import observe_ui_latency
+
+                observe_ui_latency("autocomplete.query", duration_ms)
+            except Exception:
+                pass
             self._log_ui_diagnostic(
                 "autocomplete_query_finished",
                 seq=seq,

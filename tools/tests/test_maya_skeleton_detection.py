@@ -279,3 +279,66 @@ def test_quadruped_placement_runs_orientation_cleanup_after_positions():
     assert "four_limb_exact_x_reference_z_plane_v2" in source
     assert "def set_quadruped_neutral_pose(" in source
     assert 'cmds.setAttr(joint + ".rotate", 0.0, 0.0, 0.0)' in source
+
+
+def test_quadruped_hik_pose_is_upright_grounded_and_length_preserving():
+    from pathlib import Path
+
+    source = Path("maya_tools/Rigging/quadruped_joint_placer.py").read_text(
+        encoding="utf-8"
+    )
+    pose_source = source.split("def set_quadruped_hik_t_pose(", 1)[1]
+
+    assert '"spine_mode": "world_y_upright"' in pose_source
+    assert 'spine_chain, (0.0, 1.0, 0.0), allow_zero_length=True' in pose_source
+    assert 'neck_chain, (0.0, 1.0, 0.0), allow_zero_length=True' in pose_source
+    assert "_level_head_at_current_position" in pose_source
+    assert '"head_mode": "level_forward_world_up"' in pose_source
+    assert '"skipped_zero_length_spine_joints"' in pose_source
+    assert 'right_direction = (-left_direction[0], 0.0, 0.0)' in pose_source
+    assert '_existing_slots(("LeftArm", "LeftForeArm", "LeftHand"))' in pose_source
+    assert '_existing_slots(("LeftShoulder", "LeftArm"' not in pose_source
+    assert 'common_contact_target = min(initial_side_contacts.values())' in pose_source
+    assert 'sample_range=20.0' in pose_source
+    assert 'hips_position[1] -= ground_before' in pose_source
+    assert '"ground_height_after": min(side_contacts_after.values())' in pose_source
+    assert '"both_feet_grounded": True' in pose_source
+    assert "_flatten_foot_mesh_with_rotation" in pose_source
+    assert "paw, toe_base, tip" in pose_source
+    assert '"missing_paw_toe_base_or_toe_tip"' in pose_source
+    assert '"fallback": "world_space_paw_to_tip_plane"' in pose_source
+    assert '"terminal_contacts": sorted(terminal_heights)' in pose_source
+    assert "agreement between terminal toe contacts" in pose_source
+    assert 'modules_by_id.get("hind_{}_limb".format(side))' in pose_source
+    assert '"rfl" not in _leaf(joint).casefold()' in pose_source
+    assert '"foot_flattening": foot_flattening' in pose_source
+    assert '"segment_lengths_preserved": True' in pose_source
+    assert '"scale_preserved": True' in pose_source
+    assert "setup_hik.set_t_pose(" not in pose_source
+
+
+def test_quadruped_hik_character_refreshes_stale_generated_rig_paths():
+    from pathlib import Path
+
+    source = Path("maya_tools/Rigging/mocap/hik_ui.py").read_text(encoding="utf-8")
+    method = source.split("    def create_hik_character(self):", 1)[1]
+    method = method.split("\n    def ", 1)[0]
+
+    assert "skeleton_detection.quadruped_mapping()" in method
+    assert '"_driver" in leaf' in method
+    assert "not cmds.objExists(current) or generated" in method
+    assert 'self.default_map[slot]["joint"] = detected_joint' in method
+
+
+def test_hik_foot_mesh_lookup_falls_back_to_skin_influence_membership():
+    from pathlib import Path
+
+    source = Path("maya_tools/Rigging/mocap/setup_hik.py").read_text(
+        encoding="utf-8"
+    )
+    method = source.split("def _skin_mesh_for_joints(joints):", 1)[1]
+    method = method.split("\ndef ", 1)[0]
+
+    assert 'cmds.ls(type="skinCluster")' in method
+    assert "query=True, influence=True" in method
+    assert "target_paths & influence_paths" in method

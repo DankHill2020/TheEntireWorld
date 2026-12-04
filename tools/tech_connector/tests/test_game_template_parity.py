@@ -19,7 +19,11 @@ from tech_connector.game_engine.authoring.game_template_service import (
     resolve_game_quality_profile,
     resolve_game_template,
 )
+from tech_connector.game_engine.authoring.game_template_upgrade_service import (
+    upgrade_template_metadata,
+)
 from tech_connector.game_engine.scene.federated_scene_service import load_federated_scene, save_federated_scene
+from tech_connector.game_engine.runtime.tc_player_build_service import _implicit_item_graphs
 
 
 def _character() -> SimpleNamespace:
@@ -59,6 +63,98 @@ def test_legacy_template_names_resolve_to_current_unreal_variants():
     assert resolve_game_template("first_person", "shooter").variant_id == "arena_shooter"
     assert resolve_game_template("third_person", "exploration").variant_id == "none"
     assert resolve_game_template("top_down", "action").variant_id == "twin_stick"
+
+
+def test_every_template_has_a_complete_first_play_experience():
+    for template in available_game_templates():
+        world = _world(template["template_id"], template["variant_id"])
+        experience = world["player_experience"]
+        assert experience["first_play_ready"] is True
+        assert experience["objective"]
+        assert experience["hud_hint"] == world["hud_text"]
+        assert experience["feedback"]
+        assert experience["recovery"]
+        assert {
+            row["action"]: row["binding"] for row in experience["controls"]
+        } == world["input_bindings"]
+        if template["template_id"] != "blank":
+            assert experience["controls"]
+
+
+@pytest.mark.parametrize(
+    ("template_id", "variant_id"),
+    [(row["template_id"], row["variant_id"]) for row in available_game_templates()],
+)
+def test_catalog_templates_have_authored_maps_materials_and_presentation(template_id, variant_id):
+    world = _world(template_id, variant_id)
+    level_map = world["level_map"]
+    assert level_map["enabled"] is True
+    assert level_map["minimap_enabled"] is True
+    assert len(level_map["landmarks"]) >= 4
+    landmark_ids = {row["id"] for row in level_map["landmarks"]}
+    assert set(level_map["objective_route"]) <= landmark_ids
+    assert level_map["recovery_zones"]
+    assert "minimap" in world["ui"]["widgets"]
+    material_paths = [
+        Path(entity["render"]["source_texture"])
+        for entity in world["entities"]
+        if entity.get("render", {}).get("material_source") == "starter_template_art"
+    ]
+    assert material_paths
+    assert all(path.is_file() for path in material_paths)
+    assets = world["assets"]
+    assert {row["type"] for row in assets} >= {"audio", "effect"}
+    assert all(Path(row["source"]).is_file() for row in assets)
+    bindings = world["presentation_event_bindings"]
+    assert set(world["vertical_slice"]["audio_events"]) <= {
+        row["event"] for row in bindings if row["asset_type"] == "audio"
+    }
+    assert set(world["vertical_slice"]["effect_events"]) <= {
+        row["event"] for row in bindings if row["asset_type"] == "effect"
+    }
+    assert any(row["operation"] == "audio.play" for row in world["begin_play"])
+    assert all(row["runtime_event_prefix"] for row in bindings)
+    assert any(
+        row["operation"] == "presentation.event_fx"
+        for graph_name in ("begin_play", "tick")
+        for row in world[graph_name]
+    )
+
+
+@pytest.mark.parametrize("template_id,variant_id,lighting_profile", [
+    ("third_person", "none", "golden_hour"),
+    ("third_person", "combat", "cinematic_teal_orange"),
+    ("first_person", "arena_shooter", "sci_fi"),
+    ("first_person", "survival_horror", "horror"),
+    ("side_scroller", "platformer", "toon"),
+    ("fighting", "versus", "neon_night"),
+    ("vehicle", "offroad", "desert"),
+])
+def test_templates_use_genre_specific_lighting_and_native_finishing_pass(
+    template_id, variant_id, lighting_profile,
+):
+    rendering = _world(template_id, variant_id)["rendering"]
+    assert rendering["lighting_profile"] == lighting_profile
+    assert rendering["bloom_intensity"] > 0.0
+    assert rendering["bloom_threshold"] >= 1.0
+    assert rendering["color_saturation"] > 1.0
+    assert rendering["color_contrast"] > 1.0
+    assert 0.0 < rendering["vignette_intensity"] < 0.2
+    assert rendering["realistic_sky"] is True
+    assert 0.0 < rendering["cloud_coverage"] <= 1.0
+    assert rendering["cloud_density"] > 0.0
+
+
+def test_pixel_template_disables_temporal_finishing_that_would_smear_pixel_art():
+    rendering = _world("pixel_platformer", "8bit")["rendering"]
+    assert rendering["bloom_intensity"] == 0.0
+    assert rendering["vignette_intensity"] == 0.0
+    assert rendering["color_saturation"] == 1.0
+    assert rendering["color_contrast"] == 1.0
+    assert rendering["motion_blur"] is False
+    assert rendering["realistic_sky"] is False
+    assert rendering["cloud_coverage"] == 0.0
+    assert rendering["cloud_density"] == 0.0
 
 
 @pytest.mark.parametrize(
@@ -133,6 +229,56 @@ def test_variant_worlds_have_required_scene_roles_and_contract(template_id, vari
         assert player["character_controller"]["movement_mode"] == recipe.movement_mode
 
 
+def test_survival_horror_has_full_world_character_and_visible_first_person_body():
+    world = _world("first_person", "survival_horror")
+    entities = {entity["name"]: entity for entity in world["entities"]}
+
+    player = entities["Player"]
+    assert player["role"] == "player"
+    assert player["render"]["mesh"] == "builtin:test_character"
+    assert player["collider"]["shape"] == "capsule"
+
+    viewmodel_names = {
+        "FirstPersonSleeveL", "FirstPersonSleeveR",
+        "FirstPersonHandL", "FirstPersonHandR",
+    }
+    assert viewmodel_names <= set(entities)
+    for name in viewmodel_names:
+        piece = entities[name]
+        assert piece["role"] == "first_person_viewmodel"
+        assert piece["attachment"]["parent"] == "RuntimeCamera"
+        assert piece["attachment"]["inherit_rotation"] is True
+        assert piece["render"]["casts_shadow"] is False
+        assert "collider" not in piece
+
+    contract = world["template_contract"]
+    assert "first_person_viewmodel" in contract["required_entity_roles"]
+    assert "first_person_body" in resolve_game_template(
+        "first_person", "survival_horror",
+    ).features
+
+
+def test_existing_survival_horror_scene_gets_additive_first_person_body_upgrade():
+    metadata = {
+        "template_source": {
+            "template_id": "first_person", "variant_id": "survival_horror",
+        },
+        "runtime_world": {
+            "entities": [{"name": "Player", "role": "player"}],
+            "template_contract": {"required_entity_roles": ["player"]},
+        },
+    }
+
+    assert upgrade_template_metadata(metadata) is True
+    world = metadata["runtime_world"]
+    assert sum(
+        entity.get("role") == "first_person_viewmodel" for entity in world["entities"]
+    ) == 4
+    assert "first_person_viewmodel" in world["template_contract"]["required_entity_roles"]
+    assert upgrade_template_metadata(metadata) is False
+    assert len(world["entities"]) == 5
+
+
 @pytest.mark.parametrize("template_id", ["first_person", "third_person"])
 def test_base_character_templates_enforce_controls_scene_and_runtime_contract(template_id):
     world = _world(template_id, "none")
@@ -162,10 +308,12 @@ def test_templates_use_authored_ground_collision_instead_of_an_invisible_floor(t
     world = _world(template_id, variant_id)
     assert world["simulation"]["floor_enabled"] is False
     ground = next(entity for entity in world["entities"] if entity.get("role") == "walkable_surface")
-    assert ground["transform"]["scale"] == (
-        [14.0, 1.0, 6.0] if (template_id, variant_id) == ("fighting", "versus")
-        else [96.0, 1.0, 96.0]
-    )
+    expected_scale = [96.0, 1.0, 96.0]
+    if (template_id, variant_id) == ("fighting", "versus"):
+        expected_scale = [14.0, 1.0, 6.0]
+    elif resolve_game_template(template_id, variant_id).movement_mode == "plane_2d":
+        expected_scale = [36.0, 1.0, 6.0]
+    assert ground["transform"]["scale"] == expected_scale
     assert ground["collider"]["half_extents"] == [0.5, 0.5, 0.5]
     if template_id != "blank":
         reset = next(entity for entity in world["entities"] if entity.get("name") == "KillVolume")
@@ -270,6 +418,27 @@ def test_blank_template_is_minimal_and_has_no_gameplay_assumptions():
     }
 
 
+def test_low_spec_template_cooks_character_surface_fallbacks(tmp_path):
+    database = AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3")
+    receipt = GameTemplateService(tmp_path, database).create_project(
+        template_id="third_person", variant_id="none", project_name="LowSpecCharacter",
+        quality_profile="low_spec",
+    )
+    level = database.asset(receipt.level_asset_id)
+    assert level is not None
+    document, _ = load_federated_scene(level.source_path)
+    entities = {row["name"]: row for row in document.metadata["runtime_world"]["entities"]}
+    skin = entities["Player"]["render"]
+    assert skin["character_surface_quality"] == "low"
+    assert skin["character_surface_fallback"] == "pbr_baked_scatter"
+    assert skin["character_texture_limit"] == 1024
+    assert skin["shading_model"] == "pbr"
+    assert skin["subsurface_weight"] == 0.0
+    assert skin["micro_normal_strength"] == 0.0
+    assert entities["Player__surface_eye_cornea"]["render"]["transmission"] == 0.0
+    assert entities["Player__surface_hair"]["render"]["shading_model"] == "pbr"
+
+
 def test_parity_audit_has_full_catalog_but_is_honest_about_native_runtime_gaps():
     report = audit_game_template_parity()
     assert report["catalog_parity"] is True
@@ -298,24 +467,15 @@ def test_parity_audit_has_full_catalog_but_is_honest_about_native_runtime_gaps()
 @pytest.mark.parametrize(
     ("template_id", "variant_id", "ready", "expected_issue"),
     [
-        ("blank", "none", True, ""),
-        ("vehicle", "none", True, ""),
-        ("vehicle", "time_trial", True, ""),
-        ("vehicle", "offroad", True, ""),
-        ("virtual_reality", "standard", False, "template_native_runtime_pending"),
-        ("handheld_ar", "standard", False, "template_native_runtime_pending"),
-        ("first_person", "none", True, ""),
-        ("first_person", "arena_shooter", True, ""),
-        ("first_person", "survival_horror", True, ""),
-        ("third_person", "none", True, ""),
-        ("third_person", "combat", True, ""),
-        ("third_person", "platforming", True, ""),
-        ("third_person", "side_scroller", True, ""),
-        ("side_scroller", "platformer", True, ""),
-        ("pixel_platformer", "8bit", True, ""),
-        ("fighting", "versus", True, ""),
-        ("top_down", "none", True, ""),
-        ("top_down", "strategy", True, ""),
+        (
+            row["template_id"],
+            row["variant_id"],
+            row["template_id"] not in {"virtual_reality", "handheld_ar"},
+            "template_native_runtime_pending"
+            if row["template_id"] in {"virtual_reality", "handheld_ar"}
+            else "",
+        )
+        for row in available_game_templates()
     ],
 )
 def test_generated_non_character_projects_validate_honestly(
@@ -343,11 +503,97 @@ def test_generated_non_character_projects_validate_honestly(
         assert entities["Player"]["render"]["skin_binding"] == DEFAULT_CHARACTER_SKIN_ID
         assert entities["Opponent"]["render"]["skin_binding"] == DEFAULT_CHARACTER_SKIN_ID
         assert entities["Player"]["render"]["base_color"] != entities["Opponent"]["render"]["base_color"]
+    if (template_id, variant_id) == ("third_person", "none"):
+        manifest = Path(receipt.validation["runtime_compile"]["runtime_manifest"]).read_text(encoding="utf-8")
+        assert manifest.count("\nFACSCONTROL\t") >= 52
+        assert manifest.count("\nFACSJOINTDRIVER\t") >= 80
+        john_morph_rows = [
+            row for row in manifest.splitlines()
+            if row.startswith("MORPHTARGET\tjohn_face_shapes\t")
+        ]
+        assert len(john_morph_rows) >= 40
+        assert all(row.split("\t")[3] == "john::combined" for row in john_morph_rows)
+        john_morph_vertex_count = int(john_morph_rows[0].split("\t")[4])
+        assert john_morph_vertex_count > 30_000
+        assert all(int(row.split("\t")[4]) == john_morph_vertex_count for row in john_morph_rows)
+        assert not any("MORPHTARGET\ttc_starter_face_shapes\t" in row for row in manifest.splitlines())
+        assert (
+            "\teye_look_up_L\tjohn::native_fbx::Armature::john_version1_retarget:l_eye\t"
+            in manifest
+        )
+        assert "\tjaw_open\tjohn::native_fbx::Armature::john_version1_retarget:jaw\t" in manifest
+        level = database.asset(receipt.level_asset_id)
+        assert level is not None
+        document, _ = load_federated_scene(level.source_path)
+        john_deformer = document.rig_graph.deformers["john_face_shapes"]
+        assert john_deformer["mesh_id"] == "john::combined"
+        assert int(john_deformer["settings"]["vertex_count"]) == john_morph_vertex_count
+        assert len(john_deformer["settings"]["targets"]) >= 40
+        assert document.metadata["default_character"]["facial_morph_target_count"] >= 40
+        assert document.metadata["default_character"]["facial_morph_vertex_count"] == john_morph_vertex_count
+        assert document.rig_graph.metadata["facial_rigs"]["face_facs"]["blend_shape_deformer_id"] == "john_face_shapes"
+        entities = {row["name"]: row for row in document.metadata["runtime_world"]["entities"]}
+        assert entities["Player"]["render"]["shading_model"] == "subsurface_profile"
+        assert entities["Player"]["render"]["character_surface_quality"] in {"cinematic", "high"}
+        assert entities["Player"]["render"]["character_surface_fallback"] == "full_profile"
+        assert entities["Player"]["render"]["character_texture_limit"] >= 4096
+        assert entities["Player"]["render"]["skin_primary_specular"] > entities["Player"]["render"]["skin_secondary_specular"] > 0.0
+        for region in ("forehead", "eye", "mouth"):
+            assert Path(entities["Player"]["render"][f"wrinkle_{region}_texture"]).is_file()
+        assert entities["Player__surface_eye_iris"]["render"]["shading_model"] == "eye"
+        assert entities["Player__surface_eye_sclera"]["render"]["shading_model"] == "subsurface_profile"
+        assert entities["Player__surface_eye_sclera"]["render"]["mesh"] != entities["Player__surface_eye_iris"]["render"]["mesh"]
+        assert entities["Player__surface_eye_iris"]["render"]["pupil_min_radius"] < entities["Player__surface_eye_iris"]["render"]["pupil_radius"]
+        assert entities["Player__surface_eye_iris"]["render"]["pupil_max_radius"] > entities["Player__surface_eye_iris"]["render"]["pupil_radius"]
+        assert entities["Player__surface_eye_cornea"]["render"]["shading_model"] == "eye_cornea"
+        assert entities["Player__surface_eye_cornea"]["render"]["casts_shadow"] is False
+        assert entities["Player__surface_tearline"]["render"]["shading_model"] == "eye_cornea"
+        assert entities["Player__surface_tearline"]["render"]["maximum_draw_distance"] == 15.0
+        assert entities["Player"]["render"]["hide_inside_camera_owner"] is True
+        assert entities["Player__surface_hair"]["render"]["shading_model"] == "hair"
+        assert entities["Player__surface_hair"]["render"]["transmission"] > 0.0
+        assert entities["Player__surface_eyelashes"]["render"]["shading_model"] == "hair"
+        assert entities["Player__surface_eyebrows"]["render"]["shading_model"] == "hair"
+        assert entities["Player__surface_teeth"]["render"]["clear_coat"] > 0.0
+        assert entities["Player__surface_tongue"]["render"]["clear_coat"] > entities["Player__surface_teeth"]["render"]["clear_coat"]
+        assert entities["Player__surface_gums"]["render"]["surface_role"] == "gums"
+        assert entities["Player__surface_cloth_upper"]["render"]["shading_model"] == "cloth"
+        assert entities["Player__surface_cloth_lower"]["render"]["shading_model"] == "cloth"
+        assert entities["Player__surface_leather"]["render"]["shading_model"] == "clear_coat"
+        assert entities["Player__surface_metal_accessory"]["render"]["metallic"] > 0.7
+        assert entities["Player__surface_nails"]["render"]["shading_model"] == "subsurface_profile"
+        assert len([row for row in entities.values() if row.get("owner") == "Player"]) == 15
+        textured_surfaces = (
+            "Player", "Player__surface_eye_sclera", "Player__surface_eye_iris",
+            "Player__surface_hair", "Player__surface_eyelashes", "Player__surface_eyebrows",
+            "Player__surface_teeth", "Player__surface_tongue", "Player__surface_gums",
+            "Player__surface_cloth_upper", "Player__surface_cloth_lower",
+            "Player__surface_leather", "Player__surface_nails",
+        )
+        for entity_name in textured_surfaces:
+            render = entities[entity_name]["render"]
+            for channel in ("base_color_texture", "normal_texture", "roughness_texture"):
+                assert Path(render[channel]).is_file()
+        assert manifest.count("\ttexture\t") >= 30
+        player_render = next(line for line in manifest.splitlines() if line.startswith("RENDER\tPlayer\t"))
+        assert all(player_render.split("\t")[index] for index in (36, 37, 38))
+        geometry_text = Path(document.metadata["default_character"]["geometry"]).read_text(
+            encoding="ascii",
+        )
+        assert document.metadata["default_character"]["authored_uv_meshes"] >= 10
+        assert geometry_text.count("\nvt ") == geometry_text.count("\nv ")
+        assert "f 1/1/1 " in geometry_text
+        authored_uv_values = [
+            float(value)
+            for line in geometry_text.splitlines() if line.startswith("vt ")
+            for value in line.split()[1:]
+        ]
+        assert max(authored_uv_values) > 1.0  # Preserve source tiling instead of planar clamping.
     if (template_id, variant_id) == ("pixel_platformer", "8bit"):
         materials = MaterialService(tmp_path, database)
         assert materials.resolve(receipt.character_material_asset_id).properties["shading_model"] == "unlit"
         assert materials.compile(receipt.character_material_asset_id).path.is_file()
-    if template_id == "top_down":
+    if template_id == "top_down" and variant_id in {"none", "strategy"}:
         manifest = Path(receipt.validation["runtime_compile"]["runtime_manifest"]).read_text(encoding="utf-8")
         assert "NAVIGATION\t-48\t-48\t48\t48\t0.5\t0.35\t16" in manifest
         assert "NAVOBSTACLE\tNavigationBlocker" in manifest
@@ -369,14 +615,31 @@ def test_generated_non_character_projects_validate_honestly(
         manifest = Path(receipt.validation["runtime_compile"]["runtime_manifest"]).read_text(encoding="utf-8")
         assert "UICANVAS\t" in manifest
         assert sum(line.startswith("UIWIDGET\t") for line in manifest.splitlines()) == len(authored_widgets)
+    if (template_id, variant_id) in {
+        ("third_person", "none"), ("first_person", "arena_shooter"),
+        ("fighting", "versus"), ("side_scroller", "platformer"),
+        ("vehicle", "time_trial"),
+    }:
+        manifest = Path(receipt.validation["runtime_compile"]["runtime_manifest"]).read_text(encoding="utf-8")
+        assert "\taudio\t" in manifest and "_theme_v1.wav" in manifest
+        assert "\teffect\t" in manifest and "_fx_v1.json" in manifest
+        assert "\ttexture\t" in manifest and "_tile_v1.png" in manifest
+        assert "audio.play" in manifest
+        assert "presentation.event_fx" in manifest
     if (template_id, variant_id) == ("first_person", "survival_horror"):
         manifest = Path(receipt.validation["runtime_compile"]["runtime_manifest"]).read_text(encoding="utf-8")
+        for name in (
+            "FirstPersonSleeveL", "FirstPersonSleeveR",
+            "FirstPersonHandL", "FirstPersonHandR",
+        ):
+            assert f"ENTITY\t{name}" in manifest
+            assert f"ATTACH\t{name}\tRuntimeCamera" in manifest
         assert "LIGHT\tPlayerFlashlight\t0\t-0.08\t1" in manifest
         assert "\t8\t1\t0.266\tspot\t18\t22\t36\t1" in manifest
         assert "\tspot\t18\t22\t36\t1" in manifest
         assert "ATTACH\tPlayerFlashlight\tPlayer\t0\t1.55\t0.28\t0\t0\t0\t1" in manifest
         assert "LIGHT\tEmergencyLight" in manifest
-        assert "\t1\t0.08\t0.025\t5\t1\t0.266\tpoint\t12\t24.12\t36\t1" in manifest
+        assert "\t1\t0.08\t0.025\t5\t0\t0.266\tpoint\t12\t24.12\t36\t1" in manifest
         assert "BEHAVIORTREE\tStalkerDecision\tStalker\troot" in manifest
         assert "BEHAVIORNODE\tStalkerDecision\troot\tselector\t0\t0\tchase\tinvestigate\tpatrol" in manifest
         assert "BEHAVIORCOND\tStalkerDecision\tchase\tStalker.target_visible\tgreater\t0.5" in manifest
@@ -403,9 +666,12 @@ def test_vehicle_template_compiles_native_drive_and_follow_camera_operations():
 def test_time_trial_template_adds_native_checkpoint_and_lap_operation():
     world = _world("vehicle", "time_trial")
     operations = {row["operation"] for row in world["tick"]}
-    assert operations == {"vehicle.drive", "vehicle.suspension", "camera.follow", "race.time_trial"}
+    assert operations == {
+        "vehicle.drive", "vehicle.suspension", "camera.follow", "race.time_trial",
+        "presentation.event_fx",
+    }
     checkpoints = [entity for entity in world["entities"] if entity.get("role") == "race_checkpoint"]
-    assert [entity["checkpoint_index"] for entity in checkpoints] == [0, 1, 2]
+    assert [entity["checkpoint_index"] for entity in checkpoints] == [0, 1, 2, 3, 4, 5]
     assert all(entity["collider"] == {
         "shape": "box", "half_extents": [3.0, 2.0, 0.6],
         "trigger": True, "layer": 8, "mask": 4,
@@ -438,8 +704,8 @@ def test_ar_template_has_native_desktop_fallback_but_remains_device_pending():
 
 def test_arena_shooter_template_adds_native_fire_ammo_damage_and_score_core():
     world = _world("first_person", "arena_shooter")
-    fire = next(row for row in world["tick"] if row["operation"] == "combat.fire_projectile")
-    assert fire["arguments"] == ["Player", 34.0, 42.0, 3.0, 30, 0.12]
+    fire = next(row for row in world["tick"] if row["operation"] == "combat.fire_penetrating_hitscan")
+    assert fire["arguments"] == ["Player", 42.0, 120.0, 2, 0.72, 3.0, 30, 0.12]
     weapon = next(row for row in world["tick"] if row["operation"] == "combat.weapon_state")
     assert weapon["arguments"] == [
         "Player", 30, 120, 1.5, 1, "RuntimeCamera", 58.0, 42.0, 72.0, 1.25, 0.18,
@@ -452,16 +718,17 @@ def test_arena_shooter_template_adds_native_fire_ammo_damage_and_score_core():
     assert pickup["arguments"] == ["Player", "HeavyLauncherPickup", "heavy_launcher", 1.5]
     operations = {row["operation"] for row in world["tick"]}
     assert {
-        "combat.weapon_state", "combat.weapon_inventory", "combat.weapon_pickup", "combat.fire_projectile",
+        "combat.weapon_state", "combat.weapon_inventory", "combat.weapon_pickup",
+        "combat.fire_penetrating_hitscan", "ai.react_to_damage",
         "gameplay.proximity_interactions", "gameplay.arena_match", "gameplay.player_respawn",
         "ai.chase", "ai.navigate_to", "ai.melee_attack", "ai.perception",
         "ai.evaluate_environment_query", "ai.move_to_environment_query",
         "ai.ranged_attack", "ai.respawn_enemy",
     } <= operations
     respawn = next(row for row in world["tick"] if row["operation"] == "ai.respawn_enemy")
-    assert respawn["arguments"] == ["ArenaEnemy", 7.0, 1.0, 6.0, 100.0, 3.0]
+    assert respawn["arguments"] == ["ArenaEnemy", 0.0, 1.0, 6.0, 100.0, 3.0]
     match = next(row for row in world["tick"] if row["operation"] == "gameplay.arena_match")
-    assert match["arguments"] == ["Player", 180.0, 1000.0, 5.0]
+    assert match["arguments"] == ["Player", 300.0, 1000.0, 5.0]
     respawn_player = next(row for row in world["tick"] if row["operation"] == "gameplay.player_respawn")
     assert respawn_player["arguments"] == ["Player", 100.0, 3.0, 1.5, 0.0, 1.0, -8.0]
     enemy_attack = next(row for row in world["tick"] if row["operation"] == "ai.melee_attack")
@@ -504,6 +771,8 @@ def test_arena_shooter_template_adds_native_fire_ammo_damage_and_score_core():
     assert match_widget["value_format"] == "clock"
     assert ammo_widget["secondary_binding"] == "Player.reserve_ammo"
     assert ammo_widget["separator"] == " / "
+    assert world["combat"]["authoritative_damage"] is True
+    assert world["combat"]["surface_marks"]["blood_pool_limit"] == 128
     assert world["template_contract"]["runtime_status"] == "playable_combat_core"
 
 
@@ -514,17 +783,88 @@ def test_twin_stick_template_has_independent_native_aim_projectiles_and_enemy_ai
     assert world["template_contract"]["runtime_status"] == "playable_combat_core"
 
 
-def test_third_person_combat_template_has_lock_combo_dodge_and_enemy_damage_core():
+def test_third_person_combat_template_has_sweep_dodge_damage_ai_and_respawn_core():
     world = _world("third_person", "combat")
     operations = {row["operation"] for row in world["tick"]}
     assert {
-        "combat.target_lock", "combat.melee_combo", "combat.dodge",
-        "ai.chase", "ai.melee_attack",
+        "combat.target_lock", "combat.melee_sweep", "combat.dodge",
+        "ai.chase", "ai.melee_attack", "ai.react_to_damage",
+        "ai.respawn_enemy", "gameplay.player_respawn",
     } <= operations
     enemy = next(entity for entity in world["entities"] if entity.get("role") == "enemy")
     assert enemy["health"] == 100
     assert enemy["rigid_body"]["dynamic"] is True
+    assert world["combat"]["melee_trace"]["shape"] == "capsule_sweep"
+    sweep = next(row for row in world["tick"] if row["operation"] == "combat.melee_sweep")
+    assert sweep["arguments"] == ["Player", 38.0, 2.55, 0.5, 112.0, 4, 0.42]
     assert world["template_contract"]["runtime_status"] == "playable_combat_core"
+
+
+@pytest.mark.parametrize("template_id,variant_id", [
+    ("playable_sandbox", "standard"),
+    ("first_person", "none"),
+    ("third_person", "none"),
+    ("third_person", "platforming"),
+    ("third_person", "side_scroller"),
+    ("side_scroller", "platformer"),
+    ("pixel_platformer", "8bit"),
+])
+def test_general_playable_templates_include_a_repeatable_combat_test_encounter(
+    template_id, variant_id,
+):
+    world = _world(template_id, variant_id)
+    enemy = next(row for row in world["entities"] if row.get("name") == "TrainingEnemy")
+    sword = next(row for row in world["entities"] if row.get("name") == "TrainingSwordPickup")
+    operations = {row["operation"] for row in world["tick"]}
+
+    assert enemy["role"] == "enemy"
+    assert enemy["health"] == 100
+    assert enemy["rigid_body"]["dynamic"] is True
+    assert enemy["rigid_body"]["continuous_collision"] is True
+    assert sword["item"]["kind"] == "sword"
+    assert sword["item"]["auto_equip"] is True
+    assert {"ai.chase", "ai.melee_attack", "ai.respawn_enemy"} <= operations
+    assert {"health_bar", "inventory_bar", "score_counter"} <= set(world["ui"]["widgets"])
+    respawn = next(row for row in world["tick"] if row["node_id"] == "training_enemy_respawn")
+    assert respawn["arguments"][0] == "TrainingEnemy"
+    assert respawn["arguments"][-2:] == [100.0, 3.0]
+    assert "Attack" in world["template_contract"]["required_actions"]
+    implicit_operations = {
+        row["operation"] for _phase, row in _implicit_item_graphs(world["entities"], [])
+    }
+    assert {"gameplay.item_pickup", "combat.equipped_item"} <= implicit_operations
+
+
+def test_combat_templates_place_functional_shared_items_instead_of_decorative_props():
+    combat = _world("third_person", "combat")
+    combat_items = {
+        row["item"]["kind"]: row
+        for row in combat["entities"] if isinstance(row.get("item"), dict)
+    }
+    assert {"sword", "shield", "throwable", "health"} <= set(combat_items)
+    assert combat_items["sword"]["transform"]["scale"] == [0.14, 0.14, 1.25]
+    assert combat_items["shield"]["item"]["auto_equip"] is False
+    assert combat_items["throwable"]["item"]["amount"] == 4
+    assert not {
+        "gameplay.item_pickup", "combat.equipped_item",
+    }.intersection(row["operation"] for row in combat["tick"])
+    implicit = _implicit_item_graphs(combat["entities"], [])
+    implicit_operations = {row["operation"] for _phase, row in implicit}
+    assert implicit_operations == {"gameplay.item_pickup", "combat.equipped_item"}
+    assert _implicit_item_graphs(_world("blank", "none")["entities"], []) == []
+    inventory_widget = next(
+        row for row in combat["ui_document"]["widgets"] if row["id"] == "inventory_bar"
+    )
+    assert inventory_widget["binding"] == "Player.inventory_count"
+
+    shooter = _world("first_person", "arena_shooter")
+    shooter_items = {
+        row["item"]["kind"]: row
+        for row in shooter["entities"] if isinstance(row.get("item"), dict)
+    }
+    assert {"gun", "throwable", "shield", "ammo", "health"} <= set(shooter_items)
+    assert shooter_items["gun"]["weapon_id"] == "heavy_launcher"
+    assert shooter_items["ammo"]["item"]["amount"] == 45
 
 
 def test_third_person_platforming_template_has_native_dash_and_wall_jump_core():
@@ -545,6 +885,24 @@ def test_side_scroller_template_collects_drops_and_interacts():
 
 
 @pytest.mark.parametrize("template_id,variant_id", [
+    ("third_person", "side_scroller"),
+    ("side_scroller", "platformer"),
+    ("pixel_platformer", "8bit"),
+])
+def test_side_view_templates_face_travel_and_use_forward_locomotion(template_id, variant_id):
+    world = _world(template_id, variant_id)
+    player = next(entity for entity in world["entities"] if entity.get("role") == "player")
+    move = next(row for row in world["tick"] if row["operation"] == "character.move")
+    locomotion = next(row for row in world["tick"] if row["operation"] == "animation.locomotion")
+
+    assert player["transform"]["rotation"] == [-90.0, 90.0, 0.0]
+    assert move["arguments"][5] == "plane_2d"
+    assert move["arguments"][-1] == "face_travel"
+    assert locomotion["arguments"][-1] == "face_travel"
+    assert not {"Ramp", "PhysicsCube"} & {entity["name"] for entity in world["entities"]}
+
+
+@pytest.mark.parametrize("template_id,variant_id", [
     ("side_scroller", "platformer"),
     ("pixel_platformer", "8bit"),
 ])
@@ -556,7 +914,7 @@ def test_standalone_platformers_have_native_assists_and_authored_course(template
         "character.dash", "character.wall_jump",
     } <= operations
     assert world["movement_constraints"] == {"player": "Player", "locked_axis": "z", "plane_origin": 0.0}
-    assert sum(entity.get("role") == "platforming_obstacle" for entity in world["entities"]) == 3
+    assert sum(entity.get("role") == "platforming_obstacle" for entity in world["entities"]) == 4
     assert world["template_contract"]["runtime_status"] == "playable_core"
 
 
@@ -591,6 +949,7 @@ def test_fighting_template_authors_executable_round_and_pair_camera():
     assert world["movement_constraints"] == {"player": "Player", "locked_axis": "z", "plane_origin": 0.0}
     assert world["ui"]["widgets"] == [
         "player_health_bar", "opponent_health_bar", "round_timer", "round_score",
+        "minimap",
     ]
     assert {"attack", "guard", "throw", "jump"} <= set(world["input_bindings"])
     assert "interact" not in world["input_bindings"]

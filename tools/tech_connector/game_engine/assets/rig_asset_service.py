@@ -6,6 +6,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -139,6 +140,13 @@ class RigAssetService:
             metadata={"type_id": record.asset_type, "platform": platform, "quality": quality},
             extension=".tcrig",
         )
+
+    def execute(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Evaluate a portable rig asset without requiring its source DCC."""
+        from tech_connector.game_engine.runtime.rig_asset_runtime_service import execute_rig_asset
+
+        record = self._require(asset_id)
+        return execute_rig_asset(record.asset_type, self.properties(asset_id), context)
 
     def ingest_dcc_rig(
         self, source_asset_id: str, document: Mapping[str, Any], *,
@@ -418,6 +426,36 @@ class RigAssetService:
         ).hexdigest()
         return package
 
+    def build_facial_transfer_package(
+        self, facial_rig_asset_id: str, destination: str,
+    ) -> dict[str, Any]:
+        """Validate a facial asset as a whole before creating its loss-aware transfer package."""
+
+        record = self._require(facial_rig_asset_id)
+        if record.asset_type != "tc.facial_rig":
+            raise TypeError("Facial transfer requires a tc.facial_rig asset.")
+        values = self.properties(facial_rig_asset_id)
+        errors = [
+            issue for issue in validate_rig_asset(record.asset_type, values, self.database)
+            if issue.severity == "error"
+        ]
+        if errors:
+            raise ValueError(
+                "Facial transfer validation failed: "
+                + "; ".join(f"{issue.code}: {issue.message}" for issue in errors)
+            )
+        from tech_connector.game_engine.authoring.facs_facial_rig_service import (
+            build_facial_dcc_transfer_package,
+        )
+
+        package = build_facial_dcc_transfer_package(values, destination)
+        package["facial_rig_asset_id"] = record.asset_id
+        core = dict(package); core.pop("content_hash", None)
+        package["content_hash"] = hashlib.sha256(
+            json.dumps(core, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+        ).hexdigest()
+        return package
+
     def rebuild_dependencies(self, asset_id: str) -> tuple[tuple[str, str], ...]:
         record = self._require(asset_id); values = self.properties(asset_id)
         edges = self._dependency_edges(asset_id, values)
@@ -521,6 +559,186 @@ def validate_rig_asset(type_id: str, values: Mapping[str, Any], database: AssetD
         _unique_named(_rows(values.get("muscles")), "muscle", issues)
     elif resolved in {"tc.facial_rig", "tc.body_rig"}:
         _unique_named(_rows(values.get("controls")), "rig control", issues)
+        if resolved == "tc.facial_rig" and str(dict(values.get("solver") or {}).get("type") or "") == "facs":
+            from tech_connector.game_engine.assets.character_surface_material_service import (
+                validate_character_surface_bindings,
+                validate_character_surface_material_set,
+            )
+            from tech_connector.game_engine.authoring.facs_facial_rig_service import facs_control_from_dict
+            from tech_connector.game_engine.authoring.facial_corrective_joint_service import (
+                build_facial_corrective_joint_rig,
+            )
+            from tech_connector.game_engine.authoring.pose_space_deformer_service import (
+                build_pose_space_deformer, pose_space_corrective_from_dict,
+            )
+
+            control_ids: set[str] = set()
+            for index, control in enumerate(_rows(values.get("controls"))):
+                try:
+                    parsed = facs_control_from_dict(control)
+                    control_ids.add(parsed.control_id)
+                except (TypeError, ValueError) as exc:
+                    issues.append(RigAssetIssue(
+                        "error", "invalid_facs_control", str(exc), subject=f"controls[{index}]",
+                    ))
+            correctives = _rows(values.get("correctives"))
+            corrective_ids: set[str] = set()
+            for index, corrective in enumerate(correctives):
+                try:
+                    parsed = pose_space_corrective_from_dict(corrective)
+                    corrective_ids.add(parsed.corrective_id)
+                    unknown = sorted(set(parsed.center) - control_ids)
+                    if unknown:
+                        issues.append(RigAssetIssue(
+                            "error", "unknown_corrective_control",
+                            "Facial corrective references unknown controls: " + ", ".join(unknown),
+                            subject=f"correctives[{index}].center",
+                        ))
+                except (TypeError, ValueError) as exc:
+                    issues.append(RigAssetIssue(
+                        "error", "invalid_facial_corrective", str(exc), subject=f"correctives[{index}]",
+                    ))
+            try:
+                build_pose_space_deformer(correctives)
+            except (TypeError, ValueError) as exc:
+                issues.append(RigAssetIssue(
+                    "error", "invalid_facial_corrective_set", str(exc), subject="correctives",
+                ))
+
+            for index, expression in enumerate(_rows(values.get("expressions") or values.get("poses"))):
+                authored = expression.get("controls") or expression.get("values") or {}
+                if not isinstance(authored, Mapping):
+                    issues.append(RigAssetIssue(
+                        "error", "invalid_facial_expression", "Facial expression controls must be a named map.",
+                        subject=f"expressions[{index}]",
+                    ))
+                    continue
+                for name, raw in authored.items():
+                    try: number = float(raw)
+                    except (TypeError, ValueError): number = float("nan")
+                    if str(name) not in control_ids:
+                        issues.append(RigAssetIssue(
+                            "error", "unknown_expression_control",
+                            f"Facial expression references unknown control '{name}'.",
+                            subject=f"expressions[{index}].controls.{name}",
+                        ))
+                    if not math.isfinite(number) or not 0.0 <= number <= 1.0:
+                        issues.append(RigAssetIssue(
+                            "error", "invalid_expression_weight",
+                            f"Facial expression weight for '{name}' must be finite and between zero and one.",
+                            subject=f"expressions[{index}].controls.{name}",
+                        ))
+
+            joint_rig = values.get("corrective_joint_rig")
+            if isinstance(joint_rig, Mapping):
+                try:
+                    built_joint_rig = build_facial_corrective_joint_rig(
+                        joints=list(joint_rig.get("joints") or ()),
+                        drivers=list(joint_rig.get("drivers") or ()),
+                        rig_id=str(joint_rig.get("rig_id") or "face_corrective_joints"),
+                    )
+                    allowed_driver_controls = control_ids | corrective_ids
+                    for index, driver in enumerate(built_joint_rig["drivers"]):
+                        name = str(driver.get("control_id") or "")
+                        if name not in allowed_driver_controls:
+                            issues.append(RigAssetIssue(
+                                "error", "unknown_corrective_joint_control",
+                                f"Facial corrective joint driver references unknown control '{name}'.",
+                                subject=f"corrective_joint_rig.drivers[{index}].control_id",
+                            ))
+                    calibration = joint_rig.get("calibration")
+                    if calibration is not None:
+                        row = dict(calibration) if isinstance(calibration, Mapping) else {}
+                        try:
+                            scale = float(row.get("uniform_scale"))
+                            origin = tuple(float(value) for value in row.get("head_origin") or ())
+                        except (TypeError, ValueError):
+                            scale = float("nan"); origin = ()
+                        if not math.isfinite(scale) or not 0.1 <= scale <= 10.0 or len(origin) != 3 or not all(math.isfinite(value) for value in origin):
+                            issues.append(RigAssetIssue(
+                                "error", "invalid_facial_calibration",
+                                "Facial calibration requires a finite scale from 0.1 to 10 and a three-value head origin.",
+                                subject="corrective_joint_rig.calibration",
+                            ))
+                except (TypeError, ValueError) as exc:
+                    issues.append(RigAssetIssue(
+                        "error", "invalid_corrective_joint_rig", str(exc), subject="corrective_joint_rig",
+                    ))
+            else:
+                issues.append(RigAssetIssue(
+                    "warning", "missing_corrective_joint_rig",
+                    "Facial rig has no corrective skeleton; volume preservation will use blend shapes only.",
+                    subject="corrective_joint_rig",
+                ))
+
+            surface_profile = values.get("surface_material_profile")
+            if isinstance(surface_profile, Mapping) and surface_profile:
+                for surface_issue in validate_character_surface_material_set(surface_profile):
+                    issues.append(RigAssetIssue(
+                        str(surface_issue.get("severity") or "error"),
+                        "surface_" + str(surface_issue.get("code") or "invalid"),
+                        "Character surface material profile is invalid at " + str(surface_issue.get("subject") or "profile") + ".",
+                        subject="surface_material_profile." + str(surface_issue.get("subject") or ""),
+                    ))
+            else:
+                issues.append(RigAssetIssue(
+                    "warning", "missing_surface_material_profile",
+                    "Facial rig has no unified skin, eye, mouth, and hair surface profile.",
+                    subject="surface_material_profile",
+                ))
+
+            try:
+                from tech_connector.game_engine.authoring.facial_performance_service import (
+                    resolve_oral_cavity_profile,
+                )
+                resolve_oral_cavity_profile(values.get("oral_cavity_profile"))
+            except (TypeError, ValueError) as exc:
+                issues.append(RigAssetIssue(
+                    "error", "invalid_oral_cavity_profile", str(exc),
+                    subject="oral_cavity_profile",
+                ))
+
+            surface_bindings = values.get("surface_bindings")
+            if isinstance(surface_bindings, Mapping) and surface_bindings:
+                binding_plan = deepcopy(dict(surface_bindings))
+                if isinstance(surface_profile, Mapping) and surface_profile:
+                    binding_plan["surface_material_profile"] = deepcopy(dict(surface_profile))
+                for binding_issue in validate_character_surface_bindings(binding_plan):
+                    issues.append(RigAssetIssue(
+                        str(binding_issue.get("severity") or "error"),
+                        "surface_binding_" + str(binding_issue.get("code") or "invalid"),
+                        "Character surface binding requires attention at " + str(binding_issue.get("subject") or "binding") + ".",
+                        subject="surface_bindings." + str(binding_issue.get("subject") or ""),
+                    ))
+
+            for index, wrinkle in enumerate(_rows(values.get("wrinkle_drivers"))):
+                channels = wrinkle.get("controls") or {}
+                if not isinstance(channels, Mapping) or not channels:
+                    issues.append(RigAssetIssue(
+                        "error", "invalid_wrinkle_driver", "Wrinkle drivers require a non-empty control map.",
+                        subject=f"wrinkle_drivers[{index}]",
+                    ))
+                    continue
+                for name, raw in channels.items():
+                    try: gain = float(raw)
+                    except (TypeError, ValueError): gain = float("nan")
+                    if not math.isfinite(gain) or gain < 0.0:
+                        issues.append(RigAssetIssue(
+                            "error", "invalid_wrinkle_gain", f"Wrinkle gain for '{name}' must be finite and nonnegative.",
+                            subject=f"wrinkle_drivers[{index}].controls.{name}",
+                        ))
+                    if str(name) not in control_ids:
+                        issues.append(RigAssetIssue(
+                            "warning", "unknown_wrinkle_control",
+                            f"Wrinkle driver uses legacy or unknown control '{name}'.",
+                            subject=f"wrinkle_drivers[{index}].controls.{name}",
+                        ))
+            if not str(values.get("fallback_policy") or ""):
+                issues.append(RigAssetIssue(
+                    "warning", "missing_facial_fallback",
+                    "Facial rig should declare a shape, joint, or cache fallback for limited destinations.",
+                    subject="fallback_policy",
+                ))
     elif resolved == "tc.retarget_profile":
         if not isinstance(values.get("chain_mapping"), (list, tuple)):
             issues.append(RigAssetIssue("error", "chain_mapping", "Retarget chain mapping must be a list.", "chain_mapping"))

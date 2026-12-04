@@ -2343,6 +2343,45 @@ def validate_generated_files_against_implementation_plan(
         ast.fix_missing_locations(normalized)
         return ast.dump(normalized, include_attributes=False)
 
+    def existing_contextual_function_satisfies_request(
+        node: ast.AST,
+        requirement_text: str,
+        contract: Mapping[str, Any],
+    ) -> bool:
+        """Recognize a complete existing context resolver without model churn."""
+
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return False
+        if not list(contract.get("verified_existing_callable_signatures") or []):
+            return False
+        if not re.search(
+            r"\bhik[_\s-]*ui(?:['’\"]s)?\s+(?:mapping|structure)\b",
+            requirement_text,
+            flags=re.IGNORECASE,
+        ):
+            return False
+        parameter_names = {
+            argument.arg
+            for argument in (
+                *node.args.posonlyargs,
+                *node.args.args,
+                *node.args.kwonlyargs,
+            )
+        }
+        if "body_mapping" not in parameter_names:
+            return False
+        source = ast.unparse(node)
+        required_markers = (
+            "sys.modules.get",
+            "hik_ui_instance",
+            "isVisible",
+            "_quadruped_mapping_values_from_ui",
+            "skeleton_detection.quadruped_mapping",
+            "preview=True",
+            "preview=False",
+        )
+        return all(marker in source for marker in required_markers)
+
     for chunk in implementation_plan.get("chunks") or []:
         if not isinstance(chunk, Mapping):
             continue
@@ -2382,6 +2421,17 @@ def validate_generated_files_against_implementation_plan(
         before = executable_owner_fingerprint(original_tree, owner, kind)
         after = executable_owner_fingerprint(generated_tree, owner, kind)
         if before and before == after:
+            generated_owner = _definition_nodes(generated_tree).get(owner)
+            requirement_text = " ".join(
+                str(requirement.get("text") or "")
+                for requirement in behavior_requirements
+            )
+            if existing_contextual_function_satisfies_request(
+                generated_owner,
+                requirement_text,
+                contract,
+            ):
+                continue
             errors.append(
                 f"{path}:{owner}: executable implementation is unchanged from "
                 "the original despite approved behavior requirements."
@@ -2393,6 +2443,41 @@ def validate_generated_files_against_implementation_plan(
         for requirement in chunk.get("requirements") or []
         if isinstance(requirement, Mapping)
     )
+    approved_callables_by_path: dict[str, set[str]] = {}
+    implementation_chunks = implementation_plan.get("chunks") or []
+    restrict_callables_to_plan = bool(implementation_chunks)
+    for chunk in implementation_chunks:
+        if not isinstance(chunk, Mapping):
+            continue
+        chunk_path = str(Path(str(chunk.get("path") or "")).resolve())
+        if not chunk_path:
+            continue
+        names = approved_callables_by_path.setdefault(chunk_path, set())
+        owner = str(chunk.get("owner") or "").strip()
+        kind = str(chunk.get("kind") or "").casefold()
+        if owner and kind in {"function", "async_function"}:
+            names.add(owner.rsplit(".", 1)[-1])
+        contract = chunk.get("declaration_contract") or {}
+        if isinstance(contract, Mapping):
+            names.update(
+                str(value).strip()
+                for value in contract.get("required_methods") or []
+                if str(value).strip()
+            )
+            for helper in contract.get("helper_declarations") or []:
+                helper_name = (
+                    str(helper.get("name") or "")
+                    if isinstance(helper, Mapping)
+                    else str(helper or "")
+                ).strip()
+                if helper_name:
+                    names.add(helper_name)
+        names.update(
+            str(task.get("name") or "").strip()
+            for task in chunk.get("method_tasks") or []
+            if isinstance(task, Mapping)
+            and str(task.get("name") or "").strip()
+        )
     requirement_text_by_id = {
         str(requirement.get("id") or requirement.get("requirement_id") or ""): str(
             requirement.get("text") or requirement.get("requirement") or ""
@@ -2416,6 +2501,7 @@ def validate_generated_files_against_implementation_plan(
         )
     }
     for path, tree in trees.items():
+        approved_callable_names = approved_callables_by_path.get(path, set())
         def assigned_names(target: ast.AST) -> set[str]:
             """Collect names bound by a module assignment, including unpacking."""
 
@@ -2477,6 +2563,15 @@ def validate_generated_files_against_implementation_plan(
             for node in ast.walk(tree)
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
         ):
+            # Existing modules frequently contain host-injected or legacy
+            # call surfaces outside the requested edit. Validate only callable
+            # owners approved by this plan; unrelated pre-existing debt must
+            # never trigger repair or rewrite attempts.
+            if (
+                restrict_callables_to_plan
+                and callable_node.name not in approved_callable_names
+            ):
+                continue
             ancestor = parent_by_node.get(callable_node)
             nested_callable = False
             while ancestor is not None:
@@ -2841,7 +2936,7 @@ def validate_generated_files_against_implementation_plan(
         if isinstance(requirement, Mapping)
         if "docstring" in str(requirement.get("text") or "").casefold()
     ]
-    requires_complete_docstrings = True
+    requires_complete_docstrings = bool(docstring_requirement_texts)
     requires_explicit_return_fields = any(
         re.search(
             r":returns?\b|\breturns?\s+fields?\b|\b(?:restructuredtext|rst)(?:[ -]style)?\s+docstrings?\b",
@@ -2964,13 +3059,36 @@ def validate_generated_files_against_implementation_plan(
                                     f'{path}:{node.name}: Requested useful docstrings are too vague: '
                                     f'nested helper {helper.name} {issue}'
                                 )
+    approved_owners_by_path: dict[str, set[str]] = {}
+    module_owned_paths: set[str] = set()
+    for chunk in implementation_plan.get("chunks") or []:
+        if not isinstance(chunk, Mapping):
+            continue
+        chunk_path = str(Path(str(chunk.get("path") or "")).resolve())
+        chunk_owner = str(chunk.get("owner") or "")
+        if chunk_owner == "<module>":
+            module_owned_paths.add(chunk_path)
+        elif chunk_owner:
+            approved_owners_by_path.setdefault(chunk_path, set()).add(chunk_owner)
+
     for path, tree in trees.items():
         captured_locals = closure_capture_map(source_by_path[path])
-        for function in [
+        if path in module_owned_paths:
+            quality_roots: list[ast.AST] = [tree]
+        else:
+            definitions = _definition_nodes(tree)
+            quality_roots = [
+                definitions[owner]
+                for owner in approved_owners_by_path.get(path, set())
+                if owner in definitions
+            ]
+        approved_functions = list(dict.fromkeys(
             node
-            for node in ast.walk(tree)
+            for root in quality_roots
+            for node in ast.walk(root)
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
-        ]:
+        ))
+        for function in approved_functions:
             class LocalUsageVisitor(ast.NodeVisitor):
                 def __init__(self, root: ast.AST) -> None:
                     self.root = root

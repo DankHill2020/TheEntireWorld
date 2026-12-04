@@ -16,7 +16,7 @@ from tech_connector.game_engine.assets import (
 class SourceAssetIngestionTests(unittest.TestCase):
     def test_registry_adds_source_assets_without_stealing_ambiguous_mesh_formats(self) -> None:
         registry = builtin_asset_type_registry()
-        self.assertEqual(len(registry.all()), 265)
+        self.assertEqual(len(registry.all()), 267)
         self.assertEqual(registry.require("tc.dcc_scene").family, "Source")
         self.assertEqual(registry.infer("character.ma").type_id, "tc.dcc_scene")
         self.assertEqual(registry.infer("character.fbx").type_id, "tc.static_mesh")

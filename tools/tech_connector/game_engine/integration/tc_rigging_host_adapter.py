@@ -1885,4 +1885,3 @@ class TCRiggingHostAdapter:
 
 __all__ = ["TC_NATIVE_CAPABILITY_STATUS", "TCRiggingHostAdapter"]
 
-

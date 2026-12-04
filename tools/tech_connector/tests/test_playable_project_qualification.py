@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import hashlib
+from pathlib import Path
 
 from tech_connector.game_engine.integration import playable_project_qualification_service as qualification
 from tech_connector.game_engine.authoring.game_template_service import available_game_templates
@@ -34,6 +35,18 @@ def test_native_player_provenance_rejects_a_binary_older_than_native_source(tmp_
     assert set(result["gates"]) == {
         "player_older_than_native_source", "runtime_dll_older_than_native_source",
     }
+
+
+def test_pie_player_window_is_shown_without_stealing_editor_focus():
+    source = (
+        Path(__file__).parents[1]
+        / "game_engine" / "native" / "src" / "tc_player.cpp"
+    ).read_text(encoding="utf-8")
+    pie_branch = source[source.index("if (options.pie) {"):]
+
+    assert "ShowWindow(window, SW_SHOWNOACTIVATE);" in pie_branch
+    assert "SWP_NOACTIVATE | SWP_SHOWWINDOW" in pie_branch
+    assert "WS_EX_NOACTIVATE" not in pie_branch
 
 
 def _receipt(tmp_path):
@@ -148,6 +161,68 @@ def test_variant_failure_is_bounded_and_later_rows_still_run(tmp_path, monkeypat
     assert receipt["completed_variants"] == receipt["total_variants"] == 2
     assert receipt["variants"][0]["failure_stage"] == "cook"
     assert (tmp_path / "out" / "playable_project_qualification.json").is_file()
+
+
+def test_interrupted_matrix_resumes_from_verified_completed_prefix(tmp_path, monkeypatch):
+    templates = (
+        {"qualified_id": "first/one", "template_id": "first", "variant_id": "one", "maturity": "preview"},
+        {"qualified_id": "second/two", "template_id": "second", "variant_id": "two", "maturity": "preview"},
+    )
+    monkeypatch.setattr(qualification, "available_game_templates", lambda: templates)
+    player = tmp_path / "player.exe"
+    player.write_bytes(b"player")
+    output = tmp_path / "out"
+    output.mkdir()
+    fingerprint = playable_project_source_fingerprint(tmp_path)
+    prior_row = {
+        "qualified_id": "first/one", "status": "passed", "created_asset_types": [],
+        "checks": {"native_runtime": True, "windowed_d3d11": True,
+                   "gpu_budget": True, "starter_character_rendered": True},
+    }
+    partial = qualification._qualification_receipt(
+        tmp_path, player, "run-resume", 3, qualification.DEFAULT_BUDGETS_MS,
+        [prior_row], len(templates), fingerprint,
+        qualification.native_player_binary_provenance(tmp_path, player), complete=False,
+    )
+    qualification._write_qualification_report(
+        output / "playable_project_qualification.json", partial,
+    )
+    visited = []
+
+    def qualify(variant, *_args):
+        visited.append(variant["qualified_id"])
+        return {
+            "qualified_id": variant["qualified_id"], "status": "passed",
+            "created_asset_types": [],
+            "checks": {"native_runtime": True, "windowed_d3d11": True,
+                       "gpu_budget": True, "starter_character_rendered": True},
+        }
+
+    monkeypatch.setattr(qualification, "_qualify_template_variant", qualify)
+    receipt = qualification.qualify_playable_project(
+        tmp_path, output, player, frames=3,
+    )
+
+    assert visited == ["second/two"]
+    assert receipt["run_id"] == "run-resume"
+    assert receipt["status"] == "passed"
+    assert [row["qualified_id"] for row in receipt["variants"]] == ["first/one", "second/two"]
+
+
+def test_qualification_prunes_stale_generated_runs_but_keeps_active_run(tmp_path):
+    runs = tmp_path / "runs"
+    active = runs / "run-active"
+    stale = runs / "run-stale"
+    active.mkdir(parents=True)
+    stale.mkdir()
+    (active / "active.txt").write_text("keep", encoding="utf-8")
+    (stale / "copied-player.bin").write_bytes(b"obsolete")
+
+    qualification._prune_stale_run_directories(runs, keep_run_id="run-active")
+
+    assert active.is_dir()
+    assert (active / "active.txt").is_file()
+    assert not stale.exists()
 
 
 def test_unexpected_generation_error_becomes_a_variant_receipt(tmp_path, monkeypatch):

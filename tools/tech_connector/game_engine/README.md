@@ -37,9 +37,12 @@ Mouse feel, camera-obstruction feel, visual save/resume facing, and graphical UI
 acceptance need an explicit windowed test when the user allows those tests again. No
 controller is required to use the keyboard/mouse preview.
 
-The default third-person character is John, with an exact 241-joint baked pose
-corpus built from the CC0 Quaternius Universal Animation Library and KayKit
-Character Animations. Idle, walk, jog, sprint, crouch, four-point prone crawl,
+The default third-person character is John, with a 167-clip exact 241-joint
+baked-pose corpus from Quaternius, 100STYLE, ACCAD, and KayKit. The bundled
+caches use integrity-checked, 32-frame random-access compression; a project
+materializes only its selected native runtime clips, so the full training and
+authoring library does not inflate every game. Idle, walk, jog, sprint, crouch,
+four-point prone crawl,
 takeoff, airborne, landing, and melee are connected to native motion-matching
 and runtime state rather than being editor-only animation samples.
 
@@ -423,6 +426,22 @@ the queue to remain within its authored limit, the terminal authoritative state
 to converge exactly, and an isolated repeat with the same seed to produce the
 same trace hash. The receipt is available from both `tech_connector.api` and
 `TCEditorAPI`.
+
+The same qualification now includes authoritative combat receipts. Server-only
+signed damage packets carry health and presentation events; clients reject
+tampered, stale, and duplicate receipts and replay presentation only for an
+accepted trace. `qualify_combat_replication_runtime()` exposes that combat gate
+independently for editor automation and release evidence.
+
+`qualify_combat_templates()` adds a fast fail-closed authoring gate for the
+shipped Arena Shooter, Third Person Combat, and Fighting slices. It rejects
+missing native operations, unresolved actor names, duplicate graph nodes,
+missing combat UI, incomplete AI damage reactions, unbounded mark pools, and
+incorrect gore or rollback policy. Each template inspection is budgeted below
+100 ms and the combined pass below 250 ms so release validation does not make
+the editor feel blocked. `create_combat_playtest_campaign()` and
+`evaluate_combat_playtests()` keep hands-on combat feel separate: they require
+real participant observations and never manufacture sessions to satisfy a gate.
 
 The packaged two-process UDP qualification path also carries a bounded,
 allow-listed set of named numeric world variables alongside authoritative

@@ -64,6 +64,69 @@ def test_cloud_preview_redacts_secrets_and_bounds_payloads(monkeypatch, tmp_path
     assert result["checks"]["all_payloads_bounded"] is True
 
 
+def test_cloud_evidence_ranking_prefers_host_and_exact_ui_owner():
+    rows = [
+        {
+            "path": "C:/depot/tools/houdini_tools/Rigging/rigging_host_adapter.py",
+            "signature": "_control(name)",
+            "source": "create a control",
+            "start_line": 10,
+        },
+        {
+            "path": "C:/depot/tools/maya_tools/Rigging/rigging_host_adapter.py",
+            "signature": "_op_rig_create_control(payload)",
+            "source": "create a Maya animator control",
+            "start_line": 428,
+        },
+        {
+            "path": "C:/depot/tools/tech_connector/benchmarks/results/run/workspace/pipeline.py",
+            "signature": "filter_tools()",
+            "source": "pipeline filter",
+            "start_line": 1,
+        },
+        {
+            "path": "C:/depot/tools/tech_connector/ui/pipeline_node_view.py",
+            "signature": "_filtered_tool_symbols_for_context_menu(text)",
+            "source": "filter the right click pipeline tool list",
+            "start_line": 1462,
+        },
+    ]
+
+    maya = service._rank_lightweight_rows(
+        "What Maya functions create a control?",
+        ["Maya", "control", "create_control"],
+        rows,
+    )
+    pipeline = service._rank_lightweight_rows(
+        "The pipeline node view right click tool filter is slow",
+        ["pipeline", "node", "filter"],
+        rows,
+    )
+
+    assert "maya_tools" in maya[0]["path"]
+    assert pipeline[0]["path"].endswith("pipeline_node_view.py")
+
+
+def test_cloud_evidence_direct_host_fallback_reads_current_source(tmp_path):
+    source = tmp_path / "maya_tools" / "Rigging" / "adapter.py"
+    source.parent.mkdir(parents=True)
+    source.write_text(
+        "def _op_rig_create_control(payload):\n"
+        "    return payload\n",
+        encoding="utf-8",
+    )
+
+    rows = service._direct_host_symbol_rows(
+        "What Maya functions create a control?",
+        ["rig_create_control"],
+        tmp_path,
+    )
+
+    assert len(rows) == 1
+    assert rows[0]["path"] == str(source.resolve())
+    assert rows[0]["start_line"] == 1
+
+
 def test_three_lane_route_regressions_are_resolved_without_execution():
     from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
 
@@ -159,6 +222,27 @@ def test_cloud_model_parity_requires_explicit_external_transfer_approval(monkeyp
     assert "external_transfer_not_approved" in result["blockers"]
     assert calls == []
     assert result["checks"]["external_transfer_explicitly_approved"] is False
+
+
+def test_required_file_fact_is_grounded_by_a_validated_target_path():
+    target = r"C:\depot\tools\tech_connector\app\main_window.py"
+
+    assert service._required_facts_grounded(
+        ["file"], f"Inspect `{target}` before changing the UI thread.", [target],
+    ) is True
+    assert service._required_facts_grounded(
+        ["file"], "Inspect the likely owner before changing the UI thread.", [target],
+    ) is False
+
+
+def test_function_question_assessment_allows_intervening_host_name():
+    usability, notes = service._assess_output(
+        "Use create_joint_controls() in maya_tools/Rigging/create_rig_core.py.",
+        "What Maya functions create a control?",
+    )
+
+    assert usability == "mixed"
+    assert "answers_function_query" in notes
 
 
 def test_cloud_model_preview_and_qualification_are_prompt_accessible():

@@ -584,6 +584,7 @@ def answer_project_index_request(path, question, intent, status_callback=None, a
                 status_callback=status_callback,
                 approved_plan_id=approved_plan_id,
                 original_prompt=question,
+                require_plan_approval=False,
             )
             readiness = workflow.readiness_snapshot()
             if callable(status_callback):
@@ -630,7 +631,6 @@ def answer_project_index_request(path, question, intent, status_callback=None, a
                 "validation_errors": list(workflow.errors),
                 "implementation_plan": workflow.implementation_plan,
                 "production_readiness": readiness,
-                "generated_candidate": workflow.candidate,
             }
             from tech_connector.services.prompt.project_edit_result_context_service import render_project_edit_result_context
             sections = [render_project_edit_result_context(workflow,readiness,elapsed_seconds=time.monotonic()-workflow_started)]
@@ -638,12 +638,6 @@ def answer_project_index_request(path, question, intent, status_callback=None, a
                 sections.append(
                     "### Validation Findings\n\n"
                     + "\n".join(f"- {error}" for error in workflow.errors)
-                )
-            if workflow.candidate:
-                sections.append(
-                    "### Generated Candidate\n\n```text\n"
-                    + workflow.candidate
-                    + "\n```"
                 )
             return "\n\n".join(sections), payload
         except Exception as exc:

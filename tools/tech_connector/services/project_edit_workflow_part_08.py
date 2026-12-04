@@ -769,6 +769,15 @@ def _query_stage(
     if call_error:
         timing["timed_out"] = any(marker in call_error.lower() for marker in ("timed out", "wall-clock ceiling", "no generated text"))
         timing["error"] = call_error
+    try:
+        from tech_connector.services.local_model_performance_service import (
+            observe_local_model_stage,
+        )
+
+        observe_local_model_stage(timing)
+    except Exception:
+        # Performance evidence must never alter edit results.
+        pass
     if locals().get("rejected_response_fingerprint"):
         timing["rejected_response_fingerprint"] = rejected_response_fingerprint
         timing["rejected_response_chars"] = rejected_response_chars

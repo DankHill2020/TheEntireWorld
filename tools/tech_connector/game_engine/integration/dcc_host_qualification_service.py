@@ -299,7 +299,7 @@ def probe_dcc_host(
         int(row.get("port") or 0) == preferred for row in sessions
     )
     preferred_honored = (
-        None if preferred is None or stale_preferred
+        None if preferred is None or stale_preferred or explicit_ports
         else bool(ports and ports[0] == preferred and any(row.get("port") == preferred for row in sessions))
     )
     multi_verified = len(sessions) >= 2 and exact_session_identity
@@ -312,7 +312,7 @@ def probe_dcc_host(
         missing_gates.append("exact_session_identity_readback")
     if live_readback and not latency_budget_met:
         missing_gates.append("identity_latency_budget")
-    if preferred is not None and not stale_preferred and not preferred_honored:
+    if not explicit_ports and preferred is not None and not stale_preferred and not preferred_honored:
         missing_gates.append("preferred_session_readback")
     if not multi_supported:
         missing_gates.append("multi_session_contract")

@@ -72,6 +72,38 @@ def test_unreal_operation_search_and_schema_cover_full_typed_surface():
     assert schema["operation"]["required"]
 
 
+def test_unreal_action_surface_exposes_more_than_the_typed_registry():
+    surface = json.loads(unreal_mcp_server.unreal_action_surface())
+    search = json.loads(unreal_mcp_server.unreal_action_search(
+        query="pose search", domain="motion_matching", limit=20,
+    ))
+    schema = json.loads(unreal_mcp_server.unreal_action_schema(
+        "animation.sample_pose"
+    ))
+
+    assert surface["typed_operations"] >= 208
+    assert surface["verified_unreal_tools"] >= 293
+    assert surface["native_unreal_python_api"] >= 12000
+    assert surface["total_callable_surface"] > 12000
+    assert search["total"] >= 8
+    assert any(row["kind"] == "operation" for row in search["actions"])
+    assert any(row["kind"] == "unreal_tools_function" for row in search["actions"])
+    assert schema["ok"] is True
+    assert schema["execution_route"] == "unreal_run_operation"
+
+
+def test_unified_action_runner_keeps_mutations_behind_policy(monkeypatch):
+    monkeypatch.delenv(MUTATION_ENV, raising=False)
+
+    result = json.loads(unreal_mcp_server.unreal_run_action(
+        "gameplay.create_stamina_component",
+        params={},
+        approved=True,
+    ))
+
+    assert result["status"] == "approval_required"
+
+
 def test_epic_proxy_limits_unapproved_calls_to_declared_read_only_tools(monkeypatch):
     calls = []
 

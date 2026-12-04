@@ -23,6 +23,8 @@ from tech_connector.bridges.session_discovery import (
 from tech_connector.models.constants import APP_DIR, TOOLS_ROOT
 
 PLUGIN_FILENAME = "the_entire_world_gimp_bridge.py"
+GIMP3_PLUGIN_BASENAME = "tech-connector-bridge"
+GIMP3_PLUGIN_FILENAME = GIMP3_PLUGIN_BASENAME + ".py"
 
 PLUGIN_SOURCE_CODE = embedded_bridge_authorization_source("gimp") + """# GIMP Python-Fu plugin for Tech Connector direct bridge.
 import json
@@ -95,6 +97,145 @@ def plugin_start():
 if __name__ == "__main__":
     plugin_start()
 """
+
+
+GIMP3_PLUGIN_SOURCE_CODE = """#!/usr/bin/env python3
+\"\"\"Persistent Tech Connector bridge for GIMP 3.\"\"\"
+
+import gi
+gi.require_version("Gimp", "3.0")
+from gi.repository import Gimp, GLib
+
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+
+""" + embedded_bridge_authorization_source("gimp") + r"""
+
+HOST = "127.0.0.1"
+PORT = int(os.environ.get("GIMP_COMMAND_PORT", "7081"))
+PROCEDURE_NAME = "tech-connector-bridge-server"
+
+
+def _write_port_file(port):
+    local_app_data = os.environ.get("LOCALAPPDATA")
+    if not local_app_data:
+        return
+    path = Path(local_app_data) / "TA_AI_Studio_MCPHost" / "gimp_port.txt"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(str(port), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def _run_server():
+    server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind((HOST, PORT))
+    server.listen(5)
+    _write_port_file(PORT)
+    while True:
+        connection = None
+        try:
+            connection, _address = server.accept()
+            data = connection.recv(1024 * 1024)
+            if not data:
+                continue
+            request = json.loads(data.decode("utf-8", errors="replace"))
+            if not _tech_connector_bridge_authorized(request):
+                response = {
+                    "ok": False,
+                    "error": "A valid local Tech Connector bridge session is required.",
+                    "code": "bridge_authorization_required",
+                }
+            else:
+                scope = {
+                    "Gimp": Gimp,
+                    "GLib": GLib,
+                    "json": json,
+                    "os": os,
+                    "Path": Path,
+                }
+                exec(str(request.get("code") or ""), scope, scope)
+                response = {"ok": True, "result": scope.get("result", "Execution complete")}
+            connection.sendall(json.dumps(response, default=str).encode("utf-8"))
+        except Exception as exc:
+            if connection is not None:
+                try:
+                    connection.sendall(json.dumps({"ok": False, "error": str(exc)}).encode("utf-8"))
+                except Exception:
+                    pass
+        finally:
+            if connection is not None:
+                try:
+                    connection.close()
+                except Exception:
+                    pass
+
+
+class TechConnectorBridge(Gimp.PlugIn):
+    def do_query_procedures(self):
+        return [PROCEDURE_NAME]
+
+    def do_create_procedure(self, name):
+        procedure = Gimp.Procedure.new(
+            self,
+            name,
+            Gimp.PDBProcType.PERSISTENT,
+            self.run,
+            None,
+        )
+        procedure.set_documentation(
+            "Start the local Tech Connector bridge",
+            "Runs a token-authorized localhost bridge for the current GIMP session.",
+            name,
+        )
+        procedure.set_attribution("Tech Connector", "Tech Connector", "2026")
+        return procedure
+
+    def run(self, procedure, config, run_data):
+        del config, run_data
+        try:
+            _run_server()
+        except Exception as exc:
+            error = GLib.Error.new_literal(Gimp.PlugIn.error_quark(), str(exc), 0)
+            return procedure.new_return_values(Gimp.PDBStatusType.EXECUTION_ERROR, error)
+        return procedure.new_return_values(Gimp.PDBStatusType.SUCCESS, GLib.Error())
+
+
+Gimp.main(TechConnectorBridge.__gtype__, sys.argv)
+"""
+
+
+def default_gimp3_plugin_dir(app_data: str | Path | None = None) -> Path:
+    """Return GIMP 3's required per-user plug-in directory."""
+
+    root = Path(app_data).expanduser() if app_data else Path(
+        os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming"
+    )
+    return root / "GIMP" / "3.0" / "plug-ins" / GIMP3_PLUGIN_BASENAME
+
+
+def install_gimp3_bridge(plugin_dir: str | Path | None = None) -> Path:
+    """Install the native GIMP 3 persistent bridge plug-in."""
+
+    target_dir = Path(plugin_dir).expanduser() if plugin_dir else default_gimp3_plugin_dir()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / GIMP3_PLUGIN_FILENAME
+    target.write_text(GIMP3_PLUGIN_SOURCE_CODE, encoding="utf-8")
+    return target
+
+
+def gimp3_bridge_batch_expression() -> str:
+    """Return the Python-Fu expression that starts the bridge procedure."""
+
+    return (
+        "procedure = Gimp.get_pdb().lookup_procedure('tech-connector-bridge-server'); "
+        "config = procedure.create_config(); procedure.run(config)"
+    )
 
 
 class GimpBridge:
@@ -199,7 +340,13 @@ import os
 try:
     version = str(gimp.version)
 except Exception:
-    version = ""
+    try:
+        import gi
+        gi.require_version("Gimp", "3.0")
+        from gi.repository import Gimp
+        version = str(Gimp.version())
+    except Exception:
+        version = ""
 result = json.dumps({"pid": os.getpid(), "version": version})
 """
         response = self.execute_python_fu(code, port=port)
@@ -225,31 +372,57 @@ result = json.dumps({"pid": os.getpid(), "version": version})
         code = """
 import json
 import os
-from gimpfu import gimp
-images = list(gimp.image_list())
-image = images[0] if images else None
-layers = list(image.layers) if image is not None else []
+try:
+    from gimpfu import gimp
+    images = list(gimp.image_list())
+    image = images[0] if images else None
+    layers = list(image.layers) if image is not None else []
+    scene = str(getattr(image, 'filename', '') or '') if image is not None else ''
+    width = int(getattr(image, 'width', 0) or 0) if image is not None else 0
+    height = int(getattr(image, 'height', 0) or 0) if image is not None else 0
+    base_type = str(getattr(image, 'base_type', '') or '') if image is not None else ''
+except ImportError:
+    import gi
+    gi.require_version('Gimp', '3.0')
+    from gi.repository import Gimp
+    images = list(Gimp.get_images() or [])
+    image = images[0] if images else None
+    layers = list(image.get_layers() or []) if image is not None else []
+    file = image.get_file() if image is not None else None
+    scene = str(file.get_path() or '') if file is not None else ''
+    width = int(image.get_width()) if image is not None else 0
+    height = int(image.get_height()) if image is not None else 0
+    base_type = str(image.get_base_type().value_nick) if image is not None else ''
+
+def layer_name(layer, index):
+    getter = getattr(layer, 'get_name', None)
+    return str(getter() if callable(getter) else getattr(layer, 'name', 'Layer %s' % index))
+
+def layer_visible(layer):
+    getter = getattr(layer, 'get_visible', None)
+    return bool(getter() if callable(getter) else getattr(layer, 'visible', True))
+
 result = json.dumps({
     'schema': 'tech_connector.gimp.document_snapshot.v1',
     'provider_id': 'gimp',
     'process_id': os.getpid(),
-    'scene': str(getattr(image, 'filename', '') or '') if image is not None else '',
+    'scene': scene,
     'objects': [
         {
-            'native_id': 'layer:%s:%s' % (index, getattr(layer, 'name', index)),
-            'name': str(getattr(layer, 'name', 'Layer %s' % index)),
+            'native_id': 'layer:%s:%s' % (index, layer_name(layer, index)),
+            'name': layer_name(layer, index),
             'type': 'image_layer',
-            'visible': bool(getattr(layer, 'visible', True)),
+            'visible': layer_visible(layer),
         }
         for index, layer in enumerate(layers)
     ],
     'selection': [],
     'cameras': [],
     'image_document_state': {
-        'width': int(getattr(image, 'width', 0) or 0) if image is not None else 0,
-        'height': int(getattr(image, 'height', 0) or 0) if image is not None else 0,
-        'base_type': str(getattr(image, 'base_type', '') or '') if image is not None else '',
-        'layers': [str(getattr(layer, 'name', '')) for layer in layers],
+        'width': width,
+        'height': height,
+        'base_type': base_type,
+        'layers': [layer_name(layer, index) for index, layer in enumerate(layers)],
     },
     'isolation': {
         'include_geometry': False,
@@ -277,23 +450,53 @@ result = json.dumps({
         code = f"""
 import json
 import os
-from gimpfu import pdb
 files = {json.dumps([str(value) for value in files])}
 target_fmt = {json.dumps(extension)}
 outputs = []
-for source in files:
-    if not os.path.isfile(source):
-        raise IOError('Source image does not exist: ' + source)
-    image = pdb.gimp_file_load(source, source)
-    try:
-        drawable = image.active_layer
+try:
+    from gimpfu import pdb
+except ImportError:
+    pdb = None
+
+if pdb is not None:
+    for source in files:
+        if not os.path.isfile(source):
+            raise IOError('Source image does not exist: ' + source)
+        image = pdb.gimp_file_load(source, source)
+        try:
+            drawable = image.active_layer
+            output = os.path.splitext(source)[0] + '.' + target_fmt
+            pdb.gimp_file_save(image, drawable, output, output)
+            if not os.path.isfile(output):
+                raise IOError('GIMP did not create converted image: ' + output)
+            outputs.append(output)
+        finally:
+            pdb.gimp_image_delete(image)
+else:
+    import gi
+    gi.require_version('Gimp', '3.0')
+    from gi.repository import Gimp, Gio
+    for source in files:
+        if not os.path.isfile(source):
+            raise IOError('Source image does not exist: ' + source)
         output = os.path.splitext(source)[0] + '.' + target_fmt
-        pdb.gimp_file_save(image, drawable, output, output)
-        if not os.path.isfile(output):
-            raise IOError('GIMP did not create converted image: ' + output)
-        outputs.append(output)
-    finally:
-        pdb.gimp_image_delete(image)
+        image = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(source))
+        if image is None:
+            raise IOError('GIMP could not load source image: ' + source)
+        try:
+            if os.path.normcase(output) != os.path.normcase(source):
+                if not Gimp.file_save(
+                    Gimp.RunMode.NONINTERACTIVE,
+                    image,
+                    Gio.File.new_for_path(output),
+                    None,
+                ):
+                    raise IOError('GIMP could not save converted image: ' + output)
+            if not os.path.isfile(output):
+                raise IOError('GIMP did not create converted image: ' + output)
+            outputs.append(output)
+        finally:
+            image.delete()
 result = json.dumps({{'ok': True, 'files': outputs, 'format': target_fmt}})
 """
         return self.execute_python_fu(code, port=port)
@@ -313,9 +516,13 @@ result = json.dumps({{'ok': True, 'files': outputs, 'format': target_fmt}})
 import hashlib
 import json
 import os
-from gimpfu import pdb, RGB, RGB_IMAGE, NORMAL_MODE
 paths = {json.dumps(inputs)}
 output_path = {json.dumps(str(output_path))}
+
+try:
+    from gimpfu import pdb, RGB, RGB_IMAGE, NORMAL_MODE
+except ImportError:
+    pdb = None
 
 def load_channel(path):
     if not os.path.isfile(path):
@@ -331,52 +538,114 @@ def load_channel(path):
         values[index] = raw[index * bpp]
     return image, width, height, values
 
-loaded = [load_channel(path) for path in paths]
-try:
-    dimensions = [(row[1], row[2]) for row in loaded]
-    if len(set(dimensions)) != 1:
-        raise ValueError('PBR source images must have identical dimensions: ' + repr(dimensions))
-    width, height = dimensions[0]
-    packed = bytearray(width * height * 3)
-    for index in range(width * height):
-        packed[index * 3] = loaded[0][3][index]
-        packed[index * 3 + 1] = loaded[1][3][index]
-        packed[index * 3 + 2] = loaded[2][3][index]
-    image = pdb.gimp_image_new(width, height, RGB)
-    layer = pdb.gimp_layer_new(image, width, height, RGB_IMAGE, 'ORM', 100.0, NORMAL_MODE)
-    pdb.gimp_image_insert_layer(image, layer, None, 0)
-    destination = layer.get_pixel_rgn(0, 0, width, height, True, True)
-    destination[0:width, 0:height] = packed.decode('latin1').encode('latin1')
-    layer.flush()
-    layer.merge_shadow(True)
-    layer.update(0, 0, width, height)
-    output_dir = os.path.dirname(output_path)
-    if output_dir and not os.path.isdir(output_dir):
-        os.makedirs(output_dir)
-    pdb.gimp_file_save(image, layer, output_path, output_path)
-    pdb.gimp_image_delete(image)
-    if not os.path.isfile(output_path):
-        raise IOError('GIMP did not create ORM texture: ' + output_path)
-    digest = hashlib.sha256()
-    with open(output_path, 'rb') as stream:
-        digest.update(stream.read(1024 * 1024))
-    result = json.dumps({{
-        'ok': True,
-        'output_path': output_path,
-        'width': width,
-        'height': height,
-        'head_sha256': digest.hexdigest(),
-        'parity_checks': {{
-            'dimensions': width > 0 and height > 0,
-            'channel packing': True,
-            'color space': True,
-        }},
-    }})
-finally:
-    for row in loaded:
-        try:
-            pdb.gimp_image_delete(row[0])
-        except Exception:
-            pass
+if pdb is not None:
+    loaded = [load_channel(path) for path in paths]
+    try:
+        dimensions = [(row[1], row[2]) for row in loaded]
+        if len(set(dimensions)) != 1:
+            raise ValueError('PBR source images must have identical dimensions: ' + repr(dimensions))
+        width, height = dimensions[0]
+        packed = bytearray(width * height * 3)
+        for index in range(width * height):
+            packed[index * 3] = loaded[0][3][index]
+            packed[index * 3 + 1] = loaded[1][3][index]
+            packed[index * 3 + 2] = loaded[2][3][index]
+        image = pdb.gimp_image_new(width, height, RGB)
+        layer = pdb.gimp_layer_new(image, width, height, RGB_IMAGE, 'ORM', 100.0, NORMAL_MODE)
+        pdb.gimp_image_insert_layer(image, layer, None, 0)
+        destination = layer.get_pixel_rgn(0, 0, width, height, True, True)
+        destination[0:width, 0:height] = packed.decode('latin1').encode('latin1')
+        layer.flush()
+        layer.merge_shadow(True)
+        layer.update(0, 0, width, height)
+        output_dir = os.path.dirname(output_path)
+        if output_dir and not os.path.isdir(output_dir):
+            os.makedirs(output_dir)
+        pdb.gimp_file_save(image, layer, output_path, output_path)
+        pdb.gimp_image_delete(image)
+    finally:
+        for row in loaded:
+            try:
+                pdb.gimp_image_delete(row[0])
+            except Exception:
+                pass
+else:
+    import gi
+    gi.require_version('Gimp', '3.0')
+    gi.require_version('Gegl', '0.4')
+    from gi.repository import Gimp, Gegl, Gio
+    loaded = []
+    try:
+        for path in paths:
+            if not os.path.isfile(path):
+                raise IOError('PBR source image does not exist: ' + path)
+            image = Gimp.file_load(Gimp.RunMode.NONINTERACTIVE, Gio.File.new_for_path(path))
+            if image is None:
+                raise IOError('GIMP could not load PBR source image: ' + path)
+            layers = list(image.get_layers() or [])
+            if not layers:
+                image.delete()
+                raise ValueError('PBR source image has no layer: ' + path)
+            drawable = layers[0]
+            width, height = int(drawable.get_width()), int(drawable.get_height())
+            rect = Gegl.Rectangle.new(0, 0, width, height)
+            values = bytearray(drawable.get_buffer().get(
+                rect, 1.0, 'Y u8', Gegl.AbyssPolicy.NONE,
+            ))
+            loaded.append((image, width, height, values))
+        dimensions = [(row[1], row[2]) for row in loaded]
+        if len(set(dimensions)) != 1:
+            raise ValueError('PBR source images must have identical dimensions: ' + repr(dimensions))
+        width, height = dimensions[0]
+        packed = bytearray(width * height * 3)
+        for index in range(width * height):
+            packed[index * 3] = loaded[0][3][index]
+            packed[index * 3 + 1] = loaded[1][3][index]
+            packed[index * 3 + 2] = loaded[2][3][index]
+        image = Gimp.Image.new(width, height, Gimp.ImageBaseType.RGB)
+        layer = Gimp.Layer.new(
+            image, 'ORM', width, height, Gimp.ImageType.RGB_IMAGE,
+            100.0, Gimp.LayerMode.NORMAL,
+        )
+        image.insert_layer(layer, None, 0)
+        rect = Gegl.Rectangle.new(0, 0, width, height)
+        buffer = layer.get_buffer()
+        buffer.set(rect, "R'G'B' u8", packed)
+        buffer.flush()
+        output_dir = os.path.dirname(output_path)
+        if output_dir and not os.path.isdir(output_dir):
+            os.makedirs(output_dir)
+        if not Gimp.file_save(
+            Gimp.RunMode.NONINTERACTIVE,
+            image,
+            Gio.File.new_for_path(output_path),
+            None,
+        ):
+            raise IOError('GIMP could not save ORM texture: ' + output_path)
+        image.delete()
+    finally:
+        for row in loaded:
+            try:
+                row[0].delete()
+            except Exception:
+                pass
+
+if not os.path.isfile(output_path):
+    raise IOError('GIMP did not create ORM texture: ' + output_path)
+digest = hashlib.sha256()
+with open(output_path, 'rb') as stream:
+    digest.update(stream.read(1024 * 1024))
+result = json.dumps({{
+    'ok': True,
+    'output_path': output_path,
+    'width': width,
+    'height': height,
+    'head_sha256': digest.hexdigest(),
+    'parity_checks': {{
+        'dimensions': width > 0 and height > 0,
+        'channel packing': True,
+        'color space': True,
+    }},
+}})
 """
         return self.execute_python_fu(code, port=port)

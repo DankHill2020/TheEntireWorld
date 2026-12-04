@@ -3403,6 +3403,134 @@ class ThreeDMeshPainterViewportMixin02:
             set_keyframe,
         )
 
+        from tech_connector.game_engine.authoring.animation_assistant_service import (
+            apply_assisted_pose,
+            preview_assisted_pose,
+            undo_assisted_pose,
+        )
+        from tech_connector.game_engine.authoring.animation_learning_service import (
+            apply_learned_inbetweens,
+            generate_learned_inbetweens,
+            preview_learned_assisted_pose,
+            train_animation_learning_model,
+            train_temporal_animation_model,
+            predict_temporal_animation,
+            generate_temporal_animation,
+            apply_temporal_animation,
+            solve_multi_actor_interactions,
+        )
+
+        def current_pose() -> dict[str, list[float]]:
+            explicit = payload.get("pose")
+            if isinstance(explicit, dict):
+                return {str(key): list(value) for key, value in explicit.items()}
+            result = {}
+            for node_id, node in self.editable_rig_graph.nodes.items():
+                attributes = dict(node.get("attributes") or {})
+                value = attributes.get("translate", (0.0, 0.0, 0.0))
+                if isinstance(value, (list, tuple)) and len(value) >= 3:
+                    result[str(node_id)] = [float(value[0]), float(value[1]), float(value[2])]
+            return result
+
+        if command == "animation.assist_preview":
+            preview = preview_assisted_pose(
+                current_pose(), pins=payload.get("pins") or (), chains=payload.get("chains") or (),
+                masses=payload.get("masses") if isinstance(payload.get("masses"), dict) else None,
+                pelvis_control=str(payload.get("pelvis_control") or ""),
+                balance=float(payload.get("balance", 1.0)),
+                ground_tolerance=float(payload.get("ground_tolerance", 0.02)),
+            )
+            self._animation_assist_preview = preview
+            return {**preview, "message": (
+                f"Assisted-pose preview changed {preview['metrics']['changed_controls']} control(s); "
+                f"{preview['status'].replace('_', ' ')}. Review before applying."
+            )}
+        if command == "animation.learn_model":
+            model = train_animation_learning_model(
+                payload.get("pose_examples") or (),
+                motion_examples=payload.get("motion_examples") or (),
+                anchor_control=str(payload.get("anchor_control") or "hips"),
+                style=str(payload.get("style") or "general"),
+            )
+            self._animation_learning_model = model
+            return {**model, "message": (
+                f"Learned {model['style']} animation from {model['pose_example_count']} pose(s) "
+                f"and {model['motion_example_count']} motion example(s)."
+            )}
+        if command == "animation.learned_pose_preview":
+            model = payload.get("model") or getattr(self, "_animation_learning_model", None)
+            if not isinstance(model, dict):
+                raise ValueError("Train or provide an animation learning model first.")
+            preview = preview_learned_assisted_pose(
+                model, current_pose(), payload.get("sparse_targets") or {},
+                pins=payload.get("pins") or (), chains=payload.get("chains") or (),
+                locked_controls=payload.get("locked_controls") or (),
+                pelvis_control=str(payload.get("pelvis_control") or ""),
+                strength=float(payload.get("strength", 0.8)),
+                neighbors=int(payload.get("neighbors", 4)),
+                masses=payload.get("masses") if isinstance(payload.get("masses"), dict) else None,
+            )
+            self._animation_assist_preview = preview
+            return {**preview, "message": (
+                f"Learned pose preview is ready at {preview['learning']['confidence']:.0%} confidence."
+            )}
+        if command == "animation.inbetween_preview":
+            model = payload.get("model") or getattr(self, "_animation_learning_model", None)
+            if not isinstance(model, dict):
+                raise ValueError("Train or provide an animation learning model first.")
+            generation = generate_learned_inbetweens(
+                model, payload.get("start_pose") or {}, payload.get("end_pose") or {},
+                frame_count=int(payload.get("frame_count", 12)),
+                contact_holds=payload.get("contact_holds") if isinstance(payload.get("contact_holds"), dict) else None,
+            )
+            self._animation_inbetween_generation = generation
+            return {**generation, "message": (
+                f"Generated {generation['frame_count']} reviewed inbetween frame(s); apply to write a new layer."
+            )}
+        if command == "animation.train_temporal_model":
+            model = train_temporal_animation_model(
+                payload.get("examples") or (), anchor_control=str(payload.get("anchor_control") or "hips"),
+                timing_profile=payload.get("timing_profile") or (),
+            )
+            self._animation_temporal_model = model
+            return {**model, "message": f"Learned {len(model['examples'])} transform, style, trajectory, and contact example(s)."}
+        if command == "animation.temporal_pose_preview":
+            model = payload.get("model") or getattr(self, "_animation_temporal_model", None)
+            if not isinstance(model, dict): raise ValueError("Train or provide a temporal animation model first.")
+            prediction = predict_temporal_animation(
+                model, current_pose(), payload.get("sparse_targets") or {},
+                base_rotations=payload.get("base_rotations"), rotation_targets=payload.get("rotation_targets"),
+                desired_style=payload.get("desired_style"), desired_trajectory=payload.get("desired_trajectory") or (),
+                environment_colliders=payload.get("environment_colliders") or (), control_radii=payload.get("control_radii"),
+                locked_controls=payload.get("locked_controls") or (), neighbors=int(payload.get("neighbors", 4)),
+                strength=float(payload.get("strength", 1.0)), neural_model_path=payload.get("neural_model_path"),
+                neural_manifest=payload.get("neural_manifest"),
+            )
+            self._animation_temporal_prediction = prediction
+            return {**prediction, "message": f"Temporal pose preview is ready at {prediction['confidence']:.0%} confidence."}
+        if command == "animation.temporal_inbetween_preview":
+            model = payload.get("model") or getattr(self, "_animation_temporal_model", None)
+            if not isinstance(model, dict): raise ValueError("Train or provide a temporal animation model first.")
+            generation = generate_temporal_animation(
+                model, payload.get("start_pose") or {}, payload.get("end_pose") or {}, frame_count=int(payload.get("frame_count", 12)),
+                start_rotations=payload.get("start_rotations"), end_rotations=payload.get("end_rotations"),
+                trajectory=payload.get("trajectory") or (), root_control=str(payload.get("root_control") or "hips"),
+                contact_holds=payload.get("contact_holds"),
+            )
+            self._animation_temporal_generation = generation
+            return {**generation, "message": f"Generated {generation['frame_count']} temporal transform frame(s); review before applying."}
+        if command == "animation.solve_interactions":
+            result = solve_multi_actor_interactions(payload.get("actor_poses") or {}, payload.get("constraints") or (), iterations=int(payload.get("iterations", 6)))
+            return {**result, "message": f"Solved {result['constraint_count']} character/prop contact constraint(s)."}
+        if command == "animation.assist_undo":
+            receipt = payload.get("receipt") or getattr(self, "_animation_assist_receipt", None)
+            if not isinstance(receipt, dict):
+                raise ValueError("There is no applied animation-assistant result to undo.")
+            result = undo_assisted_pose(self.editable_rig_graph, receipt)
+            self._animation_assist_receipt = None
+            self.refresh_scene_outliner()
+            return {**result, "message": "Restored animation state from before the assisted pose."}
+
         self.push_rig_undo_state(command)
         if command == "animation.create_take":
             take_id = create_take(
@@ -3436,6 +3564,48 @@ class ThreeDMeshPainterViewportMixin02:
             )
             self.refresh_scene_outliner()
             return {"take_id": take_id, "layer": layer, "message": f"Added animation layer {layer}."}
+        if command == "animation.assist_apply":
+            preview = payload.get("preview") or getattr(self, "_animation_assist_preview", None)
+            if not isinstance(preview, dict):
+                raise ValueError("Preview an assisted pose before applying it.")
+            receipt = apply_assisted_pose(
+                self.editable_rig_graph, take_id, preview,
+                frame=int(payload.get("frame", getattr(self, "_current_dcc_frame", 1))),
+                current_pose=current_pose(),
+                layer_name=str(payload.get("layer_name") or "Animation Assistant"),
+            )
+            self._animation_assist_receipt = receipt
+            self.refresh_scene_outliner()
+            return {**receipt, "message": (
+                f"Applied assisted pose to {receipt['layer']} with {receipt['key_count']} key value(s)."
+            )}
+        if command == "animation.inbetween_apply":
+            generation = payload.get("generation") or getattr(self, "_animation_inbetween_generation", None)
+            if not isinstance(generation, dict):
+                raise ValueError("Preview AI inbetweens before applying them.")
+            receipt = apply_learned_inbetweens(
+                self.editable_rig_graph, take_id, generation,
+                start_frame=int(payload.get("start_frame", getattr(self, "_current_dcc_frame", 1))),
+                current_start_pose=payload.get("current_start_pose") or {},
+                current_end_pose=payload.get("current_end_pose") or {},
+                layer_name=str(payload.get("layer_name") or "AI Inbetweening"),
+            )
+            self._animation_assist_receipt = receipt
+            self.refresh_scene_outliner()
+            return {**receipt, "message": (
+                f"Applied {receipt['frame_count']} AI inbetween frame(s) to {receipt['layer']}."
+            )}
+        if command == "animation.temporal_inbetween_apply":
+            generation = payload.get("generation") or getattr(self, "_animation_temporal_generation", None)
+            if not isinstance(generation, dict): raise ValueError("Preview temporal inbetweens before applying them.")
+            receipt = apply_temporal_animation(
+                self.editable_rig_graph, take_id, generation,
+                start_frame=int(payload.get("start_frame", getattr(self, "_current_dcc_frame", 1))),
+                current_start_pose=payload.get("current_start_pose") or {}, current_end_pose=payload.get("current_end_pose") or {},
+                layer_name=str(payload.get("layer_name") or "AI Temporal Animation"),
+            )
+            self._animation_assist_receipt = receipt; self.refresh_scene_outliner()
+            return {**receipt, "message": f"Applied {receipt['frame_count']} temporal frame(s) to {receipt['layer']}."}
         if command != "animation.set_keyframe":
             raise ValueError(f"No TC-native animation executor is registered for {command}.")
 

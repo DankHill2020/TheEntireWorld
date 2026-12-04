@@ -1,0 +1,6 @@
+{
+  "schema": "tech_connector.effect_system.v1",
+  "effect_id": "switchback_race_fx_v1",
+  "emitters": [{"id": "tire_dust", "shape": "box", "count": 28, "lifetime": [0.3, 1.1], "color": [0.42, 0.4, 0.36, 0.62], "size": [0.08, 0.3], "velocity": [0.5, 2.2]}],
+  "renderers": [{"type": "sprite", "blend": "alpha", "soft_particles": true}]
+}

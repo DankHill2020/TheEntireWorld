@@ -150,7 +150,12 @@ def _bounded_repair_model_sequence(
     if one_shot:
         return unique_models[:1]
     if len(unique_models) == 1:
-        return [unique_models[0], unique_models[0]]
+        # Re-running the same local model with the same owner capsule was the
+        # main source of the visible "model 1/2, model 2/2" stall.  A useful
+        # second attempt must change either the model or the repair strategy;
+        # duplicating the same slot only repeats inference and commonly returns
+        # the same rejected source.
+        return unique_models
     return unique_models[:2]
 
 

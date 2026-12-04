@@ -1875,7 +1875,32 @@ def _fallback_requested_file_manifest(
     )
     if explicit_manifest:
         from .explicit_edit_scope_service import narrow_explicit_edit_manifest
-        return narrow_explicit_edit_manifest(prompt,explicit_manifest)
+        records = narrow_explicit_edit_manifest(prompt, explicit_manifest)
+        from .file_scope_requirement_service import references_active_editor_file
+
+        permanent_tests_requested = bool(re.search(
+            r"\b(?:add|create|generate|write|include|produce)\b[^.!?\n]{0,80}"
+            r"\b(?:companion\s+tests?|focused\s+tests?|test\s+files?|"
+            r"unit\s+tests?|pytest|unittest)\b|"
+            r"\b(?:companion\s+tests?|focused\s+tests?|test\s+files?|"
+            r"unit\s+tests?)\b[^.!?\n]{0,80}\b(?:file|module|suite)\b",
+            prompt,
+            flags=re.IGNORECASE,
+        ))
+        if (
+            active_path
+            and references_active_editor_file(prompt)
+            and not permanent_tests_requested
+        ):
+            # "Current editor file" is an explicit write boundary. Keep any
+            # unrequested test proof disposable instead of proposing another
+            # live project file beside the selected source.
+            production_records = [
+                record for record in records if not bool(record.get("is_test"))
+            ]
+            if production_records:
+                return production_records
+        return records
 
     filenames = list(dict.fromkeys(
         Path(match.group(0)).name

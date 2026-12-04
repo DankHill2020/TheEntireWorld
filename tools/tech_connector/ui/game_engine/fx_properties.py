@@ -54,6 +54,7 @@ class FxPropertiesDialog(QDialog):
     emitter_manipulation_requested = Signal(str, bool, bool)
     renderer_budget_changed = Signal(object)
     renderer_stats_requested = Signal()
+    debug_capture_requested = Signal(object)
     preview_toggled = Signal(bool)
     bake_requested = Signal()
     reset_requested = Signal()
@@ -383,6 +384,81 @@ class FxPropertiesDialog(QDialog):
         set_ui_role(self.telemetry_label, "muted")
         performance_form.addRow("", self.telemetry_label)
         self.property_tabs.addTab(performance_panel, "Performance")
+
+        debug_panel = QFrame(self)
+        set_ui_role(debug_panel, "panel")
+        debug_layout = QVBoxLayout(debug_panel)
+        debug_layout.setContentsMargins(12, 12, 12, 12)
+        debug_layout.setSpacing(8)
+        debug_intro = QLabel(
+            "Capture the native runtime timeline, pause on a measurable condition, and inspect exact particle and emitter state.",
+            debug_panel,
+        )
+        debug_intro.setWordWrap(True)
+        set_ui_role(debug_intro, "muted")
+        debug_layout.addWidget(debug_intro)
+
+        debug_controls = QFrame(debug_panel)
+        debug_form = QFormLayout(debug_controls)
+        debug_form.setContentsMargins(0, 0, 0, 0)
+        debug_form.setSpacing(6)
+        self.debug_frames = QSpinBox(debug_controls)
+        self.debug_frames.setRange(1, 600)
+        self.debug_frames.setValue(60)
+        debug_form.addRow("Frames", self.debug_frames)
+        self.debug_particle_limit = QSpinBox(debug_controls)
+        self.debug_particle_limit.setRange(0, 10_000)
+        self.debug_particle_limit.setValue(256)
+        debug_form.addRow("Particle rows", self.debug_particle_limit)
+        breakpoint_row = QWidget(debug_controls)
+        breakpoint_layout = QHBoxLayout(breakpoint_row)
+        breakpoint_layout.setContentsMargins(0, 0, 0, 0)
+        breakpoint_layout.setSpacing(6)
+        self.debug_breakpoint_enabled = QCheckBox("Pause when", breakpoint_row)
+        breakpoint_layout.addWidget(self.debug_breakpoint_enabled)
+        self.debug_breakpoint_metric = QComboBox(breakpoint_row)
+        for label, value in (
+            ("Live particles", "alive_particles"),
+            ("Budget pressure", "budget_pressure"),
+            ("Rejected spawns", "budget_rejected_spawns"),
+            ("Events", "event_count"),
+            ("Collisions", "collision_count"),
+            ("Frame time (ms)", "frame_ms"),
+        ):
+            self.debug_breakpoint_metric.addItem(label, value)
+        breakpoint_layout.addWidget(self.debug_breakpoint_metric, 1)
+        self.debug_breakpoint_operator = QComboBox(breakpoint_row)
+        for operator in (">=", ">", "==", "!=", "<", "<="):
+            self.debug_breakpoint_operator.addItem(operator, operator)
+        breakpoint_layout.addWidget(self.debug_breakpoint_operator)
+        self.debug_breakpoint_value = QDoubleSpinBox(breakpoint_row)
+        self.debug_breakpoint_value.setRange(-1_000_000_000.0, 1_000_000_000.0)
+        self.debug_breakpoint_value.setDecimals(3)
+        self.debug_breakpoint_value.setValue(1.0)
+        breakpoint_layout.addWidget(self.debug_breakpoint_value)
+        debug_form.addRow("Breakpoint", breakpoint_row)
+        debug_layout.addWidget(debug_controls)
+
+        capture_debug = QPushButton("Capture runtime trace", debug_panel)
+        configure_button(
+            capture_debug,
+            "search",
+            text="Capture runtime trace",
+            tooltip="Run a bounded deterministic copy of the active effect and inspect its frames.",
+            role="primary",
+        )
+        capture_debug.clicked.connect(self._emit_debug_capture)
+        debug_layout.addWidget(capture_debug)
+        self.debug_status = QLabel("Capture a trace to see frame time, particle pressure, events, and emitter state.", debug_panel)
+        self.debug_status.setWordWrap(True)
+        set_ui_role(self.debug_status, "muted")
+        debug_layout.addWidget(self.debug_status)
+        self.debug_tree = QTreeWidget(debug_panel)
+        self.debug_tree.setColumnCount(4)
+        self.debug_tree.setHeaderLabels(["Frame / Emitter", "Particles", "Frame ms", "Events"])
+        self.debug_tree.setAlternatingRowColors(True)
+        debug_layout.addWidget(self.debug_tree, 1)
+        self.property_tabs.addTab(debug_panel, "Debug")
 
         advanced_panel = QWidget(self)
         advanced_layout = QVBoxLayout(advanced_panel)
@@ -980,6 +1056,57 @@ class FxPropertiesDialog(QDialog):
             f"{_display_name(backend)} · {particle_count:,} particles · {dispatch_ms:.2f} ms · "
             f"{residency}{session}{coverage}",
         )
+
+    def _emit_debug_capture(self) -> None:
+        breakpoints = []
+        if self.debug_breakpoint_enabled.isChecked():
+            breakpoints.append({
+                "metric": str(self.debug_breakpoint_metric.currentData()),
+                "operator": str(self.debug_breakpoint_operator.currentData()),
+                "value": float(self.debug_breakpoint_value.value()),
+            })
+        set_status_state(self.debug_status, "working", "Capturing the native FX timeline…")
+        self.debug_capture_requested.emit({
+            "frame_count": int(self.debug_frames.value()),
+            "particle_limit": int(self.debug_particle_limit.value()),
+            "breakpoints": breakpoints,
+        })
+
+    def set_debug_session(self, session: dict[str, Any]) -> None:
+        values = dict(session or {})
+        overlay = dict(values.get("profile_overlay") or {})
+        triggered = dict(values.get("triggered_breakpoint") or {})
+        state = "warning" if triggered else "ok"
+        detail = (
+            f"{int(values.get('frames_captured', 0))} frames · "
+            f"p95 {float(overlay.get('p95_frame_ms', 0.0)):.2f} ms · "
+            f"peak {int(overlay.get('peak_live_particles', 0)):,} particles · "
+            f"{int(overlay.get('frames_over_target', 0))} frames over target"
+        )
+        if triggered:
+            detail += (
+                f" · paused on {triggered.get('metric')} {triggered.get('operator')} "
+                f"{triggered.get('value')} at frame {triggered.get('frame')}"
+            )
+        set_status_state(self.debug_status, state, detail)
+        self.debug_tree.clear()
+        for frame in values.get("frames") or ():
+            metrics = dict(frame.get("metrics") or {})
+            parent = QTreeWidgetItem([
+                f"Frame {int(frame.get('frame', 0))}",
+                str(int(metrics.get("alive_particles", 0))),
+                f"{float(metrics.get('frame_ms', 0.0)):.3f}",
+                str(int(metrics.get("event_count", 0))),
+            ])
+            self.debug_tree.addTopLevelItem(parent)
+            for emitter in frame.get("emitters") or ():
+                parent.addChild(QTreeWidgetItem([
+                    str(emitter.get("name") or emitter.get("emitter_id") or "Emitter"),
+                    str(int(emitter.get("live_particles", 0))),
+                    "",
+                    "",
+                ]))
+        self.debug_tree.resizeColumnToContents(0)
 
     def _module_value_changed(self, item: QTreeWidgetItem, column: int) -> None:
         if self._updating or column != 2:

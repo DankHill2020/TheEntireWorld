@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import inspect
 import os
 import tempfile
 import time
@@ -79,7 +80,9 @@ def qualify_dcc_source_parity(
         }
         if key == "maya":
             snapshot_options["meshes_only"] = True
-        result = target.get_scene_snapshot(**snapshot_options)
+        result = target.get_scene_snapshot(**_compatible_snapshot_options(
+            target.get_scene_snapshot, snapshot_options,
+        ))
         ok, payload = _snapshot_result(result)
         if not ok:
             raise RuntimeError(str(payload or "Source snapshot failed."))
@@ -475,6 +478,18 @@ def _snapshot_result(result: Any) -> tuple[bool, Any]:
     if isinstance(result, dict) and "ok" in result:
         return bool(result.get("ok")), result.get("snapshot", result.get("data", result))
     return isinstance(result, dict), result
+
+
+def _compatible_snapshot_options(callable_object: Any, options: dict[str, Any]) -> dict[str, Any]:
+    """Keep the shared qualifier compatible with each bridge's bounded snapshot API."""
+
+    try:
+        parameters = inspect.signature(callable_object).parameters
+    except (TypeError, ValueError):
+        return dict(options)
+    if any(parameter.kind == inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()):
+        return dict(options)
+    return {name: value for name, value in options.items() if name in parameters}
 
 
 def _provider_key(value: Any) -> str:

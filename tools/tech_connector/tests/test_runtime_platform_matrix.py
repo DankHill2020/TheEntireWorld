@@ -51,6 +51,7 @@ def test_build_profiles_distinguish_selectable_targets_from_shipped_platforms(tm
 def test_runtime_capabilities_fail_closed_for_every_unimplemented_target(tmp_path):
     targets = runtime_platform_capabilities()["targets"]
     assert targets["windows"]["package_builder"] is True
+    assert targets["windows"]["renderer"] == "Direct3D 11 / Direct3D 12"
     for target in ("linux", "macos", "ios", "xbox_series_xs", "ps5", "openxr", "handheld_ar"):
         assert targets[target]["package_builder"] is False
         assert targets[target]["requirements"]
@@ -228,6 +229,7 @@ def test_android_runtime_qualification_distinguishes_emulator_from_hardware(tmp_
         "schema": "tech_connector.android_headless_player_build.v1",
         "target": "android", "abi": "x86_64", "api_level": 28,
         "headless_only": True, "installable_package": False,
+        "graph_operations": 2,
         "validation": {"status": "passed_build_only"},
     }), encoding="utf-8")
     hashes = {
@@ -245,7 +247,11 @@ def test_android_runtime_qualification_distinguishes_emulator_from_hardware(tmp_
             return {"command": command, "returncode": 0, "stdout": hashes[name] + "  file\n", "stderr": ""}
         if "PlayAndroid.sh" in joined:
             return {"command": command, "returncode": 0,
-                    "stdout": "OK fighting_versus fighting.versus\nTC_PLAYER_OK frames=120 entities=9 events=4\n",
+                    "stdout": (
+                        "OK template_ready event.emit\n"
+                        "OK player_move character.move\n"
+                        "TC_PLAYER_OK frames=120 entities=9 events=4\n"
+                    ),
                     "stderr": ""}
         return {"command": command, "returncode": 0, "stdout": "", "stderr": ""}
 
@@ -264,6 +270,8 @@ def test_android_runtime_qualification_distinguishes_emulator_from_hardware(tmp_
     assert result["claims"]["emulator_qualified"] is True
     assert result["claims"]["physical_device_qualified"] is False
     assert result["claims"]["application_lifecycle_qualified"] is False
+    assert result["runtime"]["expected_graph_operations"] == 2
+    assert result["runtime"]["traced_graph_operations"] == 2
 
 
 def test_android_apk_lifecycle_qualification_requires_runtime_and_lifecycle_evidence(
@@ -376,6 +384,12 @@ def test_linux_headless_package_uses_shared_runtime_manifest_and_native_binary(t
 
 def test_platform_matrix_qualifies_windows_without_promoting_other_targets(tmp_path, monkeypatch):
     package = tmp_path / "package"; package.mkdir()
+    renderer = tmp_path / "d3d12_renderer.json"
+    renderer.write_text(json.dumps({
+        "schema": "tech_connector.renderer_visibility_qualification.v1",
+        "status": "passed", "qualified": True, "renderer_backend": "d3d12",
+        "checks": {"requested_backend_executed": True},
+    }), encoding="utf-8")
     monkeypatch.setattr(
         service, "validate_player_package",
         lambda *_args, **_kwargs: {"status": "passed", "renderer": "headless"},
@@ -387,6 +401,7 @@ def test_platform_matrix_qualifies_windows_without_promoting_other_targets(tmp_p
 
     report = service.assess_runtime_platform_matrix(
         tmp_path / "qualification", package_directory=package,
+        windows_renderer_qualification=renderer,
     )
     rows = {row["target"]: row for row in report["targets"]}
     assert report["status"] == "partial"
@@ -394,6 +409,9 @@ def test_platform_matrix_qualifies_windows_without_promoting_other_targets(tmp_p
     assert report["checks"]["current_host_package_executed"] is True
     assert report["checks"]["full_reference_hardware_matrix"] is False
     assert rows["windows"]["status"] == "qualified"
+    assert rows["windows"]["renderer_qualified"] is True
+    assert rows["windows"]["qualified_renderer_backends"] == ["d3d11", "d3d12"]
+    assert report["windows_renderer_qualification"]["valid"] is True
     assert rows["android"]["status"] == "not_qualified"
     assert report["checks"]["android_runtime_executed"] is False
     assert report["runtime_platform_gate_ready"] is False
@@ -692,4 +710,22 @@ def test_platform_matrix_is_prompt_accessible_and_read_only():
     assert native_editor_operation_from_text(
         "Audit the runtime platform support matrix"
     ) == "native.assess_runtime_platform_matrix"
+
+
+def test_platform_build_and_qualification_are_public_api_operations(tmp_path):
+    import tech_connector.api as public_api
+    from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
+
+    expected = {
+        "build_runtime_player", "build_android_debug_apk",
+        "build_android_debug_app_bundle", "qualify_android_runtime",
+        "qualify_android_apk", "qualify_android_app_bundle",
+        "qualify_web_runtime", "qualify_web_browser_matrix",
+        "assess_runtime_platform_matrix",
+    }
+    editor = TCEditorAPI(tmp_path)
+    assert expected.issubset(editor.capability_contract()["platform_operations"])
+    for name in expected:
+        assert callable(getattr(editor, name))
+        assert callable(getattr(public_api, name))
 

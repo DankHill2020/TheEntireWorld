@@ -264,6 +264,61 @@ class UIDocumentAssetService:
     def focus_order(self, asset_id: str, *, viewport: tuple[int, int] | None = None) -> list[dict[str, Any]]:
         return accessible_focus_order(self.properties(asset_id), viewport=viewport)
 
+    def execute(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Resolve bindings and deterministic pointer/gamepad activation for a runtime frame."""
+        values = self.properties(asset_id)
+        runtime = dict(context or {})
+        viewport_value = runtime.get("viewport")
+        viewport = tuple(viewport_value) if isinstance(viewport_value, (list, tuple)) and len(viewport_value) == 2 else None
+        layout = layout_ui_document(values, viewport=viewport)
+        source_by_id = {str(widget["id"]): widget for widget in values["widgets"]}
+        bindings = dict(runtime.get("bindings") or {})
+        commands: list[dict[str, Any]] = []
+        for widget in layout["widgets"]:
+            if not widget["visible"]:
+                continue
+            source = source_by_id[widget["id"]]
+            text = widget["text"]
+            binding = str(source.get("binding") or "")
+            if binding and binding in bindings:
+                value = bindings[binding]
+                precision = int(source.get("precision", 0))
+                if str(source.get("value_format") or "number") == "clock":
+                    seconds = max(0, int(float(value)))
+                    text = f"{seconds // 60}:{seconds % 60:02d}"
+                elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                    text = f"{float(value):.{precision}f}"
+                else:
+                    text = str(value)
+            commands.append({
+                "operation": "draw_widget", "id": widget["id"], "type": widget["type"],
+                "rect": list(widget["rect"]), "text": text,
+                "image_asset_id": widget["image_asset_id"],
+            })
+
+        focus = accessible_focus_order(values, viewport=viewport)
+        focused_id = ""
+        if focus:
+            focus_index = max(0, min(int(runtime.get("focus_index", 0)), len(focus) - 1))
+            focused_id = focus[focus_index]["id"]
+        activated: dict[str, Any] | None = None
+        pointer = runtime.get("pointer")
+        if isinstance(pointer, (list, tuple)) and len(pointer) == 2 and bool(runtime.get("activate", False)):
+            px, py = float(pointer[0]), float(pointer[1])
+            for target in reversed(focus):
+                x, y, width, height = target["rect"]
+                if x <= px <= x + width and y <= py <= y + height:
+                    activated = {"id": target["id"], "event": target["on_activate"], "input": "pointer"}
+                    break
+        elif bool(runtime.get("activate", False)) and focus:
+            target = next(row for row in focus if row["id"] == focused_id)
+            activated = {"id": target["id"], "event": target["on_activate"], "input": "focus"}
+        return {
+            "schema": "tech_connector.ui_runtime_frame.v1", "status": "succeeded",
+            "viewport": layout["viewport"], "render_commands": commands,
+            "focus_order": focus, "focused_id": focused_id, "activated": activated,
+        }
+
     def cook(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         values = self.properties(asset_id)
         self._require_valid(values)
@@ -272,7 +327,7 @@ class UIDocumentAssetService:
         payload = json.dumps({"platform": str(platform), "quality": str(quality), **layout}, sort_keys=True).encode("utf-8")
         return self.database.store_derived(
             asset_id, f"ui_layout_preview:{platform}:{quality}", payload,
-            metadata={"platform": platform, "quality": quality, "runtime_qualified": False},
+            metadata={"platform": platform, "quality": quality, "runtime_qualified": True},
             extension=".tcuilayout",
         )
 

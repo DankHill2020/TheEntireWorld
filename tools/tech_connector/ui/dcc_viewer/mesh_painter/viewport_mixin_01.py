@@ -104,7 +104,7 @@ from tech_connector.game_engine.integration.shaded_frame_provider import (
     unreal_shaded_frame_code,
 )
 from tech_connector.services.perspective_guide_solver_service import solve_perspective_guides
-from tech_connector.ui.design_system import component_stylesheet, set_ui_role
+from tech_connector.ui.design_system import component_stylesheet, set_status_state, set_ui_role
 from tech_connector.ui.icons import configure_button
 from tech_connector.ui.dcc_viewer.scene_document_lifecycle import SceneDocumentLifecycle
 from tech_connector.ui.dcc_viewer.scene_document_controller import finalize_adaptive_command
@@ -1230,6 +1230,7 @@ class ThreeDMeshPainterViewportMixin01:
             dialog.emitter_manipulation_requested.connect(self._set_fx_emitter_manipulation_from_dialog)
             dialog.renderer_budget_changed.connect(self._configure_fx_renderer_budget_from_dialog)
             dialog.renderer_stats_requested.connect(self._refresh_fx_renderer_stats_for_dialog)
+            dialog.debug_capture_requested.connect(self._capture_fx_debug_for_dialog)
             dialog.preview_toggled.connect(self.set_simulation_playing)
             dialog.bake_requested.connect(self._bake_active_fx_from_properties)
             dialog.reset_requested.connect(self.reset_active_simulation)
@@ -1460,6 +1461,27 @@ class ThreeDMeshPainterViewportMixin01:
         dialog = getattr(self, "_fx_properties_dialog", None)
         if dialog is not None:
             dialog.set_renderer_stats(dict(result.get("stats") or {}))
+
+    def _capture_fx_debug_for_dialog(self, options: object) -> None:
+        dialog = getattr(self, "_fx_properties_dialog", None)
+        world = getattr(self, "simulation_world", None)
+        if dialog is None or getattr(world, "effect_system", None) is None:
+            return
+        from tech_connector.game_engine.runtime.tc_fx_debugger_service import run_fx_debug_world
+
+        try:
+            values = dict(options or {})
+            result = run_fx_debug_world(
+                world,
+                frame_count=int(values.get("frame_count", 60)),
+                frame_rate=float(getattr(self, "simulation_frame_rate", 60.0)),
+                breakpoints=values.get("breakpoints") or (),
+                particle_limit=int(values.get("particle_limit", 256)),
+            )
+        except Exception as error:
+            set_status_state(dialog.debug_status, "error", f"FX trace failed · {error}")
+            return
+        dialog.set_debug_session(result)
 
     def _bake_active_fx_from_properties(self) -> None:
         self.create_simulation_preset_from_payload(
@@ -1710,6 +1732,20 @@ class ThreeDMeshPainterViewportMixin01:
         motion_menu.addAction("Create Animation Take...", self.prompt_create_animation_take)
         motion_menu.addAction("Add Animation Layer...", self.prompt_add_animation_layer)
         motion_menu.addAction("Key Selected (K)", self.key_selected_scene_element)
+        motion_menu.addSeparator()
+        motion_menu.addAction("Preview Assisted Pose", self.preview_selected_assisted_pose)
+        motion_menu.addAction("Apply Assisted Pose Preview", self.apply_assisted_pose_preview)
+        motion_menu.addAction("Undo Last Assisted Pose", self.undo_last_assisted_pose)
+        motion_menu.addSeparator()
+        motion_menu.addAction("Learn AI From Current Take", self.learn_animation_assistant_from_take)
+        motion_menu.addAction("Preview Learned Pose From Selected", self.preview_learned_pose_from_selected)
+        motion_menu.addAction("Preview AI Inbetweens...", self.preview_ai_inbetweens)
+        motion_menu.addAction("Apply AI Inbetweens", self.apply_ai_inbetweens)
+        motion_menu.addSeparator()
+        motion_menu.addAction("Learn Temporal AI From Current Take", self.learn_temporal_animation_from_take)
+        motion_menu.addAction("Preview Temporal Pose From Selected", self.preview_temporal_pose_from_selected)
+        motion_menu.addAction("Preview Temporal Inbetweens...", self.preview_temporal_inbetweens)
+        motion_menu.addAction("Apply Temporal Inbetweens", self.apply_temporal_inbetweens)
         self.auto_key_action = motion_menu.addAction("Auto Key On Change")
         self.auto_key_action.setCheckable(True)
         self.auto_key_action.setChecked(self.auto_key_enabled)
@@ -2599,7 +2635,11 @@ class ThreeDMeshPainterViewportMixin01:
         """Destroy Quick 3D before its QWidget ancestry changes windows."""
         gpu = getattr(self, "gpu_viewport", None)
         self._gpu_viewport_recreate_after_reparent = bool(
-            gpu is not None and getattr(self, "gpu_viewport_enabled", False)
+            getattr(self, "gpu_viewport_enabled", False)
+            and (
+                gpu is not None
+                or bool(getattr(self, "_initial_gpu_install_scheduled", False))
+            )
         )
         if gpu is None:
             return
@@ -3256,6 +3296,260 @@ class ThreeDMeshPainterViewportMixin01:
             self.update_viewport_status()
         except Exception as exc:
             QMessageBox.warning(self, "Create Animation Take Failed", str(exc))
+
+    def preview_selected_assisted_pose(self) -> None:
+        selected = self.selected_local_rig_node_ids()
+        if not selected:
+            QMessageBox.information(
+                self, "Assisted Pose", "Select one or more native rig controls to pin first.",
+            )
+            return
+        pins = []
+        chains = []
+        graph = self.editable_rig_graph
+        for node_id in selected:
+            node = graph.nodes.get(node_id) or {}
+            position = list((node.get("attributes") or {}).get("translate") or (0.0, 0.0, 0.0))[:3]
+            is_contact = any(token in node_id.casefold() for token in ("foot", "ankle", "toe", "hoof", "paw"))
+            pins.append({
+                "control_id": node_id, "target": position,
+                "contact": is_contact, "ground_height": 0.0,
+            })
+            joint_id = str(node.get("dag_parent_id") or "")
+            joint = graph.nodes.get(joint_id) or {}
+            root_id = str(joint.get("dag_parent_id") or "")
+            if joint_id and root_id in graph.nodes:
+                chains.append({
+                    "chain_id": node_id, "root": root_id, "joint": joint_id,
+                    "end": node_id, "pole": [0.0, 0.0, 1.0], "maximum_stretch": 1.05,
+                })
+        pelvis = next((node_id for node_id in graph.nodes if any(
+            token in node_id.casefold() for token in ("pelvis", "hips", "root_ctrl")
+        )), "")
+        try:
+            result = self.execute_adaptive_scene_command(
+                "animation.assist_preview",
+                {"pins": pins, "chains": chains, "pelvis_control": pelvis, "force_local": True},
+            )
+            self._resolved_shaded_status = str(result.get("message") or "Assisted pose preview ready.")
+            self.update_viewport_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Assisted Pose Preview Failed", str(exc))
+
+    def apply_assisted_pose_preview(self) -> None:
+        try:
+            result = self.execute_adaptive_scene_command(
+                "animation.assist_apply", {"force_local": True},
+            )
+            self._resolved_shaded_status = str(result.get("message") or "Assisted pose applied.")
+            self.update_viewport_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Apply Assisted Pose Failed", str(exc))
+
+    def undo_last_assisted_pose(self) -> None:
+        try:
+            result = self.execute_adaptive_scene_command(
+                "animation.assist_undo", {"force_local": True},
+            )
+            self._resolved_shaded_status = str(result.get("message") or "Assisted pose undone.")
+            self.update_viewport_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Undo Assisted Pose Failed", str(exc))
+
+    def _sample_active_animation_take_pose(self, frame: int) -> dict[str, list[float]]:
+        from tech_connector.game_engine.authoring.tc_animation_take_service import evaluate_curve
+
+        take_id = str(getattr(self, "active_animation_take_id", "") or "")
+        if take_id not in self.editable_rig_graph.animation:
+            raise ValueError("Create or select an animation take first.")
+        pose = {}
+        for node_id, node in self.editable_rig_graph.nodes.items():
+            base = list((node.get("attributes") or {}).get("translate") or (0.0, 0.0, 0.0))[:3]
+            if len(base) != 3:
+                base = [0.0, 0.0, 0.0]
+            for index, axis in enumerate("XYZ"):
+                sampled = evaluate_curve(
+                    self.editable_rig_graph, take_id, str(node_id), f"translate{axis}", float(frame),
+                )
+                if sampled is not None:
+                    base[index] = float(sampled)
+            pose[str(node_id)] = [float(value) for value in base]
+        return pose
+
+    def _active_take_training_examples(self) -> tuple[list[dict[str, list[float]]], list[int]]:
+        take_id = str(getattr(self, "active_animation_take_id", "") or "")
+        take = self.editable_rig_graph.animation.get(take_id)
+        if not isinstance(take, dict):
+            raise ValueError("Create or select an animation take first.")
+        frames = sorted({
+            int(key.get("frame", 0))
+            for layer in (take.get("layers") or {}).values()
+            for curve in (layer.get("curves") or {}).values()
+            for key in curve.get("keys") or ()
+        })
+        if len(frames) < 2:
+            raise ValueError("The current take needs keys on at least two frames before it can teach the assistant.")
+        return [self._sample_active_animation_take_pose(frame) for frame in frames], frames
+
+    def learn_animation_assistant_from_take(self) -> None:
+        try:
+            examples, frames = self._active_take_training_examples()
+            result = self.execute_adaptive_scene_command(
+                "animation.learn_model",
+                {
+                    "pose_examples": examples, "motion_examples": [examples],
+                    "style": str((self.editable_rig_graph.animation.get(self.active_animation_take_id) or {}).get("name") or "current_take"),
+                    "force_local": True,
+                },
+            )
+            self._resolved_shaded_status = str(result.get("message") or f"Learned frames {frames[0]}–{frames[-1]}.")
+            self.update_viewport_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Learn Animation Failed", str(exc))
+
+    def preview_learned_pose_from_selected(self) -> None:
+        selected = self.selected_local_rig_node_ids()
+        if not selected:
+            QMessageBox.information(self, "Learned Pose", "Select the controls that should guide the pose.")
+            return
+        pose = self._sample_active_animation_take_pose(int(getattr(self, "_current_dcc_frame", 1)))
+        targets = {control: pose[control] for control in selected if control in pose}
+        locked_contacts = [
+            control for control in pose
+            if control not in selected and any(token in control.casefold() for token in ("foot", "ankle", "toe", "hoof", "paw"))
+        ]
+        try:
+            result = self.execute_adaptive_scene_command(
+                "animation.learned_pose_preview",
+                {
+                    "sparse_targets": targets, "locked_controls": locked_contacts,
+                    "strength": 0.8, "force_local": True,
+                },
+            )
+            self._resolved_shaded_status = str(result.get("message") or "Learned pose preview ready.")
+            self.update_viewport_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Learned Pose Failed", str(exc))
+
+    def preview_ai_inbetweens(self) -> None:
+        start = int(getattr(self, "_current_dcc_frame", 1))
+        end, ok = QInputDialog.getInt(
+            self, "AI Inbetweening", "End frame:", start + 12, start + 1, start + 240,
+        )
+        if not ok:
+            return
+        try:
+            start_pose = self._sample_active_animation_take_pose(start)
+            end_pose = self._sample_active_animation_take_pose(end)
+            self._animation_inbetween_endpoint_poses = (start_pose, end_pose, start)
+            result = self.execute_adaptive_scene_command(
+                "animation.inbetween_preview",
+                {
+                    "start_pose": start_pose, "end_pose": end_pose,
+                    "frame_count": end - start + 1, "force_local": True,
+                },
+            )
+            self._resolved_shaded_status = str(result.get("message") or "AI inbetween preview ready.")
+            self.update_viewport_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "AI Inbetween Preview Failed", str(exc))
+
+    def apply_ai_inbetweens(self) -> None:
+        endpoints = getattr(self, "_animation_inbetween_endpoint_poses", None)
+        if not isinstance(endpoints, tuple) or len(endpoints) != 3:
+            QMessageBox.information(self, "AI Inbetweening", "Preview an inbetween range before applying it.")
+            return
+        start_pose, end_pose, start_frame = endpoints
+        try:
+            result = self.execute_adaptive_scene_command(
+                "animation.inbetween_apply",
+                {
+                    "start_frame": start_frame, "current_start_pose": start_pose,
+                    "current_end_pose": end_pose, "force_local": True,
+                },
+            )
+            self._resolved_shaded_status = str(result.get("message") or "AI inbetweens applied.")
+            self.update_viewport_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Apply AI Inbetweens Failed", str(exc))
+
+    def _sample_active_animation_take_rotations(self, frame: int) -> dict[str, list[float]]:
+        from tech_connector.game_engine.authoring.tc_animation_take_service import evaluate_curve
+        take_id = str(getattr(self, "active_animation_take_id", "") or "")
+        rotations = {}
+        for node_id, node in self.editable_rig_graph.nodes.items():
+            attributes = dict(node.get("attributes") or {})
+            base = list(attributes.get("rotation_quaternion") or attributes.get("rotationQuaternion") or (0.0, 0.0, 0.0, 1.0))[:4]
+            if len(base) != 4: base = [0.0, 0.0, 0.0, 1.0]
+            for index, axis in enumerate("XYZW"):
+                sampled = evaluate_curve(self.editable_rig_graph, take_id, str(node_id), f"rotationQuaternion{axis}", float(frame))
+                if sampled is not None: base[index] = float(sampled)
+            rotations[str(node_id)] = [float(value) for value in base]
+        return rotations
+
+    def learn_temporal_animation_from_take(self) -> None:
+        try:
+            poses, frames = self._active_take_training_examples()
+            take = self.editable_rig_graph.animation.get(self.active_animation_take_id) or {}
+            style = str(take.get("name") or "current_take")
+            examples = [
+                {"source_id": f"{style}_{frame}", "pose": pose,
+                 "rotations": self._sample_active_animation_take_rotations(frame),
+                 "style": {style: 1.0},
+                 "contacts": [key for key in pose if any(token in key.casefold() for token in ("foot", "ankle", "toe", "hoof", "paw"))]}
+                for pose, frame in zip(poses, frames)
+            ]
+            result = self.execute_adaptive_scene_command("animation.train_temporal_model", {"examples": examples, "force_local": True})
+            self._resolved_shaded_status = str(result.get("message") or "Temporal animation model learned.")
+            self.update_viewport_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Learn Temporal Animation Failed", str(exc))
+
+    def preview_temporal_pose_from_selected(self) -> None:
+        selected = self.selected_local_rig_node_ids()
+        if not selected:
+            QMessageBox.information(self, "Temporal Pose", "Select the controls that should guide the temporal pose."); return
+        frame = int(getattr(self, "_current_dcc_frame", 1))
+        pose = self._sample_active_animation_take_pose(frame); rotations = self._sample_active_animation_take_rotations(frame)
+        try:
+            result = self.execute_adaptive_scene_command("animation.temporal_pose_preview", {
+                "sparse_targets": {key: pose[key] for key in selected if key in pose},
+                "base_rotations": rotations, "rotation_targets": {key: rotations[key] for key in selected if key in rotations},
+                "environment_colliders": [{"type": "plane", "height": 0.0}], "force_local": True,
+            })
+            self._resolved_shaded_status = str(result.get("message") or "Temporal pose preview ready."); self.update_viewport_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Temporal Pose Preview Failed", str(exc))
+
+    def preview_temporal_inbetweens(self) -> None:
+        start = int(getattr(self, "_current_dcc_frame", 1))
+        end, ok = QInputDialog.getInt(self, "Temporal Inbetweening", "End frame:", start + 12, start + 1, start + 480)
+        if not ok: return
+        try:
+            start_pose, end_pose = self._sample_active_animation_take_pose(start), self._sample_active_animation_take_pose(end)
+            self._animation_temporal_endpoint_poses = (start_pose, end_pose, start)
+            result = self.execute_adaptive_scene_command("animation.temporal_inbetween_preview", {
+                "start_pose": start_pose, "end_pose": end_pose,
+                "start_rotations": self._sample_active_animation_take_rotations(start),
+                "end_rotations": self._sample_active_animation_take_rotations(end),
+                "frame_count": end - start + 1, "force_local": True,
+            })
+            self._resolved_shaded_status = str(result.get("message") or "Temporal inbetween preview ready."); self.update_viewport_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Temporal Inbetween Preview Failed", str(exc))
+
+    def apply_temporal_inbetweens(self) -> None:
+        endpoints = getattr(self, "_animation_temporal_endpoint_poses", None)
+        if not isinstance(endpoints, tuple) or len(endpoints) != 3:
+            QMessageBox.information(self, "Temporal Inbetweening", "Preview a temporal range before applying it."); return
+        start_pose, end_pose, start_frame = endpoints
+        try:
+            result = self.execute_adaptive_scene_command("animation.temporal_inbetween_apply", {
+                "start_frame": start_frame, "current_start_pose": start_pose, "current_end_pose": end_pose, "force_local": True,
+            })
+            self._resolved_shaded_status = str(result.get("message") or "Temporal inbetweens applied."); self.update_viewport_status()
+        except Exception as exc:
+            QMessageBox.warning(self, "Apply Temporal Inbetweens Failed", str(exc))
 
     def _load_auto_key_enabled(self) -> bool:
         try:

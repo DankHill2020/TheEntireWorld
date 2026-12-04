@@ -98,11 +98,226 @@ def execute_gameplay_system(
         return _execute_perception(values, runtime)
     if kind == "tc.gameplay_ability":
         return _execute_ability(values, runtime, resolve_asset=resolve_asset)
+    if kind == "tc.inventory_definition":
+        return _execute_inventory(values, runtime, resolve_asset=resolve_asset)
+    if kind == "tc.item_definition":
+        return _execute_item(values, runtime)
     if kind == "tc.gameplay_effect":
         return _execute_effect(values, runtime, source_asset_id=str(runtime.get("source_asset_id") or ""))
     if kind == "tc.attribute_set":
         return _initialize_attributes(values, runtime)
+    if kind == "tc.blackboard":
+        return _initialize_blackboard(values, runtime)
+    if kind == "tc.gameplay_tag_dictionary":
+        return _initialize_tag_dictionary(values, runtime)
+    if kind == "tc.dialogue":
+        return _execute_dialogue(values, runtime)
+    if kind == "tc.quest":
+        return _execute_quest(values, runtime)
+    if kind == "tc.loot_table":
+        return _execute_loot_table(values, runtime)
+    if kind == "tc.save_game_schema":
+        return _execute_save_schema(values, runtime)
+    if kind == "tc.difficulty_profile":
+        return _execute_difficulty(values, runtime)
+    if kind == "tc.camera_mode":
+        return _execute_camera_mode(values, runtime)
+    if kind == "tc.interaction_definition":
+        return _execute_interaction(values, runtime)
+    if kind == "tc.damage_type":
+        return _execute_damage_type(values, runtime)
+    if kind == "tc.localization_data_table":
+        return _execute_localization(values, runtime)
     raise ValueError(f"No gameplay runtime is registered for {type_id}.")
+
+
+def _execute_item(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    """Use one item definition without coupling inventory state to presentation."""
+
+    item_id = str(values.get("item_id") or "item")
+    action = str(runtime.get("use_action") or values.get("use_action") or "use")
+    for modifier in values.get("consumable_effects") or ():
+        if not isinstance(modifier, Mapping):
+            continue
+        name = str(modifier.get("attribute") or modifier.get("name") or "")
+        if not name:
+            continue
+        current = float(runtime["attributes"].get(name, 0.0))
+        value = current + float(modifier.get("magnitude", modifier.get("value", 0.0)))
+        if modifier.get("min") is not None:
+            value = max(float(modifier["min"]), value)
+        if modifier.get("max") is not None:
+            value = min(float(modifier["max"]), value)
+        runtime["attributes"][name] = value
+    event = {"name": "Inventory.ItemUsed", "payload": {"item_id": item_id, "action": action}}
+    runtime["events"].append(event)
+    return _receipt("tc.item_definition", _SUCCESS, runtime, [], 1, item_id=item_id, action=action)
+
+
+def _initialize_blackboard(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    for row in values.get("keys") or ():
+        if isinstance(row, Mapping) and row.get("name"):
+            runtime["blackboard"].setdefault(str(row["name"]), deepcopy(row.get("default")))
+    return _receipt("tc.blackboard", _SUCCESS, runtime, [], len(runtime["blackboard"]))
+
+
+def _initialize_tag_dictionary(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    catalog = []
+    for row in values.get("tags") or ():
+        tag = str(row.get("tag") or row.get("name") or "") if isinstance(row, Mapping) else str(row)
+        if tag:
+            catalog.append(tag)
+    runtime["tag_catalog"] = sorted(set(catalog))
+    return _receipt("tc.gameplay_tag_dictionary", _SUCCESS, runtime, [], len(runtime["tag_catalog"]))
+
+
+def _execute_dialogue(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    nodes = {str(row.get("id") or ""): dict(row) for row in values.get("nodes") or () if isinstance(row, Mapping)}
+    current = str(runtime.get("current_node_id") or values.get("entry_node_id") or "")
+    node = nodes.get(current)
+    if node is None:
+        raise ValueError(f"Dialogue node is missing: {current}")
+    choices = [dict(row) for row in node.get("choices") or () if isinstance(row, Mapping)]
+    requested = str(runtime.get("choice_id") or "")
+    selected = next((row for row in choices if str(row.get("id") or "") == requested), None)
+    if selected is None and choices:
+        selected = choices[min(max(0, int(runtime.get("choice_index", 0))), len(choices) - 1)]
+    next_ids = list(node.get("next") or ())
+    next_id = str((selected or {}).get("next_node_id") or (selected or {}).get("next") or (next_ids[0] if next_ids else ""))
+    event = {"name": "Dialogue.Line", "payload": {"node_id": current, "text_key": str(node.get("text_key") or ""),
+                                                       "choice_id": str((selected or {}).get("id") or "")}}
+    runtime["events"].append(event); runtime["current_node_id"] = next_id
+    return _receipt("tc.dialogue", _SUCCESS, runtime, [{"node_id": current, "next_node_id": next_id}], 1,
+                    active_node_id=next_id, completed=not bool(next_id))
+
+
+def _execute_quest(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    stages = {str(row.get("id") or ""): dict(row) for row in values.get("stages") or () if isinstance(row, Mapping)}
+    current = str(runtime.get("current_stage_id") or values.get("initial_stage_id") or "")
+    stage = stages.get(current)
+    if stage is None:
+        raise ValueError(f"Quest stage is missing: {current}")
+    progress = dict(runtime.get("objective_progress") or {})
+    objectives = [dict(row) for row in stage.get("objectives") or () if isinstance(row, Mapping)]
+    complete = all(float(progress.get(str(row.get("id") or ""), 0.0)) >= float(row.get("target", 1.0)) for row in objectives)
+    transition = next((dict(row) for row in stage.get("transitions") or () if isinstance(row, Mapping)
+                       and (not row.get("conditions") or all(_condition(condition, runtime)
+                           for condition in row.get("conditions") or () if isinstance(condition, Mapping)))), None) if complete else None
+    next_id = str((transition or {}).get("target_stage_id") or (transition or {}).get("target") or "")
+    runtime["current_stage_id"] = next_id or current
+    if complete:
+        runtime["events"].append({"name": "Quest.StageCompleted", "payload": {"stage_id": current, "next_stage_id": next_id}})
+    return _receipt("tc.quest", _SUCCESS, runtime, [], 1, active_stage_id=runtime["current_stage_id"],
+                    stage_completed=complete, quest_completed=complete and not bool(next_id))
+
+
+def _execute_loot_table(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    entries = [dict(row) for row in values.get("entries") or () if isinstance(row, Mapping) and float(row.get("weight", 0.0)) > 0.0]
+    rng = random.Random(int(runtime.get("seed", 0))); rolls = max(1, int(values.get("rolls", 1)))
+    drops = rng.choices(entries, weights=[float(row["weight"]) for row in entries], k=rolls) if entries else []
+    runtime["loot_drops"] = deepcopy(drops)
+    return _receipt("tc.loot_table", _SUCCESS if drops else _FAILURE, runtime, [], rolls, drops=drops)
+
+
+def _execute_save_schema(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    payload = deepcopy(dict(runtime.get("save_data") or {}))
+    for row in values.get("fields") or ():
+        if isinstance(row, Mapping) and row.get("name"):
+            payload.setdefault(str(row["name"]), deepcopy(row.get("default")))
+    payload["_schema_version"] = int(values.get("version", 1))
+    runtime["save_data"] = payload
+    return _receipt("tc.save_game_schema", _SUCCESS, runtime, [], len(payload), save_data=deepcopy(payload))
+
+
+def _execute_difficulty(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    scalar = float(values.get("scalar", 1.0)); overrides = dict(values.get("overrides") or {})
+    base = dict(runtime.get("base_values") or {}); scaled = {}
+    for key, value in base.items():
+        scaled[str(key)] = float(value) * float(overrides.get(key, scalar)) if isinstance(value, (int, float)) else deepcopy(value)
+    runtime["difficulty_values"] = scaled
+    return _receipt("tc.difficulty_profile", _SUCCESS, runtime, [], len(scaled), scalar=scalar, values=scaled)
+
+
+def _execute_camera_mode(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    camera = {key: deepcopy(values.get(key)) for key in ("projection", "field_of_view", "offset", "blend_time")}
+    runtime["camera_mode"] = camera
+    return _receipt("tc.camera_mode", _SUCCESS, runtime, [], 1, camera=camera)
+
+
+def _execute_interaction(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    tags = set(map(str, runtime.get("tags") or ())); missing = []
+    for requirement in values.get("requirements") or ():
+        row = dict(requirement) if isinstance(requirement, Mapping) else {"tag": str(requirement)}
+        tag = str(row.get("tag") or row.get("name") or "")
+        if tag and tag not in tags:
+            missing.append(tag)
+    if missing:
+        return _receipt("tc.interaction_definition", _FAILURE, runtime, [], 0, missing_tags=missing)
+    actions = [deepcopy(dict(row)) if isinstance(row, Mapping) else {"action": str(row)} for row in values.get("actions") or ()]
+    runtime["events"].extend({"name": "Interaction.Action", "payload": row} for row in actions)
+    return _receipt("tc.interaction_definition", _SUCCESS, runtime, [], len(actions), actions=actions)
+
+
+def _execute_damage_type(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    base = float(runtime.get("base_damage", 0.0)); resistance = float(runtime.get("resistance", 1.0))
+    damage = base * float(values.get("multiplier", 1.0)) * resistance
+    runtime["resolved_damage"] = damage
+    return _receipt("tc.damage_type", _SUCCESS, runtime, [], 1, damage=damage)
+
+
+def _execute_localization(values: Mapping[str, Any], runtime: dict[str, Any]) -> dict[str, Any]:
+    locale = str(runtime.get("locale") or values.get("source_locale") or "en"); key = str(runtime.get("key") or "")
+    row = dict((values.get("entries") or {}).get(key) or {}); source = str(values.get("source_locale") or "en")
+    text = str(row.get(locale, row.get(source, key)))
+    runtime["localized_text"] = text
+    return _receipt("tc.localization_data_table", _SUCCESS if key else _FAILURE, runtime, [], 1,
+                    locale=locale, key=key, text=text)
+
+
+def _execute_inventory(
+    values: Mapping[str, Any], runtime: dict[str, Any], *, resolve_asset: AssetResolver | None,
+) -> dict[str, Any]:
+    """Resolve loadout selection and activate the selected item/ability deterministically."""
+
+    assignments = {
+        str(row.get("slot_id") or ""): deepcopy(dict(row))
+        for row in values.get("assignments") or ()
+        if isinstance(row, Mapping) and str(row.get("slot_id") or "")
+    }
+    quick_slots = [
+        str(row.get("id") or "") for row in values.get("quick_slots") or ()
+        if isinstance(row, Mapping) and str(row.get("id") or "")
+    ]
+    active = str(runtime.get("select_slot") or runtime.get("active_quick_slot") or values.get("active_quick_slot") or "")
+    populated = [slot_id for slot_id in quick_slots if slot_id in assignments]
+    if populated:
+        if active not in populated:
+            active = populated[0]
+        direction = int(runtime.get("switch_direction", 0) or 0)
+        if direction:
+            active_index = populated.index(active)
+            active = populated[(active_index + (1 if direction > 0 else -1)) % len(populated)]
+    runtime["active_quick_slot"] = active
+    runtime["loadout"] = deepcopy(assignments)
+    selected = deepcopy(assignments.get(active) or {})
+    runtime["active_loadout_entry"] = selected
+    steps = 1
+    if bool(runtime.get("activate")) and selected:
+        asset_id = str(selected.get("asset_id") or "")
+        resolved = resolve_asset(asset_id) if resolve_asset is not None and asset_id else None
+        if str(selected.get("kind") or "") == "ability" and resolved is not None and resolved[0] == "tc.gameplay_ability":
+            ability_runtime = deepcopy(runtime)
+            ability_runtime["source_asset_id"] = asset_id
+            receipt = _execute_ability(resolved[1], ability_runtime, resolve_asset=resolve_asset)
+            receipt.update({"type_id": "tc.inventory_definition", "active_quick_slot": active,
+                            "active_loadout_entry": selected, "activated_asset_id": asset_id})
+            return receipt
+        runtime["events"].append({"name": "Inventory.ItemActivated", "payload": {"asset_id": asset_id, "slot_id": active}})
+        steps += 1
+    return _receipt(
+        "tc.inventory_definition", _SUCCESS, runtime, [], steps,
+        active_quick_slot=active, active_loadout_entry=selected,
+    )
 
 
 def _receipt(type_id: str, status: str, runtime: Mapping[str, Any], trace: list[dict[str, Any]], steps: int,

@@ -17,6 +17,10 @@ from .graph_execution_service import (
     NATIVE_GRAPH_MANIFEST_SCHEMA,
     create_default_graph_operation_registry,
 )
+from .tc_temporal_debug_service import (
+    TemporalDebugRecorder,
+    default_temporal_debug_recorder,
+)
 
 
 @dataclass
@@ -62,6 +66,7 @@ class GraphDebugSession:
         self, session_id: str, instance_id: str, manifest: Mapping[str, Any],
         context: GraphExecutionContext | Mapping[str, Any], *, registry: GraphOperationRegistry | None = None,
         execution_mode: str = "editor_simulation", selected_entity_id: str = "",
+        temporal_recorder: TemporalDebugRecorder | None = None,
     ) -> None:
         _validate_manifest(manifest)
         self.session_id = str(session_id)
@@ -83,7 +88,9 @@ class GraphDebugSession:
         self.execution_mode = str(execution_mode or "editor_simulation")
         self.selected_entity_id = str(selected_entity_id)
         self.last_hot_reload: dict[str, Any] = {}
+        self.temporal_recorder = temporal_recorder or default_temporal_debug_recorder()
         self._lock = RLock()
+        self.temporal_recorder.checkpoint(0, self._temporal_state())
 
     @property
     def program_id(self) -> str:
@@ -144,6 +151,15 @@ class GraphDebugSession:
         with self._lock:
             self.context = self._initial_context.staged_copy(); self.outputs.clear(); self.traces.clear(); self.index = 0
             self.status = "idle"; self.pause_reason = ""; self.error = None; self.revision += 1
+            self.temporal_recorder.record(
+                frame=0,
+                subsystem="gameplay_graph",
+                event_type="session_restarted",
+                name=self.program_id,
+                entity_id=self.selected_entity_id,
+                correlation_id=self.session_id,
+            )
+            self.temporal_recorder.checkpoint(0, self._temporal_state())
             self._publish_external_context()
             return self.snapshot()
 
@@ -206,6 +222,16 @@ class GraphDebugSession:
             self.context.input_actions[action] = deepcopy(value)
             self.context.events.append({"type": "input", "action": action, "value": deepcopy(value)})
             self.context.metadata["last_input_action"] = action
+            self.temporal_recorder.record(
+                frame=self.index,
+                subsystem="input",
+                event_type="action",
+                name=action,
+                entity_id=self.selected_entity_id,
+                correlation_id=self.session_id,
+                payload={"value": deepcopy(value), "program_id": self.program_id},
+                changes={f"input_actions.{action}": {"after": deepcopy(value)}},
+            )
             self._publish_external_context(); self.revision += 1
             return self.snapshot()
 
@@ -251,8 +277,25 @@ class GraphDebugSession:
             inputs = _resolve_inputs(node, self.outputs)
             staged = self.context.staged_copy(); started = time.perf_counter(); result = handler(context=staged, **inputs)
             self.context.commit_from(staged); self._publish_external_context(); self.outputs[node_id] = result
-            self.traces.append(GraphNodeTrace(node_id, operation, (time.perf_counter() - started) * 1000.0, tuple(sorted(inputs)), _summarize(result)))
+            duration_ms = (time.perf_counter() - started) * 1000.0
+            self.traces.append(GraphNodeTrace(node_id, operation, duration_ms, tuple(sorted(inputs)), _summarize(result)))
+            self.temporal_recorder.record(
+                frame=self.index + 1,
+                subsystem="gameplay_graph",
+                event_type="node_executed",
+                name=operation,
+                entity_id=self.selected_entity_id,
+                correlation_id=self.session_id,
+                payload={
+                    "program_id": self.program_id,
+                    "node_id": node_id,
+                    "duration_ms": duration_ms,
+                    "inputs": sorted(inputs),
+                },
+                changes={f"outputs.{node_id}": {"after": deepcopy(result)}},
+            )
             self.index += 1; self.revision += 1
+            self.temporal_recorder.checkpoint(self.index, self._temporal_state())
         except GraphExecutionError as exc:
             self._fail(exc)
         except Exception as exc:
@@ -260,6 +303,15 @@ class GraphDebugSession:
 
     def _fail(self, error: GraphExecutionError) -> None:
         self.status = "failed"; self.pause_reason = "error"; self.error = error.to_dict(); self.revision += 1
+        self.temporal_recorder.record(
+            frame=self.index,
+            subsystem="gameplay_graph",
+            event_type="execution_failed",
+            name=str(self.error.get("operation") or "graph"),
+            entity_id=self.selected_entity_id,
+            correlation_id=self.session_id,
+            payload={"program_id": self.program_id, "error": deepcopy(self.error)},
+        )
 
     def _next_node_id(self) -> str:
         order = self.execution_order
@@ -272,14 +324,25 @@ class GraphDebugSession:
         self._external_context["events"] = deepcopy(self.context.events)
         self._external_context["metadata"] = deepcopy(self.context.metadata)
 
+    def _temporal_state(self) -> dict[str, Any]:
+        return {
+            "session_id": self.session_id,
+            "program_id": self.program_id,
+            "instruction_index": self.index,
+            "actors": deepcopy(self.context.actors),
+            "events": deepcopy(self.context.events),
+            "metadata": deepcopy(self.context.metadata),
+            "outputs": deepcopy(self.outputs),
+        }
+
 
 class GraphDebugSessionManager:
     def __init__(self) -> None:
         self._sessions: dict[str, GraphDebugSession] = {}
         self._lock = RLock()
 
-    def attach(self, session_id: str, instance_id: str, manifest: Mapping[str, Any], context: Mapping[str, Any] | GraphExecutionContext, *, execution_mode: str = "editor_simulation", selected_entity_id: str = "") -> GraphDebugSession:
-        session = GraphDebugSession(session_id, instance_id, manifest, context, execution_mode=execution_mode, selected_entity_id=selected_entity_id)
+    def attach(self, session_id: str, instance_id: str, manifest: Mapping[str, Any], context: Mapping[str, Any] | GraphExecutionContext, *, execution_mode: str = "editor_simulation", selected_entity_id: str = "", temporal_recorder: TemporalDebugRecorder | None = None) -> GraphDebugSession:
+        session = GraphDebugSession(session_id, instance_id, manifest, context, execution_mode=execution_mode, selected_entity_id=selected_entity_id, temporal_recorder=temporal_recorder)
         with self._lock:
             self._sessions[str(session_id)] = session
         return session

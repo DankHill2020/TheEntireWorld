@@ -492,6 +492,7 @@ def qualify_distributed_network_receipts(
     impaired_transport_qualification: str | Path,
     reconnect_qualification: str | Path,
     session_travel_qualification: str | Path,
+    session_continuity_qualification: str | Path,
     unreal_reference: str = DEFAULT_UNREAL_REFERENCE,
 ) -> dict[str, Any]:
     """Verify signed multi-host logs and emit runtime/production parity receipts."""
@@ -574,6 +575,10 @@ def qualify_distributed_network_receipts(
         "adverse_network": _passed_artifact(impaired_transport_qualification, "tech_connector.packaged_impaired_transport.v1"),
         "reconnect": _passed_artifact(reconnect_qualification, "tech_connector.packaged_client_reconnect.v1"),
         "session_travel": _passed_artifact(session_travel_qualification, "tech_connector.packaged_session_travel.v1"),
+        "session_continuity": _passed_artifact(
+            session_continuity_qualification,
+            "tech_connector.multiplayer_session_continuity_qualification.v1",
+        ),
     }
     base_checks = {
         "signed_receipts": bool(receipts) and signatures_valid,
@@ -633,6 +638,7 @@ def qualify_distributed_network_receipts(
         ("impaired_transport", impaired_transport_qualification),
         ("client_reconnect", reconnect_qualification),
         ("session_travel", session_travel_qualification),
+        ("session_continuity", session_continuity_qualification),
     ):
         capture(source, f"supplements/{label}.json")
 

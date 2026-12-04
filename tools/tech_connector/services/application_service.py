@@ -28,7 +28,6 @@ from tech_connector.models.project import (
     set_active_project,
 )
 from tech_connector.services.source_policy import apply_source_policy, live_sources_enabled
-from tech_connector.services.application_command_service import ApplicationCommandService
 from tech_connector.services.project_directory_service import (
     apply_project_directory_environment,
     initialize_tc_project_directories,
@@ -57,8 +56,54 @@ class LazyCommandRouter:
         return getattr(self._load(), name)
 
 
+class LazyApplicationCommandService:
+    """Load the broad mobile/runtime command surface on its first real use."""
+
+    def __init__(self, owner: "ApplicationService") -> None:
+        object.__setattr__(self, "_owner", owner)
+        object.__setattr__(self, "_service", None)
+        object.__setattr__(self, "_desktop_window", None)
+
+    def _load(self):
+        service = object.__getattribute__(self, "_service")
+        if service is None:
+            from tech_connector.services.application_command_service import (
+                ApplicationCommandService,
+            )
+
+            service = ApplicationCommandService(object.__getattribute__(self, "_owner"))
+            desktop_window = object.__getattribute__(self, "_desktop_window")
+            if desktop_window is not None:
+                service.desktop_window = desktop_window
+            object.__setattr__(self, "_service", service)
+        return service
+
+    def __getattr__(self, name: str):
+        return getattr(self._load(), name)
+
+    def __setattr__(self, name: str, value: Any) -> None:
+        if name == "desktop_window" and object.__getattribute__(self, "_service") is None:
+            object.__setattr__(self, "_desktop_window", value)
+            return
+        setattr(self._load(), name, value)
+
+
 class ApplicationService:
     """Shared application state, bridge management, and orchestration."""
+
+    _PROJECT_DIRECTORY_SETTING_KEYS = (
+        "tools_project_dir",
+        "active_project",
+        "custom_game_project_dir",
+        "game_project_dir",
+        "custom_art_source_dir",
+        "art_source_dir",
+    )
+
+    @classmethod
+    def _project_directory_signature(cls, settings) -> tuple:
+        values = settings or {}
+        return tuple(values.get(key) for key in cls._PROJECT_DIRECTORY_SETTING_KEYS)
 
     def __init__(
         self,
@@ -103,6 +148,9 @@ class ApplicationService:
 
             self._license_acceptance_store = FileLicenseAcceptanceStore(APP_DIR / "licensing")
         self.project_directories = apply_project_directory_environment(self.settings)
+        self._applied_project_directory_signature = self._project_directory_signature(
+            self.settings
+        )
         set_active_project_root(self.settings.get("active_project") or None)
 
         if bridge is not None:
@@ -120,7 +168,7 @@ class ApplicationService:
         self.command_router = command_router if command_router is not None else LazyCommandRouter()
         self.prompt_router = prompt_router if prompt_router is not None else PromptRouter()
         self.output_cleaner = output_cleaner if output_cleaner is not None else MCPHostOutputCleaner()
-        self.command_service = ApplicationCommandService(self)
+        self.command_service = LazyApplicationCommandService(self)
         self.remote_mobile_server = None
         self.remote_mobile_relay = None
 
@@ -204,6 +252,9 @@ class ApplicationService:
     def reload_settings(self) -> None:
         self.settings = self._load_settings_fn()
         self.project_directories = apply_project_directory_environment(self.settings)
+        self._applied_project_directory_signature = self._project_directory_signature(
+            self.settings
+        )
 
     def all_roots(self) -> List[str]:
         return self._roots_with_authorized_tool_bundles(all_roots(self.settings))
@@ -264,7 +315,12 @@ class ApplicationService:
     def save_settings(self, settings: Optional[Dict[str, Any]] = None) -> None:
         if settings is not None:
             self.settings = settings
-        self.project_directories = apply_project_directory_environment(self.settings)
+        directory_signature = self._project_directory_signature(self.settings)
+        if directory_signature != self._applied_project_directory_signature:
+            self.project_directories = apply_project_directory_environment(
+                self.settings
+            )
+            self._applied_project_directory_signature = directory_signature
         self._save_settings_fn(self.settings)
 
     def set_project_directories(
@@ -309,7 +365,15 @@ class ApplicationService:
         self.save_settings()
 
     def prepare_prompt(self, text: str) -> str:
-        return apply_source_policy(text, self.settings)
+        prepared = apply_source_policy(text, self.settings)
+        from tech_connector.services.prompt.context_precedence_service import (
+            context_precedence_prompt_contract,
+        )
+
+        context_contract = context_precedence_prompt_contract(text)
+        if context_contract:
+            prepared = f"{prepared}\n\n{context_contract}"
+        return prepared
 
     def start_remote_mobile_server(self, host: str = "", port: int | None = None) -> str:
         from tech_connector.services.remote_mobile_server import RemoteMobileServer

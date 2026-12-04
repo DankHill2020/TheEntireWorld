@@ -21,7 +21,7 @@ class MediaProductionFoundationAssetTests(unittest.TestCase):
     def test_complete_wave_has_schema_editor_api_and_ux(self) -> None:
         with TemporaryDirectory() as directory:
             api = TCEditorAPI(Path(directory)); registry = builtin_asset_type_registry()
-            self.assertEqual(len(registry.all()), 265)
+            self.assertEqual(len(registry.all()), 267)
             self.assertEqual(len(registry.all(family="Media")), 11)
             self.assertEqual(len(MEDIA_PRODUCTION_TYPES), 10)
             for index, type_id in enumerate(sorted(MEDIA_PRODUCTION_TYPES)):

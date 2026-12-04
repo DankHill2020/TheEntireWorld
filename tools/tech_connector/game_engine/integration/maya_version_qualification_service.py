@@ -15,6 +15,9 @@ from tech_connector.bridges.maya.maya_livelink_plugin import installed_maya_vers
 from tech_connector.game_engine.integration.playable_project_qualification_service import (
     playable_project_source_fingerprint,
 )
+from tech_connector.game_engine.integration.qualification_artifact_retention_service import (
+    prune_stale_qualification_runs,
+)
 
 
 MAYA_VERSION_QUALIFICATION_SCHEMA = "tech_connector.maya_version_qualification.v1"
@@ -47,7 +50,9 @@ def qualify_maya_versions(
     output = Path(output_root).expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
     run_id = f"run-{time.time_ns()}"
-    run_root = output / "runs" / run_id
+    runs_root = output / "runs"
+    prune_stale_qualification_runs(runs_root, keep_run_names=(run_id,))
+    run_root = runs_root / run_id
     installed = installed_maya_versions(autodesk_root)
     rows: list[dict[str, Any]] = []
     for version, install_root in installed.items():

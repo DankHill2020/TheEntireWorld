@@ -20,6 +20,9 @@ from tech_connector.game_engine.integration.unreal_parity_scorecard_service impo
     DEFAULT_UNREAL_REFERENCE,
     UNREAL_PARITY_EVIDENCE_SCHEMA,
 )
+from tech_connector.game_engine.integration.qualification_artifact_retention_service import (
+    prune_stale_qualification_runs,
+)
 
 
 SCHEMA = "tech_connector.production_shipping_qualification.v1"
@@ -52,7 +55,9 @@ def qualify_production_shipping_parity(
     installed_source = Path(installed_package).expanduser().resolve()
     candidate_source = Path(candidate_package).expanduser().resolve()
     output.mkdir(parents=True, exist_ok=True)
-    run_root = output / "runs" / f"shipping-{time_ns()}"
+    run_name = f"shipping-{time_ns()}"; runs_root = output / "runs"
+    prune_stale_qualification_runs(runs_root, keep_run_names=(run_name,))
+    run_root = runs_root / run_name
     installed = run_root / "installed"
     candidate = run_root / "candidate"
     staging = run_root / "staging"

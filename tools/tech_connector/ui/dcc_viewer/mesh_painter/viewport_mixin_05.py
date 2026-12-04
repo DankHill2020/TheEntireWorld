@@ -1185,18 +1185,33 @@ class ThreeDMeshPainterViewportMixin05:
         scale = tuple(float(raw_scale[index] if index < len(raw_scale) else 1.0) for index in range(3))
         if bool(asset.get("preview_normalizes_source_units")):
             scale = tuple(1.0 if abs(value) <= 0.02 else value for value in scale)
+        if bool(asset.get("preview_ground_align")) and placeholder.vertices:
+            source_height = max(vertex.y for vertex in placeholder.vertices) - min(vertex.y for vertex in placeholder.vertices)
+            source_width = max(
+                max(vertex.x for vertex in placeholder.vertices) - min(vertex.x for vertex in placeholder.vertices),
+                max(vertex.z for vertex in placeholder.vertices) - min(vertex.z for vertex in placeholder.vertices),
+            )
+            # Some runtime OBJ receipts carry centimeters on their primary
+            # axis but meters on the two transverse axes. Preserve the real
+            # mesh while correcting that import-unit mismatch for the editor.
+            if source_height > 0.0 and source_width > 0.0 and source_height / source_width > 8.0:
+                transverse = min(4.0, source_height / (source_width * 4.5))
+                scale = (scale[0] * transverse, scale[1], scale[2] * transverse)
         if bool(asset.get("preview_uses_editor_axes")):
             # The lightweight character LOD is authored directly in Garden's
             # Y-up coordinates.  Source-mesh import rotations (for example the
             # -90/90 OBJ conversion used by the playable fighter) must not be
             # applied to this already-normalized preview.
             rotation = (0.0, 0.0, 0.0)
+        ground_offset_y = 0.0
+        if bool(asset.get("preview_ground_align")) and placeholder.vertices:
+            ground_offset_y = -min(float(vertex.y) * scale[1] for vertex in placeholder.vertices)
         rx, ry, rz = (math.radians(value) for value in rotation)
         cx, sx = math.cos(rx), math.sin(rx)
         cy, sy = math.cos(ry), math.sin(ry)
         cz, sz = math.cos(rz), math.sin(rz)
         for vertex in placeholder.vertices:
-            x, y, z = vertex.x * scale[0], vertex.y * scale[1], vertex.z * scale[2]
+            x, y, z = vertex.x * scale[0], vertex.y * scale[1] + ground_offset_y, vertex.z * scale[2]
             y, z = y * cx - z * sx, y * sx + z * cx
             x, z = x * cy + z * sy, -x * sy + z * cy
             x, y = x * cz - y * sz, x * sz + y * cz
@@ -1221,11 +1236,15 @@ class ThreeDMeshPainterViewportMixin05:
         source_face_colors = list(getattr(placeholder, "face_colors", ()) or ())
         source_quad_colors = list(getattr(placeholder, "quad_face_colors", ()) or ())
         self.mesh.face_colors.extend(
-            QColor(source_face_colors[index]) if index < len(source_face_colors) else QColor(color)
+            QColor(color) if len(raw_color) >= 3 else (
+                QColor(source_face_colors[index]) if index < len(source_face_colors) else QColor(color)
+            )
             for index, _face in enumerate(placeholder.faces)
         )
         self.mesh.quad_face_colors.extend(
-            QColor(source_quad_colors[index]) if index < len(source_quad_colors) else QColor(color)
+            QColor(color) if len(raw_color) >= 3 else (
+                QColor(source_quad_colors[index]) if index < len(source_quad_colors) else QColor(color)
+            )
             for index, _face in enumerate(placeholder.quad_faces)
         )
         proxy_index = len(self.mesh.scene_proxy_objects)
@@ -1238,6 +1257,15 @@ class ThreeDMeshPainterViewportMixin05:
         max_x = max((vertex.x for vertex in placed_vertices), default=position[0] + 0.75)
         max_y = max((vertex.y for vertex in placed_vertices), default=position[1] + 0.75)
         max_z = max((vertex.z for vertex in placed_vertices), default=position[2] + 0.75)
+        render = dict(entity.get("render") or {})
+        texture_paths = {
+            slot: str(render.get(key) or "")
+            for slot, key in {
+                "base_color": "base_color_texture", "normal": "normal_texture",
+                "roughness": "roughness_texture", "metalness": "metallic_texture",
+                "emission": "emission_texture", "opacity": "opacity_texture",
+            }.items() if render.get(key)
+        }
         proxy = SceneProxyInstance(
             index=proxy_index,
             provider_id="tech_connector",
@@ -1255,6 +1283,14 @@ class ThreeDMeshPainterViewportMixin05:
                 source_vertex_indices=list(range(len(placeholder.vertices))), topology_state=topology_state,
             ),
             material_color=QColor(color), fill_color=QColor(color),
+            materials=[SceneProxyMaterialBinding(
+                name=str(render.get("material") or f"{entity['name']} Runtime Material"),
+                color=QColor(color), texture_paths=texture_paths,
+                roughness=max(0.0, min(1.0, float(render.get("roughness", 0.5)))),
+                metalness=max(0.0, min(1.0, float(render.get("metallic", 0.0)))),
+                emission_color=tuple(float(value) for value in list(render.get("emission_color") or (0.0, 0.0, 0.0))[:3]),
+                opacity=max(0.0, min(1.0, float(render.get("opacity", 1.0)))),
+            )],
             source_transform={"translation": list(position), "rotation": list(rotation), "scale": list(scale)},
             local_transform={"translation": list(position), "rotation": list(rotation), "scale": list(scale)},
             source_signature=json.dumps(asset, sort_keys=True),
@@ -1275,7 +1311,9 @@ class ThreeDMeshPainterViewportMixin05:
             self._queue_native_asset_preview(entity, position, proxy)
         return proxy
 
-    def _restore_runtime_world_proxies(self) -> int:
+    def _restore_runtime_world_proxies(
+        self, preloaded_models: dict[str, FBXMeshModel] | None = None,
+    ) -> int:
         """Materialize ordinary Level actors instead of leaving the demo sphere visible."""
         renderable = [
             entity for entity in self._runtime_world_state.get("entities") or ()
@@ -1300,16 +1338,22 @@ class ThreeDMeshPainterViewportMixin05:
         ):
             setattr(self.mesh, name, [])
         restored = 0
-        preview_models: dict[str, FBXMeshModel] = {}
+        preview_models: dict[str, FBXMeshModel] = dict(preloaded_models or {})
         for entity in renderable:
             render = dict(entity.get("render") or {})
             source = str(render.get("mesh") or "")
             preview_entity = entity
+            full_preview = preview_models.get(source)
             preview_entity["asset_instance"] = {
                 "type_id": "tc.skeletal_mesh" if render.get("skin_binding") else "tc.static_mesh",
                 "source": source,
                 "preview_normalizes_source_units": Path(source).suffix.casefold() == ".obj",
+                # The OBJ preview loader has already normalized the playable
+                # mesh into Garden's Y-up editor coordinates. Runtime import
+                # rotations belong to the native player asset pipeline and
+                # would flatten that normalized mesh into the ground here.
                 "preview_uses_editor_axes": bool(render.get("skin_binding")),
+                "preview_ground_align": bool(render.get("skin_binding") and full_preview is not None),
             }
             transform = dict(entity.get("transform") or {})
             raw_position = list(transform.get("position") or (0.0, 0.0, 0.0))
@@ -1317,7 +1361,11 @@ class ThreeDMeshPainterViewportMixin05:
                 float(raw_position[index] if index < len(raw_position) else 0.0)
                 for index in range(3)
             )
-            preview_model = _runtime_character_preview_model() if render.get("skin_binding") else None
+            preview_model = full_preview
+            if preview_model is None and render.get("skin_binding"):
+                preview_model = _runtime_character_preview_model()
+            if preview_model is None and source == "builtin:sphere":
+                preview_model = DCCProceduralPrimitiveFactory.create_sphere_primitive()
             if preview_model is None and Path(source).suffix.casefold() == ".obj" and Path(source).is_file():
                 preview_model = preview_models.get(source)
                 if preview_model is None:
@@ -1859,6 +1907,52 @@ class ThreeDMeshPainterViewportMixin05:
                     executable_hint=str(record.get("executable_hint") or ""),
                 )
         return document
+
+    def build_play_in_editor_document(self) -> FederatedSceneDocument:
+        """Capture only runtime-relevant state for low-latency unsaved PIE.
+
+        The full scene archive capture fingerprints every connected DCC source,
+        embeds restoration snapshots, and packages look-dev state. None of that
+        is needed to compile the isolated player copy, and doing it on the Qt
+        thread made the Play button appear frozen on production scenes.
+        """
+
+        camera = getattr(self, "viewport_camera", None)
+        viewport = {
+            "coordinate_system": str(getattr(self, "viewer_coordinate_system", "maya") or "maya"),
+            "active_view_provider": str(getattr(self, "active_dcc_view_provider", "") or ""),
+            "display_source": str(getattr(self, "viewport_display_source", "local") or "local"),
+            "camera": {
+                "eye": [float(value) for value in (getattr(camera, "eye", (0.0, 0.0, -4.0)) or (0.0, 0.0, -4.0))],
+                "target": [float(value) for value in (getattr(camera, "target", (0.0, 0.0, 0.0)) or (0.0, 0.0, 0.0))],
+                "up": [float(value) for value in (getattr(camera, "up", (0.0, 1.0, 0.0)) or (0.0, 1.0, 0.0))],
+                "fov_degrees": float(getattr(camera, "fov_degrees", 45.0) or 45.0),
+            },
+        }
+        metadata: dict[str, Any] = {
+            "runtime_world": copy.deepcopy(getattr(self, "_runtime_world_state", {}) or {}),
+            "engine_world_settings": copy.deepcopy(getattr(self, "_engine_world_settings", {}) or {}),
+        }
+        experience = getattr(self, "engine_runtime_experience_plan", None)
+        if isinstance(experience, dict):
+            metadata["runtime_experience"] = {
+                key: copy.deepcopy(value) for key, value in experience.items() if key != "compiled_ir"
+            }
+        name = Path(self._federated_scene_path).stem if self._federated_scene_path else "Untitled Federated Scene"
+        return FederatedSceneDocument(
+            name=name,
+            sources=[],
+            rig_graph=getattr(self, "editable_rig_graph", EditableRigGraph()),
+            cross_dcc_constraints=[],
+            viewport=viewport,
+            timeline={
+                "frame": int(getattr(self, "_current_dcc_frame", 1) or 1),
+                "start": int(getattr(self, "_dcc_timeline_frame_start", 1) or 1),
+                "end": int(getattr(self, "_dcc_timeline_frame_end", 120) or 120),
+            },
+            restoration={"policy": "pie_runtime_only", "cached_sources": False, "launch_missing_sources": False},
+            metadata=metadata,
+        )
 
     def _save_federated_scene_to_path(self, path: str, *, publish_live: bool = True) -> bool:
         if not path:
@@ -2505,7 +2599,11 @@ class ThreeDMeshPainterViewportMixin05:
         cached_snapshots = self._cached_dcc_snapshots_from_scene(document, blobs)
         if cached_snapshots:
             self._install_restored_dcc_snapshots(cached_snapshots, replace_existing=False)
-        restored_runtime = self._restore_runtime_world_proxies()
+        restored_runtime = self._restore_runtime_world_proxies(
+            dict(_preloaded.get("runtime_preview_models") or {})
+            if isinstance(_preloaded, dict) and getattr(self, "gpu_viewport_enabled", False)
+            else None
+        )
         restored_placements = self._restore_asset_placement_proxies()
         if restored_runtime or restored_placements:
             self.sync_gpu_viewport(full=True)

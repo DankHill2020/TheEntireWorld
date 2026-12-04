@@ -363,14 +363,30 @@ def materialize_plan_data_flow_contracts(
                 str(value)
                 for value in task.get("requirement_ids") or []
             )
+            chunk_kind = str(chunk.get("kind") or "").casefold()
+            owner_leaf = owner.rsplit(".", 1)[-1]
+            is_top_level_function = bool(
+                chunk_kind in {"function", "async_function"}
+                and method_name == owner_leaf
+            )
+            qualified_name = (
+                owner
+                if is_top_level_function
+                else f"{owner}.{method_name}"
+            )
+            access_kind = (
+                chunk_kind
+                if is_top_level_function
+                else "method"
+            )
             surfaces.append({
                 "evidence_id": evidence_id,
                 "owner": owner,
                 "path": path,
-                "qualified_name": f"{owner}.{method_name}",
+                "qualified_name": qualified_name,
                 "import_statement": "",
                 "signature": signature,
-                "access_kind": "method",
+                "access_kind": access_kind,
                 "callable": True,
                 "authoritative": True,
                 "parameters": parsed["parameters"],

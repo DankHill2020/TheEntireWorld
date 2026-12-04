@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Callable, Mapping
 
 from tech_connector.game_engine.assets.asset_type_registry import builtin_asset_type_registry
 from tech_connector.game_engine.integration.adaptive_scene_command_service import ADAPTIVE_SCENE_COMMANDS
@@ -13,6 +13,9 @@ from tech_connector.game_engine.integration.dcc_release_readiness_service import
 from tech_connector.game_engine.integration.playable_project_qualification_service import (
     load_playable_project_qualification, playable_project_source_fingerprint,
     validate_playable_project_qualification,
+)
+from tech_connector.game_engine.integration.unreal_parity_scorecard_service import (
+    load_latest_playable_project_qualification,
 )
 from tech_connector.game_engine.integration.fx_qualification_service import (
     load_realtime_fx_qualification, validate_realtime_fx_qualification,
@@ -40,6 +43,10 @@ from tech_connector.packaging.release_gate import (
 
 
 LAUNCH_READINESS_SCHEMA = "tech_connector.launch_readiness.v1"
+
+
+class LaunchReadinessAuditCanceled(RuntimeError):
+    """Raised at a safe audit boundary after cancellation is requested."""
 
 LAUNCH_GATE_REMEDIATION: dict[str, tuple[str, ...]] = {
     "public_package": ("Remove or relocate every reported private/sensitive artifact, then run the audit again.",),
@@ -87,11 +94,18 @@ def audit_launch_readiness(
     workflow_receipts: Mapping[str, Any] | None = None,
     source_parity_receipts: Mapping[str, Any] | None = None,
     production: bool = False,
+    cancel_requested: Callable[[], bool] | None = None,
 ) -> dict[str, Any]:
+    def check_canceled() -> None:
+        if cancel_requested is not None and cancel_requested():
+            raise LaunchReadinessAuditCanceled("Launch readiness audit canceled at a safe boundary.")
+
+    check_canceled()
     root = Path(source_root).expanduser().resolve(); gates: list[LaunchGate] = []
     public_failures = [*validate_legal_surface(root), *validate_github_root_surface(root),
                        *sensitive_artifacts(publication_candidates(root))]
     gates.append(LaunchGate("public_package", "passed" if not public_failures else "blocked", tuple(public_failures)))
+    check_canceled()
 
     api_missing: list[str] = []
     contract: dict[str, Any] = {}
@@ -104,13 +118,20 @@ def audit_launch_readiness(
         api_missing.append("editor_api was not supplied")
     gates.append(LaunchGate("python_api_parity", "passed" if not api_missing else "blocked", tuple(api_missing),
                             {"operation_count": sum(len(value) for key, value in contract.items() if key.endswith("_operations") and isinstance(value, list))}))
+    check_canceled()
 
     project_root = Path(getattr(editor_api, "project_root", root))
     # The qualification receipts all cover the same source tree. Hash it once
     # per audit while keeping each standalone validator independently fresh.
     source_fingerprint = playable_project_source_fingerprint(root)
-    playable_receipt_path = project_root / ".tech_connector" / "qualification" / "playable_project" / "playable_project_qualification.json"
-    playable_receipt = load_playable_project_qualification(playable_receipt_path)
+    check_canceled()
+    evidence_root = project_root / ".tech_connector" / "qualification"
+    playable_receipt = load_latest_playable_project_qualification(root, evidence_root)
+    if playable_receipt:
+        playable_receipt_path = Path(str(playable_receipt.get("receipt_path") or ""))
+    else:
+        playable_receipt_path = evidence_root / "playable_project" / "playable_project_qualification.json"
+        playable_receipt = load_playable_project_qualification(playable_receipt_path)
     playable_validation = validate_playable_project_qualification(
         root, playable_receipt, source_fingerprint=source_fingerprint,
     )
@@ -121,6 +142,7 @@ def audit_launch_readiness(
         {"receipt": str(playable_receipt_path), "validation": playable_validation,
          "variants": list(playable_receipt.get("variants") or ())},
     ))
+    check_canceled()
     fx_receipt_path = project_root / ".tech_connector" / "qualification" / "realtime_fx" / "realtime_fx_qualification.json"
     fx_receipt = load_realtime_fx_qualification(fx_receipt_path)
     fx_validation = validate_realtime_fx_qualification(
@@ -136,6 +158,7 @@ def audit_launch_readiness(
          "gpu_qualification": dict(fx_receipt.get("gpu_qualification") or {}),
          "production_backend_qualification": dict(fx_receipt.get("production_backend_qualification") or {})},
     ))
+    check_canceled()
     world_receipt_path = project_root / ".tech_connector" / "qualification" / "world_production" / "world_production_qualification.json"
     world_receipt = load_world_production_qualification(world_receipt_path)
     world_validation = validate_world_production_qualification(
@@ -148,6 +171,7 @@ def audit_launch_readiness(
          "elapsed_seconds": world_receipt.get("elapsed_seconds"),
          "qualified_asset_types": list(world_receipt.get("qualified_asset_types") or ())},
     ))
+    check_canceled()
     content_receipt_path = project_root / ".tech_connector" / "qualification" / "content_production" / "content_production_qualification.json"
     content_receipt = load_content_production_qualification(content_receipt_path)
     content_validation = validate_content_production_qualification(
@@ -160,6 +184,7 @@ def audit_launch_readiness(
          "elapsed_seconds": content_receipt.get("elapsed_seconds"),
          "qualified_asset_types": list(content_receipt.get("qualified_asset_types") or ())},
     ))
+    check_canceled()
 
     registry = builtin_asset_type_registry(); creatable = registry.all(creatable=True)
     asset_blockers = [f"{item.type_id}: missing dedicated editor" for item in creatable if item.editor_id == "generic"]
@@ -190,6 +215,7 @@ def audit_launch_readiness(
          "evidence_qualified_count": len(evidence_asset_types),
          "unqualified_asset_types": [item.type_id for item in creatable if item.maturity != "production_ready" and item.type_id not in evidence_asset_types]},
     ))
+    check_canceled()
 
     capability_receipt_path = project_root / ".tech_connector" / "qualification" / "capabilities" / "capability_qualification.json"
     capability_receipt = load_capability_qualification(capability_receipt_path)
@@ -204,6 +230,7 @@ def audit_launch_readiness(
          "passed_tests": capability_receipt.get("passed_tests"),
          "production_capability_count": len(capability_receipt.get("production_capabilities") or ())},
     ))
+    check_canceled()
 
     regression_receipt_path = project_root / ".tech_connector" / "qualification" / "release_regression" / "release_regression_qualification.json"
     regression_receipt = load_release_regression_qualification(regression_receipt_path)
@@ -219,6 +246,7 @@ def audit_launch_readiness(
          "skipped_tests": regression_receipt.get("skipped_tests"),
          "interpreter": dict(regression_receipt.get("interpreter") or {})},
     ))
+    check_canceled()
     maya_receipt_path = project_root / ".tech_connector" / "qualification" / "maya_versions" / "maya_version_qualification.json"
     maya_receipt = load_maya_version_qualification(maya_receipt_path)
     maya_validation = validate_maya_version_qualification(
@@ -233,22 +261,30 @@ def audit_launch_readiness(
          "installed_versions": list(maya_receipt.get("installed_versions") or ()),
          "matrix": list(maya_receipt.get("matrix") or ())},
     ))
+    check_canceled()
     capabilities = audit_capability_maturity(ADAPTIVE_SCENE_COMMANDS.values())
     capability_blockers = [f"{row['capability']}: {row['verified_maturity']}" for row in capabilities["capabilities"]
                            if row["verified_maturity"] not in {"production", "qualified"}]
     gates.append(LaunchGate("capability_maturity", "passed" if not capability_blockers else "blocked",
                             tuple(capability_blockers), {"counts": capabilities["counts"]}))
+    check_canceled()
 
     dcc = audit_dcc_release_readiness(
         qualification_receipts=(None if qualification_receipts is None else dict(qualification_receipts)),
         workflow_receipts=(None if workflow_receipts is None else dict(workflow_receipts)),
         source_parity_receipts=(None if source_parity_receipts is None else dict(source_parity_receipts)),
+        # Release evidence is a fresh, integrity-bound record of a live run;
+        # requiring every vendor application to remain open simultaneously
+        # belongs to active-session diagnostics, not product launch readiness.
+        verify_live_host_sessions=False,
+        verify_live_source_sessions=False,
     )
     dcc_blockers = [f"{row['host']}: " + ", ".join(row["structural_gates"] + row["evidence_gates"])
                     for row in dcc["hosts"] if row["status"] != "release_qualified"]
     dcc_evidence = dict(dcc["summary"])
     dcc_evidence["hosts"] = list(dcc["hosts"])
     gates.append(LaunchGate("dcc_qualification", "passed" if not dcc_blockers else "blocked", tuple(dcc_blockers), dcc_evidence))
+    check_canceled()
 
     if production:
         production_failures = [*validate_production_configuration(root), *validate_production_legal_approval(root),
@@ -259,4 +295,25 @@ def audit_launch_readiness(
             "production": bool(production), "blocking_gates": blocking, "gates": [gate.to_dict() for gate in gates]}
 
 
-__all__ = ["LAUNCH_GATE_REMEDIATION", "LAUNCH_READINESS_SCHEMA", "LaunchGate", "audit_launch_readiness"]
+def format_launch_readiness_report(report: Mapping[str, Any]) -> str:
+    """Return an actionable compact audit result for prompt and API clients."""
+
+    blocked = list(report.get("blocking_gates") or ())
+    if not blocked:
+        return "## Launch readiness\nLAUNCH READY — every selected gate passed with evidence."
+    rows = {str(row.get("gate") or ""): dict(row) for row in report.get("gates") or ()}
+    lines = ["## Launch readiness", f"BLOCKED — {len(blocked)} gate(s) require work."]
+    for gate_name in blocked:
+        gate = rows.get(str(gate_name), {})
+        blockers = list(gate.get("blockers") or ())
+        remediation = list(gate.get("remediation") or ())
+        lines.extend([
+            "",
+            f"### {str(gate_name).replace('_', ' ').title()}",
+            f"Blocker: {blockers[0] if blockers else 'Required evidence is incomplete.'}",
+            f"Next: {remediation[0] if remediation else 'Complete the missing evidence and rerun the audit.'}",
+        ])
+    return "\n".join(lines)
+
+
+__all__ = ["LAUNCH_GATE_REMEDIATION", "LAUNCH_READINESS_SCHEMA", "LaunchGate", "LaunchReadinessAuditCanceled", "audit_launch_readiness", "format_launch_readiness_report"]

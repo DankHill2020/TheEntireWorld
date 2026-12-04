@@ -3,7 +3,7 @@
 import re
 
 from PySide6.QtCore import Qt, QRect, QSize
-from PySide6.QtGui import QColor, QPainter, QTextCursor, QTextFormat
+from PySide6.QtGui import QColor, QPainter, QTextCharFormat, QTextCursor, QTextFormat
 from PySide6.QtWidgets import QPlainTextEdit, QTextEdit, QWidget
 
 from tech_connector.editor.syntax import SimpleCodeHighlighter
@@ -26,6 +26,11 @@ class CodeEditor(QPlainTextEdit):
         super().__init__(parent)
         self.line_number_area = LineNumberArea(self)
         self.highlighter = SimpleCodeHighlighter(self.document())
+        self._current_line_format = QTextCharFormat()
+        self._current_line_format.setBackground(QColor("#1a2b20"))
+        self._current_line_format.setProperty(
+            QTextFormat.FullWidthSelection, True
+        )
 
         self.blockCountChanged.connect(self.update_line_number_area_width)
         self.updateRequest.connect(self.update_line_number_area)
@@ -90,8 +95,7 @@ class CodeEditor(QPlainTextEdit):
         selections = []
         if not self.isReadOnly():
             selection = QTextEdit.ExtraSelection()
-            selection.format.setBackground(QColor("#1a2b20"))
-            selection.format.setProperty(QTextFormat.FullWidthSelection, True)
+            selection.format = self._current_line_format
             selection.cursor = self.textCursor()
             selection.cursor.clearSelection()
             selections.append(selection)

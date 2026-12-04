@@ -18,6 +18,21 @@ ProgressCallback = Callable[[ProgressEvent], None]
 ActivityCallback = Callable[[ActivityEvent], None]
 
 
+def _requests_new_named_declaration(text: str) -> bool:
+    """Return whether a symbol name describes requested output, not lookup input."""
+
+    return bool(re.search(
+        r"\b(?:add|create|define|implement|introduce|provide|write)\b"
+        r"[^.!?\n]{0,100}\b(?:new\s+)?(?:function|method|class)\b"
+        r"(?:\s+(?:named|called))?\s+[A-Za-z_]\w*\b|"
+        r"\b(?:i|we)\s+(?:need|want|require|would\s+like)\b"
+        r"[^.!?\n]{0,80}\bnew\s+(?:function|method|class)\b"
+        r"(?:\s+(?:named|called))?\s+[A-Za-z_]\w*\b",
+        str(text or ""),
+        flags=re.IGNORECASE,
+    ))
+
+
 def _is_explicit_plan_only_request(text: str) -> bool:
     return bool(
         re.search(
@@ -449,6 +464,10 @@ class RequestEngine:
 
     def _fast_named_symbol_lookup(self, context: RequestContext) -> EngineResult | None:
         """Resolve an explicitly named callable without a broad semantic scan."""
+        if _requests_new_named_declaration(context.text):
+            # This identifier is the declaration the user wants created, not
+            # an existing symbol that must be found before the edit can start.
+            return None
         match = re.search(
             r"\b(?:find|locate|where\s+is|show)\s+(?:the\s+)?"
             r"(function|method|class)\s+([A-Za-z_][A-Za-z0-9_]*)(?![\w.])\s*(?:\(\s*\))?",
@@ -2223,6 +2242,28 @@ class RequestEngine:
                     },
                 )
                 return self._dispatch_preclassified(pipeline_route, routed_context)
+        if _requests_new_named_declaration(context.text):
+            from tech_connector.services.prompt.prompt_route_service import (
+                classify_prompt_route,
+            )
+
+            declaration_route = classify_prompt_route(
+                context.text,
+                project_roots=list(context.project_roots or []),
+                active_path=context.current_file_path,
+            ).to_dict()
+            if declaration_route.get("route") == "target_discovery":
+                routed_context = replace(
+                    context,
+                    extras={
+                        **dict(context.extras or {}),
+                        "prompt_route_decision": declaration_route,
+                    },
+                )
+                return self._dispatch_preclassified(
+                    declaration_route,
+                    routed_context,
+                )
         # Exact symbol and high-confidence project lookups do not benefit from
         # constructing the full code-understanding packet first. Keeping these
         # deterministic fast paths ahead of runtime preparation avoids a large

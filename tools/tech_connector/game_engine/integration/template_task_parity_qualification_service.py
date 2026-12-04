@@ -20,6 +20,9 @@ from tech_connector.game_engine.integration.unreal_parity_scorecard_service impo
     DEFAULT_UNREAL_REFERENCE,
     UNREAL_PARITY_EVIDENCE_SCHEMA,
 )
+from tech_connector.game_engine.integration.qualification_artifact_retention_service import (
+    prune_stale_qualification_runs,
+)
 
 
 SCHEMA = "tech_connector.template_task_parity_qualification.v1"
@@ -31,11 +34,11 @@ TASK_CONTRACTS: dict[str, dict[str, tuple[str, ...]]] = {
     "blank/none": {"actions": (), "operations": ()},
     "playable_sandbox/standard": {"actions": ("move_right", "jump"), "operations": ("character.move", "character.jump")},
     "third_person/none": {"actions": ("move_right", "jump"), "operations": ("character.move", "character.jump")},
-    "third_person/combat": {"actions": ("move_right", "primary_action", "target_lock", "dodge"), "operations": ("character.move", "combat.melee_combo", "combat.target_lock", "combat.dodge")},
+    "third_person/combat": {"actions": ("move_right", "primary_action", "target_lock", "dodge"), "operations": ("character.move", "combat.melee_sweep", "combat.target_lock", "combat.dodge", "ai.react_to_damage")},
     "third_person/platforming": {"actions": ("move_right", "jump", "dash"), "operations": ("character.move", "character.jump", "character.dash", "character.wall_jump")},
     "third_person/side_scroller": {"actions": ("move_right", "jump", "drop_through", "interact"), "operations": ("character.move", "character.jump", "platform.drop_through", "gameplay.interact_nearby")},
     "first_person/none": {"actions": ("move_right", "jump"), "operations": ("character.move", "character.jump")},
-    "first_person/arena_shooter": {"actions": ("move_right", "primary_action", "reload"), "operations": ("character.move", "combat.fire_projectile", "combat.weapon_state")},
+    "first_person/arena_shooter": {"actions": ("move_right", "primary_action", "reload"), "operations": ("character.move", "combat.fire_penetrating_hitscan", "combat.weapon_state", "ai.react_to_damage")},
     "first_person/survival_horror": {"actions": ("move_right", "flashlight", "interact"), "operations": ("character.move", "light.toggle", "interaction.automatic_doors", "survival.stamina")},
     "side_scroller/platformer": {"actions": ("move_right", "jump", "dash", "drop_through", "interact"), "operations": ("character.move", "character.jump", "character.dash", "character.wall_jump", "platform.drop_through", "gameplay.collect_pickups")},
     "fighting/versus": {
@@ -138,7 +141,9 @@ def qualify_template_task_parity(
     if set(TASK_CONTRACTS) != expected_ids:
         missing = sorted(expected_ids - set(TASK_CONTRACTS)); extra = sorted(set(TASK_CONTRACTS) - expected_ids)
         raise RuntimeError(f"Template task contracts do not match catalog; missing={missing}, extra={extra}")
-    run_id = f"run-{time_ns()}"; run_root = output / "runs" / run_id; run_root.mkdir(parents=True)
+    run_id = f"run-{time_ns()}"; runs_root = output / "runs"
+    prune_stale_qualification_runs(runs_root, keep_run_names=(run_id,))
+    run_root = runs_root / run_id; run_root.mkdir(parents=True)
     packages = receipt_path.parent / "runs" / str(playable.get("run_id") or "") / "packages"
     rows: list[dict[str, Any]] = []
     if validation.get("valid"):

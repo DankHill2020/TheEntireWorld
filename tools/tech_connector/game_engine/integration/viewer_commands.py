@@ -228,6 +228,60 @@ def add_animation_layer(command_target: SceneCommandTarget | dict[str, Any], **k
     return route("animation.add_layer", command_target, **kwargs)
 
 
+def preview_assisted_pose(command_target: SceneCommandTarget | dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return route("animation.assist_preview", command_target, **kwargs)
+
+
+def apply_assisted_pose(command_target: SceneCommandTarget | dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return route("animation.assist_apply", command_target, **kwargs)
+
+
+def undo_assisted_pose(command_target: SceneCommandTarget | dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return route("animation.assist_undo", command_target, **kwargs)
+
+
+# Exact command-suffix aliases keep adaptive route callables directly invocable.
+assist_preview = preview_assisted_pose
+assist_apply = apply_assisted_pose
+assist_undo = undo_assisted_pose
+
+
+def learn_model(command_target: SceneCommandTarget | dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return route("animation.learn_model", command_target, **kwargs)
+
+
+def learned_pose_preview(command_target: SceneCommandTarget | dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return route("animation.learned_pose_preview", command_target, **kwargs)
+
+
+def inbetween_preview(command_target: SceneCommandTarget | dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return route("animation.inbetween_preview", command_target, **kwargs)
+
+
+def inbetween_apply(command_target: SceneCommandTarget | dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return route("animation.inbetween_apply", command_target, **kwargs)
+
+
+def train_temporal_model(command_target: SceneCommandTarget | dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return route("animation.train_temporal_model", command_target, **kwargs)
+
+
+def temporal_pose_preview(command_target: SceneCommandTarget | dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return route("animation.temporal_pose_preview", command_target, **kwargs)
+
+
+def temporal_inbetween_preview(command_target: SceneCommandTarget | dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return route("animation.temporal_inbetween_preview", command_target, **kwargs)
+
+
+def temporal_inbetween_apply(command_target: SceneCommandTarget | dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return route("animation.temporal_inbetween_apply", command_target, **kwargs)
+
+
+def solve_interactions(command_target: SceneCommandTarget | dict[str, Any], **kwargs: Any) -> dict[str, Any]:
+    return route("animation.solve_interactions", command_target, **kwargs)
+
+
 def create_cloth(command_target: SceneCommandTarget | dict[str, Any], **kwargs: Any) -> dict[str, Any]:
     return route("simulation.create_cloth", command_target, **kwargs)
 
@@ -350,6 +404,11 @@ __all__ = [
     "smooth_weights",
     "split_edge_loop",
     "step_simulation",
+    "train_temporal_model",
+    "temporal_pose_preview",
+    "temporal_inbetween_preview",
+    "temporal_inbetween_apply",
+    "solve_interactions",
     "add_curve_flow",
     "target",
     "target_from_proxy",

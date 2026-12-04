@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import ast
+import hashlib
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 
 from tech_connector.path_bootstrap import ensure_tools_root_on_path
@@ -211,16 +213,22 @@ class TCPlayerActionWorker(QThread):
     completed = Signal(object)
     failed = Signal(str)
 
-    def __init__(self, action: str, scene: str, output: str = "", parent=None):
+    def __init__(self, action: str, scene: str, output: str = "", parent=None, *, document=None, blobs=None, snapshot_key: str = ""):
         super().__init__(parent)
         self.action = str(action)
         self.scene = str(scene)
         self.output = str(output)
+        self.document = document
+        self.blobs = dict(blobs or {})
+        self.snapshot_key = str(snapshot_key or "")
 
     def run(self):
         try:
             if self.action == "play":
-                result = launch_play_in_editor(self.scene)
+                result = launch_play_in_editor(
+                    self.scene, document=self.document, blobs=self.blobs,
+                    snapshot_key=self.snapshot_key,
+                )
             elif self.action == "build":
                 result = build_windows_player(self.scene, self.output)
             else:
@@ -245,8 +253,10 @@ class MainWindowEditorMixin:
             return False
         return self.play_tc_scene_path(scene)
 
-    def play_tc_scene_path(self, scene: str) -> bool:
+    def play_tc_scene_path(self, scene: object) -> bool:
         """Launch a known level without reopening the legacy scene picker."""
+        snapshot = dict(scene) if isinstance(scene, dict) else {}
+        scene = str(snapshot.get("scene_path") or scene or "")
         scene = str(Path(scene).resolve()) if scene else ""
         if not scene or not Path(scene).is_file():
             QMessageBox.warning(self, "Level unavailable", "Save or choose a .tcscene level before playing.")
@@ -256,9 +266,16 @@ class MainWindowEditorMixin:
         if active is not None and active.isRunning():
             QMessageBox.information(self, "Player active", "A TC player action is already running.")
             return False
-        self.engine_console_output.appendPlainText(f"Compiling Play In Editor scene: {scene}")
+        self.engine_console_output.appendPlainText(
+            ("Preparing unsaved Play In Editor snapshot: " if snapshot else "Preparing Play In Editor scene: ") + scene
+        )
+        self._tc_pre_pie_window_state = self.windowState()
         self.engine_play_btn.setEnabled(False)
-        worker = TCPlayerActionWorker("play", scene, parent=self)
+        worker = TCPlayerActionWorker(
+            "play", scene, parent=self,
+            document=snapshot.get("document"), blobs=snapshot.get("blobs"),
+            snapshot_key=str(snapshot.get("snapshot_key") or ""),
+        )
         worker.completed.connect(self._tc_play_started)
         worker.failed.connect(self._tc_player_action_failed)
         worker.finished.connect(worker.deleteLater)
@@ -296,6 +313,7 @@ class MainWindowEditorMixin:
         if timer is not None:
             timer.stop()
         self.poll_tc_runtime_log()
+        self._record_tc_pie_performance(session)
         self.engine_stop_btn.setEnabled(False)
         self.engine_console_output.appendPlainText("TC Play In Editor stopped.")
         self._set_kingdom_session_state("ready", "Playtest stopped. Editing state is preserved in Garden.")
@@ -309,11 +327,21 @@ class MainWindowEditorMixin:
         return self.play_tc_scene_path(scene)
 
     def _tc_play_started(self, session) -> None:
+        previous_state = getattr(self, "_tc_pre_pie_window_state", None)
+        if self.isMinimized():
+            if previous_state is not None and bool(previous_state & Qt.WindowFullScreen):
+                self.showFullScreen()
+            elif previous_state is not None and bool(previous_state & Qt.WindowMaximized):
+                self.showMaximized()
+            else:
+                self.showNormal()
         self.engine_play_btn.setEnabled(True)
         self._tc_player_worker = None
         self._tc_pie_session = session
         self.engine_stop_btn.setEnabled(True)
         self._tc_runtime_log_offset = 0
+        self._tc_pie_first_frame_observed = False
+        self._tc_pie_performance_recorded = False
         timer = getattr(self, "_tc_runtime_log_timer", None)
         if timer is None:
             timer = QTimer(self)
@@ -323,7 +351,11 @@ class MainWindowEditorMixin:
         timer.start()
         self.engine_console_output.appendPlainText(
             f"TC standalone PIE started (PID {session.process.pid}).\n"
-            f"Runtime profile: {session.profile_log}"
+            f"Runtime profile: {session.profile_log}\n"
+            f"Startup: {session.startup_timings.get('total_ms', 0.0):.0f} ms "
+            f"(player {session.startup_timings.get('player_discovery_ms', 0.0):.0f}, "
+            f"scene {session.startup_timings.get('scene_compile_ms', 0.0):.0f}, "
+            f"process {session.startup_timings.get('process_start_ms', 0.0):.0f})"
         )
         self._maybe_auto_expand_engine_console(has_output=True)
         self._set_kingdom_session_state("playing", f"Playing current level (PID {session.process.pid})")
@@ -357,6 +389,22 @@ class MainWindowEditorMixin:
             except OSError as exc:
                 self.engine_console_output.appendPlainText(f"Runtime log read failed: {exc}")
         if last_profile:
+            if not bool(getattr(self, "_tc_pie_first_frame_observed", False)):
+                self._tc_pie_first_frame_observed = True
+                first_frame_ms = (
+                    float(session.startup_timings.get("total_ms", 0.0) or 0.0)
+                    + max(0.0, time.monotonic() - float(session.launched_at_monotonic)) * 1000.0
+                )
+                session.startup_timings["first_frame_ms"] = first_frame_ms
+                try:
+                    from tech_connector.services.ui_performance_service import observe_ui_latency
+
+                    observe_ui_latency("pie.first_frame", first_frame_ms)
+                except Exception:
+                    pass
+                self.engine_console_output.appendPlainText(
+                    f"First playable frame: {first_frame_ms:.0f} ms from Play request."
+                )
             self.engine_console_target.setText(
                 f"PIE: {float(last_profile.get('frame_ms') or 0.0):.2f} ms | "
                 f"{int(last_profile.get('entities') or 0)} entities | "
@@ -371,6 +419,36 @@ class MainWindowEditorMixin:
             self.engine_console_target.setText("Target: active TC scene")
             self.engine_console_output.appendPlainText(f"TC Play In Editor exited with code {return_code}.")
             self._set_kingdom_session_state("ready", f"Playtest exited with code {return_code}.")
+            self._record_tc_pie_performance(session)
+
+    def _record_tc_pie_performance(self, session) -> None:
+        """Persist completed native timings without blocking the Qt thread."""
+
+        if bool(getattr(self, "_tc_pie_performance_recorded", False)):
+            return
+        self._tc_pie_performance_recorded = True
+
+        def record() -> None:
+            try:
+                from tech_connector.game_engine.runtime.pie_performance_history_service import (
+                    record_pie_performance_session,
+                )
+
+                result = record_pie_performance_session(session)
+            except Exception as exc:
+                print(f"[PIE Performance] Could not record session: {exc}", flush=True)
+                return
+            print(
+                "[PIE Performance] "
+                f"{result.get('status')}: {result.get('history_path')}",
+                flush=True,
+            )
+
+        threading.Thread(
+            target=record,
+            name="tc-pie-performance-recorder",
+            daemon=True,
+        ).start()
 
     def _tc_player_built(self, receipt) -> None:
         self.engine_build_player_btn.setEnabled(True)
@@ -394,13 +472,26 @@ class MainWindowEditorMixin:
     def update_cursor_status(self):
         if not hasattr(self, "editor_status_label"):
             return
+        started = time.perf_counter()
         cursor = self.code_editor.textCursor()
         line = cursor.blockNumber() + 1
         col = cursor.positionInBlock() + 1
         dirty = " • modified" if self.code_editor.document().isModified() else ""
 
         status_text = f"Line {line}, Col {col}{dirty}{self._editor_syntax_suffix}"
-        self.editor_status_label.setText(status_text)
+        if self.editor_status_label.text() != status_text:
+            self.editor_status_label.setText(status_text)
+        try:
+            from tech_connector.services.ui_performance_service import (
+                observe_ui_latency,
+            )
+
+            observe_ui_latency(
+                "editor.cursor_status",
+                (time.perf_counter() - started) * 1000,
+            )
+        except Exception:
+            pass
         return
         path = getattr(self, "current_file_path", "")
         if path and path.endswith(".py"):
@@ -412,6 +503,18 @@ class MainWindowEditorMixin:
             except Exception as e:
                 status_text += f" | ⚠️ Check Error: {e}"
         self.editor_status_label.setText(status_text)
+
+    def schedule_cursor_status_update(self):
+        """Coalesce cursor bursts so status-bar layout never gates navigation."""
+
+        timer = getattr(self, "_cursor_status_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self.update_cursor_status)
+            self._cursor_status_timer = timer
+        if not timer.isActive():
+            timer.start(16)
 
     def schedule_editor_syntax_status(self):
         path = getattr(self, "current_file_path", "")
@@ -430,21 +533,96 @@ class MainWindowEditorMixin:
             self.update_editor_problems([])
             self.update_cursor_status()
             return
+        editor = self.code_editor
         try:
-            diagnostics = python_quality_diagnostics(self.code_editor.toPlainText(), path)
-            self.update_editor_problems(diagnostics)
-            errors = [item for item in diagnostics if item.severity == "error"]
-            warnings = [item for item in diagnostics if item.severity != "error"]
-            if errors:
-                first = errors[0]
-                self._editor_syntax_suffix = f" | Error {first.code} line {first.line}: {first.message}"
-            elif warnings:
-                self._editor_syntax_suffix = f" | {len(warnings)} warning(s)"
-            else:
-                self._editor_syntax_suffix = " | Python Quality OK"
+            revision = int(editor.document().revision())
+        except Exception:
+            revision = -1
+        cached = getattr(editor, "_tech_connector_diagnostics_cache", None)
+        if (
+            isinstance(cached, tuple)
+            and len(cached) == 2
+            and cached[0] == (path, revision)
+        ):
+            self._apply_editor_diagnostics(cached[1])
+            return
+        try:
+            source = editor.toPlainText()
         except Exception as e:
             self._editor_syntax_suffix = f" | Check Error: {e}"
             self.update_editor_problems([])
+            self.update_cursor_status()
+            return
+
+        token = int(getattr(self, "_editor_diagnostics_token", 0) or 0) + 1
+        self._editor_diagnostics_token = token
+        self._editor_syntax_suffix = " | Checking Python quality..."
+        self.update_cursor_status()
+
+        def run_diagnostics():
+            try:
+                payload = {
+                    "diagnostics": python_quality_diagnostics(source, path),
+                    "error": "",
+                }
+            except Exception as exc:
+                payload = {"diagnostics": [], "error": str(exc)}
+            try:
+                self.editor_diagnostics_ready.emit(
+                    token, path, revision, payload
+                )
+            except Exception:
+                pass
+
+        threading.Thread(
+            target=run_diagnostics,
+            daemon=True,
+            name=f"editor-diagnostics-{token}",
+        ).start()
+
+    def _apply_editor_diagnostics_result(
+        self, token: int, path: str, revision: int, payload
+    ) -> None:
+        """Apply only the newest diagnostics for the still-current buffer."""
+
+        if token != int(getattr(self, "_editor_diagnostics_token", 0) or 0):
+            return
+        if str(getattr(self, "current_file_path", "") or "") != str(path):
+            return
+        editor = self.code_editor
+        try:
+            if int(editor.document().revision()) != int(revision):
+                return
+        except Exception:
+            return
+        result = dict(payload or {})
+        error = str(result.get("error") or "")
+        diagnostics = list(result.get("diagnostics") or [])
+        if error:
+            self._editor_syntax_suffix = f" | Check Error: {error}"
+            self.update_editor_problems([])
+            self.update_cursor_status()
+            return
+        editor._tech_connector_diagnostics_cache = (
+            (str(path), int(revision)),
+            diagnostics,
+        )
+        self._apply_editor_diagnostics(diagnostics)
+
+    def _apply_editor_diagnostics(self, diagnostics) -> None:
+        diagnostics = list(diagnostics or [])
+        self.update_editor_problems(diagnostics)
+        errors = [item for item in diagnostics if item.severity == "error"]
+        warnings = [item for item in diagnostics if item.severity != "error"]
+        if errors:
+            first = errors[0]
+            self._editor_syntax_suffix = (
+                f" | Error {first.code} line {first.line}: {first.message}"
+            )
+        elif warnings:
+            self._editor_syntax_suffix = f" | {len(warnings)} warning(s)"
+        else:
+            self._editor_syntax_suffix = " | Python Quality OK"
         self.update_cursor_status()
 
     def update_editor_problems(self, diagnostics: list[EditorDiagnostic]) -> None:
@@ -3030,6 +3208,9 @@ class MainWindowEditorMixin:
                 pos = cursor.position()
                 editor.setPlainText(content)
                 editor.document().setModified(False)
+                editor._loaded_disk_digest = hashlib.sha256(
+                    content.encode("utf-8")
+                ).hexdigest()
                 cursor.setPosition(min(pos, len(content)))
                 editor.setTextCursor(cursor)
 
@@ -3569,6 +3750,20 @@ class MainWindowEditorMixin:
         path = str(Path(path).resolve())
         if path in self.open_editors:
             editor = self.open_editors[path]
+            if not editor.document().isModified():
+                ok, disk_content = self.service.read_file(path)
+                if ok:
+                    disk_digest = hashlib.sha256(
+                        disk_content.encode("utf-8")
+                    ).hexdigest()
+                    if disk_digest != getattr(editor, "_loaded_disk_digest", ""):
+                        cursor_position = editor.textCursor().position()
+                        editor.setPlainText(disk_content)
+                        editor.document().setModified(False)
+                        editor._loaded_disk_digest = disk_digest
+                        cursor = editor.textCursor()
+                        cursor.setPosition(min(cursor_position, len(disk_content)))
+                        editor.setTextCursor(cursor)
             idx = self.editor_tabs.indexOf(editor)
             if idx != -1:
                 self.editor_tabs.setCurrentIndex(idx)
@@ -3590,7 +3785,10 @@ class MainWindowEditorMixin:
         editor.setFont(QFont("Consolas", 10))
         editor.setPlainText(content)
         editor.document().setModified(False)
-        editor.cursorPositionChanged.connect(self.update_cursor_status)
+        editor._loaded_disk_digest = hashlib.sha256(
+            content.encode("utf-8")
+        ).hexdigest()
+        editor.cursorPositionChanged.connect(self.schedule_cursor_status_update)
         editor.textChanged.connect(self.schedule_editor_syntax_status)
         editor.file_path = path
         self._install_editor_prompt_context_menu(editor)
@@ -3618,14 +3816,36 @@ class MainWindowEditorMixin:
             return
         # Get active editor for this path
         editor = self.open_editors.get(path, self.code_editor)
+        editor_content = editor.toPlainText()
         try:
-            if not self.write_text_with_vcs(path, editor.toPlainText(), "save it"):
+            disk_content = Path(path).read_text(encoding="utf-8")
+        except (OSError, UnicodeError):
+            disk_content = ""
+        loaded_digest = getattr(editor, "_loaded_disk_digest", "")
+        disk_digest = hashlib.sha256(disk_content.encode("utf-8")).hexdigest()
+        if (
+            loaded_digest
+            and disk_digest != loaded_digest
+            and disk_content != editor_content
+        ):
+            QMessageBox.warning(
+                self,
+                "File changed on disk",
+                "This file was updated outside the editor. Reopen it before "
+                "saving so those changes are not overwritten.",
+            )
+            return
+        try:
+            if not self.write_text_with_vcs(path, editor_content, "save it"):
                 return
             msg = path
         except Exception as exc:
             QMessageBox.critical(self, "Save failed", str(exc))
             return
         editor.document().setModified(False)
+        editor._loaded_disk_digest = hashlib.sha256(
+            editor_content.encode("utf-8")
+        ).hexdigest()
         self.schedule_editor_syntax_status()
         self.start_async_symbol_indexing()
         self.append(f"\n[Saved file: {msg}]\n")
@@ -4182,10 +4402,26 @@ class MainWindowEditorMixin:
             tree.addTopLevelItem(QTreeWidgetItem(["No file open"]))
             return
         try:
-            from tech_connector.services.editor_structure_service import python_structure_from_text
-
             sort_alpha = self.settings.get("editor_structure_sort", "az") != "natural"
-            items = python_structure_from_text(editor.toPlainText(), path, sort_alpha=sort_alpha)
+            revision = int(editor.document().revision())
+            cache_key = (str(path or ""), revision, bool(sort_alpha))
+            cached = getattr(editor, "_tech_connector_structure_cache", None)
+            if not (
+                isinstance(cached, tuple)
+                and len(cached) == 2
+                and cached[0] == cache_key
+            ) and hasattr(self, "editor_structure_ready"):
+                tree.addTopLevelItem(QTreeWidgetItem(["Loading structure…"]))
+                self._request_editor_structure_refresh(
+                    editor,
+                    path,
+                    revision=revision,
+                    sort_alpha=sort_alpha,
+                )
+                return
+            items = cached[1] if cached else self._cached_editor_structure_items(
+                editor, path, sort_alpha=sort_alpha
+            )
         except Exception:
             items = []
         if not items:
@@ -4219,6 +4455,84 @@ class MainWindowEditorMixin:
             stack.append(node)
         tree.expandAll()
 
+    def _request_editor_structure_refresh(
+        self,
+        editor,
+        path: str,
+        *,
+        revision: int,
+        sort_alpha: bool,
+    ) -> None:
+        """Parse a first-use outline away from the Qt event thread."""
+
+        key = (str(path or ""), int(revision), bool(sort_alpha))
+        if getattr(editor, "_tech_connector_structure_pending_key", None) == key:
+            return
+        editor._tech_connector_structure_pending_key = key
+        try:
+            source = editor.toPlainText()
+        except Exception:
+            editor._tech_connector_structure_pending_key = None
+            return
+        token = int(getattr(self, "_editor_structure_token", 0) or 0) + 1
+        self._editor_structure_token = token
+
+        def parse_structure():
+            try:
+                from tech_connector.services.editor_structure_service import (
+                    python_structure_from_text,
+                )
+
+                items = python_structure_from_text(
+                    source,
+                    path,
+                    sort_alpha=sort_alpha,
+                )
+            except Exception:
+                items = []
+            try:
+                self.editor_structure_ready.emit(
+                    token,
+                    str(path or ""),
+                    int(revision),
+                    bool(sort_alpha),
+                    items,
+                )
+            except Exception:
+                pass
+
+        threading.Thread(
+            target=parse_structure,
+            name="tc-editor-structure",
+            daemon=True,
+        ).start()
+
+    def _apply_editor_structure_result(
+        self,
+        token: int,
+        path: str,
+        revision: int,
+        sort_alpha: bool,
+        items,
+    ) -> None:
+        """Cache a background outline and repaint only its still-current editor."""
+
+        editor = getattr(self, "open_editors", {}).get(str(path or ""))
+        if editor is None:
+            return
+        key = (str(path or ""), int(revision), bool(sort_alpha))
+        editor._tech_connector_structure_pending_key = None
+        try:
+            if int(editor.document().revision()) != int(revision):
+                if str(getattr(self, "current_file_path", "") or "") == str(path or ""):
+                    self.schedule_editor_structure_refresh()
+                return
+        except Exception:
+            return
+        editor._tech_connector_structure_cache = (key, list(items or []))
+        if str(getattr(self, "current_file_path", "") or "") == str(path or ""):
+            self.refresh_editor_structure()
+
     def build_detached_editor_structure_panel(self, container):
         panel = QWidget()
         layout = QVBoxLayout(panel)
@@ -4247,6 +4561,26 @@ class MainWindowEditorMixin:
         self.refresh_editor_structure_for_container(container, tree)
         return panel
 
+    def _cached_editor_structure_items(self, editor, path, *, sort_alpha):
+        """Reuse an outline until the editor document actually changes."""
+        try:
+            revision = int(editor.document().revision())
+        except Exception:
+            revision = -1
+        cache_key = (str(path or ""), revision, bool(sort_alpha))
+        cached = getattr(editor, "_tech_connector_structure_cache", None)
+        if isinstance(cached, tuple) and len(cached) == 2 and cached[0] == cache_key:
+            return cached[1]
+        from tech_connector.services.editor_structure_service import (
+            python_structure_from_text,
+        )
+
+        items = python_structure_from_text(
+            editor.toPlainText(), path, sort_alpha=sort_alpha
+        )
+        editor._tech_connector_structure_cache = (cache_key, items)
+        return items
+
     def refresh_editor_structure_for_container(self, container, tree):
         if tree is None:
             return
@@ -4257,10 +4591,10 @@ class MainWindowEditorMixin:
             tree.addTopLevelItem(QTreeWidgetItem(["No file open"]))
             return
         try:
-            from tech_connector.services.editor_structure_service import python_structure_from_text
-
             sort_alpha = self.settings.get("editor_structure_sort", "az") != "natural"
-            items = python_structure_from_text(editor.toPlainText(), path, sort_alpha=sort_alpha)
+            items = self._cached_editor_structure_items(
+                editor, path, sort_alpha=sort_alpha
+            )
         except Exception:
             items = []
         if not items:

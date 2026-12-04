@@ -14,7 +14,7 @@ from tech_connector.game_engine.authoring.tc_mesh_modeling_service import MeshTo
 class CanonicalGeometryIngestionTests(unittest.TestCase):
     def test_registry_exposes_geometry_authoring_types(self) -> None:
         registry = builtin_asset_type_registry()
-        self.assertEqual(len(registry.all()), 265)
+        self.assertEqual(len(registry.all()), 267)
         for type_id in (
             "tc.editable_mesh", "tc.curve", "tc.nurbs_surface", "tc.morph_target_set",
             "tc.vertex_attribute_set", "tc.uv_layout", "tc.mesh_lod_set", "tc.instancer_set",

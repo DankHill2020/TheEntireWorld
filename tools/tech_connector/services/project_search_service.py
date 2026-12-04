@@ -5,8 +5,10 @@ from __future__ import annotations
 from contextlib import contextmanager
 import os
 import re
+import shutil
 import sqlite3
 import ast
+import subprocess
 import textwrap
 from pathlib import Path
 
@@ -31,12 +33,14 @@ def _connect_index_readonly(db_path: Path, timeout: int | float = 5):
 
 def _active_project_roots(active_path: str | None = None) -> list[str]:
     roots: list[str] = []
+    authoritative_root = ""
     configured_root = str(os.environ.get("TECH_CONNECTOR_PROJECT_ROOT") or "").strip()
     if configured_root:
         try:
             resolved_configured_root = Path(configured_root).expanduser().resolve()
             if resolved_configured_root.is_dir():
-                roots.append(str(resolved_configured_root))
+                authoritative_root = str(resolved_configured_root)
+                roots.append(authoritative_root)
         except (OSError, RuntimeError, ValueError):
             pass
     try:
@@ -75,6 +79,9 @@ def _active_project_roots(active_path: str | None = None) -> list[str]:
             roots.append(tools_root)
     except Exception:
         pass
+    if authoritative_root in roots:
+        roots.remove(authoritative_root)
+        roots.insert(0, authoritative_root)
     return roots
 
 
@@ -267,7 +274,7 @@ def _project_file_rows(active_path: str | None = None, limit: int = 200, ext: st
     try:
         from tech_connector.models.constants import project_index_db_path
     except Exception:
-        return []
+        rows = []
     if not project_index_db_path().exists():
         return []
     project_roots = _active_project_roots(active_path)
@@ -897,16 +904,21 @@ def _function_location_rows(
     except Exception:
         db_path = None
     search_roots = list(project_roots) if project_roots is not None else _active_project_roots(active_path)
-    source_rows = FileIndexService(db_path=Path()).find_python_declaration_candidates(
-        query_terms,
-        search_roots,
-        kinds=("function", "method"),
-        path_hints=[*domain_hints, *query_terms],
-        limit=max(40, int(limit or 8) * 8),
-    )
+
+    def source_fallback_rows() -> list[dict]:
+        """Scan source only when the persisted index cannot answer safely."""
+
+        return FileIndexService(db_path=Path()).find_python_declaration_candidates(
+            query_terms,
+            search_roots,
+            kinds=("function", "method"),
+            path_hints=[*domain_hints, *query_terms],
+            limit=max(40, int(limit or 8) * 8),
+        )
+
     if not db_path or not db_path.exists():
         scored = list(active_rows)
-        for row in source_rows:
+        for row in source_fallback_rows():
             item = dict(row)
             item["match_score"] = _function_location_score(
                 item,
@@ -971,22 +983,10 @@ def _function_location_rows(
                 ],
             ).fetchall()
     except Exception:
-        return []
+        rows = []
 
     scored = []
     scored.extend(active_rows)
-    for row in source_rows:
-        item = dict(row)
-        score = _function_location_score(
-            item,
-            query_terms,
-            active_resolved,
-            domain_hints=domain_hints,
-        )
-        if score <= 0:
-            continue
-        item["match_score"] = score
-        scored.append(item)
     for raw in rows:
         row = dict(raw)
         if not _is_user_source_row(row) or not in_scope(str(row.get("path") or "")):
@@ -1003,7 +1003,39 @@ def _function_location_rows(
             int(row.get("start_line") or 0),
         )
     )
-    return _refresh_function_location_rows(exact_requested(scored), project_roots, limit=max(1, int(limit or 8)))
+    refreshed = _refresh_function_location_rows(
+        exact_requested(scored), project_roots, limit=max(1, int(limit or 8))
+    )
+    if refreshed:
+        return refreshed
+
+    # A missing, stale, or incomplete index should still be recoverable, but
+    # the expensive bounded filesystem walk must not run on every normal query.
+    fallback_scored: list[dict] = []
+    for row in source_fallback_rows():
+        item = dict(row)
+        score = _function_location_score(
+            item,
+            query_terms,
+            active_resolved,
+            domain_hints=domain_hints,
+        )
+        if score <= 0:
+            continue
+        item["match_score"] = score
+        fallback_scored.append(item)
+    fallback_scored.sort(
+        key=lambda row: (
+            -int(row.get("match_score") or 0),
+            str(row.get("rel_path") or row.get("path") or "").lower(),
+            int(row.get("start_line") or 0),
+        )
+    )
+    return _refresh_function_location_rows(
+        exact_requested(fallback_scored),
+        project_roots,
+        limit=max(1, int(limit or 8)),
+    )
 
 
 def _function_location_score(
@@ -1697,53 +1729,177 @@ def _find_symbol_callers(path: Path, function_name: str, project_roots: list[str
             ),
         )[:limit]
 
-    for root in roots:
-        if not root.exists():
+    indexed_candidates = _rg_python_files_with_text(roots, function_name, limit=4000)
+    if indexed_candidates is not None:
+        candidates = indexed_candidates
+    else:
+        candidates = []
+        for root in roots:
+            if not root.exists():
+                continue
+            for directory, child_dirs, filenames in os.walk(root):
+                parent = Path(directory)
+                child_dirs[:] = sorted(
+                    (
+                        name for name in child_dirs
+                        if name.casefold() not in {
+                            ".git", ".venv", "venv", "__pycache__", "dist", "build"
+                        }
+                        and not name.startswith(".")
+                        and not name.casefold().startswith("test_tmp_")
+                        and not name.casefold().startswith("pytest_")
+                        and not (
+                            parent.name.casefold() == "benchmarks"
+                            and name.casefold() == "results"
+                        )
+                    ),
+                    key=str.casefold,
+                )
+                for filename in sorted(filenames, key=str.casefold):
+                    if filename.endswith(".py"):
+                        candidates.append(parent / filename)
+                        if len(candidates) >= 4000:
+                            break
+                if len(candidates) >= 4000:
+                    break
+            if len(candidates) >= 4000:
+                break
+
+    for candidate in candidates:
+        if scanned >= 4000:
+            break
+        scanned += 1
+        try:
+            source = candidate.read_text(encoding="utf-8", errors="replace")
+            if function_name not in source:
+                continue
+            if (
+                candidate.resolve() == path.resolve()
+                and source.count(function_name) <= 1
+            ):
+                # The only occurrence is the declaration itself; avoid parsing
+                # a potentially very large generated service module.
+                continue
+            tree = ast.parse(source)
+            call_lines = sorted({
+                int(getattr(node, "lineno", 0) or 0)
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Call)
+                and _call_name(node.func).rsplit(".", 1)[-1] == function_name
+                and int(getattr(node, "lineno", 0) or 0) > 0
+            })
+            for line_no in call_lines:
+                owner = _enclosing_symbol_name(tree, line_no)
+                suffix = f" (in {owner})" if owner else ""
+                callers.append(f"{candidate}:{line_no}{suffix}")
+        except Exception:
             continue
-        for directory, child_dirs, filenames in os.walk(root):
-            parent = Path(directory)
-            child_dirs[:] = sorted(
-                (
-                    name for name in child_dirs
-                    if name.casefold() not in {
-                        ".git", ".venv", "venv", "__pycache__", "dist", "build"
-                    }
-                    and not name.startswith(".")
-                    and not name.casefold().startswith("test_tmp_")
-                    and not name.casefold().startswith("pytest_")
-                    and not (
-                        parent.name.casefold() == "benchmarks"
-                        and name.casefold() == "results"
-                    )
-                ),
-                key=str.casefold,
-            )
-            for filename in sorted(filenames, key=str.casefold):
-                if not filename.endswith(".py"):
-                    continue
-                if scanned >= 4000:
-                    return ranked_callers()
-                scanned += 1
-                candidate = parent / filename
-                try:
-                    source = candidate.read_text(encoding="utf-8", errors="replace")
-                    if function_name not in source:
-                        continue
-                    tree = ast.parse(source)
-                    call_lines = sorted({
-                        int(getattr(node, "lineno", 0) or 0)
-                        for node in ast.walk(tree)
-                        if isinstance(node, ast.Call)
-                        and _call_name(node.func).rsplit(".", 1)[-1] == function_name
-                        and int(getattr(node, "lineno", 0) or 0) > 0
-                    })
-                    for line_no in call_lines:
-                        owner = _enclosing_symbol_name(tree, line_no)
-                        suffix = f" (in {owner})" if owner else ""
-                        callers.append(f"{candidate}:{line_no}{suffix}")
-                except Exception:
-                    continue
     return ranked_callers()
+
+
+def _rg_python_files_with_text(
+    roots: list[Path], text: str, *, limit: int
+) -> list[Path] | None:
+    """Return Python files containing literal text via ripgrep when available."""
+
+    executable = shutil.which("rg")
+    existing_roots = [str(root) for root in roots if root.exists()]
+    if not executable or not existing_roots or not text:
+        return None
+    try:
+        completed = subprocess.run(
+            [
+                executable,
+                "-l",
+                "--fixed-strings",
+                "--glob",
+                "*.py",
+                "--glob",
+                "!.venv/**",
+                "--glob",
+                "!build/**",
+                "--glob",
+                "!dist/**",
+                text,
+                *existing_roots,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if completed.returncode not in (0, 1):
+        return None
+    results: list[Path] = []
+    for line in completed.stdout.splitlines():
+        candidate = Path(line.strip())
+        if candidate.is_file():
+            results.append(candidate)
+            if len(results) >= max(1, int(limit)):
+                break
+    return results
+
+
+def _find_exact_symbol_definitions(
+    symbol: str, roots: list[Path], *, limit: int = 24
+) -> list[dict]:
+    """Resolve an exact Python declaration without a full repository walk."""
+
+    candidates = _rg_python_files_with_text(roots, symbol, limit=400)
+    if candidates is None:
+        return []
+    definitions: list[dict] = []
+    for candidate in candidates:
+        try:
+            symbols = extract_symbols_from_file(candidate)
+        except (OSError, SyntaxError, UnicodeError):
+            continue
+        for item in symbols:
+            if str(item.get("name") or "").casefold() != symbol.casefold():
+                continue
+            if str(item.get("kind") or "").casefold() not in {"function", "method"}:
+                continue
+            definitions.append(
+                {
+                    "name": item.get("name"),
+                    "qualname": item.get("qualified_name") or item.get("name"),
+                    "kind": item.get("kind"),
+                    "path": str(candidate.resolve()),
+                    "start_line": item.get("lineno"),
+                    "signature": _live_function_signature(item),
+                }
+            )
+            if len(definitions) >= max(1, int(limit)):
+                return definitions
+    return definitions
+
+
+def _indexed_exact_symbol_definitions(symbol: str, *, limit: int = 24) -> list[dict]:
+    """Resolve exact declarations directly from the persisted symbol index."""
+
+    try:
+        from tech_connector.models.constants import project_index_db_path
+
+        with _connect_index_readonly(project_index_db_path(), timeout=2) as conn:
+            rows = conn.execute(
+                """
+                SELECT
+                    f.path, s.name, s.qualname, s.kind, s.signature,
+                    s.start_line, s.source
+                FROM symbols s
+                JOIN files f ON f.id = s.file_id
+                WHERE lower(s.name) = lower(?)
+                  AND lower(s.kind) IN ('function', 'method')
+                ORDER BY f.path, s.start_line
+                LIMIT ?
+                """,
+                (symbol, max(1, int(limit))),
+            ).fetchall()
+    except Exception:
+        return []
+    return [dict(row) for row in rows]
 
 
 def _enclosing_symbol_name(tree: ast.AST, line_no: int) -> str:
@@ -1791,13 +1947,28 @@ def answer_exact_symbol_callers_question(
     if not symbol:
         return None
     roots = list(project_roots or _active_project_roots(active_path))
-    definitions = FileIndexService(db_path=Path()).find_python_declaration_candidates(
-        [symbol],
-        roots,
-        kinds=("function", "method"),
-        path_hints=(symbol,),
-        limit=24,
-    )
+    root_paths = [Path(root) for root in roots if root]
+    definitions = _indexed_exact_symbol_definitions(symbol, limit=24)
+    if roots:
+        allowed = [Path(root).resolve() for root in roots]
+        definitions = [
+            row
+            for row in definitions
+            if any(
+                Path(str(row.get("path") or "")).resolve().is_relative_to(root)
+                for root in allowed
+            )
+        ]
+    if not definitions:
+        definitions = _find_exact_symbol_definitions(symbol, root_paths, limit=24)
+    if not definitions:
+        definitions = FileIndexService(db_path=Path()).find_python_declaration_candidates(
+            [symbol],
+            roots,
+            kinds=("function", "method"),
+            path_hints=(symbol,),
+            limit=24,
+        )
     exact = [
         dict(row) for row in definitions
         if str(row.get("name") or "").casefold() == symbol.casefold()
@@ -1821,8 +1992,11 @@ def answer_exact_symbol_callers_question(
 
     behavior: list[str] = []
     try:
-        source = definition_path.read_text(encoding="utf-8", errors="replace")
-        tree = ast.parse(source)
+        indexed_source = str(definition.get("source") or "")
+        source = indexed_source or definition_path.read_text(
+            encoding="utf-8", errors="replace"
+        )
+        tree = ast.parse(textwrap.dedent(source))
         node = _find_ast_symbol(tree, [symbol])
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             lines[0] = f"Definition: `{_callable_signature_from_ast(node)}`"

@@ -7,6 +7,11 @@ Rectangle {
     id: root
     color: "#090e14"
     property color sceneClearColor: "#090e14"
+    property color skyHorizonColor: "#8db4d8"
+    property color skyGroundColor: "#182433"
+    property bool realisticSky: false
+    property real cloudCoverage: 0.42
+    property real cloudDensity: 0.72
     property string lightingModel: "physically_based"
     property string viewportMode: "shaded"
     property real viewportExposure: 1.0
@@ -63,6 +68,56 @@ Rectangle {
     property real effectClearcoat: 0.45
     property color effectAttenuationColor: "#b8e8ff"
     property real effectAttenuationDistance: 2.0
+
+    Canvas {
+        id: skyCanvas
+        anchors.fill: parent
+        visible: root.realisticSky
+        z: -10
+        onPaint: {
+            const ctx = getContext("2d")
+            ctx.reset()
+            const sky = ctx.createLinearGradient(0, 0, 0, height)
+            sky.addColorStop(0.0, root.sceneClearColor)
+            sky.addColorStop(0.58, root.skyHorizonColor)
+            sky.addColorStop(1.0, root.skyGroundColor)
+            ctx.fillStyle = sky
+            ctx.fillRect(0, 0, width, height)
+
+            const sunX = width * (0.5 - root.keyLightEulerY / 360.0)
+            const sunY = height * Math.max(0.08, Math.min(0.7, 0.48 + root.keyLightEulerX / 180.0))
+            const sunRadius = Math.max(18, Math.min(width, height) * 0.055)
+            const sun = ctx.createRadialGradient(sunX, sunY, 0, sunX, sunY, sunRadius)
+            sun.addColorStop(0.0, root.keyLightColor)
+            sun.addColorStop(0.14, root.keyLightColor)
+            sun.addColorStop(1.0, "transparent")
+            ctx.fillStyle = sun
+            ctx.fillRect(sunX - sunRadius, sunY - sunRadius, sunRadius * 2, sunRadius * 2)
+
+            const cloudAlpha = Math.max(0, Math.min(0.72, root.cloudDensity * 0.42))
+            const cloudCount = Math.max(0, Math.round(5 + root.cloudCoverage * 11))
+            ctx.fillStyle = Qt.rgba(0.96, 0.97, 1.0, cloudAlpha)
+            for (let index = 0; index < cloudCount; ++index) {
+                const x = ((index * 0.173 + 0.07) % 1.0) * width
+                const y = (0.16 + ((index * 0.137) % 0.34)) * height
+                const radius = (0.045 + (index % 4) * 0.012) * width
+                ctx.beginPath()
+                ctx.ellipse(x, y, radius, radius * 0.2)
+                ctx.ellipse(x + radius * 0.42, y - radius * 0.08, radius * 0.65, radius * 0.25)
+                ctx.ellipse(x - radius * 0.35, y + radius * 0.02, radius * 0.55, radius * 0.18)
+                ctx.fill()
+            }
+        }
+    }
+
+    onSceneClearColorChanged: skyCanvas.requestPaint()
+    onSkyHorizonColorChanged: skyCanvas.requestPaint()
+    onSkyGroundColorChanged: skyCanvas.requestPaint()
+    onKeyLightColorChanged: skyCanvas.requestPaint()
+    onKeyLightEulerXChanged: skyCanvas.requestPaint()
+    onKeyLightEulerYChanged: skyCanvas.requestPaint()
+    onCloudCoverageChanged: skyCanvas.requestPaint()
+    onCloudDensityChanged: skyCanvas.requestPaint()
 
     function mediaDescriptor(channel, fallbackUrl) {
         let descriptor = mediaTextureDescriptors && mediaTextureDescriptors[channel]
@@ -151,6 +206,13 @@ Rectangle {
                 tcMetalness: descriptor.metalness,
                 tcOpacity: descriptor.opacity,
                 tcEmission: descriptor.emission,
+                tcShadingModel: descriptor.shadingModelCode || 0,
+                tcSubsurfaceWeight: descriptor.subsurfaceWeight || 0.0,
+                tcSubsurfaceColor: descriptor.subsurfaceColor || "#ff9b88",
+                tcClearcoat: descriptor.clearcoat || 0.0,
+                tcClearcoatRoughness: descriptor.clearcoatRoughness || 0.1,
+                tcSheen: descriptor.sheen || 0.0,
+                tcAnisotropy: descriptor.anisotropy || 0.0,
                 tcBaseColorTexture: descriptor.baseColorTexture,
                 tcBaseColorTextureSource: descriptor.baseColorTextureSource || {},
                 tcUseBaseColorTexture: descriptor.useBaseColorTexture,
@@ -219,7 +281,7 @@ Rectangle {
         renderMode: View3D.Offscreen
 
         environment: ExtendedSceneEnvironment {
-            backgroundMode: SceneEnvironment.Color
+            backgroundMode: root.realisticSky ? SceneEnvironment.Transparent : SceneEnvironment.Color
             clearColor: root.sceneClearColor
             antialiasingMode: SceneEnvironment.MSAA
             antialiasingQuality: root.largeScenePerformanceMode

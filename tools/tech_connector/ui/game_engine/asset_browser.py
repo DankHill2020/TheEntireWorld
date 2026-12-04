@@ -184,7 +184,12 @@ class _SourceControlTask(QRunnable):
         self.signals = _SourceControlSignals()
 
     def run(self) -> None:
-        self.signals.finished.emit(self.lifecycle.source_control_snapshot(self.paths))
+        try:
+            self.signals.finished.emit(self.lifecycle.source_control_snapshot(self.paths))
+        except RuntimeError:
+            # The owning browser may have closed while this optional snapshot
+            # was in flight. Qt has already deleted the signal object.
+            pass
 
 
 class _ImportQueueSignals(QObject):
@@ -198,7 +203,10 @@ class _ImportQueueTask(QRunnable):
         self.signals = _ImportQueueSignals()
 
     def run(self) -> None:
-        self.signals.finished.emit(self.lifecycle.import_queue.process_next())
+        try:
+            self.signals.finished.emit(self.lifecycle.import_queue.process_next())
+        except RuntimeError:
+            pass
 
 
 class _PerforceTaskSignals(QObject):
@@ -217,7 +225,10 @@ class _PerforceTask(QRunnable):
             result, error = self.operation(), ""
         except Exception as exc:
             result, error = None, str(exc)
-        self.signals.finished.emit({"tag": self.tag, "result": result, "error": error})
+        try:
+            self.signals.finished.emit({"tag": self.tag, "result": result, "error": error})
+        except RuntimeError:
+            pass
 
 
 class _AssetRefreshTask(QRunnable):
@@ -233,7 +244,10 @@ class _AssetRefreshTask(QRunnable):
             result, error = self.operation(), ""
         except Exception as exc:
             result, error = None, str(exc)
-        self.signals.finished.emit({"tag": "asset_refresh", "result": result, "error": error})
+        try:
+            self.signals.finished.emit({"tag": "asset_refresh", "result": result, "error": error})
+        except RuntimeError:
+            pass
 
 
 class _TrackedAssetTask(QRunnable):
@@ -243,7 +257,10 @@ class _TrackedAssetTask(QRunnable):
     def run(self) -> None:
         try: result, error = self.operation(), ""
         except Exception as exc: result, error = None, str(exc)
-        self.signals.finished.emit({"tag": self.task_id, "result": result, "error": error})
+        try:
+            self.signals.finished.emit({"tag": self.task_id, "result": result, "error": error})
+        except RuntimeError:
+            pass
 
 
 class AssetBrowserWidget(QWidget):

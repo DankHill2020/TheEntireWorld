@@ -21,6 +21,14 @@ class RepairCandidatePortfolioTests(unittest.TestCase):
             ),
         )
 
+    def test_single_local_model_is_not_repeated_without_a_strategy_change(self):
+        self.assertEqual(
+            ["local-code"],
+            _bounded_repair_model_sequence(
+                ["local-code", "local-code"], one_shot=False
+            ),
+        )
+
     def test_only_complex_production_behavior_uses_portfolio(self):
         base = dict(
             behavior_contract_count=6,

@@ -662,15 +662,17 @@ def _query_ollama(
 
     resolved_model = resolve_ollama_model_name(model)
 
+    messages: list[dict[str, str]] = []
+    if system:
+        messages.append({"role": "system", "content": system})
+    messages.append({"role": "user", "content": prompt})
     payload_dict: dict[str, Any] = {
         "model": resolved_model,
-        "prompt": prompt,
+        "messages": messages,
         "stream": True,
         "keep_alive": os.environ.get("AI_STUDIO_OLLAMA_KEEP_ALIVE", "30m"),
         "options": effective_options,
     }
-    if system:
-        payload_dict["system"] = system
     if think is not None:
         payload_dict["think"] = bool(think)
     if response_format == "json":
@@ -680,7 +682,7 @@ def _query_ollama(
 
     payload = json.dumps(payload_dict).encode("utf-8")
     req = urllib.request.Request(
-        f"{OLLAMA_BASE_URL}/api/generate",
+        f"{OLLAMA_BASE_URL}/api/chat",
         data=payload,
         headers={"Content-Type": "application/json"},
         method="POST",
@@ -693,11 +695,9 @@ def _query_ollama(
     owner_thread_id = threading.get_ident()
     _INFERENCE_METRICS_BY_THREAD.pop(owner_thread_id, None)
     total_timeout = max(1, int(max_wall_seconds or timeout or 300))
-    progress_timeout = max(
-        15,
-        int(no_progress_seconds or min(60, total_timeout)),
+    progress_timeout, initial_progress_timeout = _ollama_watchdog_timeouts(
+        total_timeout, no_progress_seconds
     )
-    initial_progress_timeout = min(total_timeout, max(90, progress_timeout * 2))
     # The transport must not expire before the existing first-token grace.
     # The polling watchdog still enforces silence and the total wall ceiling.
     socket_timeout = initial_progress_timeout
@@ -729,7 +729,11 @@ def _query_ollama(
                     if event.get("error"):
                         raise RuntimeError(str(event["error"]))
 
-                    text = event.get("response")
+                    text = (
+                        (event.get("message") or {}).get("content")
+                        if isinstance(event.get("message"), dict)
+                        else event.get("response")
+                    )
                     if text:
                         chunks.append(str(text))
                         if state["first_text_at"] is None:
@@ -888,6 +892,21 @@ def _query_ollama(
             f"{payload_dict['model']}: {exc}"
         ) from exc
     raise exc
+
+
+def _ollama_watchdog_timeouts(
+    total_timeout: int, no_progress_seconds: int | None
+) -> tuple[int, int]:
+    """Return post-token and first-token silence ceilings for local inference."""
+
+    total = max(1, int(total_timeout))
+    progress = max(
+        10,
+        int(no_progress_seconds or min(20, total)),
+    )
+    progress = min(total, progress)
+    initial = min(total, max(20, progress))
+    return progress, initial
 
 def _query_openai(
     model: str,

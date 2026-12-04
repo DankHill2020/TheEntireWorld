@@ -1693,6 +1693,18 @@ UNREAL_OPERATIONS.update(
             optional={"replace_existing": False, "save": True}, mutates_project=True,
             description="Create an IK Rig from explicit bone-chain data and verify saved controller readback.",
         ),
+        "retarget.create_quadruped_ik_rig": UnrealOperation(
+            key="retarget.create_quadruped_ik_rig",
+            label="Unreal Create Verified Quadruped IK Rig",
+            function="unreal_tools.retargeting.create_quadruped_ik_rig_for_mesh",
+            required=("skeletal_mesh_path", "mapping"),
+            optional={"asset_name": "IK_Quadruped", "replace_existing": False, "save": True},
+            mutates_project=True,
+            description=(
+                "Create and read back a quadruped IK Rig from an auto-detected "
+                "skeleton mapping, including spine, neck, tail, and limb chains."
+            ),
+        ),
         "retarget.create_from_template": UnrealOperation(
             key="retarget.create_from_template", label="Unreal Create IK Retargeter from Template",
             function="unreal_tools.retargeting.create_ik_retargeter_from_template",
@@ -1851,6 +1863,39 @@ UNREAL_OPERATIONS.update(
             function="unreal_tools.unreal_project_data.add_unreal_startup_script", required=("uproject_path", "script_path"),
             execution_host="desktop", mutates_project=True,
             description="Register a Python startup script in an Unreal project's DefaultEngine configuration.",
+        ),
+    }
+)
+
+UNREAL_OPERATIONS.update(
+    {
+        "motion_matching.qualify_decisions": UnrealOperation(
+            key="motion_matching.qualify_decisions",
+            label="Qualify Unreal Pose Search Decisions",
+            function="unreal.AIStudioBridgeLibrary.qualify_pose_search_decisions",
+            required=("database_path", "query_pose_indices"),
+            description="Read back and qualify Pose Search decisions for explicit query-pose indices.",
+        ),
+        "animation.sample_pose": UnrealOperation(
+            key="animation.sample_pose",
+            label="Sample Unreal Animation Pose",
+            function="unreal.AIStudioBridgeLibrary.sample_animation_pose",
+            required=("animation_path", "normalized_time", "bone_names"),
+            optional={"use_raw_data": True},
+            description="Sample named bones from an Animation Sequence at a normalized time for motion validation.",
+        ),
+        "physics.qualify_chaos_ccd_substepping": UnrealOperation(
+            key="physics.qualify_chaos_ccd_substepping",
+            label="Qualify Unreal Chaos CCD and Substepping",
+            function="unreal.AIStudioBridgeLibrary.qualify_chaos_ccd_and_substepping",
+            description="Inspect Chaos continuous-collision and substepping support for runtime physics qualification.",
+        ),
+        "control_rig.qualify_execution": UnrealOperation(
+            key="control_rig.qualify_execution",
+            label="Qualify Unreal Control Rig Execution",
+            function="unreal.AIStudioBridgeLibrary.qualify_control_rig_execution",
+            required=("control_rig_blueprint_path",),
+            description="Inspect Control Rig execution readiness and return qualification evidence for a Control Rig Blueprint.",
         ),
     }
 )

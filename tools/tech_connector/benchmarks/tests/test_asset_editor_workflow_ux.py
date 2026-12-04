@@ -1,20 +1,24 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtWidgets import QApplication
 
-from tech_connector.game_engine.assets import RIG_ASSET_TYPES, builtin_asset_type_registry
+from tech_connector.game_engine.assets import AssetDatabase, RIG_ASSET_TYPES, builtin_asset_type_registry
+from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
 from tech_connector.ui.game_engine.asset_editor_workspace import (
     AssetWorkflowGuide,
     DedicatedAssetEditor,
     EDITOR_PAGES,
 )
 from tech_connector.ui.game_engine.asset_specialized_editors import (
-    EffectTimelineEditorWidget, EmitterStackEditorWidget, RigAssetRelationshipViewportWidget, RigAssetStructuredEditorWidget,
+    EffectTimelineEditorWidget, EmitterStackEditorWidget, InventoryLoadoutEditorWidget,
+    RigAssetRelationshipViewportWidget, RigAssetStructuredEditorWidget,
 )
 
 
@@ -52,6 +56,34 @@ class AssetEditorWorkflowUxTests(unittest.TestCase):
             self.assertIn("convert a TC asset", guide.purpose_label.text())
         finally:
             guide.close()
+
+    def test_inventory_loadout_has_structured_item_and_ability_slot_editor(self) -> None:
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            database = AssetDatabase(root / ".tech_connector" / "assets.sqlite3")
+            api = TCEditorAPI(root, database=database)
+            sword = api.create_item_definition("Sword", item_id="sword", category="sword")
+            ability = api.create_gameplay_system_asset(
+                "tc.gameplay_ability", "Dash", properties={"events": [{"name": "Dash"}]},
+            )
+            inventory = api.create_inventory_definition("Player Loadout")
+            widget = InventoryLoadoutEditorWidget(database)
+            try:
+                widget.load_settings(api.get_gameplay_system_asset(inventory.asset_id))
+                self.assertEqual(widget.table.rowCount(), 10)
+                self.assertTrue(any(
+                    widget.table.cellWidget(row, 4).findData(sword.asset_id) >= 0
+                    for row in range(widget.table.rowCount())
+                ))
+                ability_rows = [
+                    row for row in range(widget.table.rowCount())
+                    if widget.table.item(row, 0).text() == "ability_slots"
+                ]
+                self.assertTrue(ability_rows)
+                self.assertTrue(all(widget.table.cellWidget(row, 4).findData(ability.asset_id) >= 0 for row in ability_rows))
+                self.assertEqual(widget.validation_issues(), [])
+            finally:
+                widget.close()
 
     def test_effect_modules_have_editable_structured_parameters(self) -> None:
         widget = EmitterStackEditorWidget()

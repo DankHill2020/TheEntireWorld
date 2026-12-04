@@ -10,9 +10,10 @@ import time
 from typing import Any, Mapping
 
 from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
-from tech_connector.game_engine.assets.world_asset_service import WORLD_ASSET_TYPES
+from tech_connector.game_engine.assets.world_asset_service import WORLD_ASSET_TYPES, WORLD_PRODUCT_TYPES
 from tech_connector.game_engine.authoring.procedural_generation_service import ProceduralGraph
 from tech_connector.game_engine.integration.playable_project_qualification_service import playable_project_source_fingerprint
+from tech_connector.game_engine.integration.qualification_artifact_retention_service import prune_stale_qualification_runs
 from tech_connector.game_engine.runtime.world_streaming_runtime_service import StreamingSource
 
 
@@ -24,7 +25,9 @@ def qualify_world_production(
     source_root: str | Path, output_root: str | Path, *, maximum_total_seconds: float = 30.0,
 ) -> dict[str, Any]:
     source = Path(source_root).expanduser().resolve(); output = Path(output_root).expanduser().resolve()
-    run_id = f"run-{time.time_ns()}"; workspace = output / "runs" / run_id / "workspace"
+    run_id = f"run-{time.time_ns()}"; runs_root = output / "runs"
+    prune_stale_qualification_runs(runs_root, keep_run_names=(run_id,))
+    workspace = runs_root / run_id / "workspace"
     output.mkdir(parents=True, exist_ok=True); api = TCEditorAPI(workspace); started = time.perf_counter()
     level = api.create_asset("tc.level", "QualificationLevel", folder="Assets/Qualification")
     prop = api.create_asset("tc.data", "QualificationRock", folder="Assets/Qualification", properties={"triangle_count": 2400})
@@ -72,6 +75,26 @@ def qualify_world_production(
     assets = (terrain, foliage, biome, layer, navigation, lighting, hlod, partition,
               level_instance, world_template, spline, landscape_layer, landscape_material, water, sky,
               navigation_filter, navigation_links, spawn_set, streaming_profile, registry, rules)
+    runtime_contexts = {
+        terrain.asset_id: {"uv": [0.5, 0.5], "maximum_resolution": 65},
+        foliage.asset_id: {"slope": 20.0, "elevation": 10.0, "moisture": 0.5, "temperature": 0.5, "seed": 17},
+        biome.asset_id: {"maximum_instances": 8, "maximum_resolution": 65},
+        layer.asset_id: {"requested_state": "activated"},
+        navigation.asset_id: {"start": [0.1, 0.1], "goal": [0.8, 0.8], "agent_name": "Human", "extent": [3200, 3200]},
+        lighting.asset_id: {"intensity_multiplier": 1.0, "rotation_offset": 10.0},
+        hlod.asset_id: {"distance": 60000.0},
+        partition.asset_id: {"sources": [{"position": [500.0, 0.0, 500.0]}]},
+        level_instance.asset_id: {"instance_id": "qualification_instance"},
+        world_template.asset_id: {"world_name": "QualificationWorld"},
+        spline.asset_id: {"distance": 500.0}, landscape_layer.asset_id: {"sample_index": 0},
+        landscape_material.asset_id: {}, water.asset_id: {"point": [0.0, -100.0, 0.0], "water_height": 0.0},
+        sky.asset_id: {"time_of_day": 12.0},
+        navigation_filter.asset_id: {"path": [{"area": "Walkable", "distance": 10.0}]},
+        navigation_links.asset_id: {"agent_name": "Human"},
+        spawn_set.asset_id: {"seed": 17, "count": 3},
+        streaming_profile.asset_id: {"source_id": "Player", "position": [100.0, 200.0, 0.0]},
+        registry.asset_id: {"key": "main_level"}, rules.asset_id: {"parameters": {"density": 0.75}},
+    }
     rows: list[dict[str, Any]] = []
     backend_types = {"tc.terrain", "tc.navigation_mesh", "tc.lighting_scenario", "tc.hlod_layer", "tc.world_partition"}
     for asset in assets:
@@ -81,12 +104,15 @@ def qualify_world_production(
         first = api.compile_world_asset(asset.asset_id, platform="windows", quality="high"); first_bytes = first.path.read_bytes()
         second = api.compile_world_asset(asset.asset_id, platform="windows", quality="high"); second_bytes = second.path.read_bytes()
         backend = api.build_world_backend(asset.asset_id, platform="windows", quality="high") if record.asset_type in backend_types else {}
+        execution = api.execute_world_asset(asset.asset_id, context=runtime_contexts[asset.asset_id])
         checks = {"validation": not any(issue.get("severity") == "error" for issue in issues),
                   "preview": bool(preview), "deterministic_cook": first_bytes == second_bytes,
-                  "backend": bool(backend) if record.asset_type in backend_types else True}
+                  "backend": bool(backend) if record.asset_type in backend_types else True,
+                  "runtime_execution": execution.get("status") == "succeeded"}
         rows.append({"asset_id": asset.asset_id, "type_id": record.asset_type,
                      "status": "passed" if all(checks.values()) else "blocked", "checks": checks,
                      "cook_sha256": hashlib.sha256(first_bytes).hexdigest(), "backend": backend,
+                     "execution": execution,
                      "elapsed_seconds": round(time.perf_counter() - item_started, 6)})
     runtime = api.open_world_streaming_runtime(partition.asset_id); cell = next(iter(runtime.cells.values()))
     loaded = runtime.tick([StreamingSource("Player", cell.center, 500.0, priority=100)])

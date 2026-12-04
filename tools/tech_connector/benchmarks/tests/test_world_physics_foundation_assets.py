@@ -26,7 +26,7 @@ class WorldPhysicsFoundationAssetTests(unittest.TestCase):
     def test_complete_wave_has_schema_editor_and_api_path(self) -> None:
         with TemporaryDirectory() as directory:
             api = TCEditorAPI(Path(directory)); registry = builtin_asset_type_registry()
-            self.assertEqual(len(registry.all()), 265)
+            self.assertEqual(len(registry.all()), 267)
             self.assertEqual(len(registry.all(family="World")), 24)
             self.assertEqual(len(registry.all(family="Physics")), 16)
             self.assertEqual(len(WORLD_PRODUCT_TYPES), 13)

@@ -1,0 +1,6 @@
+{
+  "schema": "tech_connector.effect_system.v1",
+  "effect_id": "arena_combat_fx_v1",
+  "emitters": [{"id": "impact_sparks", "shape": "cone", "count": 24, "lifetime": [0.08, 0.35], "color": [1.0, 0.48, 0.08, 1.0], "size": [0.02, 0.07], "velocity": [4.0, 12.0]}],
+  "renderers": [{"type": "streak", "blend": "additive", "soft_particles": false}]
+}

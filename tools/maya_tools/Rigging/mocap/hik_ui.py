@@ -533,6 +533,7 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
         self._build_rigging_tab()
         self._build_skinning_tab()
         self._build_mesh_tab()
+        self._build_facial_authoring_tab()
         if self.host_mode == "maya":
             self._build_vehicle_tab()
 
@@ -3573,6 +3574,23 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 data[last_key] = items[0] if items else ""
         return body_joint_map, face_joint_map
 
+    def _quadruped_mapping_values_from_ui(self):
+        """Return the artist-authored quadruped HIK slots shown in this window.
+
+        ``self.quadruped_mapping`` may contain useful detection metadata, but its
+        cached HIK slots are not authoritative after an artist edits a slot.  The
+        visible fields are the source of truth for actions launched from this UI.
+        """
+        mapping = copy.deepcopy(self.quadruped_mapping or {})
+        mapping["skeleton_type"] = "quadruped"
+        mapping["hik_slots"] = {
+            slot: self.fields.get(slot, "")
+            for slot in self.default_map
+            if self.fields.get(slot, "")
+        }
+        mapping["mapping_source"] = "user_defined_hik_ui"
+        return mapping
+
     def _apply_rig_mapping_to_ui(self, body_joint_map, face_joint_map):
         """Synchronize a completed mapping into the window's model/widgets."""
         self.default_map = body_joint_map
@@ -3665,18 +3683,25 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
     def set_t_pose_from_mapping(self):
         """Set the mapped deformation skeleton to T-pose as one undoable action."""
         if self._resolved_rig_mapping_mode() == "quadruped":
-            mapping = self._auto_detect_quadruped_mapping(silent=False)
-            if not mapping:
-                return None
+            mapping = self._quadruped_mapping_values_from_ui()
             if MAYA_HOST:
                 from maya_tools.Rigging import quadruped_joint_placer
+                importlib.reload(setup_hik)
                 importlib.reload(quadruped_joint_placer)
                 try:
                     quadruped_joint_placer.set_quadruped_hik_t_pose(
                         mapping=mapping, preview=True
                     )
                 except Exception as exc:
-                    self._notify_operation("Set Quadruped T-Pose Blocked", str(exc), "error")
+                    self._notify_operation(
+                        "Select Missing Quadruped Mapping",
+                        (
+                            "The user-defined HIK mapping is incomplete or invalid. "
+                            "Select the missing joints in HIK & Rig Builder, then try "
+                            "Set T-Pose again.\r\n\r\n{}"
+                        ).format(exc),
+                        "warning",
+                    )
                     return None
                 cmds.undoInfo(openChunk=True, chunkName="Set Quadruped HIK T-Pose")
                 try:
@@ -3704,8 +3729,9 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
                 "Set Quadruped T-Pose Complete",
                 (
                     "Quadruped HumanIK characterization pose applied.\r\n"
-                    "Front limbs: horizontal HIK arm pose.\r\n"
-                    "Hind limbs: vertical HIK leg pose.\r\n"
+                    "Spine: upright in world Y.\r\n"
+                    "Front limbs: extended outward horizontally with original lengths.\r\n"
+                    "Hind feet: validated on the shared ground plane.\r\n"
                     "This pose is not applied by quadruped rig builds."
                 ).format(
                 ),
@@ -5061,6 +5087,32 @@ class HIKDefinitionUI(HIKSpecializedTabsMixin, QtWidgets.QDialog):
             # Exclude roll / twist / leaf / HipSwing slots entirely
             banned = ["Roll", "HipSwing"]
             return not any(b in slot for b in banned)
+
+        if self._resolved_rig_mapping_mode() == "quadruped":
+            # A built quadruped rig can temporarily put generated IK/FK driver
+            # joints in the visible mapping fields. Those nodes disappear when
+            # HIK export removes the rig, so refresh generated/stale entries
+            # from the role-tagged deformation skeleton before validation.
+            from maya_tools.Rigging import skeleton_detection
+
+            detected_slots = dict(
+                skeleton_detection.quadruped_mapping().get("hik_slots") or {}
+            )
+            for slot, detected_joint in detected_slots.items():
+                current = str(self.fields.get(slot) or "")
+                leaf = current.rsplit("|", 1)[-1].casefold()
+                generated = (
+                    "_driver" in leaf
+                    or "_ctrl" in leaf
+                    or "_ik_" in leaf
+                    or "_fk_" in leaf
+                )
+                if detected_joint and (
+                    not current or not cmds.objExists(current) or generated
+                ):
+                    self.fields[slot] = detected_joint
+                    if slot in self.default_map:
+                        self.default_map[slot]["joint"] = detected_joint
 
         joint_map = {
             slot: [self.fields.get(slot), self.default_map[slot].get("index")]

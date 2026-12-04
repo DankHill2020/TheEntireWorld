@@ -154,6 +154,12 @@ def qualify_android_headless_runtime(
         "runtime_library": _sha256(library) if library.is_file() else "",
     }
     runtime_match = re.search(r"TC_PLAYER_OK frames=(\d+) entities=(\d+) events=(\d+)", launch["stdout"])
+    traced_graph_operations = {
+        (match.group(1), match.group(2))
+        for line in launch["stdout"].splitlines()
+        if (match := re.fullmatch(r"OK\s+(\S+)\s+(\S+)", line.strip()))
+    }
+    expected_graph_operations = int(build.get("graph_operations") or 0) if isinstance(build, Mapping) else 0
     abi = str(build.get("abi") or "") if isinstance(build, Mapping) else ""
     device_abis = {value.strip() for value in properties.get("ro.product.cpu.abilist", "").split(",") if value.strip()}
     if properties.get("ro.product.cpu.abi"):
@@ -169,7 +175,10 @@ def qualify_android_headless_runtime(
         "content_hashes_match": bool(local_hashes) and local_hashes == remote_hashes,
         "runtime_clean_exit": launch["returncode"] == 0,
         "runtime_completed_requested_frames": bool(runtime_match and int(runtime_match.group(1)) == max(2, int(frames))),
-        "gameplay_graph_executed": launch["stdout"].count("OK fighting_versus fighting.versus") >= 1,
+        "gameplay_graph_executed": (
+            expected_graph_operations > 0
+            and len(traced_graph_operations) >= expected_graph_operations
+        ),
         "clean_runtime_stderr": not launch["stderr"].strip(),
     }
     passed = all(checks.values())
@@ -191,6 +200,8 @@ def qualify_android_headless_runtime(
             "frames": int(runtime_match.group(1)) if runtime_match else 0,
             "entities": int(runtime_match.group(2)) if runtime_match else 0,
             "events": int(runtime_match.group(3)) if runtime_match else 0,
+            "expected_graph_operations": expected_graph_operations,
+            "traced_graph_operations": len(traced_graph_operations),
             "stdout_log": str(log_path), "stderr_log": str(error_path),
         },
         "claims": {
@@ -259,7 +270,7 @@ def qualify_android_apk_lifecycle(
         or "sdk_gphone" in properties.get("ro.product.model", "").casefold()
     )
     empty = {"command": [], "returncode": -1, "stdout": "", "stderr": "not_run"}
-    install = clear = cold = touch = home = hot = stopped = dict(empty)
+    uninstall = install = clear = cold = touch = home = hot = stopped = dict(empty)
     runtime_result: dict[str, Any] = {}
     logs = ""
     focus_observed = False
@@ -269,6 +280,12 @@ def qualify_android_apk_lifecycle(
         discovered["returncode"] == 0 and apk.is_file() and package_name
         and build.get("schema") == "tech_connector.android_debug_apk_build.v1"
     ):
+        # Qualification must start from the APK under test. A stale debug build
+        # may have the same package name but a different generated debug key,
+        # which makes `install -r` fail before any runtime checks can execute.
+        uninstall = _run(
+            _adb(adb, effective_serial, "uninstall", package_name), timeout=30.0,
+        )
         install = _run(_adb(adb, effective_serial, "install", "-r", str(apk)), timeout=timeout_seconds)
         if install["returncode"] == 0:
             clear = _run(_adb(adb, effective_serial, "shell", "pm", "clear", package_name), timeout=30.0)

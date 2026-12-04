@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ast
 import pytest
 from unittest.mock import patch
 
@@ -80,6 +81,75 @@ def test_context_prompt_synonym_matrix(prompt, reference):
 
     assert reference in resolved, prompt
     assert resolved[reference]["confidence"] == 1.0, prompt
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "In the current file, add error handling to this function",
+        "Rename this function to parse_payload",
+        "Add a docstring to the current method",
+        "Optimize the selected code without changing behavior",
+        "Replace the highlighted block with an early return",
+        "Add type hints to this class",
+        "Fix the bug here",
+        "Write tests for this function",
+        "Refactor this module to remove duplication",
+        "Delete the unused helper in this file",
+        "Make this async",
+        "Add logging around the current call",
+        "Handle None in the function at the cursor",
+        "Fix the traceback in the current file",
+    ],
+)
+def test_context_bound_code_edit_synonyms_lock_the_active_file(tmp_path, prompt):
+    from tech_connector.services.file_scope_requirement_service import (
+        is_context_bound_code_edit_request,
+        references_active_editor_context,
+    )
+    from tech_connector.services.prompt.prompt_route_service import (
+        classify_prompt_route,
+    )
+
+    active = tmp_path / "sample.py"
+    active.write_text("def parse_payload(value):\n    return value\n", encoding="utf-8")
+
+    assert references_active_editor_context(prompt) is True
+    assert is_context_bound_code_edit_request(prompt, active_path=str(active)) is True
+    decision = classify_prompt_route(
+        prompt,
+        project_roots=[str(tmp_path)],
+        active_path=str(active),
+    )
+
+    assert decision.route == "target_discovery"
+    assert decision.provider == "target_discovery"
+    assert decision.intent_category == "context_bound_code_edit"
+    assert decision.operation_mode == "edit"
+    assert decision.mutation_scope == "file_modification"
+    assert decision.target_identifier == str(active)
+    assert decision.requires_generation is True
+    assert decision.requires_validation is True
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        "Fix this rig",
+        "Modify the selected objects",
+        "Replace the selected Blueprint nodes",
+        "Optimize this material",
+    ],
+)
+def test_creative_context_mutations_are_not_mistaken_for_code_edits(tmp_path, prompt):
+    from tech_connector.services.file_scope_requirement_service import (
+        is_context_bound_code_edit_request,
+    )
+
+    active = tmp_path / "sample.py"
+    active.write_text("pass\n", encoding="utf-8")
+
+    assert is_context_bound_code_edit_request(prompt, active_path=str(active)) is False
 
 
 @pytest.mark.parametrize(
@@ -326,6 +396,134 @@ def test_target_discovery_edit_bypasses_unrelated_runtime_preparation(tmp_path):
     assert route["operation_mode"] == "edit"
 
 
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        (
+            "in the current file, i need a new function named "
+            "set_t_pose_quadruped with an argument for the body_mapping, and "
+            "define that mapping with the hik_ui structure if it is open "
+            "otherwise auto-detect"
+        ),
+        (
+            "in the current file, i need a new function called "
+            "set_t_pose_quadruped, with a body_mapping argument which should "
+            "use the mapping in maya's hik_ui if open, otherwise auto-detect"
+        ),
+    ],
+)
+def test_named_new_function_in_current_file_bypasses_exact_symbol_lookup(
+    tmp_path, prompt
+):
+    from reasoning_runtime.engine.progress_events import EngineResult
+
+    active = tmp_path / "setup_hik.py"
+    active.write_text("from maya import cmds\n", encoding="utf-8")
+    context = RequestContext(
+        text=prompt,
+        current_file_path=str(active),
+        project_roots=(str(tmp_path),),
+    )
+    engine = RequestEngine(progress=lambda _event: None)
+
+    assert engine._fast_named_symbol_lookup(context) is None
+
+    sentinel = EngineResult(
+        action="answer",
+        label="Target Discovery",
+        text="direct",
+        metadata={"result_type": "target_discovery_direct"},
+    )
+    with patch.object(engine, "_dispatch_preclassified", return_value=sentinel) as dispatch:
+        result = engine.process(context)
+
+    assert result is sentinel
+    route = dispatch.call_args.args[0]
+    assert route["route"] == "target_discovery"
+    assert route["target_identifier"] == str(active)
+    assert route["operation_mode"] in {"generate", "edit", "write"}
+
+    from tech_connector.services.project_edit_workflow_part_10 import (
+        run_multi_file_project_edit_workflow,
+    )
+
+    with patch(
+        "tech_connector.services.project_edit_workflow_runner_dependencies._query_stage",
+        side_effect=AssertionError("exact named declaration plan must skip the model"),
+    ):
+        workflow = run_multi_file_project_edit_workflow(
+            prompt,
+            project_root=str(tmp_path),
+            active_path=str(active),
+            selected_model="qwen3.5:4b",
+            settings={"model": "qwen3.5:4b"},
+            timeout=10,
+            dry_run=True,
+            max_attempts=1,
+            plan_only=True,
+            original_prompt=prompt,
+        )
+
+    requested = next(
+        chunk
+        for chunk in workflow.implementation_plan["chunks"]
+        if chunk.get("owner") == "set_t_pose_quadruped"
+    )
+    assert requested["declaration_contract"]["callable_signatures"] == [
+        "def set_t_pose_quadruped(body_mapping=None)"
+    ]
+    requirement = " ".join(row["text"] for row in requested["requirements"])
+    assert "visible hik_ui_instance" in requirement
+
+    original = active.read_text(encoding="utf-8")
+    with (
+        patch(
+            "tech_connector.services.project_edit_workflow_runner_dependencies._query_stage",
+            side_effect=AssertionError(
+                "exact missing HIK declaration must use deterministic generation"
+            ),
+        ),
+        patch(
+            "tech_connector.services.project_edit_workflow_part_10."
+            "_ProjectEditWorkflowRunner._run_planning_phase",
+            side_effect=AssertionError(
+                "exact missing HIK declaration must bypass broad planning"
+            ),
+        ),
+    ):
+        preview = run_multi_file_project_edit_workflow(
+            prompt,
+            project_root=str(tmp_path),
+            active_path=str(active),
+            selected_model="qwen3.5:4b",
+            settings={"model": "qwen3.5:4b"},
+            timeout=10,
+            dry_run=True,
+            max_attempts=1,
+            plan_only=False,
+            original_prompt=prompt,
+            require_plan_approval=False,
+        )
+
+    assert preview.ok is True
+    assert preview.status == "preview_ok"
+    assert preview.preview.status == "preview_ready"
+    assert len(preview.preview.changes) == 1
+    generated_tree = ast.parse(preview.preview.changes[0]["after"])
+    generated_function = next(
+        node
+        for node in generated_tree.body
+        if isinstance(node, ast.FunctionDef)
+        and node.name == "set_t_pose_quadruped"
+    )
+    assert [argument.arg for argument in generated_function.args.args] == [
+        "body_mapping"
+    ]
+    assert isinstance(generated_function.args.defaults[0], ast.Constant)
+    assert generated_function.args.defaults[0].value is None
+    assert active.read_text(encoding="utf-8") == original
+
+
 def test_prompt_freeze_target_discovery_prefers_prompt_threading_subsystem():
     from tech_connector.services.project_service import discover_edit_targets
 
@@ -456,6 +654,976 @@ def test_existing_active_file_manifest_preserves_real_declarations(tmp_path):
     assert production["public_symbols"][0]["inferred_callable_signatures"] == [
         "def dispatch_background(self, prompt)"
     ]
+
+
+def test_unnamed_current_file_function_gets_callable_ownership():
+    from tech_connector.services.project_edit_agent_service import (
+        extract_project_edit_artifact_requirements,
+    )
+    from tech_connector.services.project_edit_agent_part_04 import (
+        build_deterministic_project_edit_chunk_plan,
+    )
+
+    prompt = "in the current file can you write a function to tpose a quadruped?"
+    ledger = extract_project_edit_artifact_requirements(prompt)
+    manifest = [{
+        "path": "maya_tools/Rigging/mocap/setup_hik.py",
+        "absolute_path": "maya_tools/Rigging/mocap/setup_hik.py",
+        "requirement_ids": ["R1"],
+        "public_symbols": [
+            {
+                "name": "create_rig_mapping",
+                "kind": "function",
+                "existing_declaration": True,
+            },
+            {
+                "name": "guess_joint_map_from_root",
+                "kind": "function",
+                "existing_declaration": True,
+            },
+        ],
+    }]
+
+    assignments, unresolved = build_deterministic_project_edit_chunk_plan(
+        manifest, ledger
+    )
+
+    assert unresolved == []
+    inferred = [
+        symbol
+        for symbol in manifest[0]["public_symbols"]
+        if symbol.get("inferred_from_request")
+    ]
+    assert inferred == [{
+        "name": "t_pose_quadruped",
+        "qualified_name": "t_pose_quadruped",
+        "kind": "function",
+        "inferred_from_request": True,
+        "inferred_callable_signatures": ["def t_pose_quadruped()"],
+        "requirement_ids": ["R1"],
+    }]
+    assert assignments == [{
+        "requirement_id": "R1",
+        "semantic_role": "behavior",
+        "declaration_ids": ["D1_3"],
+        "depends_on": [],
+        "reason": "deterministic structural ownership",
+    }]
+
+
+def test_comma_split_current_file_scope_does_not_require_model_ownership(tmp_path):
+    from tech_connector.services.project_edit_agent_service import (
+        ProjectEditPlan,
+        build_project_edit_chunk_plan_stage,
+        extract_project_edit_artifact_requirements,
+    )
+    from tech_connector.services.project_edit_agent_part_04 import (
+        build_deterministic_project_edit_chunk_plan,
+    )
+    from tech_connector.services.project_edit_workflow_part_09 import (
+        _fallback_requested_file_manifest,
+    )
+
+    path = tmp_path / "setup_hik.py"
+    path.write_text(
+        "def create_rig_mapping(root_joint='origin'):\n"
+        "    return {'root': root_joint}\n",
+        encoding="utf-8",
+    )
+    prompt = "in the current file, write a function to tpose a quadruped"
+    ledger = extract_project_edit_artifact_requirements(prompt)
+    manifest = _fallback_requested_file_manifest(
+        prompt,
+        project_root=str(tmp_path),
+        requirement_ledger=ledger,
+        active_path=str(path),
+    )
+
+    assignments, unresolved = build_deterministic_project_edit_chunk_plan(
+        manifest, ledger
+    )
+
+    assert unresolved == []
+    by_requirement = {
+        item["requirement_id"]: item for item in assignments
+    }
+    assert by_requirement["R1"]["semantic_role"] == "structure"
+    assert by_requirement["R1"]["declaration_ids"] == ["D1_MODULE"]
+    assert by_requirement["R2"]["semantic_role"] == "behavior"
+    inferred_symbols = [
+        symbol
+        for symbol in manifest[0]["public_symbols"]
+        if symbol.get("inferred_from_request")
+    ]
+    assert inferred_symbols[0]["name"] == "t_pose_quadruped"
+
+    stage = build_project_edit_chunk_plan_stage(
+        ProjectEditPlan(prompt, {}, "", "", active_path=str(path)),
+        manifest,
+        ledger,
+    )
+    assert stage.num_predict >= 400
+    assert isinstance(stage.response_format, dict)
+    assert stage.response_format["required"] == ["assignments"]
+
+
+def test_need_function_in_current_file_routes_to_code_edit_not_project_search(tmp_path):
+    from tech_connector.services.project_edit_agent_service import (
+        build_deterministic_project_edit_chunk_plan,
+        extract_project_edit_artifact_requirements,
+    )
+    from tech_connector.services.project_edit_workflow_part_09 import (
+        _fallback_requested_file_manifest,
+    )
+    from tech_connector.services.prompt.prompt_intent_service import (
+        understand_prompt_request_deterministic,
+    )
+    from tech_connector.services.prompt.prompt_route_service import (
+        classify_prompt_route,
+    )
+
+    active = tmp_path / "setup_hik.py"
+    active.write_text("def create_rig_mapping():\n    return {}\n", encoding="utf-8")
+    prompt = (
+        "in the current file I need a function to tpose our quadruped setup "
+        "using the hierarchy currently in maya"
+    )
+    understanding = understand_prompt_request_deterministic(prompt, host="maya")
+    decision = classify_prompt_route(
+        prompt,
+        project_roots=[str(tmp_path)],
+        active_path=str(active),
+        request_understanding=understanding,
+    )
+
+    assert understanding.mutation_requested is True
+    assert understanding.primary_intent == "project_code_edit"
+    assert decision.route == "target_discovery"
+    assert decision.operation_mode == "edit"
+    assert decision.mutation_scope == "file_modification"
+
+    ledger = extract_project_edit_artifact_requirements(prompt)
+    manifest = _fallback_requested_file_manifest(
+        prompt,
+        project_root=str(tmp_path),
+        requirement_ledger=ledger,
+        active_path=str(active),
+    )
+    assignments, unresolved = build_deterministic_project_edit_chunk_plan(
+        manifest, ledger
+    )
+    inferred = [
+        symbol
+        for symbol in manifest[0]["public_symbols"]
+        if isinstance(symbol, dict) and symbol.get("inferred_from_request")
+    ]
+
+    assert unresolved == []
+    assert inferred[0]["name"] == "t_pose_quadruped_setup"
+    assert inferred[0]["inferred_callable_signatures"] == [
+        "def t_pose_quadruped_setup(root_joint=None)"
+    ]
+    assert all(
+        assignment["declaration_ids"][-1] != "D1_MODULE"
+        for assignment in assignments
+        if assignment["semantic_role"] == "behavior"
+    )
+
+    from tech_connector.services.project_edit_workflow_runner_planning import (
+        _is_active_file_local_host_edit,
+    )
+
+    assert _is_active_file_local_host_edit(prompt, str(active)) is True
+    assert _is_active_file_local_host_edit(
+        prompt + " using the official installed Maya API", str(active)
+    ) is False
+
+
+def test_current_editor_file_phrase_locks_setup_hik_target(tmp_path):
+    from tech_connector.services.file_scope_requirement_service import (
+        references_active_editor_file,
+    )
+    from tech_connector.services.project_edit_workflow_runner_planning import (
+        _is_active_file_local_host_edit,
+    )
+
+    active = tmp_path / "setup_hik.py"
+    active.write_text("from maya import cmds\n", encoding="utf-8")
+    prompt = (
+        "In the current Editor file, I need a function to tpose quadruped, "
+        "with a keyword argument named root_joint, and using the current maya "
+        "file's skeleton to assign the mapping"
+    )
+
+    assert references_active_editor_file(prompt) is True
+    assert _is_active_file_local_host_edit(prompt, str(active)) is True
+
+
+def test_current_editor_quadruped_prompt_preserves_requested_root_default(tmp_path):
+    from pathlib import Path
+
+    from tech_connector.services.project_edit_agent_service import (
+        extract_project_edit_artifact_requirements,
+    )
+    from tech_connector.services.project_edit_agent_part_04 import (
+        build_deterministic_project_edit_chunk_plan,
+    )
+    from tech_connector.services.project_edit_workflow_part_09 import (
+        _fallback_requested_file_manifest,
+    )
+
+    active = tmp_path / "setup_hik.py"
+    active.write_text("from maya import cmds\n", encoding="utf-8")
+    prompt = (
+        'in the current editor file, create a function to tpose our quadruped '
+        'with a keyword argument of root_joint="origin" and use our current '
+        "maya scene's joint naming for our mapping"
+    )
+    ledger = extract_project_edit_artifact_requirements(prompt)
+    manifest = _fallback_requested_file_manifest(
+        prompt,
+        project_root=str(tmp_path),
+        requirement_ledger=ledger,
+        active_path=str(active),
+    )
+
+    assignments, unresolved = build_deterministic_project_edit_chunk_plan(
+        manifest, ledger
+    )
+
+    assert unresolved == []
+    assert len(manifest) == 1
+    assert Path(manifest[0]["absolute_path"]).resolve() == active.resolve()
+    inferred = next(
+        symbol
+        for symbol in manifest[0]["public_symbols"]
+        if isinstance(symbol, dict) and symbol.get("inferred_from_request")
+    )
+    assert inferred["name"] == "t_pose_quadruped"
+    assert inferred["inferred_callable_signatures"] == [
+        "def t_pose_quadruped(root_joint='origin')"
+    ]
+    assert all(
+        assignment["declaration_ids"] != ["D1_MODULE"]
+        for assignment in assignments
+        if assignment["semantic_role"] == "behavior"
+    )
+
+
+def test_exact_current_editor_quadruped_plan_never_discovers_substitute_files(tmp_path):
+    from unittest.mock import patch
+
+    from tech_connector.services.project_edit_workflow_part_10 import (
+        run_multi_file_project_edit_workflow,
+    )
+
+    active = tmp_path / "setup_hik.py"
+    active.write_text("from maya import cmds\n", encoding="utf-8")
+    prompt = (
+        'in the current editor file, create a function to tpose our quadruped '
+        'with a keyword argument of root_joint="origin" and use our current '
+        "maya scene's joint naming for our mapping"
+    )
+
+    with patch(
+        "tech_connector.services.project_edit_workflow_runner_dependencies._query_stage",
+        side_effect=AssertionError(
+            "an exact active-file plan must not query a model"
+        ),
+    ):
+        result = run_multi_file_project_edit_workflow(
+            prompt,
+            project_root=str(tmp_path),
+            active_path=str(active),
+            selected_model="qwen3.5:4b",
+            settings={"model": "qwen3.5:4b"},
+            timeout=10,
+            dry_run=True,
+            max_attempts=1,
+            plan_only=True,
+            original_prompt=prompt,
+        )
+
+    assert result.status == "plan_approval_required", result.errors
+    assert result.errors == []
+    production_chunks = [
+        chunk
+        for chunk in result.implementation_plan["chunks"]
+        if not chunk.get("is_test")
+    ]
+    assert {chunk["path"] for chunk in production_chunks} == {str(active)}
+    requested = next(
+        chunk for chunk in production_chunks if chunk.get("owner") == "t_pose_quadruped"
+    )
+    assert requested["declaration_contract"]["callable_signatures"] == [
+        "def t_pose_quadruped(root_joint='origin')"
+    ]
+
+
+def test_current_selected_file_typo_and_mapping_argument_are_deterministic(tmp_path):
+    from unittest.mock import patch
+
+    from tech_connector.services.file_scope_requirement_service import (
+        references_active_editor_file,
+    )
+    from tech_connector.services.project_edit_workflow_part_10 import (
+        run_multi_file_project_edit_workflow,
+    )
+    from tech_connector.services.prompt.prompt_route_service import (
+        classify_prompt_route,
+    )
+
+    active = tmp_path / "setup_hik.py"
+    active.write_text("from maya import cmds\n", encoding="utf-8")
+    prompt = (
+        "in the current selected file, createa a function to tpose quadruped, "
+        "with keyword argument for body joint mapping, and use our current maya "
+        "file to display the mapping"
+    )
+
+    assert references_active_editor_file(prompt) is True
+    decision = classify_prompt_route(
+        prompt,
+        project_roots=[str(tmp_path)],
+        active_path=str(active),
+    )
+    assert decision.route == "target_discovery"
+    assert decision.target_identifier == str(active)
+
+    with patch(
+        "tech_connector.services.project_edit_workflow_runner_dependencies._query_stage",
+        side_effect=AssertionError(
+            "the selected-file callable plan must not query a model"
+        ),
+    ):
+        result = run_multi_file_project_edit_workflow(
+            prompt,
+            project_root=str(tmp_path),
+            active_path=str(active),
+            selected_model="qwen3.5:4b",
+            settings={"model": "qwen3.5:4b"},
+            timeout=10,
+            dry_run=True,
+            max_attempts=1,
+            plan_only=True,
+            original_prompt=prompt,
+        )
+
+    assert result.status == "plan_approval_required", result.errors
+    assert result.errors == []
+    production_chunks = [
+        chunk
+        for chunk in result.implementation_plan["chunks"]
+        if not chunk.get("is_test")
+    ]
+    assert {chunk["path"] for chunk in production_chunks} == {str(active)}
+    requested = next(
+        chunk for chunk in production_chunks if chunk.get("owner") == "t_pose_quadruped"
+    )
+    assert requested["declaration_contract"]["callable_signatures"] == [
+        "def t_pose_quadruped(body_joint_mapping=None)"
+    ]
+
+
+def test_current_editor_hik_ui_mapping_function_plan_is_deterministic(tmp_path):
+    from unittest.mock import patch
+
+    from tech_connector.services.project_edit_workflow_part_10 import (
+        run_multi_file_project_edit_workflow,
+    )
+    from tech_connector.services.prompt.prompt_route_service import (
+        classify_prompt_route,
+    )
+
+    active = tmp_path / "setup_hik.py"
+    active.write_text(
+        "def hik_ui_mapping():\n    return {'Hips': 'pelvis'}\n",
+        encoding="utf-8",
+    )
+    prompt = (
+        "in our current editor file, I need a new function to set tpose "
+        "quadruped, with a keyword argument for body_joint_mapping, and using "
+        "the current maya file and hik_ui mapping"
+    )
+    decision = classify_prompt_route(
+        prompt,
+        project_roots=[str(tmp_path)],
+        active_path=str(active),
+    )
+    assert decision.route == "target_discovery"
+    assert decision.target_identifier == str(active)
+
+    with patch(
+        "tech_connector.services.project_edit_workflow_runner_dependencies._query_stage",
+        side_effect=AssertionError(
+            "the active-file HIK mapping plan must not query a model"
+        ),
+    ):
+        result = run_multi_file_project_edit_workflow(
+            prompt,
+            project_root=str(tmp_path),
+            active_path=str(active),
+            selected_model="qwen3.5:4b",
+            settings={"model": "qwen3.5:4b"},
+            timeout=10,
+            dry_run=True,
+            max_attempts=1,
+            plan_only=True,
+            original_prompt=prompt,
+        )
+
+    assert result.status == "plan_approval_required", result.errors
+    assert result.errors == []
+    chunks = list(result.implementation_plan["chunks"])
+    assert {chunk["path"] for chunk in chunks if not chunk.get("is_test")} == {
+        str(active)
+    }
+    requested = next(
+        chunk
+        for chunk in chunks
+        if chunk.get("owner") == "set_t_pose_quadruped"
+    )
+    assert requested["declaration_contract"]["callable_signatures"] == [
+        "def set_t_pose_quadruped(body_joint_mapping=None)"
+    ]
+
+
+def test_hik_ui_mapping_shorthand_preserves_user_defined_assignments():
+    from tech_connector.services.project_edit_agent_service import (
+        extract_project_edit_artifact_requirements,
+    )
+
+    ledger = extract_project_edit_artifact_requirements(
+        "In our current editor file, add a T-pose quadruped function using "
+        "the current Maya file and HIK UI mapping."
+    )
+
+    requirement = " ".join(row["text"] for row in ledger)
+    assert "user-defined body-slot assignments" in requirement
+    assert "mapping argument has first priority" in requirement
+    assert "visible hik_ui_instance" in requirement
+    assert "only auto-detect" in requirement.lower()
+    assert "ask the user to select the missing HIK slots" in requirement
+
+
+def test_current_file_hik_ui_possessive_mapping_infers_body_mapping_signature(tmp_path):
+    from unittest.mock import patch
+
+    from tech_connector.services.project_edit_workflow_part_10 import (
+        run_multi_file_project_edit_workflow,
+    )
+
+    active = tmp_path / "setup_hik.py"
+    active.write_text("from maya import cmds\n", encoding="utf-8")
+    prompt = (
+        "In the current file, I need a function to set t pose quadruped, "
+        "with a body_mapping argument that should use hik_ui's mapping if "
+        "open in maya"
+    )
+
+    with patch(
+        "tech_connector.services.project_edit_workflow_runner_dependencies._query_stage",
+        side_effect=AssertionError("the exact active-file plan must be deterministic"),
+    ):
+        result = run_multi_file_project_edit_workflow(
+            prompt,
+            project_root=str(tmp_path),
+            active_path=str(active),
+            selected_model="qwen3.5:4b",
+            settings={"model": "qwen3.5:4b"},
+            timeout=10,
+            dry_run=True,
+            max_attempts=1,
+            plan_only=True,
+            original_prompt=prompt,
+        )
+
+    assert result.status == "plan_approval_required", result.errors
+    requested = next(
+        chunk
+        for chunk in result.implementation_plan["chunks"]
+        if chunk.get("owner") == "set_t_pose_quadruped"
+    )
+    assert requested["declaration_contract"]["callable_signatures"] == [
+        "def set_t_pose_quadruped(body_mapping=None)"
+    ]
+    requirement = " ".join(row["text"] for row in requested["requirements"])
+    assert "visible hik_ui_instance" in requirement
+    assert "Only auto-detect" in requirement
+
+
+def test_existing_complete_hik_context_function_is_not_forced_through_repair(tmp_path):
+    from tech_connector.services.implementation_plan_quality_service import (
+        validate_generated_files_against_implementation_plan,
+    )
+
+    path = tmp_path / "setup_hik.py"
+    source = '''
+import sys
+
+def set_t_pose_quadruped(body_mapping=None):
+    mapping = body_mapping
+    if mapping is None:
+        module = sys.modules.get("maya_tools.Rigging.mocap.hik_ui")
+        hik_ui_instance = getattr(module, "hik_ui_instance", None)
+        if hik_ui_instance is not None and hik_ui_instance.isVisible():
+            mapping = hik_ui_instance._quadruped_mapping_values_from_ui()
+    if mapping is None:
+        from maya_tools.Rigging import skeleton_detection
+        mapping = skeleton_detection.quadruped_mapping()
+    from maya_tools.Rigging import quadruped_joint_placer
+    quadruped_joint_placer.set_quadruped_hik_t_pose(mapping=mapping, preview=True)
+    return quadruped_joint_placer.set_quadruped_hik_t_pose(mapping=mapping, preview=False)
+'''.lstrip()
+    path.write_text(source, encoding="utf-8")
+    plan = {
+        "chunks": [{
+            "path": str(path),
+            "owner": "set_t_pose_quadruped",
+            "kind": "function",
+            "requirements": [{
+                "id": "R1",
+                "semantic_role": "behavior",
+                "text": "Use hik_ui's mapping if open in Maya.",
+            }],
+            "declaration_contract": {
+                "owner": "set_t_pose_quadruped",
+                "kind": "function",
+                "callable_signatures": [
+                    "def set_t_pose_quadruped(body_mapping=None)"
+                ],
+                "verified_existing_callable_signatures": [
+                    "def set_t_pose_quadruped(body_mapping=None)"
+                ],
+                "required_methods": ["set_t_pose_quadruped"],
+            },
+        }],
+    }
+
+    errors = validate_generated_files_against_implementation_plan(
+        plan,
+        [(str(path), source, source)],
+    )
+
+    assert not any("implementation is unchanged" in error for error in errors)
+
+
+def test_existing_complete_hik_context_function_skips_model_generation(tmp_path):
+    from unittest.mock import patch
+
+    from tech_connector.services.project_edit_workflow_part_10 import (
+        run_multi_file_project_edit_workflow,
+    )
+
+    active = tmp_path / "setup_hik.py"
+    active.write_text(
+        '''
+import sys
+
+def set_t_pose_quadruped(body_mapping=None):
+    mapping = body_mapping
+    if mapping is None:
+        module = sys.modules.get("maya_tools.Rigging.mocap.hik_ui")
+        hik_ui_instance = getattr(module, "hik_ui_instance", None)
+        if hik_ui_instance is not None and hik_ui_instance.isVisible():
+            mapping = hik_ui_instance._quadruped_mapping_values_from_ui()
+    if mapping is None:
+        from maya_tools.Rigging import skeleton_detection
+        mapping = skeleton_detection.quadruped_mapping()
+    from maya_tools.Rigging import quadruped_joint_placer
+    quadruped_joint_placer.set_quadruped_hik_t_pose(mapping=mapping, preview=True)
+    return quadruped_joint_placer.set_quadruped_hik_t_pose(mapping=mapping, preview=False)
+'''.lstrip(),
+        encoding="utf-8",
+    )
+    original = active.read_text(encoding="utf-8")
+    prompt = (
+        "in the current file, i need a new function named "
+        "set_t_pose_quadruped with an argument for the body_mapping, and "
+        "define that mapping with the hik_ui structure if it is open "
+        "otherwise auto-detect"
+    )
+
+    with patch(
+        "tech_connector.services.project_edit_workflow_runner_dependencies._query_stage",
+        side_effect=AssertionError("satisfied context function must skip the model"),
+    ):
+        result = run_multi_file_project_edit_workflow(
+            prompt,
+            project_root=str(tmp_path),
+            active_path=str(active),
+            selected_model="qwen3.5:4b",
+            settings={"model": "qwen3.5:4b"},
+            timeout=10,
+            dry_run=True,
+            max_attempts=1,
+            plan_only=False,
+            original_prompt=prompt,
+            require_plan_approval=False,
+        )
+
+    assert result.ok is True
+    assert result.status == "preview_ok"
+    assert result.preview.status == "no_changes_needed"
+    assert active.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    [
+        (
+            "In the current Editor file, I need a function to tpose quadruped, "
+            "with a keyword argument named root_joint, using the current maya "
+            "file skeleton to assign the mapping"
+        ),
+        "Replace the highlighted block with an early return",
+        "Fix the bug here",
+        "Make this async",
+        "Handle None in the function at the cursor",
+    ],
+)
+def test_provider_does_not_replace_current_editor_file_with_discovery(
+    tmp_path, prompt
+):
+    from tech_connector.engine.providers import TargetDiscoveryEditProvider
+    from tech_connector.services.project_edit_workflow_part_01 import (
+        ProjectEditWorkflowResult,
+    )
+
+    active = tmp_path / "setup_hik.py"
+    active.write_text("from maya import cmds\n", encoding="utf-8")
+    workflow = ProjectEditWorkflowResult(ok=True, status="preview_ok")
+
+    with (
+        patch(
+            "tech_connector.services.settings_service.load_settings",
+            return_value={"model": "qwen3.5:4b"},
+        ),
+        patch(
+            "tech_connector.services.project_service.discover_edit_targets",
+            side_effect=AssertionError(
+                "active editor lock must bypass project target discovery"
+            ),
+        ),
+        patch(
+            "tech_connector.services.project_edit_workflow_service."
+            "run_multi_file_project_edit_workflow",
+            return_value=workflow,
+        ) as run_workflow,
+    ):
+        result = TargetDiscoveryEditProvider().handle(
+            RequestContext(
+                text=prompt,
+                current_file_path=str(active),
+                project_roots=(str(tmp_path),),
+                model="qwen3.5:4b",
+            ),
+            lambda *_args: None,
+        )
+
+    assert result.action == "answer"
+    assert run_workflow.call_args.kwargs["active_path"] == str(active)
+
+
+def test_project_edit_chat_result_never_embeds_full_candidate(tmp_path):
+    from tech_connector.engine.providers import TargetDiscoveryEditProvider
+    from tech_connector.services.project_edit_agent_service import (
+        ProjectEditApplyResult,
+    )
+    from tech_connector.services.project_edit_workflow_part_01 import (
+        ProjectEditWorkflowResult,
+    )
+
+    active = tmp_path / "large_module.py"
+    before = "value = 1\n" * 5000
+    after = before + "\ndef requested_function():\n    return True\n"
+    active.write_text(before, encoding="utf-8")
+    candidate = "RAW_INTERNAL_CANDIDATE" + after
+    workflow = ProjectEditWorkflowResult(
+        ok=True,
+        status="preview_ok",
+        candidate=candidate,
+        preview=ProjectEditApplyResult(
+            ok=True,
+            status="preview_ready",
+            changes=[{
+                "action": "modify",
+                "path": str(active),
+                "before": before,
+                "after": after,
+            }],
+            validation=[{"ok": True, "check": "python_syntax"}],
+        ),
+    )
+
+    with (
+        patch(
+            "tech_connector.services.settings_service.load_settings",
+            return_value={"model": "qwen3.5:4b"},
+        ),
+        patch(
+            "tech_connector.services.project_edit_workflow_service."
+            "run_multi_file_project_edit_workflow",
+            return_value=workflow,
+        ),
+    ):
+        result = TargetDiscoveryEditProvider().handle(
+            RequestContext(
+                text="In the current file, add requested_function.",
+                current_file_path=str(active),
+                project_roots=(str(tmp_path),),
+                model="qwen3.5:4b",
+            ),
+            lambda *_args: None,
+        )
+
+    assert result.action == "answer"
+    assert result.metadata["result_type"] == "project_changes"
+    assert "Generated Candidate" not in result.text
+    assert "RAW_INTERNAL_CANDIDATE" not in result.text
+    assert before not in result.text
+    assert "generated_candidate" not in result.metadata
+    assert result.metadata["changes"][0]["after"] == after
+
+
+def test_hidden_history_notice_stays_out_of_chat_transcript():
+    from tech_connector.app.main_window_chat_runtime import (
+        MainWindowChatRuntimeMixin,
+    )
+
+    class Button:
+        def __init__(self):
+            self.text = ""
+            self.tooltip = ""
+
+        def setText(self, value):
+            self.text = value
+
+        def setToolTip(self, value):
+            self.tooltip = value
+
+    class Window:
+        chat_history_raw = "ASSISTANT\nA concise visible response."
+        _chat_history_omitted_chars = 81943
+        full_thread_header_btn = Button()
+
+        def _trim_visible_chat_history(self):
+            return None
+
+    window = Window()
+    visible = MainWindowChatRuntimeMixin._visible_chat_transcript(window)
+
+    assert visible == window.chat_history_raw
+    assert "display characters are hidden" not in visible
+    assert window.full_thread_header_btn.text == "Full Thread •"
+
+
+def test_chat_project_changes_open_editor_diff_without_rendering_source():
+    from tech_connector.app.main_window_chat_capability_mixin import (
+        MainWindowChatCapabilityMixin,
+    )
+
+    class Tabs:
+        index = -1
+
+        def setCurrentIndex(self, value):
+            self.index = value
+
+    class Widget:
+        visible = True
+        changes = []
+        evidence = {}
+
+        def setVisible(self, value):
+            self.visible = value
+
+        def set_changes(self, changes):
+            self.changes = changes
+
+        def set_validation_evidence(self, evidence):
+            self.evidence = evidence
+
+    class Window:
+        workspace_tabs = Tabs()
+        normal_editor_widget = Widget()
+        editor_diff_widget = Widget()
+        messages = []
+
+        def append(self, message):
+            self.messages.append(message)
+
+    window = Window()
+    before = "value = 1\n"
+    after = "value = 2\n"
+    opened = MainWindowChatCapabilityMixin._open_engine_project_diff(
+        window,
+        {
+            "result_type": "project_changes",
+            "changes": [{
+                "path": "C:/project/sample.py",
+                "action": "modify",
+                "before": before,
+                "after": after,
+            }],
+            "production_readiness": {
+                "summary": "Validated preview",
+                "validation": [{"ok": True}],
+            },
+            "validation_errors": [],
+        },
+    )
+
+    assert opened is True
+    assert window.workspace_tabs.index == 1
+    assert window.normal_editor_widget.visible is False
+    assert window.editor_diff_widget.visible is True
+    assert window.editor_diff_widget.changes == [{
+        "path": "C:/project/sample.py",
+        "action": "modify",
+        "original_content": before,
+        "new_content": after,
+        "validation_profile": "",
+    }]
+    assert any("ready in Editor Diff" in message for message in window.messages)
+
+
+def test_plan_validation_ignores_unrelated_existing_callable_debt(tmp_path):
+    from tech_connector.services.implementation_plan_quality_service import (
+        validate_generated_files_against_implementation_plan,
+    )
+
+    path = tmp_path / "setup_hik.py"
+    original = "def legacy():\n    missing_host_helper()\n"
+    generated = (
+        original
+        + "\ndef tpose_quadruped(*, root_joint=None):\n"
+        + "    return root_joint\n"
+    )
+    plan = {"chunks": [{
+        "path": str(path),
+        "owner": "tpose_quadruped",
+        "kind": "function",
+        "requirements": [{
+            "id": "R1", "text": "Add tpose quadruped.", "semantic_role": "behavior"
+        }],
+        "method_tasks": [{
+            "name": "tpose_quadruped",
+            "signature": "def tpose_quadruped(*, root_joint=None)",
+        }],
+        "declaration_contract": {
+            "owner": "tpose_quadruped",
+            "kind": "function",
+            "required_methods": ["tpose_quadruped"],
+        },
+    }]}
+
+    errors = validate_generated_files_against_implementation_plan(
+        plan,
+        [(str(path), original, generated)],
+    )
+
+    assert not any("legacy: callable roots" in error for error in errors)
+
+
+def test_selected_maya_file_quadruped_plan_is_deterministic_and_complete(tmp_path):
+    from tech_connector.services.project_edit_workflow_part_10 import (
+        run_multi_file_project_edit_workflow,
+    )
+
+    active = tmp_path / "setup_hik.py"
+    active.write_text(
+        "def create_rig_mapping(root_joint='origin'):\n"
+        "    return {'root': root_joint}\n",
+        encoding="utf-8",
+    )
+    prompt = (
+        "In the selected file, I need a function to set tpose for quadrupeds, "
+        "and I want to use the current maya file to define the bone names and "
+        "the base orientation"
+    )
+
+    with patch(
+        "tech_connector.services.project_edit_workflow_runner_dependencies._query_stage",
+        side_effect=AssertionError("simple active-file plan must not call the model"),
+    ):
+        result = run_multi_file_project_edit_workflow(
+            prompt,
+            project_root=str(tmp_path),
+            active_path=str(active),
+            selected_model="qwen3.5:4b",
+            settings={"model": "qwen3.5:4b"},
+            timeout=10,
+            dry_run=True,
+            max_attempts=1,
+            plan_only=True,
+            original_prompt=prompt,
+        )
+
+    assert result.status == "plan_approval_required"
+    assert result.errors == []
+    production = next(
+        chunk
+        for chunk in result.implementation_plan["chunks"]
+        if chunk.get("owner") == "set_t_pose_quadrupeds"
+    )
+    assert production["declaration_contract"]["callable_signatures"] == [
+        "def set_t_pose_quadrupeds(root_joint=None)"
+    ]
+    surface = next(
+        row
+        for row in result.implementation_plan["data_flow_contracts"][
+            "callable_surfaces"
+        ]
+        if row.get("owner") == "set_t_pose_quadrupeds"
+    )
+    assert surface["qualified_name"] == "set_t_pose_quadrupeds"
+    assert surface["access_kind"] == "function"
+
+
+def test_plan_approval_preserves_original_prompt_and_plan_hash_input():
+    from tech_connector.services.chat_continuation_service import (
+        continuation_resume_prompt,
+    )
+
+    original = "In the current file, add t_pose_quadruped(root_joint=None)."
+
+    assert continuation_resume_prompt(
+        original,
+        "Approve",
+        pending_kind="confirmation",
+        binding_action="confirm",
+    ) == original
+    assert continuation_resume_prompt(
+        original,
+        "Use hips as the root",
+        pending_kind="slot",
+        binding_action="resume",
+    ) == original + "\n\nClarification answer: Use hips as the root"
+
+
+def test_preview_generation_does_not_require_a_separate_plan_approval():
+    from tech_connector.services.project_edit_workflow_runner_generation import (
+        _should_pause_for_plan_approval,
+    )
+
+    assert _should_pause_for_plan_approval(
+        plan_only=False,
+        require_plan_approval=False,
+        approved_plan_id="",
+        actual_plan_id="generated-plan-id",
+    ) is False
+    assert _should_pause_for_plan_approval(
+        plan_only=True,
+        require_plan_approval=False,
+        approved_plan_id="",
+        actual_plan_id="generated-plan-id",
+    ) is True
+    assert _should_pause_for_plan_approval(
+        plan_only=False,
+        require_plan_approval=False,
+        approved_plan_id="stale-plan-id",
+        actual_plan_id="generated-plan-id",
+    ) is True
 
 
 def test_multi_file_manifest_preserves_each_existing_callable(tmp_path):

@@ -22,7 +22,7 @@ import time
 from typing import Any
 
 
-MAX_INTERACTIVE_FRAME_SAMPLE_MS = 5_000.0
+MAX_INTERACTIVE_FRAME_SAMPLE_MS = 1_000.0
 
 
 def interactive_frame_sample_ms(started_s: float, finished_s: float, *, visible: bool = True) -> float:
@@ -39,7 +39,7 @@ except ImportError:  # The painter keeps a slower compatibility path for minimal
 
 from PySide6.QtCore import QObject, QPoint, QPointF, QRect, QRectF, QSize, Qt, QThread, Signal, Slot
 from PySide6.QtCore import QTimer
-from PySide6.QtGui import QActionGroup, QBrush, QColor, QCursor, QFont, QImage, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QVector3D
+from PySide6.QtGui import QActionGroup, QBrush, QColor, QCursor, QFont, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QVector3D
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QComboBox,
@@ -2235,7 +2235,11 @@ class ThreeDMeshCanvas(QWidget):
             )
             key_response = max(0.0, _vec_dot(normal, key_direction))
             fill_response = max(0.0, _vec_dot(normal, fill_direction))
-            accum = [0.32 + 0.64 * key_response + 0.10 * fill_response] * 3
+            # Keep the editor preview readable even when a template contains a
+            # very strong production light.  This painter is a fast material
+            # preview, not the native HDR renderer; feeding raw light energy
+            # into 8-bit colors caused black/yellow faces and clipped props.
+            accum = [0.46 + 0.42 * key_response + 0.12 * fill_response] * 3
             for light in scene_lights[:12]:
                 kind = str(light.get("kind") or "").lower()
                 light_pos = light["position"]
@@ -2247,7 +2251,7 @@ class ThreeDMeshCanvas(QWidget):
                     attenuation = 1.0
                 else:
                     attenuation = 1.0 / (1.0 + 0.06 * distance * distance)
-                strength = float(light.get("intensity") or 1.0) * ndotl * attenuation
+                strength = min(4.0, float(light.get("intensity") or 1.0)) * ndotl * attenuation * 0.16
                 color = light.get("color") or (1.0, 1.0, 1.0)
                 accum[0] += strength * float(color[0])
                 accum[1] += strength * float(color[1])
@@ -2256,11 +2260,19 @@ class ThreeDMeshCanvas(QWidget):
             half_vector = _vec_normalize(_vec_add(key_direction, view_direction), view_direction)
             highlight = (max(0.0, _vec_dot(normal, half_vector)) ** highlight_power) * specular_weight * 0.12
             diffuse_weight = 1.0 - metalness * 0.45
-            exposure = 1.0
+            exposure = max(0.55, min(1.15, float(
+                dict(getattr(self.owner, "_runtime_world_state", {}) or {}).get("rendering", {}).get("exposure", 1.0)
+            )))
+            # A soft filmic shoulder retains material hue instead of clipping
+            # individual channels independently.
+            mapped = [
+                0.62 + 0.38 * (1.0 - math.exp(-max(0.0, value) * exposure))
+                for value in accum
+            ]
             return presentation_color(QColor(
-                max(0, min(255, int(base.red() * min(1.25, accum[0] * exposure) * diffuse_weight + 255.0 * (highlight + emission[0])))),
-                max(0, min(255, int(base.green() * min(1.25, accum[1] * exposure) * diffuse_weight + 255.0 * (highlight + emission[1])))),
-                max(0, min(255, int(base.blue() * min(1.25, accum[2] * exposure) * diffuse_weight + 255.0 * (highlight + emission[2])))),
+                max(0, min(255, int(base.red() * mapped[0] * diffuse_weight + 255.0 * (highlight + emission[0])))),
+                max(0, min(255, int(base.green() * mapped[1] * diffuse_weight + 255.0 * (highlight + emission[1])))),
+                max(0, min(255, int(base.blue() * mapped[2] * diffuse_weight + 255.0 * (highlight + emission[2])))),
                 base.alpha(),
             ))
 
@@ -3092,6 +3104,38 @@ class ThreeDMeshCanvas(QWidget):
 
     def _draw_viewport_backdrop(self, painter: QPainter, w: int, h: int) -> None:
         camera = getattr(self.owner, "viewport_camera", MayaViewportCamera())
+        runtime = dict(getattr(self.owner, "_runtime_world_state", {}) or {})
+        rendering = dict(runtime.get("rendering") or {})
+        is_game_level = isinstance(runtime.get("template_contract"), dict)
+
+        def display_color(key: str, fallback: tuple[int, int, int]) -> QColor:
+            values = rendering.get(key)
+            if not isinstance(values, (list, tuple)) or len(values) < 3:
+                return QColor(*fallback)
+            channels = []
+            for value in values[:3]:
+                number = float(value)
+                channels.append(max(0, min(255, int(round(number * 255.0 if number <= 1.0 else number)))))
+            return QColor(*channels)
+
+        sky = display_color("sky_color", (24, 50, 86) if is_game_level else (10, 14, 20))
+        ground = display_color("ground_color", (12, 18, 25))
+        top = QColor(
+            max(0, int(sky.red() * 0.45)),
+            max(0, int(sky.green() * 0.55)),
+            max(0, int(sky.blue() * 0.72)),
+        )
+        horizon = QColor(
+            min(255, int(sky.red() * 1.15 + 14)),
+            min(255, int(sky.green() * 1.12 + 16)),
+            min(255, int(sky.blue() * 1.08 + 18)),
+        )
+        gradient = QLinearGradient(0.0, 0.0, 0.0, float(max(1, h)))
+        gradient.setColorAt(0.0, top)
+        gradient.setColorAt(0.68, horizon)
+        gradient.setColorAt(1.0, ground)
+        painter.fillRect(QRectF(0.0, 0.0, float(w), float(h)), QBrush(gradient))
+
         extent = max(6.0, min(80.0, float(getattr(camera, "distance", 8.0)) * 3.0))
         step = self._nice_grid_step(extent / 12.0)
         line_count = max(6, min(40, int(math.ceil(extent / step))))
@@ -3112,10 +3156,11 @@ class ThreeDMeshCanvas(QWidget):
             painter.setPen(pen)
             painter.drawLine(QPointF(sx1, sy1), QPointF(sx2, sy2))
 
-        minor_pen = QPen(QColor(28, 42, 54, 95), 1)
-        major_pen = QPen(QColor(65, 95, 120, 150), 1)
-        axis_x_pen = QPen(QColor(120, 55, 55, 155), 1)
-        axis_z_pen = QPen(QColor(55, 120, 75, 155), 1)
+        grid_alpha = 38 if is_game_level else 95
+        minor_pen = QPen(QColor(38, 58, 74, grid_alpha), 1)
+        major_pen = QPen(QColor(78, 111, 137, min(125, grid_alpha + 34)), 1)
+        axis_x_pen = QPen(QColor(135, 65, 65, min(135, grid_alpha + 42)), 1)
+        axis_z_pen = QPen(QColor(65, 135, 85, min(135, grid_alpha + 42)), 1)
         limit = line_count * step
         for i in range(-line_count, line_count + 1):
             value = i * step

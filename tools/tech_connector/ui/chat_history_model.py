@@ -226,3 +226,32 @@ def filter_history_entries(
     if not words:
         return list(entries)
     return [entry for entry in entries if all(word in entry.search_text for word in words)]
+
+
+def select_history_paths(
+    paths: Iterable[Path],
+    metadata: dict[str, dict[str, Any]],
+    query: str,
+    *,
+    warm_limit: int = 260,
+) -> list[Path]:
+    """Bound initial history hydration while preserving search and pinned rows.
+
+    Chat filenames are timestamp-prefixed, so sorting names gives the newest
+    ordinary conversations without opening or stat-ing every JSON file. A
+    text search still loads the complete collection because message previews
+    are part of the searchable surface.
+    """
+    rows = list(paths)
+    if str(query or "").strip():
+        return rows
+    pinned_names = {
+        str(filename)
+        for filename, values in (metadata or {}).items()
+        if isinstance(values, dict) and bool(values.get("pinned"))
+    }
+    pinned = [path for path in rows if path.name in pinned_names]
+    newest = sorted(rows, key=lambda path: path.name.casefold(), reverse=True)[: max(1, int(warm_limit))]
+    selected = {path.name: path for path in newest}
+    selected.update({path.name: path for path in pinned})
+    return list(selected.values())

@@ -106,3 +106,31 @@ def test_quadruped_hik_t_pose_is_explicit_and_unreal_spec_has_four_limbs():
         "FrontLeg_L", "FrontLeg_R", "HindLeg_L", "HindLeg_R"
     }
     assert set(spec["required_chain_names"]).issubset({row["name"] for row in spec["chains"]})
+
+
+def test_quadruped_hik_ui_mapping_prefers_artist_slot_assignments():
+    from maya_tools.Rigging.mocap.hik_ui import HIKDefinitionUI
+
+    ui = HIKDefinitionUI.__new__(HIKDefinitionUI)
+    ui.quadruped_mapping = {
+        "skeleton_type": "quadruped",
+        "hik_slots": {"LeftArm": "auto_detected_left_arm"},
+        "torso": {"pelvis": "pelvis_joint"},
+    }
+    ui.default_map = {
+        "LeftArm": {"joint": "auto_detected_left_arm"},
+        "RightArm": {"joint": "auto_detected_right_arm"},
+    }
+    ui.fields = {
+        "LeftArm": "artist_left_arm",
+        "RightArm": "artist_right_arm",
+    }
+
+    mapping = ui._quadruped_mapping_values_from_ui()
+
+    assert mapping["mapping_source"] == "user_defined_hik_ui"
+    assert mapping["hik_slots"] == {
+        "LeftArm": "artist_left_arm",
+        "RightArm": "artist_right_arm",
+    }
+    assert mapping["torso"] == {"pelvis": "pelvis_joint"}

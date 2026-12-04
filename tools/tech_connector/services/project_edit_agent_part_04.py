@@ -20,6 +20,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Mapping
 
+from tech_connector.services.file_scope_requirement_service import (
+    is_file_scope_requirement,
+)
+
 
 PROJECT_EDIT_CHANGE_SCHEMA = {
     "type": "object",
@@ -2208,14 +2212,13 @@ def _reconcile_existing_explicit_symbols(
         for name, kind in existing.items()
         if re.search(rf"(?<![.\w]){re.escape(name)}\b", requirement_text)
     }
-    has_authoritative_existing_symbol = any(
-        isinstance(value, Mapping)
-        and bool(value.get("existing_declaration"))
-        and symbol_name(value) in existing
-        for value in public_symbols
+    inferred_requested_name = _infer_unnamed_requested_function_name(
+        requirement_text
     )
-    if not mentioned_existing and not has_authoritative_existing_symbol:
-        return public_symbols
+    if inferred_requested_name in existing:
+        mentioned_existing[inferred_requested_name] = existing[
+            inferred_requested_name
+        ]
     reconciled: list[Any] = []
     for value in public_symbols:
         name = symbol_name(value)
@@ -2378,6 +2381,103 @@ def _reconcile_existing_explicit_symbols(
     return reconciled
 
 
+def _infer_unnamed_requested_function_name(text: str) -> str:
+    """Name one explicitly requested but unnamed Python function."""
+
+    value = " ".join(str(text or "").split())
+    request = re.search(
+        r"\b(?:(?:add|create|createa|define|implement|provide|write)|"
+        r"(?:(?:i|we)\s+(?:need|want|require|would\s+like)))\s+"
+        r"(?:me\s+)?(?:(?:a|an|the|new)\s+)*function\s+"
+        r"(?:(?:named|called)\s+)?"
+        r"(?:that\s+|which\s+|to\s+|for\s+)?([^.;!?]+)",
+        value,
+        flags=re.IGNORECASE,
+    )
+    if not request:
+        return ""
+    phrase = request.group(1).strip()
+    phrase = re.split(
+        r",|\band\s+(?:i|we)\s+(?:want|need|require|would\s+like)\b|"
+        r"\b(?:using|with|from|based\s+on|according\s+to)\b",
+        phrase,
+        maxsplit=1,
+        flags=re.IGNORECASE,
+    )[0].strip()
+    # A supplied identifier is already handled by ordinary declaration
+    # discovery. This fallback is only for natural requests such as
+    # "write a function to T-pose a quadruped."
+    if re.match(r"[A-Za-z_][A-Za-z0-9_]*\s*\(", phrase):
+        return ""
+    phrase = re.sub(r"\bt[\s-]*pose\b|\btpose\b", "t_pose", phrase, flags=re.IGNORECASE)
+    tokens = [
+        token.casefold()
+        for token in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", phrase)
+        if token.casefold() not in {
+            "a", "an", "the", "this", "that", "which", "to", "for",
+            "can", "could", "would", "should", "please", "me", "you",
+            "our", "your", "their",
+        }
+    ]
+    name = re.sub(r"_+", "_", "_".join(tokens[:6])).strip("_")
+    if not name or name in {"function", "callable", "code"}:
+        return ""
+    if name[:1].isdigit() or hasattr(builtins, name):
+        return ""
+    return name
+
+
+def _infer_unnamed_requested_function_signature(name: str, text: str) -> str:
+    """Build the smallest callable signature explicitly supported by the request."""
+
+    request = " ".join(str(text or "").split())
+    mapping_argument = re.search(
+        r"\bkeyword\s+argument\s+(?:named\s+|for\s+|of\s+)?"
+        r"(?:the\s+|a\s+|our\s+)?body[_\s]+joint[_\s]+(?:map|mapping)\b",
+        request,
+        flags=re.IGNORECASE,
+    )
+    if mapping_argument:
+        return f"def {name}(body_joint_mapping=None)"
+    body_mapping_argument = re.search(
+        r"\b(?:with|accept(?:s|ing)?|take(?:s|ing)?|has|having)\s+"
+        r"(?:a\s+|an\s+|the\s+)?(?:keyword\s+)?"
+        r"(?:argument\s+(?:named\s+|for\s+(?:the\s+)?)?)?"
+        r"[\"']?body[_\s]+mapping[\"']?"
+        r"(?:\s+argument)?\b|"
+        r"\bbody[_\s]+mapping\s+(?:keyword\s+)?argument\b",
+        request,
+        flags=re.IGNORECASE,
+    )
+    if body_mapping_argument:
+        return f"def {name}(body_mapping=None)"
+    root_default = re.search(
+        r"\broot_joint\s*=\s*("
+        r"(?:'(?:[^'\\]|\\.)*')|(?:\"(?:[^\"\\]|\\.)*\")|"
+        r"None|True|False|[-+]?\d+(?:\.\d+)?"
+        r")",
+        request,
+        flags=re.IGNORECASE,
+    )
+    if root_default:
+        literal = root_default.group(1)
+        try:
+            literal = repr(ast.literal_eval(literal))
+        except (SyntaxError, ValueError):
+            pass
+        return f"def {name}(root_joint={literal})"
+    if re.search(
+        r"\b(?:keyword\s+argument(?:\s+named)?|argument(?:\s+named)?)\s+"
+        r"[\"']?root_joint[\"']?\b|"
+        r"\b(?:hierarchy|root\s+joint|skeleton|selected\s+root|"
+        r"bone\s+names?|base\s+orientation|current\s+maya\s+file)\b",
+        request,
+        flags=re.IGNORECASE,
+    ):
+        return f"def {name}(root_joint=None)"
+    return f"def {name}()"
+
+
 def build_deterministic_project_edit_chunk_plan(
     manifest: list[dict[str, Any]],
     requirement_ledger: list[dict[str, Any]],
@@ -2388,11 +2488,44 @@ def build_deterministic_project_edit_chunk_plan(
         str(row.get("text") or row.get("requirement") or "")
         for row in requirement_ledger
     )
+    unnamed_function_name = _infer_unnamed_requested_function_name(
+        combined_requirement_text
+    )
+    production_items = [item for item in manifest if not bool(item.get("is_test"))]
+    inferred_function_target = production_items[0] if len(production_items) == 1 else None
     for item in manifest:
         public_symbols = _reconcile_existing_explicit_symbols(
             item,
             combined_requirement_text,
         )
+        if (
+            unnamed_function_name
+            and item is inferred_function_target
+            and not any(
+                (
+                    str(value.get("name") or value.get("owner") or "")
+                    if isinstance(value, Mapping)
+                    else str(value).split("(", 1)[0]
+                ).rsplit(".", 1)[-1] == unnamed_function_name
+                for value in public_symbols
+            )
+        ):
+            inferred_signature = _infer_unnamed_requested_function_signature(
+                unnamed_function_name,
+                combined_requirement_text,
+            )
+            public_symbols.append({
+                "name": unnamed_function_name,
+                "qualified_name": unnamed_function_name,
+                "kind": "function",
+                "inferred_from_request": True,
+                "inferred_callable_signatures": [inferred_signature],
+                "requirement_ids": [
+                    str(row.get("id") or row.get("requirement_id") or "")
+                    for row in requirement_ledger
+                    if str(row.get("id") or row.get("requirement_id") or "")
+                ],
+            })
         item["public_symbols"] = public_symbols
 
         def public_symbol_name(value: Any) -> str:
@@ -2833,6 +2966,16 @@ def build_deterministic_project_edit_chunk_plan(
             and explicitly_mentioned_paths
             and not named_owner_mentioned
         )
+        pure_file_scope = is_file_scope_requirement(text)
+        active_file_scope = bool(
+            re.fullmatch(
+                r"\s*(?:in|inside|within)\s+(?:the\s+)?"
+                r"(?:current|active|open|selected|highlighted)\s+"
+                r"(?:file|module|editor(?:\s+tab)?|tab)\s*",
+                text,
+                flags=re.IGNORECASE,
+            )
+        )
         unscoped_host_independence = bool(
             re.search(
                 r"\b(?:work|run|import|execute)\s+without\b"
@@ -2915,6 +3058,18 @@ def build_deterministic_project_edit_chunk_plan(
                     flags=re.IGNORECASE,
                 )
             )
+            inferred_function_owners = [
+                item["owner"]
+                for item in file_declarations
+                if item["kind"] in {"function", "async_function"}
+                and bool(item.get("inferred_from_request"))
+            ]
+            if (
+                len(inferred_function_owners) == 1
+                and _infer_unnamed_requested_function_name(text)
+                and not module_behavior_requested
+            ):
+                explicit_owner = inferred_function_owners[0]
             if (
                 len(existing_class_owners) == 1
                 and class_behavior_requested
@@ -2923,6 +3078,19 @@ def build_deterministic_project_edit_chunk_plan(
                 explicit_owner = existing_class_owners[0]
         owners: list[str] = []
         multi_owner_proven = False
+        inferred_requested_function_ids = [
+            item["declaration_id"]
+            for item in file_declarations
+            if item["kind"] in {"function", "async_function"}
+            and bool(item.get("inferred_from_request"))
+        ]
+        if (
+            not explicit_owner
+            and len(inferred_requested_function_ids) == 1
+            and _infer_unnamed_requested_function_name(text)
+        ):
+            owners = inferred_requested_function_ids
+            active_explicit_function_id = owners[0]
         explicitly_introduced_callable_ids = [
             item["declaration_id"]
             for item in file_declarations
@@ -3067,11 +3235,14 @@ def build_deterministic_project_edit_chunk_plan(
                 if item["owner"] != "<module>"
             ]
             multi_owner_proven = len(owners) > 1
-        elif not explicit_owner and (unscoped_file_scope or explicit_file_scope):
+        elif not explicit_owner and (
+            unscoped_file_scope or explicit_file_scope or pure_file_scope
+        ):
             owners = [
                 item["declaration_id"]
                 for item in file_declarations
                 if item["owner"] == "<module>"
+                and (not active_file_scope or not bool(item.get("is_test")))
             ]
             semantic_role = "structure"
             multi_owner_proven = len(owners) > 1

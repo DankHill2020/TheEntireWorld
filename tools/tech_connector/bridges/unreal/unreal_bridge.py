@@ -1684,6 +1684,15 @@ print(json.dumps(state))
         health = dict(bridge.health_check(timeout=timeout) or {})
         health["ok"] = bool(health.get("connected") and health.get("python_available"))
         health["port"] = port
+        project = str(health.get("project_dir") or health.get("project_name") or "unknown-project")
+        engine = str(health.get("engine_version") or "unknown-engine")
+        # Qualification samples the endpoint repeatedly and must be able to
+        # prove that every response came from the same editor session. Unreal's
+        # HTTP health payload has no process ID, so bind identity to the exact
+        # endpoint, project, and engine instance contract instead of falling
+        # back to a potentially duplicated level name.
+        health["session_id"] = f"unreal:{engine}:{project}:{port}"
+        health["scene"] = str(health.get("loaded_level") or "")
         return health
 
     def sessions(self, host=HOST) -> list[dict[str, Any]]:

@@ -30,6 +30,12 @@ UNREAL_PARITY_SCORECARD_SCHEMA = "tech_connector.unreal_parity_scorecard.v1"
 UNREAL_PARITY_EVIDENCE_SCHEMA = "tech_connector.unreal_parity_evidence.v1"
 DEFAULT_UNREAL_REFERENCE = "5.8"
 DEFAULT_MAX_EVIDENCE_AGE_SECONDS = 30.0 * 24.0 * 60.0 * 60.0
+PRODUCTION_SOAK_BENCHMARK_ID = "unreal-5.8-seven-project-core-slice-soak-v2"
+PRODUCTION_SOAK_CORE_SLICES = frozenset({
+    "third_person/combat",
+    "fighting/versus",
+    "first_person/arena_shooter",
+})
 EVIDENCE_PAYLOAD_DIRECTORIES = frozenset({
     ".git", "assets", "binaries", "cache", "content", "derived_data",
     "intermediate", "node_modules", "packages", "runs", "saved", "workspace",
@@ -128,7 +134,13 @@ def build_unreal_parity_scorecard(
     for definition in PARITY_DIMENSIONS:
         gate_rows: list[dict[str, Any]] = []
         for gate in definition.gates:
-            evidence = automatic.get(gate.gate_id) or receipt_index.get(gate.gate_id)
+            automatic_evidence = automatic.get(gate.gate_id)
+            receipt_evidence = receipt_index.get(gate.gate_id)
+            evidence = (
+                automatic_evidence if automatic_evidence and automatic_evidence.get("passed")
+                else receipt_evidence if receipt_evidence and receipt_evidence.get("passed")
+                else automatic_evidence or receipt_evidence
+            )
             passed = bool(evidence and evidence.get("passed"))
             gate_rows.append({
                 **asdict(gate),
@@ -383,6 +395,16 @@ def _valid_receipt_index(
         gate_id = str(row.get("gate_id") or "")
         verified_at = _timestamp(row.get("verified_at"))
         age = now - verified_at if verified_at > 0 else float("inf")
+        metrics = dict(row.get("metrics") or {})
+        gate_contract_valid = True
+        if gate_id == "production.soak_golden":
+            gate_contract_valid = (
+                str(row.get("benchmark_id") or "") == PRODUCTION_SOAK_BENCHMARK_ID
+                and PRODUCTION_SOAK_CORE_SLICES.issubset(
+                    {str(value) for value in metrics.get("qualified_template_ids") or ()}
+                )
+                and int(metrics.get("representative_project_count") or 0) >= 7
+            )
         passed = (
             row.get("schema") == UNREAL_PARITY_EVIDENCE_SCHEMA
             and gate_id in known
@@ -391,6 +413,7 @@ def _valid_receipt_index(
             and 0.0 <= age <= max(0.0, float(max_age_seconds))
             and bool(row.get("benchmark_id"))
             and bool(row.get("artifacts"))
+            and gate_contract_valid
             and _artifact_evidence_valid(row, artifact_root)
         )
         if passed:
@@ -400,7 +423,7 @@ def _valid_receipt_index(
                 "benchmark_id": row["benchmark_id"],
                 "verified_at": row["verified_at"],
                 "age_seconds": age,
-                "metrics": dict(row.get("metrics") or {}),
+                "metrics": metrics,
                 "artifacts": list(row.get("artifacts") or ()),
                 "receipt_path": str(row.get("receipt_path") or ""),
             }

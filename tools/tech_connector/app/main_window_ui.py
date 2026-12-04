@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 from tech_connector.path_bootstrap import ensure_tools_root_on_path
@@ -266,6 +267,7 @@ class MainWindowUiMixin:
         try:
             from tech_connector.services.editor_action_context_service import (
                 capture_editor_action_context,
+                capture_editor_context_label,
             )
 
             editor_context = capture_editor_action_context(self)
@@ -2175,10 +2177,19 @@ class MainWindowUiMixin:
         workflows_layout.addWidget(workflows_splitter, 1)
         self.workspace_tabs.addTab(workflows_tab, "Pipelines")
 
-        # Assets is a first-class engine workspace, matching the familiar
-        # Content Browser / Project / FileSystem role in other editors. Keep it
-        # after legacy tabs so older index-based routes remain compatible.
-        self._assets_workspace_tab = self._build_assets_workspace_tab()
+        # Keep the first paint independent of the engine API/bridge import
+        # graph and project asset count.  Assets hydrates when it is first
+        # opened; the lightweight placeholder paints before that work starts.
+        self._assets_workspace_tab_loaded = False
+        self._assets_workspace_tab_loading = False
+        self._assets_workspace_tab = QWidget(self)
+        assets_loading_layout = QVBoxLayout(self._assets_workspace_tab)
+        assets_loading_layout.addStretch(1)
+        assets_loading_label = QLabel("Assets will load when this tab is opened.")
+        assets_loading_label.setAlignment(Qt.AlignCenter)
+        assets_loading_label.setStyleSheet("color:#8fb9c9; font-size:13px;")
+        assets_loading_layout.addWidget(assets_loading_label)
+        assets_loading_layout.addStretch(1)
         self.workspace_tabs.addTab(self._assets_workspace_tab, "Assets")
 
         # Catalog loading is deferred until this tab is opened, keeping the
@@ -2869,6 +2880,7 @@ class MainWindowUiMixin:
         return self._activate_workspace_tab(tab_name)
 
     def _show_workspace_tab(self, tab_name: str, cache_name: str, builder) -> None:
+        interaction_started = time.perf_counter()
         tabs = getattr(self, "workspace_tabs", None)
         if tabs is None:
             return
@@ -2881,6 +2893,15 @@ class MainWindowUiMixin:
             if getattr(self, cache_name, None) is None:
                 setattr(self, cache_name, existing)
             self._ensure_visible_workspace_tab(tab_name)
+            try:
+                from tech_connector.services.ui_performance_service import observe_ui_latency
+
+                observe_ui_latency(
+                    "workspace.tab_switch",
+                    (time.perf_counter() - interaction_started) * 1000.0,
+                )
+            except Exception:
+                pass
             return
 
         if self._ensure_visible_workspace_tab(tab_name):
@@ -2896,6 +2917,18 @@ class MainWindowUiMixin:
         index = self.workspace_tabs.addTab(widget, tab_name)
         self.workspace_tabs.setCurrentIndex(index)
         self.schedule_window_state_save()
+        try:
+            from tech_connector.services.ui_performance_service import observe_ui_latency
+
+            metric = "garden.interaction" if tab_name == "The Garden" else "workspace.tab_switch"
+            budget = 750.0 if metric == "garden.interaction" else None
+            observe_ui_latency(
+                metric,
+                (time.perf_counter() - interaction_started) * 1000.0,
+                budget_ms=budget,
+            )
+        except Exception:
+            pass
 
     def _build_the_kingdom_workspace_tab(self):
         container = QWidget()
@@ -3322,7 +3355,11 @@ class MainWindowUiMixin:
         from tech_connector.ui.game_engine.asset_editor_routing import AssetEditorRouter
 
         directories = resolve_project_directories(getattr(self, "settings", {}) or {})
-        browser = AssetBrowserWidget(directories.game_project, parent=self)
+        browser = AssetBrowserWidget(
+            directories.game_project,
+            parent=self,
+            defer_initial_refresh=True,
+        )
         router = AssetEditorRouter()
         router.register("garden", "Garden", self._open_asset_in_garden)
         specialized_routes = {"garden", "ophanim", "texture", "media", "code_graph", "generic"}
@@ -3344,6 +3381,46 @@ class MainWindowUiMixin:
         browser.statusMessage.connect(self._show_asset_browser_status)
         self.asset_browser = browser
         return browser
+
+    def _ensure_assets_workspace_loaded(self) -> bool:
+        """Hydrate the Content Browser once, after its placeholder can paint."""
+
+        if bool(getattr(self, "_assets_workspace_tab_loaded", False)):
+            return True
+        if bool(getattr(self, "_assets_workspace_tab_loading", False)):
+            return False
+        self._assets_workspace_tab_loading = True
+        placeholder = getattr(self, "_assets_workspace_tab", None)
+        try:
+            browser = self._build_assets_workspace_tab()
+            replaced = False
+            for container in (
+                getattr(self, "workspace_tabs", None),
+                getattr(self, "workspace_anchor_tabs", None),
+            ):
+                if container is None:
+                    continue
+                for index in range(container.count()):
+                    if container.widget(index) is placeholder or container.tabText(index) == "Assets":
+                        was_current = container.currentIndex() == index
+                        container.removeTab(index)
+                        container.insertTab(index, browser, "Assets")
+                        if was_current:
+                            container.setCurrentIndex(index)
+                        replaced = True
+                        break
+                if replaced:
+                    break
+            if not replaced:
+                return False
+            self._assets_workspace_tab = browser
+            self._assets_workspace_tab_loaded = True
+            if placeholder is not None and placeholder is not browser:
+                placeholder.deleteLater()
+            QTimer.singleShot(0, browser.refresh_async)
+            return True
+        finally:
+            self._assets_workspace_tab_loading = False
 
     def _show_asset_browser_status(self, message: str) -> None:
         text = str(message or "")
@@ -3423,7 +3500,7 @@ class MainWindowUiMixin:
 
         browser = getattr(self, "asset_browser", None)
         if browser is None:
-            self._ensure_visible_workspace_tab("Assets")
+            self._ensure_assets_workspace_loaded()
             browser = getattr(self, "asset_browser", None)
         if browser is None:
             return None
@@ -3465,6 +3542,7 @@ class MainWindowUiMixin:
     def _locate_asset_in_browser(self, asset_id: str) -> None:
         from tech_connector.ui.game_engine.asset_browser import ASSET_ID_ROLE
 
+        self._ensure_assets_workspace_loaded()
         self._ensure_visible_workspace_tab("Assets")
         browser = getattr(self, "asset_browser", None)
         if browser is None:
@@ -4321,6 +4399,10 @@ class MainWindowUiMixin:
     def on_workspace_tab_changed(self, index):
         title = self.workspace_tabs.tabText(index)
         self._active_workspace_title = title or "Chat"
+        if str(title or "").strip().casefold() == "assets":
+            # Allow the placeholder to paint before constructing engine-backed
+            # widgets and starting the first asynchronous inventory query.
+            QTimer.singleShot(0, self._ensure_assets_workspace_loaded)
         if str(title or "").strip().casefold() == "pipelines":
             QTimer.singleShot(0, self.ensure_pipeline_library_loaded)
         self.schedule_unified_prompt_context_label_update()
@@ -4328,6 +4410,8 @@ class MainWindowUiMixin:
 
     def on_workspace_tab_activated(self, title, widget, container):
         self._active_workspace_title = title or "Chat"
+        if str(title or "").strip().casefold() == "assets":
+            QTimer.singleShot(0, self._ensure_assets_workspace_loaded)
         if str(title or "").strip().casefold() == "pipelines":
             QTimer.singleShot(0, self.ensure_pipeline_library_loaded)
         self.schedule_unified_prompt_context_label_update()
@@ -4345,19 +4429,28 @@ class MainWindowUiMixin:
             return "Chat"
 
     def schedule_unified_prompt_context_label_update(self):
-        if getattr(self, "_prompt_context_label_update_pending", False):
-            return
-        self._prompt_context_label_update_pending = True
+        timer = getattr(self, "_prompt_context_label_timer", None)
+        if timer is None:
+            timer = QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self.update_unified_prompt_context_label)
+            self._prompt_context_label_timer = timer
 
-        def apply_update():
-            self._prompt_context_label_update_pending = False
-            self.update_unified_prompt_context_label()
-
-        QTimer.singleShot(0, apply_update)
+        # Cursor, selection, focus, and tab signals arrive in bursts. Restart
+        # one owned timer so context capture runs after the last event instead
+        # of racing the first event and repeatedly relaying out the footer.
+        # Keep a small margin above the 15.6 ms Windows timer quantum.  A
+        # 90 ms interval can expire during a burst of nominal 10 ms event-loop
+        # turns when those turns round up under load, causing an avoidable
+        # mid-burst refresh.  100 ms still feels immediate while reliably
+        # waiting for the final cursor/tab event.
+        timer.start(100)
 
     def update_unified_prompt_context_label(self):
         if not hasattr(self, "prompt_context_label"):
             return
+
+        started = time.perf_counter()
 
         parts = []
         try:
@@ -4384,12 +4477,12 @@ class MainWindowUiMixin:
 
         try:
             from tech_connector.services.editor_action_context_service import (
-                capture_editor_action_context,
+                capture_editor_context_label,
             )
 
             editor_context = getattr(self, "_pending_editor_prompt_context", None)
             if not isinstance(editor_context, dict):
-                editor_context = capture_editor_action_context(self)
+                editor_context = capture_editor_context_label(self)
             selected = str(editor_context.get("selection_text") or "").strip()
             if selected:
                 parts.append(f"Selection {len(selected.splitlines())} lines")
@@ -4451,7 +4544,15 @@ class MainWindowUiMixin:
         except Exception:
             pass
 
-        self.prompt_context_label.setText("Context: " + " • ".join(parts))
+        label_text = "Context: " + " • ".join(parts)
+        if self.prompt_context_label.text() != label_text:
+            self.prompt_context_label.setText(label_text)
+        try:
+            from tech_connector.services.ui_performance_service import observe_ui_latency
+
+            observe_ui_latency("prompt_context.refresh", (time.perf_counter() - started) * 1000)
+        except Exception:
+            pass
 
     def code_prompt_profile(self):
         """Return the current visible code-agent execution profile.

@@ -211,11 +211,8 @@ def run_application():
             clear_bridge_session()
         except Exception:
             pass
-        try:
-            from tech_connector.services.ollama_service import unload_all_ollama_models
-            unload_all_ollama_models()
-        except Exception:
-            pass
+        # MainWindow owns model and bridge cleanup. Repeating it here made
+        # shutdown perform the same potentially slow network work twice.
 
     app.aboutToQuit.connect(_on_app_exit)
 

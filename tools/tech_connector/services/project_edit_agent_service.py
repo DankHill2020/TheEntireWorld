@@ -495,6 +495,7 @@ from tech_connector.services.project_edit_agent_part_06 import (
     _trim_text,
     _validate_candidate_changes,
     _validate_changes,
+    apply_reviewed_project_changes,
     apply_project_edit_agent_response,
     build_project_edit_agent_request,
     build_project_edit_leaf_stage,

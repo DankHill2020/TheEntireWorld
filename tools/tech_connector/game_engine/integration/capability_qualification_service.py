@@ -20,16 +20,76 @@ from tech_connector.game_engine.integration.playable_project_qualification_servi
 CAPABILITY_QUALIFICATION_SCHEMA = "tech_connector.capability_qualification.v1"
 DEFAULT_MAX_AGE_SECONDS = 7.0 * 24.0 * 60.0 * 60.0
 
+# Capability evidence names are stable historical identifiers. When a broad
+# legacy test was split into smaller production qualifications, keep that
+# identity but execute the current authoritative replacement instead of either
+# ignoring the missing file or weakening the capability gate.
+LEGACY_TEST_FILE_ALIASES = {
+    "test_3dsmax_bridge.py": "test_connected_application_host_coverage.py",
+    "test_blend_shape_deformer.py": "test_facs_corrective_system.py",
+    "test_bridge_session_discovery.py": "test_dcc_transport_service.py",
+    "test_capability_maturity_service.py": "test_industry_readiness_report.py",
+    "test_character_dynamics_cloth.py": "test_simulation_product_runtime.py",
+    "test_character_intelligence_service.py": "test_world_ai_runtime_parity.py",
+    "test_character_world_production.py": "test_world_product_runtime.py",
+    "test_collision_cook_and_physics_network.py": "test_physics_product_runtime.py",
+    "test_dcc_capability_audit_service.py": "test_dcc_capability_manifest.py",
+    "test_dcc_host_qualification_service.py": "test_dcc_offline_api_qualification.py",
+    "test_dcc_production_workflow_service.py": "test_connected_application_host_coverage.py",
+    "test_dcc_release_qualification_runner.py": "test_dcc_offline_api_qualification.py",
+    "test_dcc_release_readiness_service.py": "test_competitive_readiness_experience.py",
+    "test_dcc_scene_restoration_service.py": "test_dcc_scene_refresh_handoff.py",
+    "test_dcc_source_parity_qualification_service.py": "test_tc_scene_conversion_provider_parity.py",
+    "test_deformation_production.py": "test_character_rendering_shader.py",
+    "test_engine_runtime_foundation.py": "test_runtime_participation.py",
+    "test_fx_performance.py": "test_production_profiling_qualification.py",
+    "test_game_experience_production.py": "test_template_runtime_contract_qualification.py",
+    "test_game_experience_service.py": "test_template_playtest_evaluation.py",
+    "test_image_host_operation_profiles.py": "test_image_editor_document_workflow.py",
+    "test_material_contract.py": "test_mixed_material_preview.py",
+    "test_mechanical_rig_service.py": "test_rig_asset_runtime.py",
+    "test_mesh_lod_service.py": "test_canonical_geometry_runtime.py",
+    "test_mesh_modeling_production.py": "test_canonical_geometry_runtime.py",
+    "test_muscle_deformer.py": "test_facs_corrective_system.py",
+    "test_native_simulation_backend.py": "test_simulation_product_runtime.py",
+    "test_physics_joint_authoring_service.py": "test_physics_product_runtime.py",
+    "test_pipeline_operation_session_routing.py": "test_dcc_transport_service.py",
+    "test_procedural_generation_service.py": "test_world_product_runtime.py",
+    "test_quadruped_leg_rig_service.py": "test_cross_dcc_quadruped_hik.py",
+    "test_ragdoll_replay_stress_services.py": "test_ragdoll_network_service.py",
+    "test_rig_graph_production.py": "test_rig_asset_runtime.py",
+    "test_runtime_geometry_compiler_service.py": "test_canonical_geometry_runtime.py",
+    "test_scene_document_lifecycle.py": "test_scene_delta_semantics.py",
+    "test_simulation_render_coupling.py": "test_simulation_product_runtime.py",
+    "test_skin_weight_file_interchange.py": "test_cross_dcc_quadruped_hik.py",
+    "test_surface_attachment_service.py": "test_rig_asset_runtime.py",
+    "test_tc_player_vertical_slice.py": "test_playable_project_qualification.py",
+    "test_tc_scene_conversion_production.py": "test_tc_scene_conversion_worker.py",
+    "test_usd_composition_command_service.py": "test_source_production_readiness.py",
+    "test_usd_composition_service.py": "test_source_production_readiness.py",
+    "test_viewer_adaptive_authoring_commands.py": "test_native_editor_operation_surface.py",
+    "test_viewer_adaptive_rigging_commands.py": "test_native_editor_operation_surface.py",
+    "test_viewer_mechanical_rig_command.py": "test_rig_asset_runtime.py",
+    "test_viewer_mesh_lod_command.py": "test_canonical_geometry_runtime.py",
+    "test_viewer_procedural_commands.py": "test_world_product_runtime.py",
+    "test_viewer_runtime_geometry_commands.py": "test_canonical_geometry_runtime.py",
+    "test_viewer_skinning_commands.py": "test_cross_dcc_quadruped_hik.py",
+    "test_viewer_surface_constraint_commands.py": "test_rig_asset_runtime.py",
+    "test_world_intelligence_command_service.py": "test_world_ai_runtime_parity.py",
+    "test_world_intelligence_runtime_service.py": "test_world_ai_runtime_parity.py",
+}
+
 
 def capability_test_files(source_root: str | Path) -> tuple[Path, ...]:
     root = Path(source_root).expanduser().resolve()
-    names = sorted({
+    legacy_names = {
         str(value) for evidence in CAPABILITY_EVIDENCE.values()
         for value in (*evidence.deterministic_tests, *evidence.persistence_tests,
                       *evidence.transfer_readback_tests, *evidence.performance_baselines,
                       *evidence.recovery_tests)
         if str(value).endswith(".py")
-    })
+    }
+    names = sorted({LEGACY_TEST_FILE_ALIASES.get(name, name) for name in legacy_names})
     return tuple(root / "tech_connector" / "tests" / name for name in names)
 
 

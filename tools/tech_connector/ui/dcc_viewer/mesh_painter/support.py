@@ -463,6 +463,40 @@ class DCCProceduralPrimitiveFactory:
         mesh._build_sample_pbr_textures()
         return mesh
 
+    @classmethod
+    def create_sphere_primitive(
+        cls, radius: float = 0.5, sectors: int = 20, rings: int = 12,
+    ) -> FBXMeshModel:
+        """Create the same unit-sphere proxy requested by runtime assets."""
+
+        mesh = FBXMeshModel("Poly_Sphere_Primitive")
+        mesh.vertices.clear(); mesh.faces.clear(); mesh.quad_faces.clear()
+        sectors = max(6, int(sectors)); rings = max(4, int(rings))
+        for ring in range(rings + 1):
+            v = ring / float(rings)
+            latitude = math.pi * (v - 0.5)
+            y = radius * math.sin(latitude)
+            horizontal = radius * math.cos(latitude)
+            for sector in range(sectors + 1):
+                u = sector / float(sectors)
+                longitude = u * math.tau
+                mesh.vertices.append(MeshVertex3D(
+                    horizontal * math.cos(longitude), y,
+                    horizontal * math.sin(longitude), u, 1.0 - v,
+                ))
+        stride = sectors + 1
+        for ring in range(rings):
+            for sector in range(sectors):
+                a = ring * stride + sector; b = a + 1
+                d = (ring + 1) * stride + sector; c = d + 1
+                mesh.quad_faces.append((a, d, c, b))
+                if ring > 0:
+                    mesh.faces.append((a, d, b))
+                if ring < rings - 1:
+                    mesh.faces.append((b, d, c))
+        mesh._build_sample_pbr_textures()
+        return mesh
+
 
 class TransformManipulatorGizmo:
     """Renders 3D Transform (Translate W, Rotate E, Scale R) and Component (Vertex, Edge, Face) Manipulators."""

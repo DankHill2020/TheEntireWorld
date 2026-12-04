@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 import os
 import re
+import sqlite3
 import textwrap
 
 from tech_connector.knowledge.python_ast import (
@@ -1609,6 +1610,18 @@ def _where_like(columns: list[str], terms: list[str]) -> tuple[str, list[str]]:
     return " OR ".join(parts), params
 
 
+def _fts_or_query(terms: list[str]) -> str:
+    """Build a literal OR query for FTS5 without exposing query syntax."""
+
+    quoted = []
+    for term in terms:
+        value = str(term or "").strip()
+        if not value:
+            continue
+        quoted.append('"' + value.replace('"', '""') + '"')
+    return " OR ".join(quoted)
+
+
 _TRANSIENT_INDEX_PATH_SQL = """
  AND INSTR(LOWER(REPLACE(f.path, CHAR(92), '/')), '.codex_stress/') = 0
  AND INSTR(LOWER(REPLACE(f.path, CHAR(92), '/')), '.codex_tmp/') = 0
@@ -1622,6 +1635,41 @@ def search_index_symbols(terms: list[str], *, limit: int = 80, active_path: str 
         return []
     with _connect_index(project_root) as conn:
         cur = conn.cursor()
+        fetch_limit = max(int(limit) * 20, 400)
+        fts_query = _fts_or_query(terms)
+        if fts_query:
+            try:
+                query = """
+                    SELECT
+                        s.name, s.qualname, s.parent_qualname, s.parent_kind, s.kind,
+                        s.signature, s.docstring, s.start_line, s.end_line, s.source,
+                        s.decorators_json, f.path, f.source_scope
+                    FROM symbols_fts
+                    JOIN symbols s ON s.id = symbols_fts.rowid
+                    JOIN files f ON f.id = s.file_id
+                    WHERE symbols_fts MATCH ?
+                """
+                params: list[object] = [fts_query]
+                query += _TRANSIENT_INDEX_PATH_SQL
+                scope_sql, scope_params = _scope_sql_filter(scope)
+                query += scope_sql
+                params.extend(scope_params)
+                order = ["bm25(symbols_fts)"]
+                if class_bias:
+                    order.append("CASE WHEN s.kind = 'class' THEN 0 WHEN s.kind = 'method' THEN 1 ELSE 2 END")
+                order.extend(["f.path", "s.start_line"])
+                query += " ORDER BY " + ", ".join(order) + " LIMIT ?"
+                params.append(fetch_limit)
+                rows = _as_dict_rows(cur.execute(query, params).fetchall())
+                if rows:
+                    return _rank_scoped_rows(
+                        rows, active_path=active_path, project_roots=project_roots,
+                        scope=scope, limit=limit,
+                    )
+            except sqlite3.Error:
+                # Old or partially built indexes remain usable through the
+                # broad compatibility query below.
+                pass
         where, params = _where_like(
             ["s.name", "s.qualname", "s.parent_qualname", "s.signature", "s.docstring", "s.searchable_text", "s.source", "f.path"],
             terms,
@@ -1643,7 +1691,7 @@ def search_index_symbols(terms: list[str], *, limit: int = 80, active_path: str 
             order.append("CASE WHEN s.kind = 'class' THEN 0 WHEN s.kind = 'method' THEN 1 ELSE 2 END")
         order.extend(["f.path", "s.start_line"])
         query += " ORDER BY " + ", ".join(order) + " LIMIT ?"
-        params.append(max(int(limit) * 20, 400))
+        params.append(fetch_limit)
         rows = _as_dict_rows(cur.execute(query, params).fetchall())
         return _rank_scoped_rows(rows, active_path=active_path, project_roots=project_roots, scope=scope, limit=limit)
 
@@ -1702,6 +1750,32 @@ def search_index_chunks(terms: list[str], *, limit: int = 80, active_path: str |
         return []
     with _connect_index(project_root) as conn:
         cur = conn.cursor()
+        fetch_limit = max(int(limit) * 20, 400)
+        fts_query = _fts_or_query(terms)
+        if fts_query:
+            try:
+                query = """
+                    SELECT f.path, f.source_scope, c.chunk_index, c.text
+                    FROM chunks_fts
+                    JOIN chunks c ON c.id = chunks_fts.rowid
+                    JOIN files f ON f.id = c.file_id
+                    WHERE chunks_fts MATCH ?
+                """
+                params: list[object] = [fts_query]
+                query += _TRANSIENT_INDEX_PATH_SQL
+                scope_sql, scope_params = _scope_sql_filter(scope)
+                query += scope_sql
+                params.extend(scope_params)
+                query += " ORDER BY bm25(chunks_fts), f.path, c.chunk_index LIMIT ?"
+                params.append(fetch_limit)
+                rows = _as_dict_rows(cur.execute(query, params).fetchall())
+                if rows:
+                    return _rank_scoped_rows(
+                        rows, active_path=active_path, project_roots=project_roots,
+                        scope=scope, limit=limit,
+                    )
+            except sqlite3.Error:
+                pass
         where, params = _where_like(["c.text", "f.path"], terms)
         query = """
             SELECT f.path, f.source_scope, c.chunk_index, c.text
@@ -1714,7 +1788,7 @@ def search_index_chunks(terms: list[str], *, limit: int = 80, active_path: str |
         query += scope_sql
         params.extend(scope_params)
         query += " ORDER BY f.path, c.chunk_index LIMIT ?"
-        params.append(max(int(limit) * 20, 400))
+        params.append(fetch_limit)
         rows = _as_dict_rows(cur.execute(query, params).fetchall())
         return _rank_scoped_rows(rows, active_path=active_path, project_roots=project_roots, scope=scope, limit=limit)
 

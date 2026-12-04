@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 from pathlib import Path
+import re
 import sys
 
 import bpy
@@ -43,6 +44,78 @@ CLIPS = {
     "crawl_idle": ("MovementAdvanced", "Crawling", "crawl", True),
     "crawl": ("MovementAdvanced", "Crawling", "crawl", True),
 }
+
+# The free 1.1 archive contains far more than the original locomotion slice.
+# Keep this inventory explicit so a source update cannot silently enter training.
+EXPANDED_ACTIONS = {
+    "CombatMelee": (
+        "Melee_1H_Attack_Chop", "Melee_1H_Attack_Jump_Chop", "Melee_1H_Attack_Slice_Diagonal",
+        "Melee_1H_Attack_Slice_Horizontal", "Melee_1H_Attack_Stab", "Melee_2H_Attack_Chop",
+        "Melee_2H_Attack_Slice", "Melee_2H_Attack_Spin", "Melee_2H_Attack_Spinning",
+        "Melee_2H_Attack_Stab", "Melee_2H_Idle", "Melee_Block", "Melee_Block_Attack",
+        "Melee_Block_Hit", "Melee_Blocking", "Melee_Dualwield_Attack_Chop",
+        "Melee_Dualwield_Attack_Slice", "Melee_Dualwield_Attack_Stab",
+        "Melee_Unarmed_Attack_Kick", "Melee_Unarmed_Attack_Punch_A", "Melee_Unarmed_Idle",
+    ),
+    "CombatRanged": (
+        "Ranged_1H_Aiming", "Ranged_1H_Reload", "Ranged_1H_Shoot", "Ranged_1H_Shooting",
+        "Ranged_2H_Aiming", "Ranged_2H_Reload", "Ranged_2H_Shoot", "Ranged_2H_Shooting",
+        "Ranged_Bow_Aiming_Idle", "Ranged_Bow_Draw", "Ranged_Bow_Draw_Up", "Ranged_Bow_Idle",
+        "Ranged_Bow_Release", "Ranged_Bow_Release_Up", "Ranged_Magic_Raise",
+        "Ranged_Magic_Shoot", "Ranged_Magic_Spellcasting", "Ranged_Magic_Spellcasting_Long",
+        "Ranged_Magic_Summon",
+    ),
+    "General": (
+        "Death_A", "Death_B", "Hit_A", "Hit_B", "Idle_A", "Idle_B", "Interact", "PickUp",
+        "Spawn_Air", "Spawn_Ground", "Throw", "Use_Item",
+    ),
+    "MovementAdvanced": (
+        "Crawling", "Crouching", "Dodge_Backward", "Dodge_Forward", "Dodge_Left", "Dodge_Right",
+        "Running_HoldingBow", "Running_HoldingRifle", "Running_Strafe_Left", "Running_Strafe_Right",
+        "Sneaking", "Walking_Backwards",
+    ),
+    "MovementBasic": (
+        "Jump_Full_Long", "Jump_Full_Short", "Jump_Idle", "Jump_Land", "Jump_Start",
+        "Running_A", "Running_B", "Walking_A", "Walking_B", "Walking_C",
+    ),
+    "Simulation": (
+        "Cheering", "Lie_Down", "Lie_Idle", "Lie_StandUp", "Push_Ups", "Sit_Chair_Down",
+        "Sit_Chair_Idle", "Sit_Chair_StandUp", "Sit_Floor_Down", "Sit_Floor_Idle",
+        "Sit_Floor_StandUp", "Sit_Ups", "Waving",
+    ),
+    "Special": (
+        "EXPERIMENTAL_Medium_Transform", "Skeletons_Awaken_Floor", "Skeletons_Awaken_Floor_Long",
+        "Skeletons_Awaken_Standing", "Skeletons_Death", "Skeletons_Death_Resurrect",
+        "Skeletons_Idle", "Skeletons_Spawn_Ground", "Skeletons_Taunt", "Skeletons_Taunt_Longer",
+        "Skeletons_Walking",
+    ),
+    "Tools": (
+        "Chop", "Chopping", "Dig", "Digging", "Fishing_Bite", "Fishing_Cast", "Fishing_Catch",
+        "Fishing_Idle", "Fishing_Reeling", "Fishing_Struggling", "Fishing_Tug", "Hammer", "Hammering",
+        "Holding_A", "Holding_B", "Holding_C", "Lockpick", "Lockpicking", "Pickaxe", "Pickaxing",
+        "Saw", "Sawing", "Work_A", "Work_B", "Work_C", "Working_A", "Working_B", "Working_C",
+    ),
+}
+
+
+def _expanded_clip_inventory():
+    result = dict(CLIPS)
+    existing_actions = {value[1] for value in result.values()}
+    for category, actions in EXPANDED_ACTIONS.items():
+        for action in actions:
+            if action in existing_actions:
+                continue
+            clip_id = re.sub(r"[^a-z0-9]+", "_", action.casefold()).strip("_")
+            stance = "crawl" if "crawl" in clip_id else "crouch" if any(
+                token in clip_id for token in ("crouch", "sneak")
+            ) else "air" if any(token in clip_id for token in ("jump", "spawn_air")) else "stand"
+            loop = any(token in clip_id for token in (
+                "idle", "walking", "running", "crawling", "sneaking", "blocking", "aiming",
+                "shooting", "spellcasting", "working", "digging", "hammering", "lockpicking",
+                "pickaxing", "sawing", "reeling", "struggling", "holding",
+            ))
+            result[clip_id] = (category, action, stance, loop)
+    return result
 
 
 def _place_crawl_contact(armature, upper_name: str, lower_name: str,
@@ -99,7 +172,8 @@ def build(source_dir: Path, target_path: Path, output_dir: Path) -> dict:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     sources = {}
     source_files = {}
-    for category in sorted({item[0] for item in CLIPS.values()}):
+    clip_inventory = _expanded_clip_inventory()
+    for category in sorted({item[0] for item in clip_inventory.values()}):
         path = source_dir / f"Rig_Medium_{category}.glb"
         if not path.is_file():
             raise FileNotFoundError(path)
@@ -148,12 +222,23 @@ def build(source_dir: Path, target_path: Path, output_dir: Path) -> dict:
         "schema": "tech_connector.retargeted_motion_library.v1",
         "source": "KayKit Character Animations 1.1, CC0",
         "source_url": "https://kaylousberg.itch.io/kaykit-character-animations",
+        "source_release": "Free 1.1",
+        "source_archive_sha256": "65882f31f905ad2e953819648a59287cdeab8f623908d5ef701971d3758be20f",
+        "license": "CC0-1.0",
+        "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+        "credit": "KayKit Character Animations by Kay Lousberg",
+        "changes": "Retargeted to John, contact-normalized, and baked into runtime world-pose caches.",
+        "attributions": [{
+            "roles": sorted(clip_inventory), "license": "CC0-1.0",
+            "credit": "KayKit Character Animations by Kay Lousberg",
+            "url": "https://kaylousberg.itch.io/kaykit-character-animations",
+        }],
         "source_files": source_files,
         "target_path": str(target_path), "target_sha256": source_hash,
         "target_bones": len(target.pose.bones), "mapped_bones": len(MAP),
         "output_dir": str(output_dir), "clips": {},
     }
-    for clip_id, (category, action_name, stance, loop) in CLIPS.items():
+    for clip_id, (category, action_name, stance, loop) in clip_inventory.items():
         source = sources[category]
         action = bpy.data.actions.get(action_name)
         if action is None:

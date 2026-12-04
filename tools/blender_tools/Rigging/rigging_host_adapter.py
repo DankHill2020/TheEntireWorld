@@ -2169,4 +2169,3 @@ def _op_retarget_transfer_take(payload: dict[str, Any]) -> dict[str, Any]:
     take = payload["take"]
     bpy.context.scene["tc_retarget_take"] = json.dumps(take, default=str)
     return _result(True, "retarget.transfer_take", "Stored Blender retarget take metadata.", data={"take": take})
-

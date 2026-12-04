@@ -37,24 +37,40 @@ class SimpleCodeHighlighter(QSyntaxHighlighter):
             "lambda", "nonlocal", "not", "or", "pass", "raise", "return",
             "try", "while", "with", "yield", "self",
         }
+        keyword_alternatives = "|".join(
+            re.escape(word) for word in sorted(self.keywords)
+        )
+        self._string_patterns = (
+            re.compile(r'"[^"\\]*(\\.[^"\\]*)*"'),
+            re.compile(r"'[^'\\]*(\\.[^'\\]*)*'"),
+        )
+        self._number_pattern = re.compile(r"\b\d+(?:\.\d+)?\b")
+        self._keyword_pattern = re.compile(
+            rf"\b(?:{keyword_alternatives})\b"
+        )
+        self._function_pattern = re.compile(
+            r"\bdef\s+([A-Za-z_][A-Za-z0-9_]*)"
+        )
+        self._class_pattern = re.compile(
+            r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)"
+        )
 
     def highlightBlock(self, text):
         comment_index = text.find("#")
         if comment_index >= 0:
             self.setFormat(comment_index, len(text) - comment_index, self.comment_format)
 
-        for pattern in [r'"[^"\\]*(\\.[^"\\]*)*"', r"'[^'\\]*(\\.[^'\\]*)*'"]:
-            for m in re.finditer(pattern, text):
+        for pattern in self._string_patterns:
+            for m in pattern.finditer(text):
                 self.setFormat(m.start(), m.end() - m.start(), self.string_format)
 
-        for m in re.finditer(r"\b\d+(\.\d+)?\b", text):
+        for m in self._number_pattern.finditer(text):
             self.setFormat(m.start(), m.end() - m.start(), self.number_format)
 
-        for word in self.keywords:
-            for m in re.finditer(rf"\b{re.escape(word)}\b", text):
-                self.setFormat(m.start(), m.end() - m.start(), self.keyword_format)
+        for m in self._keyword_pattern.finditer(text):
+            self.setFormat(m.start(), m.end() - m.start(), self.keyword_format)
 
-        for m in re.finditer(r"\bdef\s+([A-Za-z_][A-Za-z0-9_]*)", text):
+        for m in self._function_pattern.finditer(text):
             self.setFormat(m.start(1), len(m.group(1)), self.function_format)
-        for m in re.finditer(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)", text):
+        for m in self._class_pattern.finditer(text):
             self.setFormat(m.start(1), len(m.group(1)), self.class_format)

@@ -89,6 +89,8 @@ class RuntimeHealthSnapshot:
     within_budget: bool | None
     average_ms: float
     p95_ms: float
+    backend_work_average_ms: float
+    backend_work_p95_ms: float
     memory_bytes: int
     pending_commands: int
     checkpoint_count: int
@@ -438,6 +440,21 @@ class SimulationRuntimeInstance:
         ordered = sorted(samples)
         average = sum(samples) / len(samples) if samples else 0.0
         p95 = ordered[min(len(ordered) - 1, max(0, math.ceil(len(ordered) * 0.95) - 1))] if ordered else 0.0
+        backend_samples = []
+        for item in history:
+            stages = dict(item.get("stage_ms") or {})
+            # Native backends expose both top-level phases and nested phase
+            # detail (for example integrate_collide plus constraint_ms).
+            # Summing both double-counts the same work.
+            top_level = [value for key, value in stages.items() if not str(key).endswith("_ms")]
+            selected = top_level if top_level else list(stages.values())
+            backend_samples.append(sum(max(0.0, float(value or 0.0)) for value in selected))
+        backend_ordered = sorted(backend_samples)
+        backend_average = sum(backend_samples) / len(backend_samples) if backend_samples else 0.0
+        backend_p95 = (
+            backend_ordered[min(len(backend_ordered) - 1, max(0, math.ceil(len(backend_ordered) * 0.95) - 1))]
+            if backend_ordered else 0.0
+        )
         last = dict(self.compiled.metadata.get("last_execution") or {})
         compiled_backend = self.compiled.backend.backend_id
         execution_backend = str(last.get("execution_backend") or self.compiled.metadata.get("execution_backend") or "")
@@ -448,7 +465,8 @@ class SimulationRuntimeInstance:
             bool(last.get("gpu_resident", self.compiled.metadata.get("gpu_resident", False))),
             bool(last.get("readback_free", False)), int(last.get("synchronization_points", 0) or 0),
             bool(last.get("within_budget")) if last else None,
-            average, p95, int(last.get("memory_bytes", 0) or 0), len(self._commands),
+            average, p95, backend_average, backend_p95,
+            int(last.get("memory_bytes", 0) or 0), len(self._commands),
             len(self._checkpoints), len(self.cache.frames) if self.cache is not None else 0,
             tuple(copy.deepcopy(self.compiled.diagnostics)),
         )

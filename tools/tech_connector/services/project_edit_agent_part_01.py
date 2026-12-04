@@ -1571,6 +1571,28 @@ def extract_project_edit_artifact_requirements(prompt: str) -> list[dict[str, st
             if inherit_file_context
             else requirement
         )
+        if (
+            re.search(
+                r"\b(?:hik(?:\s*&\s*rig\s+builder)?|hik[_\s-]*ui)\b",
+                requirement_text,
+                flags=re.IGNORECASE,
+            )
+            and re.search(
+                r"\b(?:map|mapping|structure)\b",
+                requirement_text,
+                flags=re.IGNORECASE,
+            )
+        ):
+            requirement_text += (
+                " (HIK UI mapping means the user-defined body-slot assignments "
+                "currently displayed in HIK & Rig Builder. An explicitly supplied "
+                "mapping argument has first priority. Otherwise inspect the already "
+                "loaded hik_ui module for a visible hik_ui_instance and use its current "
+                "artist-authored mapping. Only auto-detect from the current Maya "
+                "skeleton when that UI is not open. If the chosen mapping is incomplete "
+                "or invalid, stop before editing the scene and ask the user to select "
+                "the missing HIK slots.)"
+            )
         if inherit_file_context:
             signature = re.search(r'\b(?:implement|def|function|fix|leave\s+exactly\s+one)\s+([A-Za-z_]\w*)\s*\(([^)]*)\)', requirement, re.I)
             if signature:
@@ -2268,6 +2290,38 @@ def build_project_edit_chunk_plan_stage(
         if isinstance(item, Mapping)
         and str(item.get("qualified_name") or "")
     ][:48]
+    chunk_plan_schema = {
+        "type": "object",
+        "properties": {
+            "assignments": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "requirement_id": {"type": "string"},
+                        "semantic_role": {"type": "string"},
+                        "declaration_ids": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
+                        "depends_on": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                        },
+                    },
+                    "required": [
+                        "requirement_id",
+                        "semantic_role",
+                        "declaration_ids",
+                        "depends_on",
+                    ],
+                    "additionalProperties": False,
+                },
+            },
+        },
+        "required": ["assignments"],
+        "additionalProperties": False,
+    }
     payload = {
         "objective": plan.prompt,
         "requirements": requirements,
@@ -2327,12 +2381,12 @@ def build_project_edit_chunk_plan_stage(
         user_prompt=json.dumps(payload, ensure_ascii=True, separators=(",", ":")),
         model_tier="local_reasoning",
         num_ctx=4096,
-        num_predict=max(180, min(600, len(requirements) * 120)),
-        timeout=45,
+        num_predict=max(400, min(1200, (len(requirements) * 180) + 240)),
+        timeout=60,
         no_progress_seconds=20,
         prefer_coder=False,
         coder_preference="fast",
-        response_format="json",
+        response_format=chunk_plan_schema,
         metadata={
             "requirements": requirements,
             "declarations": declarations,

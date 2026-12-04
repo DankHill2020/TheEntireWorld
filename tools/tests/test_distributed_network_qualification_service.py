@@ -173,12 +173,17 @@ def test_heterogeneous_physical_receipts_pass_runtime_gate(tmp_path: Path) -> No
     travel = _supplement(
         supplements / "travel.json", "tech_connector.packaged_session_travel.v1",
     )
+    continuity = _supplement(
+        supplements / "continuity.json",
+        "tech_connector.multiplayer_session_continuity_qualification.v1",
+    )
 
     result = qualify_distributed_network_receipts(
         plan_path, [server["receipt_path"], android["receipt_path"], linux["receipt_path"]],
         tmp_path / "result", network_session_token_file=token,
         impaired_transport_qualification=impaired, reconnect_qualification=reconnect,
         session_travel_qualification=travel,
+        session_continuity_qualification=continuity,
     )
 
     assert result["status"] == "passed"

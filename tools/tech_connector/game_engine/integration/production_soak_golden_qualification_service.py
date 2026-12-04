@@ -23,12 +23,20 @@ from tech_connector.game_engine.integration.unreal_parity_scorecard_service impo
     DEFAULT_UNREAL_REFERENCE,
     UNREAL_PARITY_EVIDENCE_SCHEMA,
 )
+from tech_connector.game_engine.integration.qualification_artifact_retention_service import (
+    prune_stale_qualification_runs,
+)
 
 
 SCHEMA = "tech_connector.production_soak_golden_qualification.v1"
-REPRESENTATIVE_TEMPLATES = (
-    "first_person/survival_horror",
+CORE_VERTICAL_SLICE_TEMPLATES = (
     "third_person/combat",
+    "fighting/versus",
+    "first_person/arena_shooter",
+)
+REPRESENTATIVE_TEMPLATES = (
+    *CORE_VERTICAL_SLICE_TEMPLATES,
+    "first_person/survival_horror",
     "top_down/strategy",
     "side_scroller/platformer",
     "vehicle/offroad",
@@ -156,7 +164,9 @@ def qualify_production_soak_golden(
     if configured_total + 1.0e-6 < float(minimum_total_seconds):
         raise ValueError("The configured representative soak duration is shorter than the required total.")
     packages = playable_path.parent / "runs" / str(playable.get("run_id") or "") / "packages"
-    run_root = output / "runs" / f"run-{time_ns()}"; run_root.mkdir(parents=True)
+    run_name = f"run-{time_ns()}"; runs_root = output / "runs"
+    prune_stale_qualification_runs(runs_root, keep_run_names=(run_name,))
+    run_root = runs_root / run_name; run_root.mkdir(parents=True)
     rows = []
     for qualified_id in REPRESENTATIVE_TEMPLATES:
         package = packages / qualified_id.replace("/", "_")
@@ -171,6 +181,9 @@ def qualify_production_soak_golden(
         "interaction_gate_passed": _passed_evidence(task_path, "templates.task_parity", str(unreal_reference)),
         "visual_performance_gate_passed": _passed_evidence(visual_path, "templates.visual_performance", str(unreal_reference)),
         "representative_project_coverage": {row["qualified_id"] for row in rows} == set(REPRESENTATIVE_TEMPLATES),
+        "core_vertical_slice_coverage": set(CORE_VERTICAL_SLICE_TEMPLATES).issubset(
+            {row["qualified_id"] for row in rows}
+        ),
         "minimum_real_soak_duration": actual_total >= float(minimum_total_seconds) * 0.95,
         "all_representative_soaks_passed": all(row["status"] == "passed" for row in rows),
     }
@@ -179,13 +192,16 @@ def qualify_production_soak_golden(
     receipt_path = output / "production.soak_golden.json"
     metrics = {
         "representative_project_count": len(rows), "configured_total_seconds": configured_total,
+        "representative_family_count": len({value.split("/", 1)[0] for value in REPRESENTATIVE_TEMPLATES}),
+        "core_vertical_slice_count": len(CORE_VERTICAL_SLICE_TEMPLATES),
+        "qualified_template_ids": list(REPRESENTATIVE_TEMPLATES),
         "actual_total_seconds": actual_total,
         "maximum_memory_growth_ratio": max((float(row["memory"]["private_growth_ratio"]) for row in rows), default=0.0),
         "maximum_peak_private_bytes": max((int(row["memory"]["peak_private_bytes"]) for row in rows), default=0),
     }
     report = {
         "schema": SCHEMA, "gate_id": "production.soak_golden", "status": "passed" if passed else "failed",
-        "unreal_reference": str(unreal_reference), "benchmark_id": "unreal-5.8-five-project-300-second-soak-v1",
+        "unreal_reference": str(unreal_reference), "benchmark_id": "unreal-5.8-seven-project-core-slice-soak-v2",
         "verified_at": verified_at, "checks": checks, "metrics": metrics,
         "playable_validation": validation, "projects": rows,
     }
@@ -200,4 +216,9 @@ def qualify_production_soak_golden(
     return {**report, "report_path": str(report_path), "receipt_path": str(receipt_path), "receipt": receipt}
 
 
-__all__ = ["REPRESENTATIVE_TEMPLATES", "SCHEMA", "qualify_production_soak_golden"]
+__all__ = [
+    "CORE_VERTICAL_SLICE_TEMPLATES",
+    "REPRESENTATIVE_TEMPLATES",
+    "SCHEMA",
+    "qualify_production_soak_golden",
+]

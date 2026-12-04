@@ -74,6 +74,33 @@ from tech_connector.services.ollama_service import (
     AI_MODELS,
     as_mcphost_model
 )
+
+
+class ReviewedDiffApplyWorker(QThread):
+    """Validate and apply one reviewed code change set off the UI thread."""
+
+    completed = Signal(object)
+
+    def __init__(self, pending_changes, project_root, request_prompt, parent=None):
+        super().__init__(parent)
+        self.pending_changes = pending_changes
+        self.project_root = project_root
+        self.request_prompt = request_prompt
+
+    def run(self):
+        try:
+            from tech_connector.services.project_edit_agent_service import (
+                apply_reviewed_project_changes,
+            )
+
+            result = apply_reviewed_project_changes(
+                self.pending_changes,
+                project_root=self.project_root,
+                request_prompt=self.request_prompt,
+            )
+        except Exception as exc:
+            result = exc
+        self.completed.emit(result)
 from tech_connector.ui.design_system import set_status_state
 
 PROMPT_PROGRESS_QUIET_SECONDS = 10
@@ -334,13 +361,17 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
         self._trim_visible_chat_history()
         raw = str(getattr(self, "chat_history_raw", "") or "")
         omitted = int(getattr(self, "_chat_history_omitted_chars", 0) or 0)
-        if not omitted:
-            return raw
-        return (
-            "[Earlier thread content is retained in context and saved history. "
-            f"{omitted:,} display characters are hidden here; use Full Thread to view everything.]\n\n"
-            + raw
-        )
+        full_thread_button = getattr(self, "full_thread_header_btn", None)
+        if omitted and full_thread_button is not None:
+            try:
+                full_thread_button.setText("Full Thread •")
+                full_thread_button.setToolTip(
+                    "Earlier messages are hidden from the live view for "
+                    "performance. Open the complete saved conversation."
+                )
+            except Exception:
+                pass
+        return raw
 
     def show_full_thread(self) -> None:
         transcript = self._canonical_thread_transcript()
@@ -950,6 +981,14 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                 print(f"Error copying message block: {e}")
         elif href == "action://undo_last_applied":
             self.undo_last_applied_changes()
+        elif href == "action://capability_apply":
+            apply_preview = getattr(self, "_apply_pending_capability_preview", None)
+            if callable(apply_preview):
+                apply_preview()
+        elif href == "action://capability_cancel":
+            cancel_preview = getattr(self, "_cancel_pending_capability_preview", None)
+            if callable(cancel_preview):
+                cancel_preview()
         elif href.startswith("action://open_file"):
             try:
                 parsed = urlparse(href)
@@ -1028,84 +1067,92 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
         )
 
     def handle_diff_accepted(self, pending_changes):
-        self.last_applied_backup = {}
-        changed_paths = []
+        worker = getattr(self, "_reviewed_diff_apply_worker", None)
+        if worker is not None and worker.isRunning():
+            return
+        if hasattr(self, "set_live_process"):
+            self.set_live_process("Applying selected code changes")
+        execution_context = dict(getattr(self, "_last_prompt_execution_context", {}) or {})
+        request_prompt = str(
+            execution_context.get("normalized_prompt")
+            or execution_context.get("prompt")
+            or getattr(self, "last_user_prompt", "")
+            or ""
+        )
+        self.editor_diff_widget.accept_btn.setEnabled(False)
+        self.editor_diff_widget.cancel_btn.setEnabled(False)
+        self.editor_diff_widget.validation_summary.setText(
+            "Rechecking source state and validating the selected changes…"
+        )
+        worker = ReviewedDiffApplyWorker(
+            {path: dict(data) for path, data in pending_changes.items()},
+            str(self.active_project_root_path() or ""),
+            request_prompt,
+            self,
+        )
+        self._reviewed_diff_apply_worker = worker
+        worker.completed.connect(self._finish_reviewed_diff_apply)
+        worker.finished.connect(worker.deleteLater)
+        worker.start()
+
+    def _finish_reviewed_diff_apply(self, result):
+        self.editor_diff_widget.cancel_btn.setEnabled(True)
+        self._reviewed_diff_apply_worker = None
+        if isinstance(result, Exception) or not bool(getattr(result, "ok", False)):
+            errors = [str(result)] if isinstance(result, Exception) else list(result.errors or [])
+            self.editor_diff_widget.set_validation_evidence({"errors": errors})
+            message = "\n".join(f"- {error}" for error in errors) or "- The reviewed changes were not applied."
+            self.append(f"\n[Diff Apply Blocked]\n{message}\n")
+            QMessageBox.warning(
+                self,
+                "Changes Not Applied",
+                "Tech Connector did not change the project.\n\n" + "\n".join(errors[:6]),
+            )
+            if hasattr(self, "set_live_process"):
+                self.set_live_process("Code changes were not applied")
+            return
+
+        changed_paths = [str(item.get("path") or "") for item in result.changes]
         report_changes = []
-        saved_change_session_path = None
-
-        from pathlib import Path
-
-        try:
-            from tech_connector.services.change_history_service import create_change_session, save_change_session
-            session = create_change_session(pending_changes, summary="Accepted AI code changes")
-            saved_change_session_path = save_change_session(session)
-        except Exception as exc:
-            self.append(f"\n[Change History] Could not persist undo session: {exc}\n")
-
-        for path, data in pending_changes.items():
-            action = data["action"]
-            if action == "create":
-                self.last_applied_backup[path] = {"action": "create"}
-                try:
-                    Path(path).parent.mkdir(parents=True, exist_ok=True)
-                    Path(path).write_text(data["current"], encoding="utf-8")
-                    changed_paths.append(path)
-                    report_changes.append(
-                        {
-                            "path": path,
-                            "action": "create",
-                            "before": "",
-                            "after": data.get("current") or "",
-                            "summary": "Created a new file from the accepted AI diff.",
-                        }
-                    )
-                except Exception as e:
-                    QMessageBox.critical(
-                        self, "Create Failed", f"Could not create file {path}:\n{e}"
-                    )
-            elif action == "modify":
-                ok, content = self.service.read_file(path)
-                before_content = content if ok else data.get("original") or data.get("previous") or ""
-                if ok:
-                    self.last_applied_backup[path] = {
-                        "action": "modify",
-                        "content": content,
-                    }
-                try:
-                    Path(path).write_text(data["current"], encoding="utf-8")
-                    changed_paths.append(path)
-                    report_changes.append(
-                        {
-                            "path": path,
-                            "action": "modify",
-                            "before": before_content,
-                            "after": data.get("current") or "",
-                            "summary": "Accepted and wrote the reviewed diff.",
-                        }
-                    )
-                except Exception as e:
-                    QMessageBox.critical(
-                        self, "Modify Failed", f"Could not modify file {path}:\n{e}"
-                    )
+        self.last_applied_backup = {}
+        for item in result.changes:
+            path = str(item.get("path") or "")
+            action = str(item.get("action") or "modify")
+            before = str(item.get("before") or "")
+            after = str(item.get("after") or "")
+            self.last_applied_backup[path] = (
+                {"action": "create"}
+                if action == "create"
+                else {"action": "modify", "content": before}
+            )
+            report_changes.append({
+                "path": path,
+                "action": action,
+                "before": before,
+                "after": after,
+                "summary": "Accepted and atomically wrote the reviewed diff.",
+            })
 
         self.refresh_project_tree_fast()
         self.build_index()
         self.refresh_open_editors_after_diff(changed_paths)
-
         self.editor_diff_widget.setVisible(False)
         self.normal_editor_widget.setVisible(True)
+        if hasattr(self, "set_live_process"):
+            self.set_live_process("Code changes applied")
         try:
             from tech_connector.services.chat_report_service import format_code_change_report
-            from tech_connector.services.project_edit_agent_service import validate_project_edit_paths
 
-            validation = ["Project tree refreshed.", "Knowledge index refresh queued."]
-            for item in validate_project_edit_paths(changed_paths):
-                label = "passed" if item.get("ok") else "failed"
-                validation.append(
-                    f"{label}: `{item.get('command')}` - {item.get('message')}"
-                )
-            if saved_change_session_path:
-                validation.append(f"Undo session saved: `{saved_change_session_path}`")
+            validation = [
+                "Project tree refreshed.",
+                "Knowledge index refresh queued.",
+                *[
+                    f"{'passed' if item.get('ok') else 'failed'}: `{item.get('command')}` - {item.get('message')}"
+                    for item in result.validation
+                ],
+            ]
+            if result.change_session_path:
+                validation.append(f"Undo session saved: `{result.change_session_path}`")
             report = format_code_change_report(
                 report_changes,
                 title="Code Changes Applied",
@@ -1737,8 +1784,47 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
     def show_ui_diagnostic_report(self):
         try:
             from tech_connector.services.diagnostic_service import diagnostic_path, read_ui_diagnostics
+            from tech_connector.services.local_model_performance_service import (
+                local_model_performance_health,
+            )
+            from tech_connector.services.ui_performance_service import ui_performance_health
 
             report = read_ui_diagnostics(limit=300)
+            health = ui_performance_health()
+            model_health = local_model_performance_health()
+            performance_lines = [
+                "Current interaction performance",
+                f"Status: {health['status']}",
+                f"Samples: {health['interaction_count']}",
+                f"Budget violations: {health['violating_interaction_count']}",
+            ]
+            for row in health["slowest"]:
+                performance_lines.append(
+                    f"- {row['name']}: p50 {row['p50_ms']:.2f} ms, "
+                    f"p95 {row['p95_ms']:.2f} ms, max {row['max_ms']:.2f} ms, "
+                    f"budget {row['budget_ms']:.2f} ms, violations {row['violations']}"
+                )
+            performance_lines.extend(
+                [
+                    "",
+                    "Current local-model performance",
+                    f"Status: {model_health['status']}",
+                    f"Model calls: {model_health['model_calls']}",
+                    f"Rejected: {model_health['rejected_calls']}",
+                    f"Timed out: {model_health['timed_out_calls']}",
+                    f"Wasted-call rate: {model_health['wasted_call_rate']:.1%}",
+                ]
+            )
+            for row in model_health["slowest_stages"]:
+                performance_lines.append(
+                    f"- {row['model']} / {row['stage']}: "
+                    f"p50 {row['elapsed_p50_ms']:.0f} ms, "
+                    f"p95 {row['elapsed_p95_ms']:.0f} ms, "
+                    f"first token p95 {row['first_token_p95_ms']:.0f} ms, "
+                    f"{row['tokens_per_second_p50']:.1f} tok/s, "
+                    f"rejected {row['rejected_calls']}, timed out {row['timed_out_calls']}"
+                )
+            report = "\n".join(performance_lines) + "\n\nRecorded diagnostic events\n" + report
             path = diagnostic_path()
         except Exception as exc:
             report = f"Could not read UI diagnostics: {exc}"

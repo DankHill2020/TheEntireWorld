@@ -37,6 +37,9 @@ from tech_connector.game_engine.scene.federated_scene_service import load_federa
 from tech_connector.game_engine.integration.verify_skm_motion_demo import verify as verify_skm_motion_demo
 from tech_connector.game_engine.integration.verify_skm_ui_capture import blue_character_bounds, verify_control_card
 from tech_connector.game_engine.integration.build_skm_motion_demo import RUNTIME_CLIPS
+from tech_connector.game_engine.integration.qualification_artifact_retention_service import (
+    prune_stale_qualification_runs,
+)
 
 
 SCHEMA = "tech_connector.third_person_acceptance.v1"
@@ -3715,7 +3718,10 @@ def qualify_third_person(
     initial_qualification_inputs = qualification_inputs(
         dcc_fbx, motion_demo_package, motion_report, motion_visual_baseline, motion_previous_package,
         player)
-    run = output / "runs" / f"{variant_id}-{time.time_ns()}"
+    run_name = f"{variant_id}-{time.time_ns()}"
+    runs_root = output / "runs"
+    prune_stale_qualification_runs(runs_root, keep_run_names=(run_name,))
+    run = runs_root / run_name
     workspace = run / "workspace"
     package = run / "package"
     api = TCEditorAPI(workspace)

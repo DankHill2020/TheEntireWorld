@@ -22,7 +22,7 @@ from tech_connector.ui.game_engine.asset_structure_view import (
 )
 from tech_connector.ui.dcc_viewer.mesh_painter.widget import ThreeDMeshPainterViewport
 from tech_connector.ui.dcc_viewer.mesh_painter.viewport_mixin_02 import ThreeDMeshPainterViewportMixin02
-from tech_connector.ui.dcc_viewer.mesh_painter.geometry import interactive_frame_sample_ms
+from tech_connector.ui.dcc_viewer.mesh_painter.geometry import FBXMeshModel, interactive_frame_sample_ms
 from tech_connector.ui.dcc_viewer.gpu_viewport import DynamicEffectGeometry
 from tech_connector.ui.game_engine.engine_workspace import EngineWorkspaceWindow, GARDEN_FEATURE_CAPABILITIES
 from tech_connector.ui.game_engine.recovery_center import EngineRecoveryCenter
@@ -86,6 +86,52 @@ class GardenViewportAndStructureTests(unittest.TestCase):
                 os.environ.pop("TECH_CONNECTOR_GPU_VIEWPORT", None)
             else:
                 os.environ["TECH_CONNECTOR_GPU_VIEWPORT"] = previous
+
+    def test_playable_character_preview_stays_upright_grounded_and_uses_round_pickups(self) -> None:
+        with TemporaryDirectory() as directory:
+            source = Path(directory) / "TallHero.obj"
+            source.write_text(
+                "v -0.08 -1.5 -0.08\n"
+                "v 0.08 -1.5 -0.08\n"
+                "v 0.08 1.5 0.08\n"
+                "v -0.08 1.5 0.08\n"
+                "f 1 2 3\n"
+                "f 1 3 4\n",
+                encoding="utf-8",
+            )
+            preview = FBXMeshModel.from_obj(str(source))
+            viewport = ThreeDMeshPainterViewport()
+            try:
+                viewport._runtime_world_state = {
+                    "template_contract": {"template_id": "side_scroller"},
+                    "entities": [
+                        {
+                            "entity_id": "player",
+                            "name": "Player",
+                            "transform": {
+                                "position": [0.0, 0.04, 0.0],
+                                "rotation": [-90.0, 90.0, 0.0],
+                                "scale": [1.0, 1.0, 1.0],
+                            },
+                            "render": {"mesh": str(source), "skin_binding": "hero::skin"},
+                        },
+                        {
+                            "entity_id": "coin",
+                            "name": "Coin",
+                            "transform": {"position": [2.0, 1.5, 0.0], "scale": [0.28, 0.28, 0.28]},
+                            "render": {"mesh": "builtin:sphere"},
+                        },
+                    ],
+                }
+                self.assertEqual(2, viewport._restore_runtime_world_proxies({str(source): preview}))
+                player, coin = viewport.mesh.scene_proxy_objects
+                self.assertAlmostEqual(0.04, player.source_bbox[1], places=4)
+                self.assertGreater(player.source_bbox[4] - player.source_bbox[1], 2.9)
+                self.assertGreater(player.source_bbox[3] - player.source_bbox[0], 0.4)
+                self.assertGreater(coin.mesh_data.vertex_count, 100)
+                self.assertGreater(coin.source_bbox[3] - coin.source_bbox[0], 0.25)
+            finally:
+                viewport.close()
 
     def test_effect_geometry_consumes_one_shared_render_stream(self) -> None:
         world = effect_world_from_properties(effect_system_defaults(preset="sparks"))

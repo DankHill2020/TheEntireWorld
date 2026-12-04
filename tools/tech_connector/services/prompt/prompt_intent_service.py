@@ -791,9 +791,17 @@ def _deterministic_understanding(text: str, host: str = "") -> RequestUnderstand
     location_query = _is_project_symbol_location_query(lower)
     symbol_operations = _symbol_code_operations(lower)
     explicit_symbol_code_question = bool(explicit_qualified_symbol and symbol_operations)
+    implied_code_artifact_creation = re.search(
+        r"\b(?:i|we)\s+(?:need|want|require|would\s+like)\s+"
+        r"(?:(?:a|an|the|new)\s+)?"
+        r"(helper(?:\s+function)?|function|method|class|tool|ui|window)\b"
+        r"(?:\s+(?:that|to|which|using)\s+(.+))?",
+        lower,
+    )
     mutation_requested = bool(
         re.search(r"\b(add|insert|edit|modify|change|create|build|make|put|delete|remove|save|write|wire|connect|implement|patch|fix|repair|repir|reapir|repiar|refactor|rename|improve|document)\b", lower)
         or re.search(r"\btest\s+that\b", lower)
+        or implied_code_artifact_creation
     ) and not explicit_read_only and not location_query
     execution_requested = bool(host and re.search(r"\b(run|execute|call|launch|perform|apply)\b", lower))
     workflow_requested = bool(re.search(r"\b(workflow|pipeline|action graph|node graph|multi[- ]step|sequence|compose)\b", lower))
@@ -819,7 +827,7 @@ def _deterministic_understanding(text: str, host: str = "") -> RequestUnderstand
     helper_creation = re.search(
         r"\b(?:make|create|add|write|implement|build)\s+(?:a\s+|an\s+)?(?:new\s+)?(helper(?:\s+function)?|function|method|class|tool|ui|window)\b(?:\s+(?:that|to|which)\s+(.+))?",
         lower,
-    )
+    ) or implied_code_artifact_creation
     search_primary = bool(re.search(
         r"^(?:please\s+)?(?:find|locate|search|inspect|review|analy[sz]e|determine|show|list|where|which|what)\b",
         lower,

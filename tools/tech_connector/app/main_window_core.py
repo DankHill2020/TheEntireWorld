@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import sys
 import threading
@@ -87,6 +88,50 @@ from tech_connector.ui.branding import application_stylesheet
 from tech_connector.ui.design_system import component_stylesheet
 
 from tech_connector.ui.status_bar import format_status_card
+
+
+def _run_shutdown_tasks_bounded(
+    tasks,
+    *,
+    timeout_seconds: float = 2.0,
+) -> tuple[list[str], list[str]]:
+    """Run best-effort cleanup without allowing application exit to hang.
+
+    Each integration owns its own shutdown implementation, and a disconnected
+    host or model server can occasionally block. Individual tasks therefore run
+    on daemon workers while this coordinator enforces one total deadline.
+    """
+
+    completed: list[str] = []
+    unfinished: list[str] = []
+    deadline = time.monotonic() + max(0.0, float(timeout_seconds))
+    rows = list(tasks or ())
+    for index, (name, callback) in enumerate(rows):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            unfinished.extend(str(row[0]) for row in rows[index:])
+            break
+        def run_safely(action=callback):
+            try:
+                action()
+            except Exception:
+                # Shutdown remains best-effort; one optional integration must
+                # not prevent the remaining services from being released.
+                pass
+
+        worker = threading.Thread(
+            target=run_safely,
+            daemon=True,
+            name=f"tc-shutdown-{str(name).replace(' ', '-')}",
+        )
+        worker.start()
+        worker.join(remaining)
+        if worker.is_alive():
+            unfinished.append(str(name))
+            unfinished.extend(str(row[0]) for row in rows[index + 1:])
+            break
+        completed.append(str(name))
+    return completed, unfinished
 
 _PROCESS_SNAPSHOT_CACHE = (0.0, frozenset())
 
@@ -277,6 +322,12 @@ class MainWindowCoreMixin:
             self.vcs_status_ready.connect(self._apply_vcs_status_card)
             self.integrations_status_ready.connect(self._apply_integrations_status_card)
             self.autocomplete_suggestions_ready.connect(self._apply_autocomplete_suggestions)
+            self.editor_diagnostics_ready.connect(
+                self._apply_editor_diagnostics_result
+            )
+            self.editor_structure_ready.connect(
+                self._apply_editor_structure_result
+            )
         except Exception:
             pass
 
@@ -560,7 +611,9 @@ class MainWindowCoreMixin:
             pass
         try:
             if hasattr(self, "fallback_editor"):
-                self.fallback_editor.cursorPositionChanged.connect(self.update_unified_prompt_context_label)
+                self.fallback_editor.cursorPositionChanged.connect(
+                    self.schedule_unified_prompt_context_label_update
+                )
         except Exception:
             pass
         try:
@@ -667,6 +720,12 @@ class MainWindowCoreMixin:
             else:
                 self._last_live_process = previous_stage
             duration_ms = int((time.monotonic() - started) * 1000)
+            try:
+                from tech_connector.services.ui_performance_service import observe_ui_latency
+
+                observe_ui_latency("startup.stage", duration_ms)
+            except Exception:
+                pass
             if duration_ms >= 250:
                 print(f"[Startup] {label} took {duration_ms}ms", flush=True)
                 try:
@@ -2830,42 +2889,101 @@ class MainWindowCoreMixin:
             self._restoring_window_state = False
 
     def closeEvent(self, event):
+        visible_close_started = time.perf_counter()
+        if bool(getattr(self, "_shutdown_started", False)):
+            event.accept()
+            return
+        self._shutdown_started = True
         timer = getattr(self, "_window_state_save_timer", None)
         if timer is not None:
             timer.stop()
+        editor_timer = getattr(self, "_editor_state_save_timer", None)
+        if editor_timer is not None:
+            editor_timer.stop()
+        # Remove the window immediately. Process and model cleanup must not
+        # make the visible application appear frozen during exit. Persist the
+        # final lightweight layout snapshot only after the window disappears.
+        try:
+            self.hide()
+        except Exception:
+            pass
         try:
             self.save_window_state_preferences()
         except Exception:
             pass
-        if hasattr(self, "intel_service") and self.intel_service:
-            try:
-                self.intel_service.stop_daemon()
-            except Exception:
-                pass
-        self.stop_mcphost()
         try:
-            if hasattr(self, "service") and self.service:
-                self.service.stop_mcphost()
-        except Exception:
-            pass
-        try:
-            if hasattr(self, "service") and self.service:
-                self.service.stop_remote_mobile_server()
-        except Exception:
-            pass
-        if bool(self.settings.get("ollama_unload_on_exit", True)):
-            try:
-                from tech_connector.services.ollama_service import unload_all_ollama_models
+            from tech_connector.services.ui_performance_service import observe_ui_latency
 
-                if bool(self.settings.get("ollama_unload_all_on_exit", True)):
-                    unload_all_ollama_models()
-                else:
-                    if hasattr(self, "mcphost_manager"):
-                        self.mcphost_manager.release_local_models()
-                    if hasattr(self, "service") and self.service:
-                        self.service.release_local_models()
-            except Exception:
-                pass
+            observe_ui_latency(
+                "shutdown.visible",
+                (time.perf_counter() - visible_close_started) * 1000.0,
+            )
+        except Exception:
+            pass
+
+        intel_service = getattr(self, "intel_service", None)
+        bridge = getattr(self, "bridge", None)
+        mcphost_manager = getattr(self, "mcphost_manager", None)
+        application_service = getattr(self, "service", None)
+        shutdown_settings = dict(getattr(self, "settings", {}) or {})
+
+        def stop_intelligence_service():
+            if intel_service:
+                intel_service.stop_daemon()
+
+        def stop_bridges_and_hosts():
+            if bridge is not None:
+                bridge.stop()
+            if mcphost_manager is not None:
+                mcphost_manager.stop_all()
+
+        def stop_application_services():
+            if application_service:
+                application_service.stop_mcphost()
+                application_service.stop_remote_mobile_server()
+
+        def release_local_models():
+            if not bool(shutdown_settings.get("ollama_unload_on_exit", True)):
+                return
+            from tech_connector.services.ollama_service import unload_all_ollama_models
+
+            if bool(shutdown_settings.get("ollama_unload_all_on_exit", True)):
+                unload_all_ollama_models()
+            else:
+                if mcphost_manager is not None:
+                    mcphost_manager.release_local_models()
+                if application_service:
+                    application_service.release_local_models()
+
+        def finish_shutdown():
+            try:
+                _completed, unfinished = _run_shutdown_tasks_bounded(
+                    (
+                        ("intelligence", stop_intelligence_service),
+                        ("bridges", stop_bridges_and_hosts),
+                        ("application-services", stop_application_services),
+                        ("local-models", release_local_models),
+                    ),
+                    timeout_seconds=2.0,
+                )
+                if unfinished:
+                    print(
+                        "[UI] Exit cleanup reached its 2-second limit; "
+                        f"leaving best-effort workers: {', '.join(unfinished)}",
+                        flush=True,
+                    )
+            except Exception as exc:
+                print(f"[UI] Exit cleanup warning: {exc}", flush=True)
+
+        threading.Thread(
+            target=finish_shutdown,
+            # Every individual cleanup worker is already best-effort and
+            # bounded.  The coordinator must also be daemonized: otherwise a
+            # stuck third-party bridge can keep Python alive after the last
+            # window has closed, making exit look frozen for the user.
+            daemon=True,
+            name="tech-connector-shutdown",
+        ).start()
         event.accept()
 
     # ------------------------------------------------------------------
@@ -2888,11 +3006,30 @@ class MainWindowCoreMixin:
 
         try:
             text = editor.toPlainText() if hasattr(editor, "toPlainText") else ""
+            try:
+                disk_text = Path(path).read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                disk_text = ""
+            loaded_digest = getattr(editor, "_loaded_disk_digest", "")
+            disk_digest = hashlib.sha256(disk_text.encode("utf-8")).hexdigest()
+            if loaded_digest and disk_digest != loaded_digest and disk_text != text:
+                from PySide6.QtWidgets import QMessageBox
+
+                QMessageBox.warning(
+                    self,
+                    "File changed on disk",
+                    "This file was updated outside the editor. Reopen it before "
+                    "saving so those changes are not overwritten.",
+                )
+                return False
             if hasattr(self, "write_text_with_vcs"):
                 if not self.write_text_with_vcs(str(path), text, "save it"):
                     return False
             else:
                 Path(path).write_text(text, encoding="utf-8")
+            editor._loaded_disk_digest = hashlib.sha256(
+                text.encode("utf-8")
+            ).hexdigest()
             self.current_file_path = str(path)
             if hasattr(self, "file_path_label"):
                 self.file_path_label.setText(str(path))

@@ -154,7 +154,10 @@ def build_android_debug_apk_from_bundle(
     aligned = output / "TechConnector-debug-aligned.apk"
     signed = output / "TechConnector-debug.apk"
     keystore = output / "tech-connector-debug.keystore"
-    with tempfile.TemporaryDirectory(prefix="tc_android_activity_") as temporary:
+    # Keep compiler intermediates inside the chosen output. Managed studio
+    # workstations commonly disallow executing objects from the shared user
+    # temp directory, which otherwise makes an installed NDK appear broken.
+    with tempfile.TemporaryDirectory(prefix=".tc_android_activity_", dir=output) as temporary:
         activity, runtime = _build_native_activity(
             resolved_toolchain, Path(temporary), abi=abi, api_level=min_sdk,
         )

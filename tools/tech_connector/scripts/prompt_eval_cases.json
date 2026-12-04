@@ -102,6 +102,7 @@
     "prompt": "Which service should own adaptive code-agent planning?",
     "expected_route": "project_search",
     "max_deterministic_ms": 5000,
-    "min_usability": "mixed"
+    "min_usability": "mixed",
+    "must_include": ["project_edit_agent_service.py"]
   }
 ]

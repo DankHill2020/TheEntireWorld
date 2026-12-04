@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 import ast
+from hashlib import sha256
 import json
 from pathlib import Path
 import re
@@ -106,6 +107,151 @@ class PassthroughRouteHandler:
             metadata={
                 "engine_path": "prompt_dispatch",
                 "result_type": "passthrough",
+                "route_decision": decision,
+                "handler_id": self.handler_id,
+            },
+        )
+
+
+@dataclass
+class DeterministicCapabilityProgramRouteHandler:
+    """Executes a pre-resolved capability program without reinterpreting intent."""
+
+    handler_id: str = "DeterministicCapabilityProgramHandler"
+    requires: set[str] = field(default_factory=set)
+
+    def execute(
+        self,
+        decision: dict,
+        context: RequestContext,
+        emit: ProgressCallback,
+        activity: ActivityCallback | None = None,
+    ) -> EngineResult:
+        from tech_connector.services.capability_platform import (
+            CapabilityCompileError, CapabilityPlatform, build_experience_card,
+        )
+
+        extras = dict(context.extras or {})
+        program = extras.get("capability_program") or decision.get("capability_program")
+        if not isinstance(program, dict):
+            return EngineResult(
+                action="error", label="Capability Program",
+                text="The deterministic capability program is missing or invalid.",
+                metadata={"engine_path": "capability_platform", "result_type": "invalid_program"},
+            )
+        state_directory = Path(
+            extras.get("capability_platform_state_directory")
+            or extras.get("project_state_directory")
+            or ((Path(context.project_roots[0]) if context.project_roots else Path.cwd())
+                / ".tech_connector" / "capability-platform")
+        )
+        platform = extras.get("capability_platform")
+        if platform is None:
+            platform = CapabilityPlatform(state_directory)
+        for capability_id, function in dict(extras.get("capability_bindings") or {}).items():
+            if callable(function):
+                platform.bind(str(capability_id), function)
+        if extras.get("asset_database") is not None and context.project_roots:
+            from tech_connector.services.capability_platform import bind_native_catalog_runtime
+
+            bind_native_catalog_runtime(
+                platform,
+                str(context.project_roots[0]),
+                extras["asset_database"],
+                capability_ids=[str(step.get("capability_id") or "") for step in program.get("steps", ())],
+            )
+        capability_context = dict(extras.get("capability_context") or {})
+        capability_context.setdefault("application", str(extras.get("active_application") or ""))
+        capability_context.setdefault("project", str(context.project_roots[0]) if context.project_roots else "")
+        active_file = str(extras.get("active_file") or context.current_file_path or "")
+        selection_label = str(extras.get("active_selection_label") or "")
+        if not selection_label and context.selection_text:
+            selection_label = f"{len(context.selection_text.splitlines())} line(s) selected"
+        capability_context.setdefault("file", active_file)
+        capability_context.setdefault("symbol", str(extras.get("active_symbol") or ""))
+        capability_context.setdefault("selection", selection_label)
+        active_target = dict(extras.get("active_target_lock") or {})
+        if not active_target:
+            active_target = {
+                "file": active_file,
+                "symbol": str(extras.get("active_symbol") or ""),
+                "selection": (
+                    sha256(context.selection_text.encode("utf-8")).hexdigest()
+                    if context.selection_text else selection_label
+                ),
+                "scene_object": str(extras.get("active_scene_object") or ""),
+            }
+        capability_context.setdefault("target", active_target)
+        capability_context.setdefault(
+            "confidence",
+            dict(extras.get("context_confidence") or extras.get("active_context_confidence") or {}),
+        )
+        try:
+            compiled_plan = platform.compile(program)
+        except CapabilityCompileError as exc:
+            query = str(exc).split(":", 1)[-1].strip().strip("'\"")
+            suggestions = [item.to_dict() for item in platform.suggest(query, host=capability_context.get("application", ""), limit=5)]
+            return EngineResult(
+                action="clarify", label="Capability Needed",
+                text=(
+                    f"This plan needs a capability that is not ready: {exc}. "
+                    "Choose a verified match or start the reviewed acquisition flow."
+                ),
+                metadata={
+                    "engine_path": "capability_platform", "result_type": "capability_acquisition_required",
+                    "capability_program": program, "capability_error": str(exc),
+                    "capability_suggestions": suggestions,
+                    "recovery_options": [
+                        {"action": "choose_capability", "label": "Choose verified capability"},
+                        {"action": "acquire_capability", "label": "Safely acquire capability"},
+                        {"action": "cancel", "label": "Cancel"},
+                    ],
+                    "route_decision": decision, "handler_id": self.handler_id,
+                },
+            )
+        if bool(extras.get("capability_preview_only", False)):
+            card = build_experience_card(compiled_plan, context=capability_context)
+            platform.timeline.append({
+                "program_id": card.program_id, "fingerprint": card.fingerprint,
+                "status": "previewed", "experience": card.to_dict(),
+            })
+            return EngineResult(
+                action="answer", label="Review Capability Plan",
+                text=f"Ready to {card.headline}. Review the target and {len(card.steps)} step(s) before applying.",
+                metadata={
+                    "engine_path": "capability_platform", "result_type": "capability_program_preview",
+                    "capability_experience": card.to_dict(), "route_decision": decision,
+                    "capability_program": program,
+                    "handler_id": self.handler_id,
+                },
+            )
+        card = build_experience_card(compiled_plan, context=capability_context)
+        receipt = platform.execute(
+            program,
+            approval_granted=bool(extras.get("capability_approval_granted", False)),
+            context=capability_context,
+            progress=lambda event: emit(ProgressEvent(
+                "capability_step",
+                ("Completed " if event.get("status") == "completed" else "Working on ")
+                + str(event.get("label") or event.get("capability_id") or "capability"),
+                int(event.get("current") or 0), int(event.get("total") or 0),
+            )),
+        )
+        succeeded = receipt.status == "completed"
+        return EngineResult(
+            action="answer" if succeeded else "error",
+            label="Capability Program",
+            text=(
+                f"Completed {len(receipt.results)} deterministic capability step(s)."
+                if succeeded else f"Capability execution stopped: {receipt.status.replace('_', ' ')}."
+            ),
+            metadata={
+                "engine_path": "capability_platform",
+                "result_type": "capability_program_result",
+                "capability_receipt": receipt.to_dict(),
+                "capability_experience": card.to_dict(),
+                "capability_undo_available": bool(receipt.undo),
+                "capability_undo": list(receipt.undo),
                 "route_decision": decision,
                 "handler_id": self.handler_id,
             },
@@ -232,14 +378,27 @@ class NativeEngineCapabilityRouteHandler:
                         "route_decision": decision,
                     },
                 )
+            result_text = (
+                f"Completed `{target_identifier}`.\n"
+                f"Verified: {bool(result['verified'])}\n"
+                f"Affected asset: `{result.get('affected_asset_id') or 'none'}`"
+            )
+            if target_identifier == "native.competitive_readiness_report":
+                from tech_connector.game_engine.assets.competitive_readiness_service import (
+                    format_competitive_readiness_report,
+                )
+
+                result_text = format_competitive_readiness_report(result.get("result") or {})
+            elif target_identifier == "native.audit_launch_readiness":
+                from tech_connector.game_engine.integration.launch_readiness_service import (
+                    format_launch_readiness_report,
+                )
+
+                result_text = format_launch_readiness_report(result.get("result") or {})
             return EngineResult(
                 action="answer" if result["verified"] else "error",
                 label="Native Editor Operation",
-                text=(
-                    f"Completed `{target_identifier}`.\n"
-                    f"Verified: {bool(result['verified'])}\n"
-                    f"Affected asset: `{result.get('affected_asset_id') or 'none'}`"
-                ),
+                text=result_text,
                 metadata={
                     "engine_path": "prompt_dispatch",
                     "result_type": "native_editor_operation",
@@ -1171,6 +1330,7 @@ def default_route_handlers() -> dict[str, PromptRouteHandler]:
     )
 
     return {
+        "capability.program": DeterministicCapabilityProgramRouteHandler(),
         "engine.native_capability": NativeEngineCapabilityRouteHandler(),
         "native.operation_sequence": NativeOperationSequenceRouteHandler(),
         "engine.import_coverage": ImportCoverageRouteHandler(),
@@ -1231,6 +1391,15 @@ class PromptDispatchService:
     ) -> EngineResult:
         started = time.perf_counter()
         decision = dict(decision or {})
+        if isinstance((context.extras or {}).get("capability_program"), dict):
+            decision.update({
+                "route": "capability_program",
+                "provider": "capability_platform",
+                "execution_route": "capability.program",
+                "handler_id": "DeterministicCapabilityProgramHandler",
+                "operation_mode": "execute",
+                "can_execute_directly": True,
+            })
         canonical_context = dict(
             decision.get("execution_context")
             or (context.extras or {}).get("prompt_execution_context")

@@ -193,6 +193,9 @@ def create_default_graph_operation_registry() -> GraphOperationRegistry:
     registry.register("component.set_position", _set_component_position)
     registry.register("ui.set_text", _set_runtime_ui_text)
     registry.register("audio.play", _play_audio)
+    registry.register("presentation.event_fx", _present_event_fx)
+    registry.register("facial.set_control", _set_facial_control)
+    registry.register("facial.look_at", _look_at_facial_target)
     registry.register("save.write", _request_save)
     return registry
 
@@ -610,11 +613,91 @@ def _set_runtime_ui_text(*, context: GraphExecutionContext, text: str) -> str:
     return str(text)
 
 
+def _set_facial_control(*, context: GraphExecutionContext, rig: str, control: str, value: Any) -> float:
+    amount = float(value)
+    if not math.isfinite(amount):
+        raise ValueError("Facial control values must be finite.")
+    controls = context.metadata.setdefault("facial_controls", {})
+    controls.setdefault(str(rig), {})[str(control)] = amount
+    return amount
+
+
+def _look_at_facial_target(
+    *, context: GraphExecutionContext, rig: str,
+    left_x: Any, left_y: Any, left_z: Any,
+    right_x: Any, right_y: Any, right_z: Any,
+    target_x: Any, target_y: Any, target_z: Any,
+    maximum_yaw: Any = 38.0, maximum_pitch: Any = 28.0,
+) -> dict[str, Any]:
+    """Solve binocular gaze and stage every related FACS control once.
+
+    Importing the canonical authoring solver lazily keeps ordinary graph startup
+    light while ensuring preview and packaged-graph semantics cannot drift.
+    The operation owns the directional eye controls for the requested rig; it
+    clears their opposing directions before applying the new target.
+    """
+
+    from tech_connector.game_engine.authoring.facial_performance_service import (
+        eye_gaze_facs_controls,
+        solve_eye_gaze,
+    )
+
+    rig_id = str(rig).strip()
+    if not rig_id:
+        raise ValueError("Facial Look At needs a rig id.")
+    solution = solve_eye_gaze(
+        (float(left_x), float(left_y), float(left_z)),
+        (float(right_x), float(right_y), float(right_z)),
+        (float(target_x), float(target_y), float(target_z)),
+        maximum_yaw=float(maximum_yaw), maximum_pitch=float(maximum_pitch),
+    )
+    evaluation = eye_gaze_facs_controls(solution)
+    controls = context.metadata.setdefault("facial_controls", {}).setdefault(rig_id, {})
+    for side in ("L", "R"):
+        for direction in ("in", "out", "up", "down"):
+            controls[f"eye_look_{direction}_{side}"] = 0.0
+    controls.update(evaluation["generated_controls"])
+    # Replace one bounded diagnostic row per rig instead of accumulating a
+    # per-frame history in long editor or packaged-player sessions.
+    context.metadata.setdefault("facial_gaze", {})[rig_id] = {
+        "target": [float(target_x), float(target_y), float(target_z)],
+        "focus_distance": float(solution["focus_distance"]),
+        "near_focus": bool(solution["near_focus"]),
+        "controls": dict(evaluation["generated_controls"]),
+    }
+    return context.metadata["facial_gaze"][rig_id]
+
+
 def _play_audio(*, context: GraphExecutionContext, asset: str) -> None:
     audio_asset = str(asset).strip()
     if not audio_asset:
         raise GraphExecutionError("audio_asset_required", "Play Audio needs an audio asset.", operation="audio.play")
     context.events.append({"event": "Audio", "payload": {"asset": audio_asset}, "authority": context.authority})
+
+
+def _present_event_fx(
+    *, context: GraphExecutionContext, event_prefix: str, audio_asset: str,
+    effect_asset: str, target: str, red: float = 1.0, green: float = 1.0,
+    blue: float = 1.0, duration: float = 0.4, size: float = 0.18,
+) -> None:
+    """Declare event-driven native presentation feedback for reference execution."""
+
+    if not str(event_prefix).strip() or not str(effect_asset).strip():
+        raise GraphExecutionError(
+            "presentation_binding_required",
+            "Event feedback needs an event prefix and effect asset.",
+            operation="presentation.event_fx",
+        )
+    context.events.append({
+        "event": "PresentationBinding",
+        "payload": {
+            "event_prefix": str(event_prefix), "audio_asset": str(audio_asset),
+            "effect_asset": str(effect_asset), "target": str(target),
+            "color": [float(red), float(green), float(blue)],
+            "duration": max(0.01, float(duration)), "size": max(0.01, float(size)),
+        },
+        "authority": context.authority,
+    })
 
 
 def _request_save(*, context: GraphExecutionContext) -> None:

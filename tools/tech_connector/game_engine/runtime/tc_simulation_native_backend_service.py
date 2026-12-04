@@ -206,7 +206,12 @@ def execute_native_cpu(compiled: Any, world: Any, dt: float) -> dict[str, Any]:
     )
     if not reused_resident_state:
         buffers.upload(world)
-    constraint_buffers.upload(world, force=not reused_resident_state)
+    # Constraint topology and parameters are independent from particle-buffer
+    # residency.  ``upload`` already fingerprints both, so forcing a complete
+    # set of NumPy allocations for every effect tick only duplicates immutable
+    # soft-body data.  Mutable XPBD state is reset by ``begin_substep`` and
+    # downloaded explicitly after the solve.
+    constraint_buffers.upload(world)
     timings["buffer_upload"] = (time.perf_counter() - uploaded) * 1000.0
 
     solved = time.perf_counter()
@@ -259,9 +264,13 @@ def execute_native_cpu(compiled: Any, world: Any, dt: float) -> dict[str, Any]:
 
     surface_started = time.perf_counter()
     surface_outputs: dict[str, Any] = {}
+    surface_resolution = {
+        "retro": 16, "mobile": 20, "toony": 24, "stylized": 24,
+        "realtime": 28, "photoreal": 32, "cinematic": 48,
+    }.get(str(compiled.profile.name).lower(), 32)
     for surface_index, surface in enumerate(world.deformable_surfaces):
         surface.step(float(dt))
-        patch = surface.mesh_patch(rows=32, columns=32)
+        patch = surface.mesh_patch(rows=surface_resolution, columns=surface_resolution)
         surface_outputs[f"ocean_surface_{surface_index}"] = patch
     if surface_outputs:
         world._native_surface_outputs = surface_outputs

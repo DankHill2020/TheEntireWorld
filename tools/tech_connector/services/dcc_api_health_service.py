@@ -32,6 +32,14 @@ def dcc_api_health_status() -> dict[str, Any]:
         wrapper_count = len(wrappers.get(host) or [])
         declared = int(operation.get("declared_operation_count") or 0)
         executable = int(operation.get("executable_operation_count") or 0)
+        delegated = sum(
+            len(row.get("delegated_operations") or ())
+            for row in operation.get("departments") or () if isinstance(row, dict)
+        )
+        missing = sum(
+            len(row.get("missing_operations") or ())
+            for row in operation.get("departments") or () if isinstance(row, dict)
+        )
         detailed = int(native.get("detailed_reference_count") or 0)
         entry_points = int(native.get("entry_point_count") or 0)
         if detailed and wrapper_count and executable:
@@ -60,6 +68,9 @@ def dcc_api_health_status() -> dict[str, Any]:
             "wrapper_function_count": wrapper_count,
             "declared_operation_count": declared,
             "executable_operation_count": executable,
+            "user_delegated_operation_count": delegated,
+            "missing_operation_count": missing,
+            "covered_operation_count": executable + delegated,
             "operation_status": operation.get("status") or "unregistered",
             "limitations": list(operation.get("limitations") or []),
             "live_qualification_required": bool(executable),
@@ -79,6 +90,9 @@ def dcc_api_health_status() -> dict[str, Any]:
             "wrapper_function_count": sum(row["wrapper_function_count"] for row in hosts.values()),
             "declared_operation_count": sum(row["declared_operation_count"] for row in hosts.values()),
             "executable_operation_count": sum(row["executable_operation_count"] for row in hosts.values()),
+            "user_delegated_operation_count": sum(row["user_delegated_operation_count"] for row in hosts.values()),
+            "missing_operation_count": sum(row["missing_operation_count"] for row in hosts.values()),
+            "covered_operation_count": sum(row["covered_operation_count"] for row in hosts.values()),
             "incomplete_hosts": [host for host, row in hosts.items() if not row["available"]],
         },
     }

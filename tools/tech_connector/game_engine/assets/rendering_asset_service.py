@@ -12,6 +12,7 @@ from typing import Any, Mapping
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
+from tech_connector.game_engine.runtime.rendering_product_runtime_service import execute_rendering_product
 
 
 RENDERING_ASSET_SCHEMA = "tech_connector.rendering_asset.v1"
@@ -143,6 +144,14 @@ class RenderingAssetService:
             extension=".tcrender",
         )
 
+    def execute(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Execute the portable runtime behavior represented by this rendering product."""
+        record = self._require(asset_id)
+        errors = [issue.message for issue in self.validate(asset_id) if issue.severity == "error"]
+        if errors:
+            raise ValueError("Rendering asset is not executable: " + " ".join(errors))
+        return execute_rendering_product(record.asset_type, self.properties(asset_id), context)
+
     def rebuild_dependencies(self, asset_id: str) -> tuple[tuple[str, str], ...]:
         record = self._require(asset_id)
         return self._register_dependencies(record, self.properties(asset_id))
@@ -170,7 +179,7 @@ class RenderingAssetService:
                 candidate = str(value.get("asset_id") or "") if isinstance(value, Mapping) else str(value)
                 if candidate: candidates.append((candidate, kind))
         for row in dict(values.get("channels") or {}).values():
-            candidate = str(row.get("asset_id") or "") if isinstance(row, Mapping) else str(row)
+            candidate = str(row.get("asset_id") or "") if isinstance(row, Mapping) else (str(row) if isinstance(row, str) else "")
             if candidate: candidates.append((candidate, "channel_source"))
         for row in values.get("entries") or ():
             if isinstance(row, Mapping) and row.get("asset_id"):

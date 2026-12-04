@@ -14,6 +14,7 @@ from typing import Any, Mapping
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
+from tech_connector.game_engine.runtime.media_production_runtime_service import execute_media_production
 
 
 MEDIA_PRODUCTION_SCHEMA = "tech_connector.media_production.v1"
@@ -119,6 +120,14 @@ class MediaProductionAssetService:
             result["rgb"] = [sum(float(matrix[row][column]) * rgb[column] for column in range(3)) + float(offset[row]) for row in range(3)]
         else: result["properties"] = deepcopy(values)
         return result
+
+    def execute(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Execute the asset's portable timing, optical, color or compositing contract."""
+        record = self._require(asset_id)
+        issues = [item.message for item in self.validate(asset_id) if item.severity == "error"]
+        if issues:
+            raise ValueError("Media production asset is not executable: " + " ".join(issues))
+        return execute_media_production(record.asset_type, self.properties(asset_id), context)
 
     def cook(self, asset_id: str, *, platform: str = "desktop", quality: str = "high") -> DerivedArtifact:
         record = self._require(asset_id); issues = self.validate(asset_id); errors = [item.message for item in issues if item.severity == "error"]

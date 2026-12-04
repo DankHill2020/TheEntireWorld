@@ -1,0 +1,6 @@
+{
+  "schema": "tech_connector.effect_system.v1",
+  "effect_id": "versus_impact_fx_v1",
+  "emitters": [{"id": "hit_flash", "shape": "disc", "count": 18, "lifetime": [0.06, 0.22], "color": [1.0, 0.82, 0.22, 1.0], "size": [0.08, 0.24], "velocity": [2.0, 7.0]}],
+  "renderers": [{"type": "sprite", "blend": "additive", "soft_particles": false}]
+}

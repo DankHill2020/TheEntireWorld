@@ -285,6 +285,7 @@ class EditorDiffWidget(QWidget):
         self.current_path = ""
         self.is_populating = False
         self.validation_evidence = []
+        self.validation_evidence_failed = False
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -504,6 +505,7 @@ class EditorDiffWidget(QWidget):
                 "base_proposed": proposed,
                 "included": bool(item.get("included", True)),
                 "validation": list(item.get("validation") or []),
+                "validation_profile": str(item.get("validation_profile") or ""),
                 "selected_hunks": set(),
                 "hunks_initialized": False,
             }
@@ -709,12 +711,24 @@ class EditorDiffWidget(QWidget):
             if isinstance(item, str)
             and any(token in item.lower() for token in ("failed", "error", "blocked"))
         ]
-        self.accept_btn.setEnabled(selected > 0 and not failures)
-        self.repair_btn.setEnabled(bool(failures or evidence_failures))
+        evidence_blocked = bool(
+            self.validation_evidence_failed or evidence_failures
+        )
+        self.accept_btn.setEnabled(selected > 0 and not failures and not evidence_blocked)
+        self.repair_btn.setEnabled(bool(failures or evidence_blocked))
         if failures:
             self.validation_summary.setText(
                 f"{selected} file(s) selected. Blocking syntax findings: "
                 + " | ".join(failures[:4])
+            )
+            self.validation_summary.setStyleSheet(
+                "color: #ffb3b3; background: #2a1111; border: 1px solid #7a2222; padding: 6px;"
+            )
+        elif evidence_blocked:
+            evidence = " | ".join(str(item) for item in self.validation_evidence[:6])
+            self.validation_summary.setText(
+                f"{selected} file(s) selected. Apply is blocked by validation: "
+                + (evidence or "Validation did not pass.")
             )
             self.validation_summary.setStyleSheet(
                 "color: #ffb3b3; background: #2a1111; border: 1px solid #7a2222; padding: 6px;"
@@ -744,6 +758,12 @@ class EditorDiffWidget(QWidget):
                 rows.insert(0, summary)
         else:
             rows = list(evidence or [])
+        self.validation_evidence_failed = bool(
+            isinstance(evidence, dict) and evidence.get("errors")
+        ) or any(
+            isinstance(item, dict) and item.get("ok") is False
+            for item in rows
+        )
         self.validation_evidence = [str(item) for item in rows if str(item).strip()]
         self.validate_all_changes()
 

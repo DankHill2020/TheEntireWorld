@@ -25,14 +25,6 @@
         "blender"
       ]
     },
-    "blender_lab": {
-      "type": "stdio",
-      "command": "C:\\depot\\tools\\.venv\\Scripts\\python.exe",
-      "args": [
-        "-m",
-        "tech_connector.services.blender_lab_mcp_launcher"
-      ]
-    },
     "houdini": {
       "type": "stdio",
       "command": "C:\\depot\\tools\\.venv\\Scripts\\python.exe",
@@ -105,13 +97,6 @@
         "godot"
       ]
     },
-    "unreal": {
-      "type": "stdio",
-      "command": "C:\\depot\\tools\\.venv\\Scripts\\python.exe",
-      "args": [
-        "C:\\depot\\tools\\tech_connector\\bridges\\unreal\\unreal_mcp_server.py"
-      ]
-    },
     "epic_unreal": {
       "type": "remote",
       "url": "http://127.0.0.1:8000/mcp"
@@ -127,6 +112,21 @@
         "mcp",
         "--exclude-tools",
         "eval"
+      ]
+    },
+    "blender_lab": {
+      "type": "stdio",
+      "command": "C:\\depot\\tools\\.venv\\Scripts\\python.exe",
+      "args": [
+        "-m",
+        "tech_connector.services.blender_lab_mcp_launcher"
+      ]
+    },
+    "unreal": {
+      "type": "stdio",
+      "command": "C:\\depot\\tools\\.venv\\Scripts\\python.exe",
+      "args": [
+        "C:\\depot\\tools\\tech_connector\\bridges\\unreal\\unreal_mcp_server.py"
       ]
     }
   }

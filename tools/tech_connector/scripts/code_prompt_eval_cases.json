@@ -49,5 +49,35 @@
     "expected_routes": ["target_discovery", "dcc_execute"],
     "expected_mutation_scope": "project_code_mutation",
     "expected_requires_confirmation": true
+  },
+  {
+    "id": "native_fighting_template",
+    "category": "engine_workflow",
+    "prompt": "Create a fighting game template named Arena",
+    "max_ms": 600,
+    "expected_routes": ["native_engine_capability"],
+    "expected_provider": "tech_connector",
+    "expected_mutation_scope": "asset_mutation",
+    "expected_requires_confirmation": true
+  },
+  {
+    "id": "native_competitive_readiness",
+    "category": "engine_workflow",
+    "prompt": "What is missing before this game is production ready?",
+    "max_ms": 600,
+    "expected_routes": ["native_engine_capability"],
+    "expected_provider": "tech_connector",
+    "expected_mutation_scope": "read_only",
+    "expected_requires_confirmation": false
+  },
+  {
+    "id": "native_launch_readiness_audit",
+    "category": "engine_workflow",
+    "prompt": "Run launch readiness for the current game project",
+    "max_ms": 600,
+    "expected_routes": ["native_engine_capability"],
+    "expected_provider": "tech_connector",
+    "expected_mutation_scope": "read_only",
+    "expected_requires_confirmation": false
   }
 ]

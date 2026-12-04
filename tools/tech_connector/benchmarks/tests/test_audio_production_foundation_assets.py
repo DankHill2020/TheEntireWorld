@@ -21,7 +21,7 @@ class AudioProductionFoundationAssetTests(unittest.TestCase):
     def test_complete_wave_has_schema_editor_api_and_ux(self) -> None:
         with TemporaryDirectory() as directory:
             api = TCEditorAPI(Path(directory)); registry = builtin_asset_type_registry()
-            self.assertEqual(len(registry.all()), 265)
+            self.assertEqual(len(registry.all()), 267)
             self.assertEqual(len(registry.all(family="Audio")), 17)
             self.assertEqual(len(AUDIO_PRODUCTION_TYPES), 12)
             for index, type_id in enumerate(sorted(AUDIO_PRODUCTION_TYPES)):

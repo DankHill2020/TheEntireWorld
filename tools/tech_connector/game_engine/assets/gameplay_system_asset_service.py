@@ -27,6 +27,7 @@ GAMEPLAY_SYSTEM_TYPES = frozenset({
     "tc.inventory_definition", "tc.item_definition", "tc.loot_table",
     "tc.save_game_schema", "tc.difficulty_profile", "tc.camera_mode",
     "tc.interaction_definition", "tc.damage_type", "tc.localization_data_table",
+    "tc.combat_damage_profile",
 })
 
 
@@ -88,6 +89,88 @@ class GameplaySystemAssetService:
         self._register_dependencies(record, properties)
         return properties
 
+    def assign_loadout_slot(
+        self, asset_id: str, slot_id: str, content_asset_id: str, *, quantity: int = 1,
+    ) -> dict[str, Any]:
+        """Assign an item or ability to a named inventory/loadout slot."""
+
+        record = self._require(asset_id)
+        if record.asset_type != "tc.inventory_definition":
+            raise ValueError(f"Loadout assignments require an inventory definition: {asset_id}")
+        content = self._require(content_asset_id)
+        if content.asset_type not in {"tc.item_definition", "tc.gameplay_ability"}:
+            raise ValueError("Inventory slots accept item definitions or gameplay abilities.")
+        values = self.properties(asset_id)
+        slot = self._loadout_slots(values).get(str(slot_id))
+        if slot is None:
+            raise ValueError(f"Inventory slot does not exist: {slot_id}")
+        content_kind = self._validate_loadout_content(slot, content)
+        assignments = [
+            dict(row) for row in values.get("assignments") or ()
+            if isinstance(row, Mapping) and str(row.get("slot_id") or "") != str(slot_id)
+        ]
+        assignments.append({
+            "slot_id": str(slot_id), "asset_id": content.asset_id,
+            "kind": content_kind, "quantity": max(1, int(quantity)),
+        })
+        return self.update(asset_id, {"assignments": assignments})
+
+    def clear_loadout_slot(self, asset_id: str, slot_id: str) -> dict[str, Any]:
+        values = self.properties(asset_id)
+        if str(slot_id) not in self._loadout_slots(values):
+            raise ValueError(f"Inventory slot does not exist: {slot_id}")
+        assignments = [
+            dict(row) for row in values.get("assignments") or ()
+            if isinstance(row, Mapping) and str(row.get("slot_id") or "") != str(slot_id)
+        ]
+        return self.update(asset_id, {"assignments": assignments})
+
+    def swap_loadout_slots(self, asset_id: str, first_slot_id: str, second_slot_id: str) -> dict[str, Any]:
+        """Swap two assignments without changing the item or ability assets."""
+
+        values = self.properties(asset_id)
+        slots = self._loadout_slots(values)
+        first, second = str(first_slot_id), str(second_slot_id)
+        if first not in slots or second not in slots:
+            missing = first if first not in slots else second
+            raise ValueError(f"Inventory slot does not exist: {missing}")
+        assignments = [dict(row) for row in values.get("assignments") or () if isinstance(row, Mapping)]
+        by_slot = {str(row.get("slot_id") or ""): row for row in assignments}
+        for source, destination in ((first, second), (second, first)):
+            row = by_slot.get(source)
+            if row is None:
+                continue
+            content = self._require(str(row.get("asset_id") or ""))
+            self._validate_loadout_content(slots[destination], content)
+        for row in assignments:
+            current = str(row.get("slot_id") or "")
+            if current == first:
+                row["slot_id"] = second
+            elif current == second:
+                row["slot_id"] = first
+        return self.update(asset_id, {"assignments": assignments})
+
+    @staticmethod
+    def _loadout_slots(values: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
+        result: dict[str, dict[str, Any]] = {}
+        for key in ("slots", "quick_slots", "ability_slots"):
+            for row in values.get(key) or ():
+                if isinstance(row, Mapping) and str(row.get("id") or ""):
+                    result[str(row["id"])] = dict(row)
+        return result
+
+    def _validate_loadout_content(self, slot: Mapping[str, Any], content) -> str:
+        if content.asset_type not in {"tc.item_definition", "tc.gameplay_ability"}:
+            raise ValueError("Inventory slots accept item definitions or gameplay abilities.")
+        content_kind = "ability" if content.asset_type == "tc.gameplay_ability" else "item"
+        category = content_kind
+        if content_kind == "item":
+            category = str(self.properties(content.asset_id).get("category") or "item").casefold()
+        accepts = {str(value).casefold() for value in slot.get("accepts") or ()}
+        if accepts and content_kind not in accepts and category not in accepts and "any" not in accepts:
+            raise ValueError(f"{slot.get('id', 'slot')} does not accept {category} assets.")
+        return content_kind
+
     def validate(self, asset_id: str) -> list[GameplaySystemIssue]:
         record = self._require(asset_id)
         values = self.properties(asset_id)
@@ -106,7 +189,8 @@ class GameplaySystemAssetService:
             "tc.item_definition": ("item_id", "max_stack"), "tc.loot_table": ("entries", "rolls"),
             "tc.save_game_schema": ("version", "fields"), "tc.difficulty_profile": ("scalar",),
             "tc.camera_mode": ("projection", "field_of_view"), "tc.interaction_definition": ("prompt",),
-            "tc.damage_type": ("multiplier",), "tc.localization_data_table": ("source_locale", "locales", "entries"),
+            "tc.damage_type": ("multiplier",), "tc.combat_damage_profile": ("profile_id", "maximum_health", "body_zones"),
+            "tc.localization_data_table": ("source_locale", "locales", "entries"),
         }[record.asset_type]
         for key in required:
             if values.get(key) in (None, "", [], {}):
@@ -134,11 +218,76 @@ class GameplaySystemAssetService:
             numeric_key = {"tc.inventory_definition": "capacity", "tc.item_definition": "max_stack", "tc.loot_table": "rolls"}[record.asset_type]
             if int(values.get(numeric_key, 0)) < 1:
                 issues.append(GameplaySystemIssue("error", "positive_count", f"{numeric_key} must be at least 1.", numeric_key))
+        if record.asset_type == "tc.inventory_definition":
+            slots = self._loadout_slots(values)
+            slot_rows = [
+                row for key in ("slots", "quick_slots", "ability_slots")
+                for row in values.get(key) or () if isinstance(row, Mapping)
+            ]
+            slot_ids = [str(row.get("id") or "") for row in slot_rows]
+            if any(not value for value in slot_ids) or len(slot_ids) != len(set(slot_ids)):
+                issues.append(GameplaySystemIssue(
+                    "error", "inventory_slot_ids", "Inventory slot IDs must be unique and non-empty.", "slots",
+                ))
+            assigned_slots: set[str] = set()
+            for row in values.get("assignments") or ():
+                if not isinstance(row, Mapping):
+                    issues.append(GameplaySystemIssue("error", "inventory_assignment", "Loadout assignments must be objects.", "assignments"))
+                    continue
+                slot_id = str(row.get("slot_id") or "")
+                if slot_id not in slots:
+                    issues.append(GameplaySystemIssue("error", "inventory_assignment_slot", f"Unknown loadout slot: {slot_id}", slot_id))
+                elif slot_id in assigned_slots:
+                    issues.append(GameplaySystemIssue("error", "inventory_assignment_duplicate", f"Slot is assigned more than once: {slot_id}", slot_id))
+                assigned_slots.add(slot_id)
+                content = self.database.asset(str(row.get("asset_id") or ""))
+                if content is not None and slot_id in slots:
+                    try:
+                        self._validate_loadout_content(slots[slot_id], content)
+                    except ValueError as exc:
+                        issues.append(GameplaySystemIssue("error", "inventory_assignment_type", str(exc), slot_id))
+                if int(row.get("quantity", 1) or 0) < 1:
+                    issues.append(GameplaySystemIssue("error", "inventory_assignment_quantity", "Loadout quantity must be at least 1.", slot_id))
+            active = str(values.get("active_quick_slot") or "")
+            quick_ids = {str(row.get("id") or "") for row in values.get("quick_slots") or () if isinstance(row, Mapping)}
+            if active and active not in quick_ids:
+                issues.append(GameplaySystemIssue("error", "active_quick_slot", f"Unknown active quick slot: {active}", active))
+        if record.asset_type == "tc.item_definition":
+            if str(values.get("pickup_mode") or "interact") not in {"interact", "automatic"}:
+                issues.append(GameplaySystemIssue(
+                    "error", "pickup_mode", "pickup_mode must be interact or automatic.", "pickup_mode",
+                ))
+            reduction = float(values.get("damage_reduction", 0.0) or 0.0)
+            if not 0.0 <= reduction <= 0.95:
+                issues.append(GameplaySystemIssue(
+                    "error", "damage_reduction", "damage_reduction must be between 0 and 0.95.",
+                    "damage_reduction",
+                ))
         if record.asset_type == "tc.loot_table":
             if any(float(row.get("weight", 0.0)) <= 0.0 for row in values.get("entries") or () if isinstance(row, Mapping)):
                 issues.append(GameplaySystemIssue("error", "loot_weight", "Loot weights must be positive.", "entries"))
         if record.asset_type == "tc.camera_mode" and not 1.0 <= float(values.get("field_of_view", 0.0)) <= 179.0:
             issues.append(GameplaySystemIssue("error", "field_of_view", "Field of view must be between 1 and 179 degrees."))
+        if record.asset_type == "tc.combat_damage_profile":
+            from tech_connector.game_engine.runtime.tc_combat_damage_service import (
+                damage_profile_from_mapping, validate_damage_profile,
+            )
+            issues.extend(GameplaySystemIssue(
+                "error", "combat_damage_profile", message, "body_zones",
+                "Assign unique bone patterns and complete sever mesh/cap assets.",
+            ) for message in validate_damage_profile(values))
+            if values.get("hit_volumes"):
+                from tech_connector.game_engine.runtime.tc_combat_hit_volume_service import (
+                    validate_combat_hit_volumes,
+                )
+                try:
+                    volume_messages = validate_combat_hit_volumes(damage_profile_from_mapping(values))
+                except ValueError:
+                    volume_messages = ()  # The profile parser error is already reported above.
+                issues.extend(GameplaySystemIssue(
+                    "error", "combat_hit_volumes", message, "hit_volumes",
+                    "Regenerate the skeleton volumes or resolve duplicate/uncovered mappings.",
+                ) for message in volume_messages)
         issues.extend(GameplaySystemIssue(**row) for row in validate_gameplay_system_document(record.asset_type, values))
         return issues
 
@@ -171,6 +320,35 @@ class GameplaySystemAssetService:
         elif record.asset_type == "tc.damage_type":
             base, resistance = float(context.get("base_damage", 0.0)), float(context.get("resistance", 1.0))
             result["damage"] = base * float(values.get("multiplier", 1.0)) * resistance
+        elif record.asset_type == "tc.combat_damage_profile":
+            from tech_connector.game_engine.runtime.tc_combat_damage_service import (
+                CombatHitResult, CombatantDamageState, damage_profile_from_mapping, resolve_combat_damage,
+            )
+            profile = damage_profile_from_mapping(values)
+            raw_hit = dict(context.get("hit") or {})
+            raw_hit.pop("schema", None)
+            raw_hit.setdefault("attacker_id", "PreviewAttacker"); raw_hit.setdefault("target_id", "PreviewTarget")
+            raw_hit.setdefault("point", (0.0, 1.0, 0.0)); raw_hit.setdefault("normal", (0.0, 1.0, 0.0))
+            raw_hit.setdefault("direction", (0.0, -1.0, 0.0))
+            state = CombatantDamageState.fresh(profile)
+            state.health = float(context.get("health", profile.maximum_health))
+            from tech_connector.game_engine.runtime.tc_combat_presentation_service import (
+                build_combat_presentation_plan,
+            )
+            receipt = resolve_combat_damage(
+                profile, state, CombatHitResult(**raw_hit),
+                float(context.get("base_damage", 10.0)),
+                resistance=float(context.get("resistance", 1.0)),
+                gore_mode=str(context.get("gore_mode") or profile.gore_mode),
+            )
+            result["receipt"] = receipt.to_dict()
+            result["presentation_plan"] = build_combat_presentation_plan(
+                profile, receipt,
+                gore_mode=str(context.get("gore_mode") or profile.gore_mode),
+                active_detached_parts=int(context.get("active_detached_parts", 0)),
+            )
+            from tech_connector.game_engine.runtime.tc_combat_hit_volume_service import combat_hit_volume_preview
+            result["hit_volume_preview"] = combat_hit_volume_preview(profile)
         elif record.asset_type == "tc.environment_query":
             candidates = list(context.get("candidates") or ())
             result["result"] = candidates[:1] if str(values.get("result_mode")) == "best" else candidates

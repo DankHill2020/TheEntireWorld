@@ -6,6 +6,7 @@ import base64
 import array
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass, field, replace
+from functools import lru_cache
 import hashlib
 import json
 import logging
@@ -1836,6 +1837,33 @@ class FederatedSceneLoadWorker(QObject):
 
             promote_curve_parent_controls(document.rig_graph)
             payload: dict[str, Any] = {"document": document, "blobs": blobs}
+            runtime = dict(document.metadata.get("runtime_world") or {})
+            runtime_preview_models: dict[str, Any] = {}
+            preview_sources = []
+            for entity in runtime.get("entities") or ():
+                if not isinstance(entity, dict):
+                    continue
+                render = dict(entity.get("render") or {})
+                source = str(render.get("mesh") or "")
+                if render.get("skin_binding") and Path(source).suffix.casefold() == ".obj" and Path(source).is_file():
+                    preview_sources.append(source)
+            for index, source in enumerate(dict.fromkeys(preview_sources)):
+                try:
+                    self.progress.emit(
+                        14 + int(6 * index / max(1, len(preview_sources))),
+                        f"Loading playable asset {Path(source).name}",
+                    )
+                    stat = Path(source).stat()
+                    runtime_preview_models[source] = _cached_runtime_obj_preview(
+                        source, int(stat.st_mtime_ns), int(stat.st_size),
+                    )
+                except (OSError, ValueError, IndexError):
+                    # A corrupt optional preview must not make the authored
+                    # level impossible to open. The UI retains its bounded LOD
+                    # fallback and reports the source through normal asset QA.
+                    continue
+            if runtime_preview_models:
+                payload["runtime_preview_models"] = runtime_preview_models
             snapshot_blob = str(document.metadata.get("tc_native_scene_snapshot_blob") or "")
             if snapshot_blob:
                 self.progress.emit(18, "Reading embedded scene")
@@ -1869,6 +1897,17 @@ class FederatedSceneLoadWorker(QObject):
             self.finished.emit(True, payload, "", (time.perf_counter() - started) * 1000.0)
         except Exception as exc:
             self.finished.emit(False, {}, str(exc), (time.perf_counter() - started) * 1000.0)
+
+
+@lru_cache(maxsize=4)
+def _cached_runtime_obj_preview(
+    source: str, _mtime_ns: int, _size: int,
+) -> Any:
+    """Keep unchanged playable meshes hot across level reloads."""
+
+    from tech_connector.ui.dcc_viewer.mesh_painter.geometry import FBXMeshModel
+
+    return FBXMeshModel.from_obj(source)
 
 
 class DccSceneRestoreWorker(QObject):

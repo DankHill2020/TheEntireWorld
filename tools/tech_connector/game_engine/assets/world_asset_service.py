@@ -42,6 +42,7 @@ WORLD_ASSET_TYPES = frozenset({
     "tc.terrain", "tc.foliage_type", "tc.biome", "tc.navigation_mesh",
     "tc.lighting_scenario", "tc.data_layer", "tc.hlod_layer", "tc.world_partition",
 }) | WORLD_PRODUCT_TYPES
+WORLD_EXECUTABLE_TYPES = WORLD_ASSET_TYPES
 
 
 @dataclass(frozen=True)
@@ -249,6 +250,16 @@ class WorldAssetService:
             metadata={"platform": platform, "quality": quality, "type_id": record.asset_type},
             extension=extension,
         )
+
+    def execute(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        """Evaluate portable world-product behavior without a viewport session."""
+        from tech_connector.game_engine.runtime.world_product_runtime_service import execute_world_product
+
+        record, _payload = self._load(asset_id)
+        runtime = deepcopy(dict(context or {}))
+        if record.asset_type in {"tc.terrain", "tc.biome"}:
+            runtime["generated_preview"] = self.build_preview(asset_id, maximum_resolution=int(runtime.get("maximum_resolution", 65)))
+        return execute_world_product(record.asset_type, self.properties(asset_id), runtime)
 
     def _load(self, asset_id: str):
         record = self.database.asset(asset_id)
@@ -763,7 +774,7 @@ def _unique_issues(issues: Sequence[WorldAssetIssue]) -> list[WorldAssetIssue]:
 
 
 __all__ = [
-    "WORLD_ASSET_SCHEMA", "WORLD_RUNTIME_SCHEMA", "WORLD_ASSET_TYPES", "WORLD_PRODUCT_TYPES", "WorldAssetIssue",
+    "WORLD_ASSET_SCHEMA", "WORLD_RUNTIME_SCHEMA", "WORLD_ASSET_TYPES", "WORLD_PRODUCT_TYPES", "WORLD_EXECUTABLE_TYPES", "WorldAssetIssue",
     "WorldAssetService", "biome_defaults", "compile_world_payload", "data_layer_defaults",
     "defaults_for_world_asset", "foliage_type_defaults", "hlod_layer_defaults",
     "lighting_scenario_defaults", "navigation_mesh_defaults", "terrain_defaults",

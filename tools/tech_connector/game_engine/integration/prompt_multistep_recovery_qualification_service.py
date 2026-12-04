@@ -53,7 +53,12 @@ def qualify_prompt_multistep_recovery(
     code_outputs = [Path(value) for value in result.get("code_outputs") or ()]
     tasks = {
         "repository_index_and_dependency_trace": any("dependency graph" in line.casefold() for line in completed.stdout.splitlines()),
-        "exact_plan_approval_boundary": any("Awaiting approval" in row for row in timeline) and any("Approving the exact" in row for row in timeline),
+        "single_apply_approval_boundary": bool(
+            result.get("preview_ready")
+            and not any("Awaiting approval" in row for row in timeline)
+            and not any("Approving the exact persisted implementation plan" in row for row in timeline)
+            and "project files have not been saved" in response
+        ),
         "multi_file_production_and_test_change": result.get("change_count") == 2 and len(code_outputs) == 2,
         "failure_driven_iterative_repair": (
             any("blocked runtime execution" in row for row in timeline)

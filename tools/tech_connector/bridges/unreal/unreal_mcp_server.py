@@ -29,6 +29,11 @@ from tech_connector.services.unreal.unreal_operation_service import (
     operation_catalog,
 )
 from tech_connector.services.unreal.unreal_cpp_wrapper_service import create_unreal_cpp_wrapper_plan
+from tech_connector.services.unreal.unreal_action_surface_service import (
+    search_unreal_actions,
+    unreal_action_schema as build_unreal_action_schema,
+    unreal_action_surface_summary,
+)
 from tech_connector.services.host_mcp_facade_service import (
     HostMcpFacade,
     MUTATION_ENV,
@@ -145,6 +150,85 @@ def unreal_operation_schema(operation_key: str) -> str:
         "operation": row,
         "error": "" if row is not None else f"Unknown Unreal operation: {requested}",
     })
+
+
+@mcp.tool()
+def unreal_action_surface() -> str:
+    """Summarize the complete Unreal surface: typed operations, verified tools, plugin functions, capabilities, and native APIs."""
+    return _json(unreal_action_surface_summary())
+
+
+@mcp.tool()
+def unreal_action_search(
+    query: str = "",
+    kinds: list[str] | None = None,
+    domain: str = "",
+    mutates_project: bool | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> str:
+    """Search every known Unreal action layer instead of only the curated typed-operation registry."""
+    return _json(search_unreal_actions(
+        query,
+        kinds=kinds or (),
+        domain=domain,
+        mutates_project=mutates_project,
+        limit=limit,
+        offset=offset,
+    ))
+
+
+@mcp.tool()
+def unreal_action_schema(name: str) -> str:
+    """Resolve one Unreal action and report its exact contract and safe execution route."""
+    return _json(build_unreal_action_schema(name))
+
+
+@mcp.tool()
+def unreal_run_action(
+    name: str,
+    args: list | None = None,
+    params: dict | None = None,
+    timeout: float = 60,
+    approved: bool = False,
+) -> str:
+    """Run a resolved Unreal action through its typed, indexed-tool, native-API, or guarded raw route."""
+    schema = build_unreal_action_schema(name)
+    if not schema.get("ok"):
+        return _json(schema)
+    action = dict(schema.get("action") or {})
+    section = str(schema.get("section") or "")
+    function = str(action.get("function") or action.get("python_call") or "")
+    values = dict(params or {})
+    if section == "operations":
+        return _json(_facade.run_operation(
+            str(action.get("name") or name), values,
+            approved=approved, timeout=timeout,
+        ))
+    if section == "unreal_tools_functions":
+        return _json(_facade.run_indexed_tool(
+            function, args or [], values,
+            approved=approved, timeout=timeout,
+        ))
+    if section == "base_unreal_python_api":
+        return _json(_facade.run_native_api(
+            function, args or [], values,
+            approved=approved, timeout=timeout,
+        ))
+    operation_alias = str(action.get("operation") or "")
+    if operation_alias:
+        return _json(_facade.run_operation(
+            operation_alias, values,
+            approved=approved, timeout=timeout,
+        ))
+    raw_function = str(action.get("python_call") or function).split("(", 1)[0]
+    return unreal_call(
+        raw_function,
+        args=args or [],
+        kwargs=values,
+        timeout=timeout,
+        approved=approved,
+    )
 
 
 @mcp.tool()

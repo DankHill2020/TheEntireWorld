@@ -76,5 +76,3 @@ def test_fk_finger_shapes_are_hidden_by_default_from_hand_switch():
             True,
         ),
     ]
-
-

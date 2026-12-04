@@ -3055,34 +3055,33 @@ def validate_implementation_plan_completeness(
                 if isinstance(chunk.get("declaration_contract"), Mapping)
                 else {}
             )
-            has_existing_callable_contract = False
-            if bool(chunk.get("existing_declaration")):
-                for raw_signature in declaration_contract.get(
-                    "callable_signatures"
-                ) or []:
-                    signature = re.sub(
-                        r"\)\s*:\s*->\s*",
-                        ") -> ",
-                        str(raw_signature).strip(),
-                    ).rstrip(":").strip()
-                    try:
-                        parsed_signature = ast.parse(
-                            signature + ":\n    pass"
-                        )
-                    except SyntaxError:
-                        continue
-                    if (
-                        len(parsed_signature.body) == 1
-                        and isinstance(
-                            parsed_signature.body[0],
-                            (ast.FunctionDef, ast.AsyncFunctionDef),
-                        )
-                    ):
-                        has_existing_callable_contract = True
-                        break
+            has_callable_contract = False
+            for raw_signature in declaration_contract.get(
+                "callable_signatures"
+            ) or []:
+                signature = re.sub(
+                    r"\)\s*:\s*->\s*",
+                    ") -> ",
+                    str(raw_signature).strip(),
+                ).rstrip(":").strip()
+                try:
+                    parsed_signature = ast.parse(
+                        signature + ":\n    pass"
+                    )
+                except SyntaxError:
+                    continue
+                if (
+                    len(parsed_signature.body) == 1
+                    and isinstance(
+                        parsed_signature.body[0],
+                        (ast.FunctionDef, ast.AsyncFunctionDef),
+                    )
+                ):
+                    has_callable_contract = True
+                    break
             if (
                 bool(evidence_contract.get("requires_callable_evidence"))
-                and not has_existing_callable_contract
+                and not has_callable_contract
                 and not any(
                     bool(item.get("selected_for_generation"))
                     and str(item.get("signature") or "")

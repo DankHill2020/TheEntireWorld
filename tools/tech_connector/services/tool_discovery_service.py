@@ -520,6 +520,11 @@ def list_internal_functions(
                 scanned_paths.add(path_key)
                 scanned += 1
                 all_funcs.extend(extract_symbols_from_file(path))
+                if max_files is None and scanned % 12 == 0:
+                    # Complete background inventories are deliberately low
+                    # priority. Release the interpreter often enough that Qt
+                    # cursor, scroll, and tab events remain immediate.
+                    time.sleep(0.002)
             
     return all_funcs
 

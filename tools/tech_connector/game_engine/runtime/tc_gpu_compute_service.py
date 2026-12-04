@@ -177,8 +177,10 @@ class NativeD3D11ParticleCompute:
             session_handle,
             ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_uint32,
             ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float,
+            ctypes.c_float,
             ctypes.c_uint32,
             ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float,
+            ctypes.c_float,
             ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t,
         ]
         self._library.tc_gpu_session_dispatch_particles.restype = ctypes.c_int
@@ -213,6 +215,12 @@ class NativeD3D11ParticleCompute:
             ctypes.c_char_p, ctypes.c_size_t,
         ]
         self._library.tc_gpu_session_dispatch_self_collision.restype = ctypes.c_int
+        self._library.tc_gpu_session_dispatch_material_neighbors.argtypes = [
+            session_handle, ctypes.c_float, ctypes.c_float, ctypes.c_float,
+            ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float,
+            ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t,
+        ]
+        self._library.tc_gpu_session_dispatch_material_neighbors.restype = ctypes.c_int
         uint_pair_buffer = np.ctypeslib.ndpointer(dtype=np.uint32, ndim=2, flags="C_CONTIGUOUS")
         uint_offset_buffer = np.ctypeslib.ndpointer(dtype=np.uint32, ndim=1, flags="C_CONTIGUOUS")
         self._library.tc_gpu_session_upload_distance_constraints.argtypes = [
@@ -224,6 +232,28 @@ class NativeD3D11ParticleCompute:
             session_handle, ctypes.c_float, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t,
         ]
         self._library.tc_gpu_session_dispatch_distance_constraints.restype = ctypes.c_int
+        uint_vector_buffer = np.ctypeslib.ndpointer(dtype=np.uint32, ndim=1, flags="C_CONTIGUOUS")
+        float_vector_buffer = np.ctypeslib.ndpointer(dtype=np.float32, ndim=1, flags="C_CONTIGUOUS")
+        uint_quad_buffer = np.ctypeslib.ndpointer(dtype=np.uint32, ndim=2, flags="C_CONTIGUOUS")
+        self._library.tc_gpu_session_upload_volume_constraint.argtypes = [
+            session_handle, uint_vector_buffer, float_vector_buffer, ctypes.c_uint32,
+            uint_quad_buffer, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t,
+        ]
+        self._library.tc_gpu_session_upload_volume_constraint.restype = ctypes.c_int
+        self._library.tc_gpu_session_dispatch_volume_constraint.argtypes = [
+            session_handle, ctypes.c_float, ctypes.c_float, ctypes.c_float, ctypes.c_float,
+            ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t,
+        ]
+        self._library.tc_gpu_session_dispatch_volume_constraint.restype = ctypes.c_int
+        self._library.tc_gpu_session_upload_area_constraints.argtypes = [
+            session_handle, uint_quad_buffer, float_buffer, float_buffer, ctypes.c_uint32,
+            uint_offset_buffer, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t,
+        ]
+        self._library.tc_gpu_session_upload_area_constraints.restype = ctypes.c_int
+        self._library.tc_gpu_session_dispatch_area_constraints.argtypes = [
+            session_handle, ctypes.c_float, ctypes.c_uint32, ctypes.c_char_p, ctypes.c_size_t,
+        ]
+        self._library.tc_gpu_session_dispatch_area_constraints.restype = ctypes.c_int
         self._library.tc_gpu_session_distance_constraint_count.argtypes = [session_handle]
         self._library.tc_gpu_session_distance_constraint_count.restype = ctypes.c_uint32
         message = ctypes.create_string_buffer(1024)
@@ -237,6 +267,8 @@ class NativeD3D11ParticleCompute:
         self._closed = False
         self._constraint_signature: tuple[Any, ...] | None = None
         self._physics_field_signature: tuple[Any, ...] | None = None
+        self._volume_constraint_signature: tuple[Any, ...] | None = None
+        self._area_constraint_signature: tuple[Any, ...] | None = None
         self._mesh_bvh_signature: tuple[Any, ...] | None = None
         self.last_telemetry = GpuDispatchTelemetry(
             backend="d3d11", device=self.device_description, session_id=self.session_id
@@ -288,7 +320,8 @@ class NativeD3D11ParticleCompute:
         eligible, reason = gpu_world_eligibility(world)
         if not eligible:
             raise GpuComputeUnavailable(reason)
-        if (getattr(world, "constraints", None) or _d3d11_spatial_fields(world)
+        if (getattr(world, "constraints", None) or getattr(world, "area_constraints", None)
+                or getattr(world, "volume_constraints", None) or _d3d11_spatial_fields(world)
                 or getattr(world, "mesh_colliders", None) or bool(getattr(world, "self_collision", False))):
             return self.dispatch_runtime(world, dt, resident_output=False)
         particles = list(getattr(world, "particles", ()) or ())
@@ -310,6 +343,7 @@ class NativeD3D11ParticleCompute:
             positions, velocities, acceleration=acceleration, dt=float(dt), substeps=max(1, int(world.substeps)),
             collision_plane=_plane_parameters(world),
             collision_sphere=_sphere_parameters(world),
+            collision_adhesion=_material_adhesion(world),
         )
         for index, particle in enumerate(particles):
             particle.position = tuple(float(value) for value in positions[index, :3])
@@ -357,6 +391,16 @@ class NativeD3D11ParticleCompute:
         ):
             constraint_upload = self.upload_resident_distance_constraints(world)
             world._gpu_constraints_dirty = False
+        volume_upload = GpuDispatchTelemetry(backend="d3d11", device=self.device_description)
+        if getattr(world, "volume_constraints", None) and (
+            not reuse or self._volume_constraint_signature is None
+        ):
+            volume_upload = self.upload_resident_volume_constraint(world)
+        area_upload = GpuDispatchTelemetry(backend="d3d11", device=self.device_description)
+        if getattr(world, "area_constraints", None) and (
+            not reuse or self._area_constraint_signature is None
+        ):
+            area_upload = self.upload_resident_area_constraints(world)
         field_upload = GpuDispatchTelemetry(backend="d3d11", device=self.device_description)
         spatial_fields = _d3d11_spatial_fields(world)
         fields_dirty = bool(getattr(world, "_gpu_fields_dirty", False))
@@ -379,6 +423,12 @@ class NativeD3D11ParticleCompute:
             constraint_iterations if constraint_iterations is not None else world.constraint_iterations
         ))
         sub_dt = float(dt) / substep_count
+        material_parameters = _material_neighbor_parameters(world)
+        # Pairwise viscosity/cohesion has no physical effect until two live
+        # particles can interact. Avoid an otherwise empty GPU dispatch for
+        # sparse emitters and during spawn/decay tails; the integration and
+        # collision pass still runs every substep.
+        live_material_particle_count = sum(1 for item in particles if item.alive)
         dispatch_ms = 0.0
         workgroups = 0
         supported_stages: set[str] = set()
@@ -387,15 +437,41 @@ class NativeD3D11ParticleCompute:
             step = self.step_resident(
                 acceleration=_uniform_acceleration(world), dt=sub_dt, substeps=1,
                 collision_plane=_plane_parameters(world), collision_sphere=_sphere_parameters(world),
+                collision_adhesion=_material_adhesion(world),
             )
             dispatch_ms += step.dispatch_ms
             workgroups += step.workgroups
             supported_stages.update(step.supported_stages)
+            if material_parameters is not None and live_material_particle_count >= 2:
+                interaction_scale, viscosity, cohesion, surface_tension, yield_strength = material_parameters
+                maximum_radius = max((float(item.radius) for item in particles if item.alive), default=0.025)
+                material_step = self.step_resident_material_neighbors(
+                    cell_size=max(1.0e-6, maximum_radius * interaction_scale),
+                    dt=sub_dt, interaction_scale=interaction_scale,
+                    viscosity=viscosity, cohesion=cohesion,
+                    surface_tension=surface_tension, yield_strength=yield_strength,
+                    maximum_bucket_visits=len(particles),
+                )
+                dispatch_ms += material_step.dispatch_ms
+                workgroups += material_step.workgroups
+                supported_stages.update(material_step.supported_stages)
             if getattr(world, "constraints", None):
                 constraint_step = self.step_resident_distance_constraints(sub_dt, iteration_count)
                 dispatch_ms += constraint_step.dispatch_ms
                 workgroups += constraint_step.workgroups
                 supported_stages.update(constraint_step.supported_stages)
+            if getattr(world, "volume_constraints", None):
+                volume_step = self.step_resident_volume_constraint(
+                    world.volume_constraints[0], sub_dt, iteration_count,
+                )
+                dispatch_ms += volume_step.dispatch_ms
+                workgroups += volume_step.workgroups
+                supported_stages.update(volume_step.supported_stages)
+            if getattr(world, "area_constraints", None):
+                area_step = self.step_resident_area_constraints(sub_dt, iteration_count)
+                dispatch_ms += area_step.dispatch_ms
+                workgroups += area_step.workgroups
+                supported_stages.update(area_step.supported_stages)
             if mesh_colliders:
                 mesh_step = self.step_resident_mesh_bvh(sub_dt)
                 dispatch_ms += mesh_step.dispatch_ms
@@ -426,10 +502,14 @@ class NativeD3D11ParticleCompute:
         telemetry = GpuDispatchTelemetry(
             backend="d3d11", device=self.device_description, particle_count=len(particles),
             workgroups=workgroups,
-            upload_bytes=(upload.upload_bytes + constraint_upload.upload_bytes + field_upload.upload_bytes
+            upload_bytes=(upload.upload_bytes + constraint_upload.upload_bytes + volume_upload.upload_bytes
+                          + area_upload.upload_bytes
+                          + field_upload.upload_bytes
                           + mesh_upload.upload_bytes),
             readback_bytes=readback.readback_bytes,
-            dispatch_ms=(upload.dispatch_ms + constraint_upload.dispatch_ms + field_upload.dispatch_ms
+            dispatch_ms=(upload.dispatch_ms + constraint_upload.dispatch_ms + volume_upload.dispatch_ms
+                         + area_upload.dispatch_ms
+                         + field_upload.dispatch_ms
                          + mesh_upload.dispatch_ms
                          + dispatch_ms + readback.dispatch_ms),
             gpu_resident=True, synchronized_readback=not resident_output,
@@ -452,6 +532,7 @@ class NativeD3D11ParticleCompute:
         substeps: int = 1,
         collision_plane: tuple[tuple[float, float, float], float, float, float] | None = None,
         collision_sphere: tuple[tuple[float, float, float], float, float, float] | None = None,
+        collision_adhesion: float = 0.0,
     ) -> GpuDispatchTelemetry:
         if self.resident_physics_field_count:
             empty = np.empty((0, 4), dtype=np.float32)
@@ -465,6 +546,7 @@ class NativeD3D11ParticleCompute:
         step = self.step_resident(
             acceleration=acceleration, dt=dt, substeps=substeps,
             collision_plane=collision_plane, collision_sphere=collision_sphere,
+            collision_adhesion=collision_adhesion,
         )
         readback = self.readback_resident(positions, velocities)
         telemetry = GpuDispatchTelemetry(
@@ -685,6 +767,33 @@ class NativeD3D11ParticleCompute:
         self.last_telemetry = telemetry
         return telemetry
 
+    def step_resident_material_neighbors(
+        self, *, cell_size: float, dt: float, interaction_scale: float,
+        viscosity: float, cohesion: float, surface_tension: float,
+        yield_strength: float, maximum_bucket_visits: int = 4096,
+    ) -> GpuDispatchTelemetry:
+        message = ctypes.create_string_buffer(1024)
+        started = time.perf_counter()
+        success = self._library.tc_gpu_session_dispatch_material_neighbors(
+            self.session_id, float(cell_size), float(dt), float(interaction_scale),
+            float(viscosity), float(cohesion), float(surface_tension), float(yield_strength),
+            max(32, int(maximum_bucket_visits)), message, len(message),
+        )
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        if not success:
+            raise GpuComputeUnavailable(message.value.decode("utf-8", errors="replace"))
+        count = self.resident_particle_count
+        buckets = 1 << max(1, (max(2, count * 2) - 1).bit_length())
+        telemetry = GpuDispatchTelemetry(
+            backend="d3d11", device=self.device_description, particle_count=count,
+            workgroups=math.ceil(buckets / WORKGROUP_SIZE) + 2 * math.ceil(count / WORKGROUP_SIZE),
+            dispatch_ms=elapsed_ms, gpu_resident=True, synchronized_readback=False,
+            session_id=self.session_id, supported_stages=("spatial_hash_material_neighbors",),
+            diagnostics=[f"Material-neighbor spatial hash used {buckets} buckets."],
+        )
+        self.last_telemetry = telemetry
+        return telemetry
+
     def step_resident_distance_constraints(
         self, dt: float, iterations: int = 1
     ) -> GpuDispatchTelemetry:
@@ -711,6 +820,121 @@ class NativeD3D11ParticleCompute:
         self.last_telemetry = telemetry
         return telemetry
 
+    def upload_resident_volume_constraint(self, world: Any) -> GpuDispatchTelemetry:
+        constraint = world.volume_constraints[0]
+        indices = np.asarray(constraint.particle_indices, dtype=np.uint32)
+        weights = np.asarray([
+            _particle_constraint_weight(world.particles[int(index)]) for index in indices
+        ], dtype=np.float32)
+        faces = np.zeros((len(constraint.faces), 4), dtype=np.uint32)
+        faces[:, :3] = np.asarray(constraint.faces, dtype=np.uint32)
+        signature = (tuple(map(int, indices)), tuple(tuple(map(int, row[:3])) for row in faces))
+        if signature == self._volume_constraint_signature:
+            return GpuDispatchTelemetry(
+                backend="d3d11", device=self.device_description,
+                particle_count=self.resident_particle_count, gpu_resident=True,
+                synchronized_readback=False, session_id=self.session_id,
+                supported_stages=("volume_constraint",),
+                diagnostics=["Resident volume topology reused."],
+            )
+        message = ctypes.create_string_buffer(1024)
+        started = time.perf_counter()
+        success = self._library.tc_gpu_session_upload_volume_constraint(
+            self.session_id, indices, weights, len(indices), faces, len(faces), message, len(message)
+        )
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        if not success:
+            raise GpuComputeUnavailable(message.value.decode("utf-8", errors="replace"))
+        self._volume_constraint_signature = signature
+        return GpuDispatchTelemetry(
+            backend="d3d11", device=self.device_description,
+            particle_count=self.resident_particle_count,
+            upload_bytes=int(indices.nbytes + weights.nbytes + faces.nbytes),
+            dispatch_ms=elapsed_ms, gpu_resident=True, synchronized_readback=False,
+            session_id=self.session_id, supported_stages=("volume_constraint",),
+            diagnostics=["Uploaded one closed XPBD volume topology."],
+        )
+
+    def step_resident_volume_constraint(
+        self, constraint: Any, dt: float, iterations: int,
+    ) -> GpuDispatchTelemetry:
+        message = ctypes.create_string_buffer(1024)
+        started = time.perf_counter()
+        success = self._library.tc_gpu_session_dispatch_volume_constraint(
+            self.session_id, float(constraint.rest_volume), float(constraint.compliance),
+            float(constraint.pressure), float(dt), max(1, int(iterations)), message, len(message),
+        )
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        if not success:
+            raise GpuComputeUnavailable(message.value.decode("utf-8", errors="replace"))
+        return GpuDispatchTelemetry(
+            backend="d3d11", device=self.device_description,
+            particle_count=self.resident_particle_count,
+            workgroups=3 * max(1, int(iterations)), dispatch_ms=elapsed_ms,
+            gpu_resident=True, synchronized_readback=False, session_id=self.session_id,
+            supported_stages=("volume_constraint",),
+            diagnostics=["Single closed XPBD volume constraint solved on D3D11."],
+        )
+
+    def upload_resident_area_constraints(self, world: Any) -> GpuDispatchTelemetry:
+        constraints = list(world.area_constraints)
+        colors = _area_constraint_graph_colors(constraints)
+        order = [index for color in colors for index in color]
+        indices = np.zeros((len(order), 4), dtype=np.uint32)
+        data = np.zeros((len(order), 4), dtype=np.float32)
+        weights = np.zeros((len(order), 4), dtype=np.float32)
+        for output_index, constraint_index in enumerate(order):
+            item = constraints[constraint_index]
+            members = (int(item.first), int(item.second), int(item.third))
+            indices[output_index, :3] = members
+            data[output_index, :2] = (float(item.rest_area), float(item.compliance))
+            weights[output_index, :3] = [
+                _particle_constraint_weight(world.particles[index]) for index in members
+            ]
+        offsets = np.asarray(
+            [0] + list(np.cumsum([len(color) for color in colors], dtype=np.uint32)), dtype=np.uint32
+        )
+        signature = tuple(
+            (int(item.first), int(item.second), int(item.third), float(item.rest_area), float(item.compliance))
+            for item in constraints
+        )
+        if signature == self._area_constraint_signature:
+            return GpuDispatchTelemetry(backend="d3d11", device=self.device_description,
+                particle_count=self.resident_particle_count, gpu_resident=True,
+                synchronized_readback=False, session_id=self.session_id,
+                supported_stages=("area_constraints",), diagnostics=["Resident area topology reused."])
+        message = ctypes.create_string_buffer(1024); started = time.perf_counter()
+        success = self._library.tc_gpu_session_upload_area_constraints(
+            self.session_id, indices, data, weights, len(order), offsets, len(colors), message, len(message)
+        )
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        if not success:
+            raise GpuComputeUnavailable(message.value.decode("utf-8", errors="replace"))
+        self._area_constraint_signature = signature
+        self._resident_area_color_sizes = tuple(len(color) for color in colors)
+        return GpuDispatchTelemetry(backend="d3d11", device=self.device_description,
+            particle_count=self.resident_particle_count,
+            upload_bytes=int(indices.nbytes + data.nbytes + weights.nbytes + offsets.nbytes),
+            dispatch_ms=elapsed_ms, gpu_resident=True, synchronized_readback=False,
+            session_id=self.session_id, supported_stages=("area_constraints",),
+            diagnostics=[f"Uploaded {len(order)} area constraints in {len(colors)} colors."])
+
+    def step_resident_area_constraints(self, dt: float, iterations: int) -> GpuDispatchTelemetry:
+        message = ctypes.create_string_buffer(1024); started = time.perf_counter()
+        success = self._library.tc_gpu_session_dispatch_area_constraints(
+            self.session_id, float(dt), max(1, int(iterations)), message, len(message)
+        )
+        elapsed_ms = (time.perf_counter() - started) * 1000.0
+        if not success:
+            raise GpuComputeUnavailable(message.value.decode("utf-8", errors="replace"))
+        sizes = getattr(self, "_resident_area_color_sizes", ())
+        return GpuDispatchTelemetry(backend="d3d11", device=self.device_description,
+            particle_count=self.resident_particle_count,
+            workgroups=sum(math.ceil(size / WORKGROUP_SIZE) for size in sizes) * max(1, int(iterations)),
+            dispatch_ms=elapsed_ms, gpu_resident=True, synchronized_readback=False,
+            session_id=self.session_id, supported_stages=("area_constraints",),
+            diagnostics=["Graph-colored XPBD area constraints completed on D3D11."])
+
     def step_resident(
         self,
         *,
@@ -719,6 +943,7 @@ class NativeD3D11ParticleCompute:
         substeps: int = 1,
         collision_plane: tuple[tuple[float, float, float], float, float, float] | None = None,
         collision_sphere: tuple[tuple[float, float, float], float, float, float] | None = None,
+        collision_adhesion: float = 0.0,
     ) -> GpuDispatchTelemetry:
         count = self.resident_particle_count
         if count <= 0:
@@ -731,8 +956,10 @@ class NativeD3D11ParticleCompute:
         started = time.perf_counter()
         success = self._library.tc_gpu_session_dispatch_particles(
             self.session_id, *acceleration, float(dt), max(1, int(substeps)), *normal, float(offset),
-            float(friction), float(restitution), int(collision_plane is not None),
+            float(friction), float(restitution), float(collision_adhesion),
+            int(collision_plane is not None),
             *sphere_center, float(sphere_radius), float(sphere_friction), float(sphere_restitution),
+            float(collision_adhesion),
             int(collision_sphere is not None), message, len(message),
         )
         elapsed_ms = (time.perf_counter() - started) * 1000.0
@@ -812,6 +1039,22 @@ def _constraint_graph_colors(constraints: list[Any]) -> list[list[int]]:
     return colors
 
 
+def _area_constraint_graph_colors(constraints: list[Any]) -> list[list[int]]:
+    colors: list[list[int]] = []
+    occupied: list[set[int]] = []
+    for index, constraint in enumerate(constraints):
+        members = {int(constraint.first), int(constraint.second), int(constraint.third)}
+        for color_index, used in enumerate(occupied):
+            if members.isdisjoint(used):
+                colors[color_index].append(index)
+                used.update(members)
+                break
+        else:
+            colors.append([index])
+            occupied.append(set(members))
+    return colors
+
+
 def _apply_world_particle_arrays(world: Any, positions: np.ndarray, velocities: np.ndarray) -> None:
     for index, particle in enumerate(world.particles):
         particle.position = tuple(float(value) for value in positions[index, :3])
@@ -850,21 +1093,79 @@ def gpu_world_eligibility(
     if getattr(world, "magnetic_grids", None):
         return False, "Magnetic induction and divergence cleaning require a later D3D11 kernel."
     # Modular particle-FX emission and per-particle authoring modules are
-    # evaluated on the CPU around the D3D11 integration dispatch. Domain solvers
-    # such as fluids, granular matter, destruction, pyro, and soft bodies retain
-    # their qualified CPU path until matching GPU kernels exist.
+    # evaluated on the CPU around the D3D11 integration dispatch.  Eligibility
+    # follows the state that actually needs solving rather than the authoring
+    # label: the destruction and sparse-pyro presets can be particle-only
+    # approximations, while fluid, granular, soft-body, and ocean profiles
+    # require domain kernels even before their first particle is emitted.
     effect_system = getattr(world, "effect_system", None)
-    if effect_system is not None and str(getattr(effect_system, "solver_profile", "")) != "particle_realtime":
-        return False, f"The {getattr(effect_system, 'solver_profile', 'unknown')} FX solver is not D3D11-qualified."
+    solver_profile = str(getattr(effect_system, "solver_profile", "particle_realtime")) if effect_system is not None else ""
+    if solver_profile not in {
+        "", "particle_realtime", "destruction", "sparse_pyro",
+        "flip_liquid", "viscous_goop", "granular", "softbody",
+    }:
+        return False, f"The {solver_profile or 'unknown'} FX solver is not D3D11-qualified."
     collections = (
-        "attachments", "area_constraints", "volume_constraints",
+        "attachments",
         "emitters",
         "curve_fields", "volumes", "deformable_surfaces",
     )
     populated = [name for name in collections if getattr(world, name, None)]
     if populated:
         return False, "GPU integration does not yet cover: " + ", ".join(populated)
+    volume_constraints = list(getattr(world, "volume_constraints", ()) or ())
+    if len(volume_constraints) > 1:
+        return False, "D3D11 volume solving currently supports one closed volume constraint."
+    if volume_constraints:
+        volume = volume_constraints[0]
+        if not bool(volume.enabled):
+            return False, "Disabled volume constraints require a topology rebuild before GPU execution."
+        if len(volume.particle_indices) > 4096 or len(volume.faces) > 16384:
+            return False, "The D3D11 volume constraint exceeds the qualified topology bound."
+        particle_indices = {int(index) for index in volume.particle_indices}
+        if not particle_indices or min(particle_indices) < 0 or max(particle_indices) >= len(world.particles):
+            return False, "The D3D11 volume constraint references a particle outside the resident stream."
+        if any(any(int(index) not in particle_indices for index in face) for face in volume.faces):
+            return False, "Every D3D11 volume face must reference the uploaded closed particle set."
+    for area in getattr(world, "area_constraints", ()) or ():
+        members = (int(area.first), int(area.second), int(area.third))
+        if not bool(area.enabled):
+            return False, "Disabled area constraints require a topology rebuild before GPU execution."
+        if min(members) < 0 or max(members) >= len(world.particles):
+            return False, "A D3D11 area constraint references a particle outside the resident stream."
+        if float(area.break_threshold) > 0.0:
+            return False, "GPU area constraints do not yet cover breaking."
     particle_count = len(getattr(world, "particles", ()) or ())
+    material_names = used_material_names
+    if material_names is None:
+        material_names = {
+            particle.material for particle in getattr(world, "particles", ()) or () if particle.alive
+        }
+    neighbor_signatures = {
+        (
+            float(getattr(material, "stringiness", 0.0)),
+            float(getattr(material, "viscosity", 0.0)),
+            float(getattr(material, "cohesion", 0.0)),
+            float(getattr(material, "surface_tension", 0.0)),
+            float(getattr(material, "yield_strength", 0.0)),
+        )
+        for name in material_names for material in (getattr(world, "materials", {}).get(name),)
+        if material is not None and (
+            float(getattr(material, "viscosity", 0.0)) > 0.0
+            or float(getattr(material, "cohesion", 0.0)) > 0.0
+        )
+    }
+    if len(neighbor_signatures) > 1:
+        return False, "D3D11 material-neighbor solving currently requires one shared material response."
+    adhesion_values = {
+        max(0.0, float(getattr(material, "adhesion", 0.0)))
+        for name in material_names for material in (getattr(world, "materials", {}).get(name),)
+        if material is not None
+    }
+    if len(adhesion_values) > 1 and (
+        getattr(world, "plane_colliders", None) or getattr(world, "sphere_colliders", None)
+    ):
+        return False, "D3D11 contact adhesion currently requires one shared material response."
     constraints = () if trust_resident_constraints else (getattr(world, "constraints", ()) or ())
     for constraint in constraints:
         if not (0 <= int(constraint.first) < particle_count and 0 <= int(constraint.second) < particle_count):
@@ -877,23 +1178,20 @@ def gpu_world_eligibility(
             or bool(constraint.reformable)
         ):
             return False, "GPU distance constraints do not yet cover breaking, plasticity, or reforming."
-    if len(getattr(world, "plane_colliders", ()) or ()) > 1:
-        return False, "The first GPU collision kernel supports one plane collider per stage."
+    plane_colliders = list(getattr(world, "plane_colliders", ()) or ())
+    plane_signatures = {
+        (tuple(float(value) for value in item.normal), float(item.offset),
+         float(item.friction), float(item.restitution))
+        for item in plane_colliders
+    }
+    if len(plane_signatures) > 1:
+        return False, "The first GPU collision kernel supports one distinct plane collider per stage."
     if len(getattr(world, "sphere_colliders", ()) or ()) > 1:
         return False, "The first GPU collision kernel supports one sphere collider per stage."
     if len(getattr(world, "mesh_colliders", ()) or ()) > 1:
         return False, "The first D3D11 BVH kernel supports one triangle-mesh collider per stage."
-    if (getattr(world, "plane_colliders", None) or getattr(world, "sphere_colliders", None)
-            or getattr(world, "mesh_colliders", None)):
-        material_names = used_material_names
-        if material_names is None:
-            material_names = {
-                particle.material for particle in getattr(world, "particles", ()) or () if particle.alive
-            }
-        for material_name in material_names:
-            material = getattr(world, "materials", {}).get(material_name)
-            if material is not None and float(getattr(material, "adhesion", 0.0)) > 0.0:
-                return False, "GPU plane collisions do not yet cover material adhesion."
+    if getattr(world, "mesh_colliders", None) and _material_adhesion(world, material_names) > 0.0:
+        return False, "GPU mesh collisions do not yet cover material adhesion."
     if bool(getattr(world, "self_collision", False)):
         if len(getattr(world, "particles", ()) or ()) > 2_000_000:
             return False, "D3D11 self-collision exceeds the qualified two-million-particle bound."
@@ -909,6 +1207,37 @@ def gpu_world_eligibility(
         if str(force.field_type).lower() not in supported_fields:
             return False, f"Force field {force.field_type} requires a later GPU kernel."
     return True, ""
+
+
+def _material_neighbor_parameters(world: Any) -> tuple[float, float, float, float, float] | None:
+    names = {particle.material for particle in getattr(world, "particles", ()) or () if particle.alive}
+    rows = [getattr(world, "materials", {}).get(name) for name in names]
+    active = [material for material in rows if material is not None and (
+        float(getattr(material, "viscosity", 0.0)) > 0.0
+        or float(getattr(material, "cohesion", 0.0)) > 0.0
+    )]
+    if not active:
+        return None
+    material = active[0]
+    return (
+        4.0 + 4.0 * max(0.0, float(getattr(material, "stringiness", 0.0))),
+        max(0.0, float(getattr(material, "viscosity", 0.0))),
+        max(0.0, float(getattr(material, "cohesion", 0.0))),
+        max(0.0, float(getattr(material, "surface_tension", 0.0))),
+        max(0.0, float(getattr(material, "yield_strength", 0.0))),
+    )
+
+
+def _material_adhesion(world: Any, material_names: set[str] | None = None) -> float:
+    names = material_names
+    if names is None:
+        names = {particle.material for particle in getattr(world, "particles", ()) or () if particle.alive}
+    values = {
+        max(0.0, float(getattr(material, "adhesion", 0.0)))
+        for name in names for material in (getattr(world, "materials", {}).get(name),)
+        if material is not None
+    }
+    return next(iter(values), 0.0) if len(values) <= 1 else 0.0
 
 
 def _uniform_acceleration(world: Any) -> tuple[float, float, float]:
@@ -1289,9 +1618,14 @@ def _register_service(service: Any) -> Any:
         }
 
     register_simulation_backend(SimulationBackendCapabilities(
-        "gpu_compute", True, "gpu", ("particle", "effect"), True, False, False, 20_000_000,
+        "gpu_compute", True, "gpu", ("particle", "effect", "fluid", "granular", "softbody", "volume"), True, False, False, 20_000_000,
         "Native D3D11 or Qt RHI compute; particle FX uses CPU-authored emitter modules with GPU "
-        "integration, independent sessions, graph-colored distance constraints, and bounded collisions.",
+        "integration, independent sessions, graph-colored distance constraints, and bounded collisions. "
+        "Fluid and granular particles use a bounded spatial-hash viscosity/cohesion kernel; compact "
+        "closed soft bodies use graph-colored area and single-volume XPBD kernels. "
+        "The volume domain is limited to particle-only sparse-pyro approximations; runtime eligibility "
+        "rejects actual sparse volume grids. Particle-only destruction remains on native CPU because its "
+        "small burst workloads are faster there than through synchronized GPU dispatch.",
     ))
     register_simulation_executor("gpu_compute", executor)
     return service
@@ -1319,9 +1653,49 @@ def install_qrhi_gpu_backend(api: str = "d3d11") -> QtRhiParticleCompute:
     return _GPU_COMPUTE_SERVICE
 
 
+def gpu_compute_capabilities(*, probe_device: bool = True) -> dict[str, Any]:
+    """Describe the bounded GPU contract without implying universal solver support."""
+    available = False
+    device = ""
+    diagnostic = "Device probe was not requested."
+    if probe_device:
+        try:
+            service = NativeD3D11ParticleCompute()
+            device = service.device_description
+            service.close()
+            available = True
+            diagnostic = "Native D3D11 compute probe passed."
+        except (GpuComputeUnavailable, OSError) as error:
+            diagnostic = str(error)
+    return {
+        "schema": "tech_connector.gpu_compute_capabilities.v1",
+        "backend": "gpu_compute",
+        "available": available,
+        "device": device,
+        "supported_domains": ["particle", "effect", "fluid", "granular", "softbody", "volume"],
+        "qualified_stages": [
+            "integrate", "physics_fields", "plane_collision", "sphere_collision",
+            "mesh_bvh_collision", "distance_constraints", "spatial_hash_self_collision",
+            "area_constraints", "volume_constraint", "spatial_hash_material_neighbors",
+            "material_contact_adhesion",
+        ],
+        "qualified_realtime_presets": [
+            "fog", "sparks", "rain", "refractive_bubbles", "mudslide", "avalanche", "jello",
+        ],
+        "native_cpu_preferred_presets": ["earthquake", "ocean"],
+        "limitations": [
+            "Sparse-pyro support is a particle-volume approximation, not a resident voxel grid.",
+            "Mesh contact adhesion and ocean surfaces remain native-CPU.",
+            "Earthquake remains native-CPU because its bounded burst is faster than GPU synchronization.",
+        ],
+        "diagnostic": diagnostic,
+    }
+
+
 __all__ = [
     "D3D11MeshBvhPayload", "GpuComputeUnavailable", "GpuDispatchTelemetry",
     "NativeD3D11ParticleCompute", "QtRhiParticleCompute", "compile_d3d11_mesh_bvh",
     "gpu_world_eligibility", "install_native_gpu_backend", "install_qrhi_gpu_backend",
-    "mark_gpu_constraints_dirty", "mark_gpu_fields_dirty", "synchronize_gpu_world",
+    "gpu_compute_capabilities", "mark_gpu_constraints_dirty", "mark_gpu_fields_dirty",
+    "synchronize_gpu_world",
 ]

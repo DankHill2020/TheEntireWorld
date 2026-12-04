@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import ast
 from dataclasses import asdict, dataclass, field
+from functools import lru_cache
 import importlib.util
+import json
 from pathlib import Path
+import re
 from typing import Any
 
 from tech_connector.game_engine.authoring.rigging_workspace_service import RIGGING_CAPABILITIES
@@ -97,12 +100,19 @@ def audit_dcc_host(host: str) -> DccHostAudit:
                 "No authoritative operation registry or rigging host adapter is installed.",
             ),
         )
-    full = bool(evidence) and all(row.status == "translated" for row in evidence)
+    missing_count = sum(len(row.missing_operations) for row in evidence)
+    delegated_count = sum(len(row.delegated_operations) for row in evidence)
+    full = bool(evidence) and missing_count == 0 and delegated_count == 0
+    status = (
+        "translated" if full else
+        "translated_with_user_handoffs" if evidence and missing_count == 0 else
+        "partial"
+    )
     limitations = (
         "Registered bridge operations are structurally callable but require a live-host integration test for release qualification.",
     )
     return DccHostAudit(
-        key, "translated" if full else "partial", evidence, declared, executable,
+        key, status, evidence, declared, executable,
         limitations=limitations,
     )
 
@@ -209,6 +219,8 @@ def _callable_contract_exists(function: str, *, host: str = "") -> bool:
     path = str(function or "").strip()
     if not path or "." not in path:
         return False
+    if host == "unreal" and path.startswith("unreal.AIStudioBridgeLibrary."):
+        return path.rsplit(".", 1)[-1] in _unreal_bridge_callable_contracts()
     if path.startswith("ai_studio."):
         return host in {"maya", "blender"}
     if path.startswith(("photoshop.command.", "gimp.command.", "unity.command.", "godot.command.")):
@@ -239,6 +251,51 @@ def _callable_contract_exists(function: str, *, host: str = "") -> bool:
         return importlib.util.find_spec(module_name) is not None
     except (ImportError, ModuleNotFoundError, AttributeError, ValueError):
         return False
+
+
+@lru_cache(maxsize=1)
+def _unreal_bridge_callable_contracts() -> frozenset[str]:
+    """Return direct Unreal Python callables backed by declared C++ definitions.
+
+    Unreal exposes ``UFUNCTION`` methods to Python using snake_case names.  The
+    bridge keeps its implementation split across ``.cpp`` and ``.inl`` files,
+    so Python import probing cannot prove these contracts and scanning only the
+    main translation unit incorrectly rejects valid split implementations.
+    Cache the small source inventory because this check runs for every typed
+    operation whenever the capability/API status is refreshed.
+    """
+    plugin_root = _workspace_root() / "plugins" / "AIStudioBridge"
+    capability_path = plugin_root / "AIStudioBridgeCapabilities.json"
+    header_path = plugin_root / "Source" / "AIStudioBridge" / "Public" / "AIStudioBridgeLibrary.h"
+    private_path = plugin_root / "Source" / "AIStudioBridge" / "Private"
+    try:
+        capability_rows = json.loads(capability_path.read_text(encoding="utf-8")).get("capabilities", [])
+        header_source = header_path.read_text(encoding="utf-8")
+        implementation_source = "\n".join(
+            path.read_text(encoding="utf-8")
+            for pattern in ("*.cpp", "*.inl")
+            for path in sorted(private_path.glob(pattern))
+        )
+    except (OSError, UnicodeError, json.JSONDecodeError, AttributeError):
+        return frozenset()
+
+    contracts: set[str] = set()
+    for row in capability_rows:
+        if not isinstance(row, dict):
+            continue
+        cpp_name = str(row.get("function") or "").strip()
+        python_call = str(row.get("python_call") or "").strip()
+        match = re.match(r"unreal\.AIStudioBridgeLibrary\.([A-Za-z_][A-Za-z0-9_]*)\s*\(", python_call)
+        if not cpp_name or match is None:
+            continue
+        declared = re.search(rf"\bstatic\s+FString\s+{re.escape(cpp_name)}\s*\(", header_source)
+        defined = re.search(
+            rf"\bFString\s+UAIStudioBridgeLibrary::{re.escape(cpp_name)}\s*\(",
+            implementation_source,
+        )
+        if declared and defined:
+            contracts.add(match.group(1))
+    return frozenset(contracts)
 
 
 def _workspace_python_source(module_name: str) -> Path | None:

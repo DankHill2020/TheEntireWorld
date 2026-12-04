@@ -8,6 +8,80 @@ def _api(tmp_path):
     return TCEditorAPI(tmp_path, database=AssetDatabase(tmp_path / ".tech_connector" / "assets.sqlite3"))
 
 
+def test_item_and_inventory_convenience_api_authors_runtime_ready_equipment(tmp_path):
+    api = _api(tmp_path)
+    sword = api.create_item_definition(
+        "Starter Sword", item_id="starter_sword", category="sword",
+        properties={"equip_slot": "right_hand", "use_action": "swing", "damage": 42.0, "range": 2.6},
+    )
+    shield = api.create_item_definition(
+        "Starter Shield", item_id="starter_shield", category="shield",
+        properties={"equip_slot": "left_hand", "use_action": "block", "damage_reduction": 0.72},
+    )
+    inventory = api.create_inventory_definition(
+        "Starter Loadout", capacity=12,
+        slots=[{"id": "right_hand", "accepts": ["sword", "gun"]},
+               {"id": "left_hand", "accepts": ["shield"]}],
+    )
+
+    assert api.get_gameplay_system_asset(sword.asset_id)["damage"] == 42.0
+    assert api.get_gameplay_system_asset(shield.asset_id)["damage_reduction"] == 0.72
+    assert api.get_gameplay_system_asset(inventory.asset_id)["capacity"] == 12
+    assert api.validate_gameplay_system_asset(sword.asset_id) == []
+    assert api.validate_gameplay_system_asset(shield.asset_id) == []
+
+
+def test_inventory_loadout_assigns_and_swaps_items_and_abilities(tmp_path):
+    api = _api(tmp_path)
+    sword = api.create_item_definition("Sword", item_id="sword", category="sword")
+    potion = api.create_item_definition("Potion", item_id="potion", category="consumable", max_stack=5)
+    dash = api.create_gameplay_system_asset("tc.gameplay_ability", "Dash", properties={"events": [{"name": "Dash"}]})
+    inventory = api.create_inventory_definition("Player Inventory")
+
+    values = api.get_gameplay_system_asset(inventory.asset_id)
+    assert values["active_quick_slot"] == "quick_1"
+    assert [row["id"] for row in values["quick_slots"]] == ["quick_1", "quick_2", "quick_3", "quick_4"]
+
+    api.assign_inventory_slot(inventory.asset_id, "right_hand", sword.asset_id)
+    api.assign_inventory_slot(inventory.asset_id, "quick_1", potion.asset_id, quantity=3)
+    api.assign_inventory_slot(inventory.asset_id, "ability_1", dash.asset_id)
+    swapped = api.swap_inventory_slots(inventory.asset_id, "quick_1", "quick_2")
+    api.assign_inventory_slot(inventory.asset_id, "quick_3", dash.asset_id)
+    swapped = api.get_gameplay_system_asset(inventory.asset_id)
+
+    by_slot = {row["slot_id"]: row for row in swapped["assignments"]}
+    assert by_slot["right_hand"]["asset_id"] == sword.asset_id
+    assert by_slot["quick_2"]["asset_id"] == potion.asset_id
+    assert by_slot["quick_2"]["quantity"] == 3
+    assert by_slot["ability_1"]["asset_id"] == dash.asset_id
+    activated = api.execute_gameplay_system_asset(
+        inventory.asset_id, context={"switch_direction": 1, "activate": True},
+    )
+    assert activated["active_quick_slot"] == "quick_3"
+    assert activated["activated_asset_id"] == dash.asset_id
+    assert activated["runtime_state"]["events"] == [{"name": "Dash"}]
+    assert api.validate_gameplay_system_asset(inventory.asset_id) == []
+    try:
+        api.swap_inventory_slots(inventory.asset_id, "right_hand", "ability_1")
+    except ValueError as exc:
+        assert "does not accept" in str(exc)
+    else:
+        raise AssertionError("Incompatible held-item/ability slots must not be swapped.")
+
+
+def test_inventory_loadout_rejects_incompatible_slot_assignment(tmp_path):
+    api = _api(tmp_path)
+    dash = api.create_gameplay_system_asset("tc.gameplay_ability", "Dash", properties={"events": [{"name": "Dash"}]})
+    inventory = api.create_inventory_definition("Player Inventory")
+
+    try:
+        api.assign_inventory_slot(inventory.asset_id, "right_hand", dash.asset_id)
+    except ValueError as exc:
+        assert "does not accept ability" in str(exc)
+    else:
+        raise AssertionError("An ability should not be assignable to the right hand.")
+
+
 def test_behavior_tree_executes_decorators_blackboard_and_selector_trace(tmp_path):
     api = _api(tmp_path)
     tree = api.create_gameplay_system_asset("tc.behavior_tree", "CombatDecision", properties={
@@ -156,3 +230,70 @@ def test_utility_behavior_selects_highest_scoring_existing_action_kind(tmp_path)
     assert api.validate_gameplay_system_asset(tree.asset_id) == []
     result = api.execute_gameplay_system_asset(tree.asset_id)
     assert result["runtime_state"]["events"] == [{"name": "BehaviorAction", "action": "Attack", "node_id": "attack"}]
+
+
+def test_dialogue_quest_and_localization_execute_as_runtime_assets(tmp_path):
+    api = _api(tmp_path)
+    dialogue = api.create_gameplay_system_asset("tc.dialogue", "Guard", properties={
+        "entry_node_id": "hello", "nodes": [
+            {"id": "hello", "kind": "line", "text_key": "guard.hello", "next": ["bye"]},
+            {"id": "bye", "kind": "line", "text_key": "guard.bye", "next": []},
+        ],
+    })
+    quest = api.create_gameplay_system_asset("tc.quest", "Collect", properties={
+        "initial_stage_id": "collect", "stages": [
+            {"id": "collect", "objectives": [{"id": "coins", "target": 2}],
+             "transitions": [{"target_stage_id": "return"}]},
+            {"id": "return", "objectives": [], "transitions": []},
+        ],
+    })
+    localization = api.create_gameplay_system_asset("tc.localization_data_table", "Text", properties={
+        "source_locale": "en", "locales": ["en", "es"],
+        "entries": {"guard.hello": {"en": "Hello", "es": "Hola"}},
+    })
+
+    dialogue_result = api.execute_gameplay_system_asset(dialogue.asset_id)
+    quest_result = api.execute_gameplay_system_asset(quest.asset_id, context={"objective_progress": {"coins": 2}})
+    text_result = api.execute_gameplay_system_asset(localization.asset_id, context={"locale": "es", "key": "guard.hello"})
+
+    assert dialogue_result["active_node_id"] == "bye"
+    assert quest_result["stage_completed"] is True and quest_result["active_stage_id"] == "return"
+    assert text_result["text"] == "Hola"
+
+
+def test_loot_save_difficulty_and_interaction_are_deterministic(tmp_path):
+    api = _api(tmp_path)
+    loot = api.create_gameplay_system_asset("tc.loot_table", "Loot", properties={
+        "rolls": 2, "entries": [{"item": "coin", "weight": 3}, {"item": "gem", "weight": 1}],
+    })
+    save = api.create_gameplay_system_asset("tc.save_game_schema", "Save", properties={
+        "version": 2, "fields": [{"name": "checkpoint", "default": "start"}, {"name": "score", "default": 0}],
+    })
+    difficulty = api.create_gameplay_system_asset("tc.difficulty_profile", "Hard", properties={
+        "scalar": 1.5, "overrides": {"player_damage": 0.8},
+    })
+    interaction = api.create_gameplay_system_asset("tc.interaction_definition", "Door", properties={
+        "prompt": "Open", "requirements": [{"tag": "Inventory.Key"}], "actions": [{"action": "door.open"}],
+    })
+
+    assert api.execute_gameplay_system_asset(loot.asset_id, context={"seed": 7})["drops"] == api.execute_gameplay_system_asset(loot.asset_id, context={"seed": 7})["drops"]
+    assert api.execute_gameplay_system_asset(save.asset_id, context={"save_data": {"score": 9}})["save_data"] == {"checkpoint": "start", "score": 9, "_schema_version": 2}
+    assert api.execute_gameplay_system_asset(difficulty.asset_id, context={"base_values": {"enemy_health": 100, "player_damage": 20}})["values"] == {"enemy_health": 150.0, "player_damage": 16.0}
+    assert api.execute_gameplay_system_asset(interaction.asset_id, context={"tags": []})["status"] == "failed"
+    assert api.execute_gameplay_system_asset(interaction.asset_id, context={"tags": ["Inventory.Key"]})["status"] == "succeeded"
+
+
+def test_item_camera_and_damage_type_execute_without_editor_only_paths(tmp_path):
+    api = _api(tmp_path)
+    potion = api.create_item_definition("Potion", item_id="potion", category="consumable", properties={
+        "use_action": "drink", "consumable_effects": [{"attribute": "Health", "magnitude": 25, "max": 100}],
+    })
+    camera = api.create_gameplay_system_asset("tc.camera_mode", "ThirdPerson", properties={
+        "projection": "perspective", "field_of_view": 75, "offset": [0, 2, -4], "blend_time": 0.2,
+    })
+    damage = api.create_gameplay_system_asset("tc.damage_type", "Fire", properties={"multiplier": 1.25})
+
+    item_result = api.execute_gameplay_system_asset(potion.asset_id, context={"attributes": {"Health": 90}})
+    assert item_result["runtime_state"]["attributes"]["Health"] == 100.0
+    assert api.execute_gameplay_system_asset(camera.asset_id)["camera"]["field_of_view"] == 75
+    assert api.execute_gameplay_system_asset(damage.asset_id, context={"base_damage": 40, "resistance": 0.5})["damage"] == 25.0

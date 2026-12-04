@@ -45,12 +45,113 @@ struct Renderable {
     std::string roughness_texture;
     std::string metallic_texture;
     std::string emission_texture;
+    std::string wrinkle_forehead_texture;
+    std::string wrinkle_eye_texture;
+    std::string wrinkle_mouth_texture;
     std::string skin_binding;
     TcGraphVector3 base_color{0.18F, 0.62F, 0.82F};
     float metallic{0.0F};
     float roughness{0.45F};
     bool casts_shadow{true};
+    // Runtime shading data is kept on the renderable so authored materials,
+    // the Garden preview, and packaged players share one surface contract.
+    std::string shading_model{"pbr"};
+    float subsurface_weight{0.0F};
+    TcGraphVector3 subsurface_color{1.0F, 0.61F, 0.53F};
+    float clear_coat{0.0F};
+    float clear_coat_roughness{0.1F};
+    float sheen{0.0F};
+    float anisotropy{0.0F};
+    float transmission{0.0F};
+    float ior{1.5F};
+    float pupil_radius{0.34F};
+    float pupil_min_radius{0.16F};
+    float pupil_max_radius{0.58F};
+    float pupil_adaptation_speed{2.5F};
+    float limbus_strength{0.0F};
+    float iris_parallax{0.0F};
+    float caustic_strength{0.0F};
+    float micro_normal_strength{0.0F};
+    float detail_normal_strength{0.0F};
+    float skin_primary_specular{0.0F};
+    float skin_secondary_specular{0.0F};
+    float skin_secondary_roughness{0.24F};
+    float authored_micro_normal_strength{0.0F};
+    float authored_detail_normal_strength{0.0F};
+    float authored_subsurface_weight{0.0F};
+    float authored_caustic_strength{0.0F};
+    float authored_clear_coat_roughness{0.1F};
+    float authored_pupil_radius{0.34F};
+    float wrinkle_forehead_weight{0.0F};
+    float wrinkle_eye_weight{0.0F};
+    float wrinkle_mouth_weight{0.0F};
+    std::string surface_role;
+    std::string character_surface_quality;
+    std::string character_surface_fallback;
+    std::uint32_t character_texture_limit{0};
+    float maximum_draw_distance{0.0F};
+    float minimum_draw_distance{0.0F};
+    // Root-pinned Groom displacement is evaluated in the vertex shader from
+    // the authored root-to-tip UV. The runtime updates only this bounded
+    // vector, avoiding per-frame strand buffers and allocator churn.
+    TcGraphVector3 groom_displacement{};
+    TcGraphVector3 groom_previous_displacement{};
+    bool hide_inside_camera_owner{false};
 };
+
+struct GroomCollisionSphere {
+    std::string joint_id;
+    WorldVector3 local_center{};
+    double radius{0.08};
+};
+
+struct GroomCollisionSdf {
+    std::string joint_id;
+    WorldVector3 local_center{};
+    WorldVector3 half_extents{0.25, 0.25, 0.25};
+    std::array<std::uint32_t, 3> dimensions{2U, 2U, 2U};
+    // Content-addressed fields are shared by all spatial Groom clusters that
+    // reference them. Runtime sampling is read-only and allocation-free.
+    std::shared_ptr<const std::vector<float>> distances;
+};
+
+struct GroomSimulation {
+    std::string solver{"angular_spring"};
+    float bend_stiffness{0.12F};
+    float damping{0.12F};
+    float gravity_scale{0.12F};
+    float maximum_displacement{0.18F};
+    float collision_radius{0.08F};
+    bool enabled{true};
+    bool initialized{false};
+    WorldVector3 previous_position{};
+    WorldVector3 previous_velocity{};
+    WorldVector3 displacement{};
+    WorldVector3 velocity{};
+    WorldVector3 representative_tip{};
+    std::vector<GroomCollisionSphere> collision_spheres;
+    std::vector<GroomCollisionSdf> collision_sdfs;
+};
+
+struct CharacterSurfaceLodParameters {
+    std::string quality;
+    std::string fallback;
+    std::string shading_model;
+    float subsurface_weight{0.0F};
+    float transmission{0.0F};
+    float iris_parallax{0.0F};
+    float caustic_strength{0.0F};
+    float micro_normal_strength{0.0F};
+    float detail_normal_strength{0.0F};
+    float wrinkle_forehead_weight{0.0F};
+    float wrinkle_eye_weight{0.0F};
+    float wrinkle_mouth_weight{0.0F};
+};
+
+CharacterSurfaceLodParameters resolve_character_surface_lod(
+    const Renderable& material, double camera_distance_m);
+
+int resolve_facial_lod_level(double camera_distance_m, bool distance_available = true) noexcept;
 
 struct RigidBody {
     WorldVector3 velocity{};
@@ -322,6 +423,71 @@ struct SkinBinding {
     std::string weights_asset;
 };
 
+struct MorphDelta {
+    std::uint32_t vertex{0};
+    TcGraphVector3 offset{};
+};
+
+struct MorphFrame {
+    double weight{1.0};
+    std::vector<MorphDelta> deltas;
+};
+
+struct MorphAnimationKey {
+    double frame{0.0};
+    double value{0.0};
+};
+
+struct MorphTarget {
+    std::string deformer_id;
+    std::string id;
+    std::string mesh_id;
+    std::size_t vertex_count{0};
+    double weight{0.0};
+    double animation_weight{0.0};
+    double minimum{-1.0};
+    double maximum{1.0};
+    std::vector<MorphFrame> frames;
+    std::vector<MorphAnimationKey> animation_keys;
+};
+
+struct FacialControlOutput {
+    std::string target_id;
+    double scale{1.0};
+    std::string combine{"add"};
+};
+
+struct FacialControl {
+    std::string rig_id;
+    std::string deformer_id;
+    std::string id;
+    double minimum{0.0};
+    double maximum{1.0};
+    double value{0.0};
+    std::vector<FacialControlOutput> outputs;
+};
+
+struct FacialJointDriver {
+    std::string rig_id;
+    std::string control_id;
+    std::string joint_id;
+    TcGraphVector3 translation{};
+    TcGraphVector3 rotation{};
+    TcGraphVector3 scale{};
+    double weight{1.0};
+    std::string curve{"smoothstep"};
+    int lod_tier{2};
+};
+
+struct OralCavityProfile {
+    std::string rig_id;
+    double width_m{0.065};
+    double height_m{0.028};
+    double depth_m{0.085};
+    double minimum_clearance_m{0.0015};
+    std::vector<std::string> tongue_joint_ids;
+};
+
 struct PhysicalAnimationBinding {
     std::string skeleton_id;
     std::string joint_id;
@@ -354,6 +520,22 @@ struct RuntimeProfile {
     double frame_ms{0.0};
     double foot_placement_ms{0.0};
     double graph_ms{0.0};
+    double facial_joint_ms{0.0};
+    double facial_gaze_ms{0.0};
+    std::uint64_t facial_gaze_solves{0};
+    std::size_t facial_driver_candidates{0};
+    std::size_t facial_active_drivers{0};
+    int facial_lod_level{0};
+    std::size_t facial_oral_contact_profiles{0};
+    std::size_t facial_oral_contact_corrections{0};
+    double groom_simulation_ms{0.0};
+    std::size_t groom_simulated_entities{0};
+    std::size_t groom_collision_corrections{0};
+    std::size_t groom_collision_sdf_fields{0};
+    std::size_t groom_collision_sdf_bytes{0};
+    std::size_t event_backlog{0};
+    std::uint64_t event_log_pruned{0};
+    double event_compaction_ms{0.0};
     double physics_ms{0.0};
     double physics_integration_ms{0.0};
     double physics_joint_ms{0.0};
@@ -419,6 +601,17 @@ struct RenderSettings {
     std::string texture_filter{"linear"};
     bool integer_scale{false};
     bool motion_blur{true};
+    float bloom_intensity{0.14F};
+    float bloom_threshold{1.05F};
+    float color_saturation{1.05F};
+    float color_contrast{1.04F};
+    float vignette_intensity{0.07F};
+    bool realistic_sky{true};
+    float cloud_coverage{0.42F};
+    float cloud_density{0.72F};
+    float cloud_scale{1.35F};
+    float cloud_speed{0.018F};
+    TcGraphVector3 horizon_color{0.47F, 0.50F, 0.60F};
 };
 
 struct SimulationSettings {
@@ -590,12 +783,17 @@ public:
     std::unordered_map<EntityId, Camera> cameras;
     std::unordered_map<EntityId, DirectionalLight> lights;
     std::unordered_map<EntityId, EntityAttachment> attachments;
+    std::unordered_map<EntityId, GroomSimulation> groom_simulations;
     std::unordered_map<EntityId, ReflectionProbe> reflection_probes;
     std::unordered_map<EntityId, std::string> roles;
     std::unordered_map<std::string, AssetRecord> assets;
     std::unordered_map<std::string, Skeleton> skeletons;
     std::unordered_map<std::string, AnimationClip> animation_clips;
     std::unordered_map<std::string, SkinBinding> skin_bindings;
+    std::vector<MorphTarget> morph_targets;
+    std::vector<FacialControl> facial_controls;
+    std::vector<FacialJointDriver> facial_joint_drivers;
+    std::vector<OralCavityProfile> oral_cavity_profiles;
     std::vector<PhysicalAnimationBinding> physical_animation_bindings;
     std::vector<GraphInstruction> begin_play;
     std::vector<GraphInstruction> tick;
@@ -697,6 +895,14 @@ public:
     void set_ar_actions(bool place, bool reset) noexcept;
     void set_combat_actions(bool primary, bool reload, bool aim = false) noexcept;
     void set_combat_weapon_switch(int direction) noexcept;
+    // Uses the same graph operation path as authored gameplay so tools, tests,
+    // and packaged players cannot diverge in morph, joint, or material response.
+    bool set_facial_control(const std::string& rig_id, const std::string& control_id,
+                            double value, std::string& error);
+    bool look_at_facial_target(
+        const std::string& rig_id, const WorldVector3& left_eye,
+        const WorldVector3& right_eye, const WorldVector3& target,
+        double maximum_yaw, double maximum_pitch, std::string& error);
     void set_aim_axis(float x, float y) noexcept;
     void set_interaction_actions(bool flashlight, bool interact) noexcept;
     void set_combat_mobility_actions(bool target_lock, bool dodge) noexcept;
@@ -818,10 +1024,17 @@ private:
     void simulate_fluid_forces(double step_seconds);
     void apply_thermal_motion(double step_seconds);
     void evaluate_animation(double delta_seconds);
+    void apply_facial_joint_drives();
     void apply_physical_animation_drives(double step_seconds);
     void blend_physical_animation_pose();
     void update_ragdoll_lifecycle(double step_seconds);
     void update_world_streaming(double delta_seconds);
+    void spawn_surface_mark(const WorldVector3& point, const WorldVector3& normal,
+                            const TcGraphVector3& color, double size,
+                            double lifetime_seconds, std::size_t maximum_marks);
+    void publish_damage_stimulus(EntityId attacker, EntityId target, double damage,
+                                 const WorldVector3& hit_point);
+    std::size_t restore_combat_body_zones(EntityId target, const std::string& target_name);
     [[nodiscard]] bool ragdoll_locks_character(EntityId entity) const noexcept;
 
     struct RagdollState {
@@ -864,6 +1077,7 @@ private:
         double previous_pelvis_y{0};
     };
     void support_terrain_character(EntityId entity, double seconds);
+    [[nodiscard]] bool character_has_ground_support(EntityId entity, double probe_distance = 0.12) const;
     void place_locomotion_feet(double seconds);
     std::unordered_map<EntityId,TerrainCharacter> terrain_characters_;
     FootPlacementState foot_placement_;
@@ -876,6 +1090,31 @@ private:
     double directional_blend_target_weight_{0.0};
     double locomotion_heading_degrees_{0.0};
     double previous_locomotion_heading_degrees_{0.0};
+    struct TransientPresentationEffect {
+        EntityId entity{0U};
+        double remaining_seconds{0.0};
+        WorldVector3 velocity{};
+    };
+    struct SurfaceMark {
+        EntityId entity{0U};
+        double remaining_seconds{0.0};
+    };
+    struct DetachedBodyPart {
+        EntityId entity{0U};
+        double remaining_seconds{0.0};
+    };
+    std::vector<TransientPresentationEffect> transient_presentation_effects_;
+    std::vector<SurfaceMark> surface_marks_;
+    std::vector<DetachedBodyPart> detached_body_parts_;
+    std::unordered_map<EntityId, Renderable> combat_hidden_zone_renderables_;
+    std::unordered_map<EntityId, EntityId> combat_hidden_zone_owners_;
+    std::unordered_map<EntityId, std::string> combat_hidden_zone_ids_;
+    std::unordered_map<EntityId, EntityId> combat_wound_caps_;
+    std::unordered_map<std::string, std::size_t> presentation_event_cursors_;
+    std::uint64_t event_log_pruned_total_{0U};
+    std::uint64_t presentation_effect_sequence_{0U};
+    std::uint64_t surface_mark_sequence_{0U};
+    std::uint64_t detached_body_part_sequence_{0U};
     World world_;
     std::unique_ptr<JobSystem> job_system_;
     WorldStreamingRuntime streaming_runtime_;
@@ -970,6 +1209,9 @@ private:
     std::unordered_map<EntityId, std::array<double, 4>> vehicle_suspension_lengths_;
     std::unordered_map<EntityId, EntityId> xr_grabbed_entities_;
     std::unordered_map<EntityId, double> combat_fire_cooldown_seconds_;
+    std::unordered_map<EntityId, double> combat_melee_sweep_cooldown_seconds_;
+    std::unordered_map<EntityId, double> combat_hit_reaction_cooldown_seconds_;
+    std::unordered_map<EntityId, double> combat_hit_reaction_sequence_;
     std::unordered_map<EntityId, int> combat_magazine_ammo_;
     std::unordered_map<EntityId, int> combat_reserve_ammo_;
     std::unordered_map<EntityId, int> combat_reserve_capacity_;
@@ -983,9 +1225,21 @@ private:
     std::unordered_map<EntityId, std::vector<int>> combat_weapon_magazines_;
     std::unordered_map<EntityId, std::vector<int>> combat_weapon_reserves_;
     std::unordered_map<EntityId, std::size_t> combat_active_weapon_indices_;
+    std::unordered_set<std::string> combat_processed_hit_ids_;
+    std::unordered_map<EntityId, std::unordered_map<std::string, double>> combat_zone_damage_;
+    std::unordered_map<EntityId, std::unordered_set<std::string>> combat_severed_zones_;
     int combat_weapon_switch_direction_{0};
     std::unordered_map<EntityId, ProjectileState> combat_projectiles_;
     std::uint64_t combat_projectile_sequence_{0};
+    std::unordered_map<EntityId, std::unordered_map<std::string, int>> gameplay_item_counts_;
+    std::unordered_map<EntityId, std::unordered_map<std::string, int>> gameplay_item_kind_counts_;
+    std::unordered_map<EntityId, std::string> gameplay_equipped_items_;
+    std::unordered_map<EntityId, std::string> gameplay_equipped_item_kinds_;
+    std::unordered_map<EntityId, std::vector<std::string>> gameplay_quick_item_order_;
+    std::unordered_map<EntityId, std::unordered_map<std::string, std::string>> gameplay_item_kinds_;
+    std::unordered_map<EntityId, std::size_t> gameplay_active_quick_item_indices_;
+    std::unordered_map<EntityId, double> gameplay_item_action_cooldowns_;
+    std::unordered_map<EntityId, ProjectileState> gameplay_throwables_;
     std::unordered_map<std::string, double> enemy_respawn_elapsed_seconds_;
     std::unordered_map<EntityId, double> arena_match_elapsed_seconds_;
     std::unordered_map<EntityId, double> arena_match_restart_elapsed_seconds_;
@@ -1003,6 +1257,9 @@ private:
     std::unordered_map<EntityId, double> combat_ai_ranged_cooldowns_;
     std::unordered_map<std::string, double> ai_perception_memory_seconds_;
     std::unordered_map<std::string, bool> ai_perception_known_;
+    std::unordered_map<EntityId, double> ai_damage_memory_seconds_;
+    std::unordered_map<EntityId, double> ai_last_damage_stimulus_sequence_;
+    std::unordered_map<EntityId, EntityId> ai_damage_sources_;
     std::unordered_map<EntityId, WorldVector3> fighting_start_positions_;
     std::unordered_map<EntityId, double> fighting_attack_cooldowns_;
     std::unordered_map<EntityId, double> fighting_hitstun_seconds_;
@@ -1044,6 +1301,7 @@ private:
     std::string active_animation_id_;
     std::string previous_animation_id_;
     double animation_time_seconds_{0.0};
+    double morph_animation_time_seconds_{0.0};
     double previous_animation_time_seconds_{0.0};
     double animation_blend_duration_seconds_{0.0};
     double animation_blend_elapsed_seconds_{0.0};

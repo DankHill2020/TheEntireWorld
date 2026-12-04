@@ -15,6 +15,7 @@ from tech_connector.game_engine.authoring.tc_mesh_modeling_service import MeshTo
 from .asset_database_service import AssetDatabase, DerivedArtifact
 from .asset_operations_service import AssetOperationsService
 from .asset_schema_service import default_asset_properties
+from tech_connector.game_engine.runtime.canonical_geometry_runtime_service import execute_canonical_geometry
 
 
 CANONICAL_GEOMETRY_SCHEMA = "tech_connector.canonical_geometry.v1"
@@ -124,6 +125,12 @@ class CanonicalGeometryService:
         encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
         return self.database.store_derived(asset_id, f"canonical_geometry:{platform}:{quality}", encoded, metadata={"type_id": record.asset_type, "platform": platform, "quality": quality}, extension=".tcgeom")
 
+    def execute(self, asset_id: str, *, context: Mapping[str, Any] | None = None) -> dict[str, Any]:
+        record = self._require(asset_id); issues = self.validate(asset_id)
+        errors = [issue.message for issue in issues if issue.severity == "error"]
+        if errors: raise ValueError("Canonical geometry is not executable: " + " ".join(errors))
+        return execute_canonical_geometry(record.asset_type, self.properties(asset_id), context)
+
     def ingest_dcc_geometry(self, source_asset_id: str, document: Mapping[str, Any], *, folder: str | Path = "Assets/Geometry/Converted") -> GeometryIngestReceipt:
         source = self.database.asset(str(source_asset_id))
         if source is None:
@@ -198,7 +205,8 @@ class CanonicalGeometryService:
         candidates.extend((str(value), "material") for value in values.get("material_asset_ids") or ())
         candidates.extend((str(value), "prototype") for value in values.get("prototype_asset_ids") or ())
         candidates.extend((str(value), "mesh") for value in values.get("mesh_asset_ids") or ())
-        for row in values.get("levels") or ():
+        level_rows = values.get("levels") or ()
+        for row in level_rows if isinstance(level_rows, (list, tuple)) else ():
             if isinstance(row, Mapping): candidates.append((str(row.get("mesh_asset_id") or ""), "lod_mesh"))
         result = []; seen = set()
         for dependency, kind in candidates:

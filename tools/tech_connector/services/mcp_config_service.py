@@ -50,8 +50,18 @@ def discover_mcp_configs(
     ]
     if workspace_path is not None:
         start = workspace_path.parent if workspace_path.is_file() else workspace_path
+        search_roots = (start, *start.parents)
+        # Explicit user-location roots define an isolation boundary, not a ban
+        # on repository-parent discovery. Walk to a repository inside that
+        # boundary, but never leak configs from an enclosing checkout.
+        if home is not None or appdata is not None:
+            try:
+                boundary = Path(os.path.commonpath((str(start), str(home_path), str(appdata_path)))).resolve()
+                search_roots = tuple(candidate for candidate in search_roots if candidate == boundary or candidate.is_relative_to(boundary))
+            except (OSError, ValueError):
+                search_roots = (start,)
         repository_root = next(
-            (candidate for candidate in (start, *start.parents) if (candidate / ".git").exists()),
+            (candidate for candidate in search_roots if (candidate / ".git").exists()),
             None,
         )
         workspace_roots: list[Path] = [start]

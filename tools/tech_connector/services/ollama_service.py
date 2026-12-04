@@ -9,6 +9,7 @@ import subprocess
 import threading
 import time
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 from PySide6.QtCore import QThread, Signal
 
@@ -478,11 +479,17 @@ def missing_required_models():
     return [m for m in REQUIRED_MODELS if m not in installed]
 
 
-def warm_ollama_model(model: str, keep_alive: str | int = "2h") -> bool:
+def warm_ollama_model(
+    model: str,
+    keep_alive: str | int = "2h",
+    *,
+    timeout_seconds: float = 120.0,
+) -> bool:
     """Warm or unload one model through the shared local-provider queue.
 
     :param model: Ollama model name.
     :param keep_alive: Ollama residency duration, or zero to unload.
+    :param timeout_seconds: Maximum time to wait for model activation.
     :return: True when Ollama accepts and completes the request.
     """
 
@@ -500,13 +507,18 @@ def warm_ollama_model(model: str, keep_alive: str | int = "2h") -> bool:
         payload = json.dumps(
             {
                 "model": model,
-                "prompt": "",
+                # A minimal chat turn is more reliable than an empty
+                # /api/generate request across Ollama versions; some servers
+                # leave the empty generation pending indefinitely.
+                "messages": [{"role": "user", "content": "."}],
                 "stream": False,
+                "think": False,
                 "keep_alive": keep_alive,
+                "options": {"num_predict": 1},
             }
         ).encode("utf-8")
         req = urllib.request.Request(
-            f"{OLLAMA_BASE_URL}/api/generate",
+            f"{OLLAMA_BASE_URL}/api/chat",
             data=payload,
             headers={"Content-Type": "application/json"},
             method="POST",
@@ -514,7 +526,9 @@ def warm_ollama_model(model: str, keep_alive: str | int = "2h") -> bool:
         try:
             proxy_handler = urllib.request.ProxyHandler({})
             opener = urllib.request.build_opener(proxy_handler)
-            with opener.open(req, timeout=120) as response:
+            with opener.open(
+                req, timeout=max(1.0, float(timeout_seconds))
+            ) as response:
                 response.read()
             return True
         except Exception:
@@ -543,34 +557,60 @@ def warm_ollama_model(model: str, keep_alive: str | int = "2h") -> bool:
         return False
 
 
-def loaded_ollama_models():
-    """Return models currently resident in Ollama memory."""
+def loaded_ollama_models(*, timeout_seconds: float = 0.5):
+    """Return resident models without launching a blocking CLI subprocess."""
     try:
-        result = subprocess.run(
-            ["ollama", "ps"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=10,
-            creationflags=_creationflags(),
+        request = urllib.request.Request(
+            f"{OLLAMA_BASE_URL}/api/ps",
+            headers={"Accept": "application/json"},
         )
+        proxy_handler = urllib.request.ProxyHandler({})
+        opener = urllib.request.build_opener(proxy_handler)
+        with opener.open(
+            request, timeout=max(0.1, float(timeout_seconds))
+        ) as response:
+            payload = json.loads(response.read().decode("utf-8"))
     except Exception:
         return []
-    models = []
-    for line in result.stdout.splitlines()[1:]:
-        value = line.strip()
-        if value:
-            models.append(value.split()[0])
-    return list(dict.fromkeys(models))
+    return list(dict.fromkeys(
+        str(item.get("name") or item.get("model") or "").strip()
+        for item in payload.get("models") or []
+        if isinstance(item, dict)
+        and str(item.get("name") or item.get("model") or "").strip()
+    ))
+
+
+def _unload_ollama_model_fast(model: str, *, timeout_seconds: float = 1.0) -> bool:
+    payload = json.dumps({
+        "model": normalize_ollama_model_name(model),
+        "prompt": "",
+        "stream": False,
+        "keep_alive": 0,
+    }).encode("utf-8")
+    request = urllib.request.Request(
+        f"{OLLAMA_BASE_URL}/api/generate",
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        proxy_handler = urllib.request.ProxyHandler({})
+        opener = urllib.request.build_opener(proxy_handler)
+        with opener.open(
+            request, timeout=max(0.1, float(timeout_seconds))
+        ) as response:
+            response.read()
+        return True
+    except Exception:
+        return False
 
 
 def unload_all_ollama_models():
     """Unload every resident model while leaving the lightweight server available."""
     models = loaded_ollama_models()
-    results = {
-        model: bool(warm_ollama_model(model, keep_alive=0))
-        for model in models
-    }
+    with ThreadPoolExecutor(max_workers=max(1, min(4, len(models)))) as pool:
+        values = list(pool.map(_unload_ollama_model_fast, models)) if models else []
+    results = dict(zip(models, values))
     return {
         "ok": all(results.values()) if results else True,
         "models": models,

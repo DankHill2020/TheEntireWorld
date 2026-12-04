@@ -1069,6 +1069,10 @@ class DynamicSkinnedSceneGeometry(QQuick3DGeometry):
         return self._vertex_count
 
     @property
+    def index_count(self) -> int:
+        return self._index_count
+
+    @property
     def excluded_proxy_keys(self) -> set[tuple[str, str]]:
         return set(self._excluded_proxy_keys)
 
@@ -1324,6 +1328,12 @@ def _proxy_material_descriptor(proxy: Any) -> dict[str, Any]:
     ior = 1.5
     thickness = 0.0
     clearcoat = 0.0
+    clearcoat_roughness = 0.1
+    sheen = 0.0
+    anisotropy = 0.0
+    subsurface_weight = 0.0
+    subsurface_color = "#ff9b88"
+    shading_model = "pbr"
     attenuation_color = "#ffffff"
     attenuation_distance = 1000.0
     emission = QColor(0, 0, 0)
@@ -1342,6 +1352,24 @@ def _proxy_material_descriptor(proxy: Any) -> dict[str, Any]:
         ior = max(1.0, min(3.0, float(getattr(material, "ior", 1.5))))
         thickness = max(0.0, float(getattr(material, "thickness", 0.0)))
         clearcoat = max(0.0, min(1.0, float(getattr(material, "clearcoat", 0.0))))
+        clearcoat_roughness = max(0.02, min(1.0, float(getattr(material, "clearcoat_roughness", 0.1))))
+        sheen = max(0.0, min(1.0, float(getattr(material, "sheen", 0.0))))
+        anisotropy = max(-1.0, min(1.0, float(getattr(material, "anisotropy", 0.0))))
+        subsurface_weight = max(0.0, min(1.0, float(getattr(material, "subsurface_weight", 0.0))))
+        subsurface_color = str(getattr(material, "subsurface_color", subsurface_color) or subsurface_color)
+        shading_model = str(getattr(material, "shading_model", "") or "").strip().casefold()
+        if not shading_model:
+            semantic_name = name.casefold()
+            if any(token in semantic_name for token in ("skin", "face", "body")):
+                shading_model, subsurface_weight = "subsurface", max(0.28, subsurface_weight)
+            elif any(token in semantic_name for token in ("eye", "cornea")):
+                shading_model, clearcoat = "clear_coat", max(0.65, clearcoat)
+            elif "hair" in semantic_name:
+                shading_model, sheen = "hair", max(0.35, sheen)
+            elif any(token in semantic_name for token in ("cloth", "shirt", "pants", "fabric")):
+                shading_model, sheen = "cloth", max(0.25, sheen)
+            else:
+                shading_model = "pbr"
         attenuation_color = str(getattr(material, "attenuation_color", "#ffffff") or "#ffffff")
         attenuation_distance = max(0.001, float(getattr(material, "attenuation_distance", 1000.0)))
         emission_values = getattr(material, "emission_color", (0.0, 0.0, 0.0)) or (0.0, 0.0, 0.0)
@@ -1363,6 +1391,16 @@ def _proxy_material_descriptor(proxy: Any) -> dict[str, Any]:
         "ior": ior,
         "thickness": thickness,
         "clearcoat": clearcoat,
+        "clearcoatRoughness": clearcoat_roughness,
+        "sheen": sheen,
+        "anisotropy": anisotropy,
+        "subsurfaceWeight": subsurface_weight,
+        "subsurfaceColor": subsurface_color,
+        "shadingModel": shading_model,
+        "shadingModelCode": {
+            "subsurface": 1, "skin": 1, "clear_coat": 2, "clearcoat": 2, "eye": 2,
+            "cloth": 3, "hair": 4, "unlit": 5,
+        }.get(shading_model, 0),
         "attenuationColor": attenuation_color,
         "attenuationDistance": attenuation_distance,
         "emission": emission.name(QColor.NameFormat.HexRgb),
@@ -2798,8 +2836,19 @@ class ThreeDGpuViewport(QQuickWidget):
         intensity = max(0.0, float(sun.get("intensity", 4.0)))
         indirect = max(0.0, float(rendering.get("indirect_intensity", 1.0)))
         root.setProperty("lightingModel", str(rendering.get("lighting_model") or "physically_based"))
-        root.setProperty("sceneClearColor", color(rendering.get("sky_color"), (0.08, 0.18, 0.42)))
-        root.setProperty("keyLightColor", color(sun.get("color"), (1.0, 0.95, 0.86)))
+        sky_color = color(rendering.get("sky_color"), (0.08, 0.18, 0.42))
+        ground_color = color(rendering.get("ground_color"), (0.025, 0.035, 0.045))
+        sun_color = color(sun.get("color"), (1.0, 0.95, 0.86))
+        root.setProperty("sceneClearColor", sky_color)
+        root.setProperty("skyGroundColor", ground_color)
+        root.setProperty("skyHorizonColor", color(rendering.get("horizon_color"), tuple(
+            sky_color.getRgbF()[index] * 0.58 + sun_color.getRgbF()[index] * 0.42
+            for index in range(3)
+        )))
+        root.setProperty("realisticSky", bool(rendering.get("realistic_sky", rendering.get("atmosphere_enabled", True))))
+        root.setProperty("cloudCoverage", max(0.0, min(1.0, float(rendering.get("cloud_coverage", 0.42)))))
+        root.setProperty("cloudDensity", max(0.0, min(2.0, float(rendering.get("cloud_density", 0.72)))))
+        root.setProperty("keyLightColor", sun_color)
         root.setProperty("keyLightBrightness", intensity / 3.65)
         root.setProperty("keyLightEulerX", pitch)
         root.setProperty("keyLightEulerY", yaw)
@@ -2808,6 +2857,52 @@ class ThreeDGpuViewport(QQuickWidget):
         root.setProperty("environmentExposure", max(0.0, min(16.0, float(rendering.get("exposure", 1.0)))))
         self._last_lighting_profile = profile_key
         self._pending_lighting_profile = ""
+
+    def set_runtime_rendering(
+        self,
+        rendering: dict[str, Any] | None,
+        sun: dict[str, Any] | None = None,
+    ) -> bool:
+        """Mirror the active runtime world's authored lighting in Garden."""
+
+        root = self.rootObject()
+        if root is None or not isinstance(rendering, dict):
+            return False
+        settings = dict(rendering)
+        light = dict(sun or {})
+
+        def color(values: Any, fallback: tuple[float, float, float]) -> QColor:
+            components = list(values) if isinstance(values, (list, tuple)) else list(fallback)
+            components = (components + list(fallback))[:3]
+            return QColor.fromRgbF(*(max(0.0, min(1.0, float(item))) for item in components))
+
+        direction = [float(value) for value in list(light.get("direction") or (-0.35, -1.0, 0.65))[:3]]
+        direction += [0.0] * (3 - len(direction))
+        length = max(1.0e-8, math.sqrt(sum(value * value for value in direction)))
+        direction = [value / length for value in direction]
+        intensity = max(0.0, float(light.get("intensity", 2.6)))
+        indirect = max(0.0, float(settings.get("indirect_intensity", 1.0)))
+        root.setProperty("lightingModel", str(settings.get("lighting_model") or "physically_based"))
+        sky_color = color(settings.get("sky_color"), (0.08, 0.18, 0.42))
+        ground_color = color(settings.get("ground_color"), (0.025, 0.035, 0.045))
+        sun_color = color(light.get("color"), (1.0, 0.96, 0.88))
+        root.setProperty("sceneClearColor", sky_color)
+        root.setProperty("skyGroundColor", ground_color)
+        root.setProperty("skyHorizonColor", color(settings.get("horizon_color"), tuple(
+            sky_color.getRgbF()[index] * 0.58 + sun_color.getRgbF()[index] * 0.42
+            for index in range(3)
+        )))
+        root.setProperty("realisticSky", bool(settings.get("realistic_sky", settings.get("atmosphere_enabled", True))))
+        root.setProperty("cloudCoverage", max(0.0, min(1.0, float(settings.get("cloud_coverage", 0.42)))))
+        root.setProperty("cloudDensity", max(0.0, min(2.0, float(settings.get("cloud_density", 0.72)))))
+        root.setProperty("keyLightColor", sun_color)
+        root.setProperty("keyLightBrightness", intensity / 3.65)
+        root.setProperty("keyLightEulerX", math.degrees(math.asin(max(-1.0, min(1.0, direction[1])))))
+        root.setProperty("keyLightEulerY", math.degrees(math.atan2(-direction[0], -direction[2])))
+        root.setProperty("fillLightColor", color(settings.get("sky_color"), (0.66, 0.79, 1.0)))
+        root.setProperty("fillLightBrightness", indirect * 0.38 if intensity > 0.0 else 0.0)
+        root.setProperty("environmentExposure", max(0.0, min(16.0, float(settings.get("exposure", 1.0)))))
+        return True
 
     def _flush_pending_lighting_profile(self) -> None:
         profile_id = self._pending_lighting_profile

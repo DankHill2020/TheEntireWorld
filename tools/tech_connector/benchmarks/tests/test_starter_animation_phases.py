@@ -80,6 +80,8 @@ class StarterAnimationProjectTests(unittest.TestCase):
             self.assertTrue(document.metadata['default_character']['ready_for_runtime'])
             self.assertEqual(241, document.metadata['default_character']['joint_count'])
             motion_library=document.metadata['default_character']['motion_library']
+            self.assertEqual('tech_connector.pose_cache.v1', motion_library['pose_cache_storage']['schema'])
+            self.assertEqual('materialize_selected_clips_only', motion_library['pose_cache_storage']['runtime_policy'])
             self.assertIn('CC0-1.0', motion_library['license'])
             self.assertIn('CC BY 3.0', motion_library['license'])
             self.assertIn('kinemiq.app/sources', motion_library['source_url'])

@@ -837,6 +837,8 @@ def enrich_symbols_with_project_usage(
         except (OSError, SyntaxError, ValueError):
             continue
         scanned += 1
+        if max_files is None and scanned % 8 == 0:
+            time.sleep(0.002)
         aliases = _import_aliases(tree)
         imported_modules = set(aliases.values())
         for import_node in ast.walk(tree):

@@ -38,8 +38,17 @@ def test_external_mcp_providers_are_filtered_by_host(tmp_path):
     )
     maya = external_mcp_providers({}, "maya", workspace=tmp_path)
     unreal = external_mcp_providers({}, "unreal", workspace=tmp_path)
-    assert [item["server"] for item in maya] == ["third_party_maya"]
-    assert [item["server"] for item in unreal] == ["unreal_enginewire"]
+    maya_servers = [item["server"] for item in maya]
+    unreal_servers = [item["server"] for item in unreal]
+    # Discovery intentionally merges workspace and user-level MCP clients. The
+    # test must prove host filtering without assuming the developer has no
+    # globally configured provider.
+    assert "third_party_maya" in maya_servers
+    assert "unreal_enginewire" in unreal_servers
+    assert "unrelated" not in maya_servers
+    assert "unrelated" not in unreal_servers
+    assert len(maya_servers) == len(set(maya_servers))
+    assert len(unreal_servers) == len(set(unreal_servers))
 
 
 def test_unreal_host_settings_associate_neutrally_named_stdio_proxy(tmp_path):

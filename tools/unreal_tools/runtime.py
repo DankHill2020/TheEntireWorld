@@ -43,6 +43,20 @@ def _json_result(value):
     return parsed
 
 
+def _asset_exists(unreal, asset_path):
+    """Resolve newly created assets even before every registry view has refreshed."""
+
+    value = str(asset_path or "").strip()
+    if not value:
+        return False
+    try:
+        if unreal.EditorAssetLibrary.does_asset_exist(value):
+            return True
+    except Exception:
+        pass
+    return bool(load_asset(unreal, value))
+
+
 def _find_pie_actor(unreal, actor_class):
     try:
         worlds = unreal.EditorLevelLibrary.get_pie_worlds(False) or []
@@ -191,10 +205,7 @@ def pie_validate(target_assets=None, expected=None, start_pie=False):
     if start_pie and not was_active:
         subsystem.editor_request_begin_play()
     active = bool(subsystem.is_in_play_in_editor())
-    assets = {
-        path: bool(unreal.EditorAssetLibrary.does_asset_exist(path))
-        for path in target_assets
-    }
+    assets = {path: _asset_exists(unreal, path) for path in target_assets}
     assertions = {
         "pie_active": active,
         "target_assets_exist": bool(assets) and all(assets.values()),
