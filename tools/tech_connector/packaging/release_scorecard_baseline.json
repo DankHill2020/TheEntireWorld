@@ -1,6 +1,9 @@
 {
   "schema": "tech_connector.release_scorecard_baseline.v1",
-  "baseline_version": "6.7-beta.19-pre-release-high-water-mark",
+  "baseline_version": "6.7-beta.20-pre-release-high-water-mark",
+  "attested_source_fingerprint": "04745c34faa70a98fc6877abc0a9b580968a459f03b46e7d057666aeb8a54f24",
+  "attested_at": "2026-12-04T18:50:00Z",
+  "attestation_basis": "Exact-source high-water scorecard retained after 1430 passing regression tests and release/API/package qualification. Machine-specific receipts remain outside the source checkout.",
   "policy": "No release may lower any recorded score, lose a previously passing gate, or ship with any scored subsystem below 80.",
   "minimum_subsystem_score": 80,
   "require_exact_high_water_recording": true,

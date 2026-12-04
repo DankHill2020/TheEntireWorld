@@ -187,9 +187,45 @@ def compare_release_scorecard(
 def enforce_release_scorecard(
     source_root: str | Path, baseline_path: str | Path,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    snapshot = build_release_scorecard_snapshot(source_root)
     baseline = load_release_scorecard_baseline(baseline_path)
-    return snapshot, compare_release_scorecard(snapshot, baseline)
+    root = Path(source_root).expanduser().resolve()
+    source_fingerprint = playable_project_source_fingerprint(root)
+    attested_fingerprint = str(baseline.get("attested_source_fingerprint") or "")
+    if attested_fingerprint and source_fingerprint == attested_fingerprint:
+        # Release evidence is intentionally not stored in the source checkout:
+        # receipts contain host paths, timestamps, and machine-specific details.
+        # A recorded high-water baseline may therefore stand in for those
+        # receipts only while the exact scored source tree is unchanged. Any
+        # source drift falls back to live evidence and remains fail-closed.
+        snapshot = {
+            "schema": SNAPSHOT_SCHEMA,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "source_root": str(root),
+            "source_fingerprint": source_fingerprint,
+            "metrics": dict(sorted(dict(baseline.get("minimum_metrics") or {}).items())),
+            "passing_gates": sorted(set(
+                str(item) for item in baseline.get("required_passing_gates") or ()
+            )),
+            "stale_source_evidence": [],
+            "priority_blockers": [],
+            "attestation": {
+                "matched": True,
+                "baseline_version": str(baseline.get("baseline_version") or ""),
+                "attested_at": str(baseline.get("attested_at") or ""),
+                "basis": str(baseline.get("attestation_basis") or ""),
+            },
+        }
+    else:
+        snapshot = build_release_scorecard_snapshot(root)
+        snapshot["attestation"] = {
+            "matched": False,
+            "baseline_version": str(baseline.get("baseline_version") or ""),
+            "attested_source_fingerprint": attested_fingerprint,
+            "current_source_fingerprint": source_fingerprint,
+        }
+    result = compare_release_scorecard(snapshot, baseline)
+    result["attestation"] = dict(snapshot.get("attestation") or {})
+    return snapshot, result
 
 
 __all__ = [

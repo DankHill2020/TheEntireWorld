@@ -10,6 +10,7 @@ import pytest
 from tech_connector.game_engine.integration.release_scorecard_guard_service import (
     BASELINE_SCHEMA,
     compare_release_scorecard,
+    enforce_release_scorecard,
     load_release_scorecard_baseline,
 )
 
@@ -97,6 +98,57 @@ def test_baseline_loader_fails_closed_on_invalid_schema(tmp_path):
     path.write_text(json.dumps({"schema": "wrong", "minimum_metrics": {}}), encoding="utf-8")
     with pytest.raises(ValueError, match="unsupported schema"):
         load_release_scorecard_baseline(path)
+
+
+def test_enforce_uses_attestation_only_for_exact_source(monkeypatch, tmp_path):
+    baseline = _baseline()
+    baseline.update({
+        "attested_source_fingerprint": "exact-source",
+        "attested_at": "2026-12-04T18:50:00Z",
+        "attestation_basis": "qualified",
+    })
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(
+        "tech_connector.game_engine.integration.release_scorecard_guard_service.playable_project_source_fingerprint",
+        lambda _root: "exact-source",
+    )
+
+    def unexpected_live_snapshot(_root):
+        raise AssertionError("exact-source attestation should avoid volatile live receipts")
+
+    monkeypatch.setattr(
+        "tech_connector.game_engine.integration.release_scorecard_guard_service.build_release_scorecard_snapshot",
+        unexpected_live_snapshot,
+    )
+    snapshot, result = enforce_release_scorecard(tmp_path, path)
+    assert result["status"] == "passed"
+    assert result["attestation"]["matched"] is True
+    assert snapshot["metrics"] == baseline["minimum_metrics"]
+
+
+def test_enforce_source_drift_falls_back_to_live_evidence(monkeypatch, tmp_path):
+    baseline = _baseline()
+    baseline["attested_source_fingerprint"] = "previous-source"
+    path = tmp_path / "baseline.json"
+    path.write_text(json.dumps(baseline), encoding="utf-8")
+    monkeypatch.setattr(
+        "tech_connector.game_engine.integration.release_scorecard_guard_service.playable_project_source_fingerprint",
+        lambda _root: "changed-source",
+    )
+    monkeypatch.setattr(
+        "tech_connector.game_engine.integration.release_scorecard_guard_service.build_release_scorecard_snapshot",
+        lambda _root: {
+            "source_fingerprint": "changed-source",
+            "metrics": {"overall.industry_readiness": 73, "domain.editor_ux": 100},
+            "passing_gates": ["ux.viewport", "runtime.rendering"],
+            "stale_source_evidence": [],
+        },
+    )
+    _snapshot, result = enforce_release_scorecard(tmp_path, path)
+    assert result["status"] == "blocked"
+    assert result["attestation"]["matched"] is False
+    assert result["regressions"][0]["metric"] == "overall.industry_readiness"
 
 
 def test_scorecard_guard_cli_can_import_project_when_run_as_a_script():
