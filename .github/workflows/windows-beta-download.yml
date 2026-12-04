@@ -21,7 +21,7 @@ on:
       version:
         description: Beta version without a leading v
         required: true
-        default: 6.7-beta.19
+        default: 6.7-beta.20
         type: string
       publish_prerelease:
         description: Publish or update the public GitHub prerelease
@@ -37,7 +37,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  RELEASE_VERSION: ${{ github.event.inputs.version || '6.7-beta.19' }}
+  RELEASE_VERSION: ${{ github.event.inputs.version || '6.7-beta.20' }}
 
 jobs:
   build-beta-installer:
