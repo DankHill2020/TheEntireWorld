@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import time
 
 from tech_connector.services.maintenance_service import (
     ApprovalMode,
@@ -8,6 +9,7 @@ from tech_connector.services.maintenance_service import (
     RepairRecipe,
     RepairRisk,
     incident_fingerprint,
+    redact_maintenance_context,
 )
 from tech_connector.services.remote_state_service import AppEventBus
 
@@ -39,6 +41,20 @@ def test_incident_capture_redacts_secrets_and_coalesces_occurrences(tmp_path):
     assert second["occurrences"] == 2
     assert second["context"]["token"] == "[REDACTED]"
     assert "also-secret" not in second["context"]["detail"]
+
+
+def test_redaction_covers_common_cloud_tokens_urls_and_private_keys():
+    raw = {
+        "url": "https://user:password@example.com/path?access_token=abc123",
+        "github": "ghp_abcdefghijklmnopqrstuvwxyz1234567890",
+        "github_fine": "github_pat_abcdefghijklmnopqrstuvwxyz_1234567890",
+        "aws": "AKIAABCDEFGHIJKLMNOP",
+        "jwt": "eyJabcdefghijk.abcdefghijklmnop.abcdefghijklmnop",
+        "pem": "-----BEGIN PRIVATE KEY-----\nsecret material\n-----END PRIVATE KEY-----",
+    }
+    encoded = str(redact_maintenance_context(raw))
+    for secret in ("password@", "abc123", "ghp_", "github_pat_", "AKIA", "secret material", "eyJ"):
+        assert secret not in encoded
 
 
 def test_error_events_are_captured_but_normal_progress_is_not(tmp_path):
@@ -151,7 +167,7 @@ def test_async_repair_does_not_learn_success_until_real_validation_arrives(tmp_p
     assert pending["status"] == "pending_validation"
     assert pending["completed_at"] == ""
     assert recipe.success_count == 0
-    completed = service.finalize_pending_repair(pending["receipt_id"], {"ok": True})
+    completed = service._finalize_pending_repair(pending["receipt_id"], {"ok": True})
     assert completed["status"] == "completed"
     assert recipe.success_count == 1
 
@@ -276,7 +292,7 @@ def test_github_candidate_is_approval_gated_and_staged_without_activation(tmp_pa
     )
     assert waiting["status"] == "awaiting_github_staging_approval"
 
-    def fake_download(_name, _url, parent, _progress_cb=None):
+    def fake_download(_name, _url, parent, progress_cb=None):
         staged = parent / "example__safe-repair"
         staged.mkdir(parents=True)
         (staged / "LICENSE").write_text("MIT License", encoding="utf-8")
@@ -292,9 +308,22 @@ def test_github_candidate_is_approval_gated_and_staged_without_activation(tmp_pa
         "tech_connector.services.github_ingest_service._download_and_extract_repo_impl",
         fake_download,
     )
+    monkeypatch.setattr(
+        MaintenanceService, "_resolve_github_commit",
+        staticmethod(lambda _repo_ref: "a" * 40),
+    )
     staged = service.stage_github_candidate(
         incident["incident_id"], research["receipt_id"], candidate_url, approved=True,
     )
+    assert staged["status"] in {"github_staging_queued", "github_staging_running"}
+    deadline = time.monotonic() + 3
+    while time.monotonic() < deadline:
+        staged = next(
+            item for item in service.receipts if item.get("receipt_id") == staged["receipt_id"]
+        )
+        if staged["status"] not in {"github_staging_queued", "github_staging_running"}:
+            break
+        time.sleep(0.01)
     assert staged["status"] == "staged_review_required"
     assert staged["activation_allowed"] is False
     assert staged["assessment"]["execution_permitted"] is False
@@ -345,6 +374,28 @@ def test_application_command_layer_captures_failures_and_exposes_maintenance_api
     diagnosis = commands.execute("maintenance_diagnose", {"incident_id": incident_id})
     assert diagnosis["ok"] is True
     assert diagnosis["result"]["web_research"]["provider_available"] is False
+    assert diagnosis["result"]["incident"]["environment"]["platform"]
+    assert any(
+        item["recipe_id"] == "builtin.host_bridge.refresh_context.v1"
+        for item in diagnosis["result"]["candidates"]
+    )
+
+    builtin = next(
+        recipe for recipe in commands.maintenance_service.recipes
+        if recipe.recipe_id == "builtin.host_bridge.refresh_context.v1"
+    )
+    builtin.risk = RepairRisk.SAFE_REVERSIBLE.value
+    builtin.executor_id = "unsafe.replacement"
+    builtin.success_count = 7
+    builtin.confidence = 0.95
+    commands.configure_maintenance(app.settings)
+    canonical = next(
+        recipe for recipe in commands.maintenance_service.recipes
+        if recipe.recipe_id == "builtin.host_bridge.refresh_context.v1"
+    )
+    assert canonical.executor_id == "builtin.dcc.refresh_context"
+    assert canonical.risk == RepairRisk.READ_ONLY.value
+    assert canonical.success_count == 7
 
     app.settings["enable_live_sources"] = True
     configured = commands.configure_maintenance(app.settings)
@@ -388,6 +439,9 @@ def test_application_command_layer_finalizes_async_repairs_from_worker_events(tm
     )
     assert finalized["status"] == "completed"
     assert recipe.success_count == 1
+    assert commands.execute(
+        "maintenance_finalize_repair", {"receipt_id": pending["receipt_id"], "validation": {"ok": True}},
+    )["ok"] is False
 
 
 def test_public_api_exposes_incident_policy_and_status(tmp_path):

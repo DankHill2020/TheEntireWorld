@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import io
 import json
 import shutil
+import tempfile
 import urllib.parse
 import urllib.request
 import zipfile
@@ -254,7 +255,7 @@ def _safe_repo_dir_name(repo_name: str, repo_url: str) -> str:
 
 
 def safe_extract_zip_to_dir(
-    zip_data: bytes,
+    zip_data,
     target_dir: Path,
     *,
     strip_single_root: bool = True,
@@ -267,7 +268,9 @@ def safe_extract_zip_to_dir(
     target_dir.mkdir(parents=True, exist_ok=True)
     extracted_files = 0
     extracted_bytes = 0
-    with zipfile.ZipFile(io.BytesIO(zip_data)) as zip_ref:
+    archive = io.BytesIO(zip_data) if isinstance(zip_data, bytes) else zip_data
+    archive.seek(0)
+    with zipfile.ZipFile(archive) as zip_ref:
         infos = zip_ref.infolist()
         if not infos:
             raise ValueError("Empty zip archive received.")
@@ -408,7 +411,9 @@ def _download_and_extract_repo_impl(repo_name: str, repo_url: str, target_parent
     _log_event(events, target_dir, "ingest_started", repo_name=repo_name, repo_url=repo_url)
     
     zip_urls = github_zip_urls(repo_url)
-    zip_data = None
+    archive_file = None
+    archive_bytes = 0
+    archive_sha256 = ""
     last_err = None
     
     for url in zip_urls:
@@ -418,37 +423,48 @@ def _download_and_extract_repo_impl(repo_name: str, repo_url: str, target_parent
             req = urllib.request.Request(url, headers=github_auth_headers())
             with urllib.request.urlopen(req, timeout=15) as response:
                 total_bytes = int(response.headers.get("Content-Length") or 0)
-                chunks = []
+                spool = tempfile.SpooledTemporaryFile(max_size=8 * 1024 * 1024, mode="w+b")
+                import hashlib
+                digest = hashlib.sha256()
                 downloaded = 0
-                while True:
-                    chunk = response.read(1024 * 256)
-                    if not chunk:
-                        break
-                    chunks.append(chunk)
-                    downloaded += len(chunk)
-                    if downloaded > MAX_REPO_ZIP_BYTES:
-                        raise IOError(f"Repository zip is too large: {downloaded} bytes")
-                    _emit_progress(
-                        progress_cb,
-                        f"Downloading repository zip: {downloaded // 1024:,} KB"
-                        + (f" / {total_bytes // 1024:,} KB" if total_bytes else ""),
-                        downloaded,
-                        total_bytes,
-                    )
-                zip_data = b"".join(chunks)
-            if len(zip_data) > MAX_REPO_ZIP_BYTES:
-                raise IOError(f"Repository zip is too large: {len(zip_data)} bytes")
-            _log_event(events, target_dir, "download_attempt_finished", url=url, bytes=len(zip_data))
+                try:
+                    while True:
+                        chunk = response.read(1024 * 256)
+                        if not chunk:
+                            break
+                        downloaded += len(chunk)
+                        if downloaded > MAX_REPO_ZIP_BYTES:
+                            raise IOError(f"Repository zip is too large: {downloaded} bytes")
+                        spool.write(chunk)
+                        digest.update(chunk)
+                        _emit_progress(
+                            progress_cb,
+                            f"Downloading repository zip: {downloaded // 1024:,} KB"
+                            + (f" / {total_bytes // 1024:,} KB" if total_bytes else ""),
+                            downloaded,
+                            total_bytes,
+                        )
+                except Exception:
+                    spool.close()
+                    raise
+                if downloaded <= 0:
+                    spool.close()
+                    raise IOError("Empty repository archive received.")
+                spool.seek(0)
+                archive_file = spool
+                archive_bytes = downloaded
+                archive_sha256 = digest.hexdigest()
+            _log_event(events, target_dir, "download_attempt_finished", url=url, bytes=archive_bytes)
             break
         except Exception as e:
             last_err = e
             _log_event(events, target_dir, "download_attempt_failed", url=url, error=str(e))
             
-    if not zip_data:
+    if archive_file is None:
         _log_event(events, target_dir, "ingest_failed", error=str(last_err))
+        if target_dir.exists():
+            shutil.rmtree(target_dir, ignore_errors=True)
         raise IOError(f"Failed to download repository from candidates {zip_urls}. Error: {last_err}")
-    import hashlib
-    archive_sha256 = hashlib.sha256(zip_data).hexdigest()
     archive_url = url
         
     _emit_progress(progress_cb, "Extracting repository preserving structure...", 0, 0)
@@ -457,24 +473,34 @@ def _download_and_extract_repo_impl(repo_name: str, repo_url: str, target_parent
     if temp_dir.exists():
         shutil.rmtree(temp_dir)
     temp_dir.mkdir(parents=True, exist_ok=True)
-    extracted_files = safe_extract_zip_to_dir(zip_data, temp_dir, progress_cb=progress_cb)
+    try:
+        try:
+            extracted_files = safe_extract_zip_to_dir(archive_file, temp_dir, progress_cb=progress_cb)
 
-    for extracted in temp_dir.iterdir():
-        destination = target_dir / extracted.name
-        if destination.exists():
-            if destination.is_dir():
-                shutil.rmtree(destination)
-            else:
-                destination.unlink()
-        shutil.move(str(extracted), str(destination))
-    shutil.rmtree(temp_dir)
+            for extracted in temp_dir.iterdir():
+                destination = target_dir / extracted.name
+                if destination.exists():
+                    if destination.is_dir():
+                        shutil.rmtree(destination)
+                    else:
+                        destination.unlink()
+                shutil.move(str(extracted), str(destination))
+            shutil.rmtree(temp_dir)
 
-    attribution = write_repository_attribution(
-        target_dir,
-        parse_github_repo_reference(repo_url),
-        archive_url=archive_url,
-        archive_sha256=archive_sha256,
-    )
+            attribution = write_repository_attribution(
+                target_dir,
+                parse_github_repo_reference(repo_url),
+                archive_url=archive_url,
+                archive_sha256=archive_sha256,
+            )
+        except Exception:
+            if temp_dir.exists():
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            if target_dir.exists():
+                shutil.rmtree(target_dir, ignore_errors=True)
+            raise
+    finally:
+        archive_file.close()
     _log_event(events, target_dir, "extract_finished", files=extracted_files)
     _log_event(
         events,

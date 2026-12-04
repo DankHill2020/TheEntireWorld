@@ -92,18 +92,16 @@ class ApplicationCommandService:
                 str(payload.get("candidate_url") or ""),
                 approved=bool(payload.get("approved", False)),
             )
+        if command == "maintenance_cancel_github_staging":
+            return self._maintenance_response(
+                "cancel_github_staging", str(payload.get("receipt_id") or ""),
+            )
         if command == "maintenance_execute_repair":
             return self._maintenance_response(
                 "execute_repair", str(payload.get("incident_id") or ""),
                 str(payload.get("recipe_id") or ""),
                 approved=bool(payload.get("approved", False)),
                 approval_source=str(payload.get("approval_source") or "user"),
-            )
-        if command == "maintenance_finalize_repair":
-            return self._maintenance_response(
-                "finalize_pending_repair",
-                str(payload.get("receipt_id") or ""),
-                dict(payload.get("validation") or {}),
             )
         if command == "browse_project_library":
             return self.project_library.browse(
@@ -351,7 +349,7 @@ class ApplicationCommandService:
                 receipt.get("status") == "pending_validation"
                 and receipt.get("correlation_id") == event.job_id
             ):
-                self.maintenance_service.finalize_pending_repair(
+                self.maintenance_service._finalize_pending_repair(
                     str(receipt.get("receipt_id") or ""),
                     {
                         "ok": event_type == "project_index_completed",

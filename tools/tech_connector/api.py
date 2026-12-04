@@ -5707,6 +5707,14 @@ def maintenance_stage_github_candidate(
     )
 
 
+def maintenance_cancel_github_staging(
+    receipt_id: str, *, state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Request cancellation of an active isolated GitHub staging download."""
+
+    return maintenance_system(state_directory=state_directory).cancel_github_staging(receipt_id)
+
+
 def maintenance_execute_repair(
     incident_id: str, recipe_id: str, *, approved: bool = False,
     approval_source: str = "user", state_directory: str | Path | None = None,
@@ -5715,17 +5723,6 @@ def maintenance_execute_repair(
 
     return maintenance_system(state_directory=state_directory).execute_repair(
         incident_id, recipe_id, approved=approved, approval_source=approval_source,
-    )
-
-
-def maintenance_finalize_repair(
-    receipt_id: str, validation: dict[str, Any] | bool, *,
-    state_directory: str | Path | None = None,
-) -> dict[str, Any]:
-    """Finalize a queued repair only after its worker supplies real validation evidence."""
-
-    return maintenance_system(state_directory=state_directory).finalize_pending_repair(
-        receipt_id, validation,
     )
 
 

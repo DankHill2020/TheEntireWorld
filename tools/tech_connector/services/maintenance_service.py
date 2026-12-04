@@ -9,15 +9,20 @@ compatible environment.
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from enum import Enum
 import fnmatch
 import hashlib
 import json
+import platform
 from pathlib import Path
 import re
+import shutil
+import sys
 import threading
 from typing import Any, Callable, Mapping
+import urllib.parse
+import urllib.request
 import uuid
 
 from tech_connector.models.constants import APP_DIR
@@ -52,8 +57,18 @@ _SECRET_KEYS = (
 )
 _SECRET_TEXT_PATTERNS = (
     re.compile(r"(?i)\b(bearer\s+)[A-Za-z0-9._~+/=-]+"),
-    re.compile(r"(?i)\b(api[_-]?key|password|secret|token)\s*[:=]\s*([^\s,;]+)"),
+    re.compile(r"(?i)\b((?:api[_-]?key|password|secret|token)\s*[:=]\s*)[^\s,;]+"),
+    re.compile(r"(?i)([?&](?:access_token|api_key|apikey|auth|password|secret|token)=)[^&#\s]+"),
+    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"),
+    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
+    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
+    re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b"),
+    re.compile(
+        r"-----BEGIN [^-\r\n]*PRIVATE KEY-----[\s\S]*?-----END [^-\r\n]*PRIVATE KEY-----",
+        re.IGNORECASE,
+    ),
 )
+_URL_USERINFO_PATTERN = re.compile(r"(?i)(https?://[^\s/:@]+:)[^\s/@]+(@)")
 
 
 def _utc_now() -> str:
@@ -62,8 +77,14 @@ def _utc_now() -> str:
 
 def _bounded_text(value: Any, limit: int = 4000) -> str:
     text = str(value or "")
+    text = _URL_USERINFO_PATTERN.sub(
+        lambda match: f"{match.group(1)}[REDACTED]{match.group(2)}", text,
+    )
     for pattern in _SECRET_TEXT_PATTERNS:
-        text = pattern.sub(lambda match: f"{match.group(1)}[REDACTED]", text)
+        if pattern.groups == 1:
+            text = pattern.sub(lambda match: f"{match.group(1)}[REDACTED]", text)
+        else:
+            text = pattern.sub("[REDACTED]", text)
     return text[: max(1, int(limit))]
 
 
@@ -128,6 +149,9 @@ class MaintenancePolicy:
     web_research_requires_approval: bool = True
     github_candidates_enabled: bool = False
     github_ingestion_requires_approval: bool = True
+    github_staging_max_total_bytes: int = 1024 * 1024 * 1024
+    github_staging_max_per_incident: int = 2
+    github_staging_retention_days: int = 14
 
     def to_dict(self) -> dict[str, Any]:
         return {"schema": POLICY_SCHEMA, **asdict(self)}
@@ -147,6 +171,16 @@ class MaintenancePolicy:
             github_candidates_enabled=bool(data.get("github_candidates_enabled", False)),
             github_ingestion_requires_approval=bool(
                 data.get("github_ingestion_requires_approval", True)
+            ),
+            github_staging_max_total_bytes=max(
+                64 * 1024 * 1024,
+                int(data.get("github_staging_max_total_bytes") or 1024 * 1024 * 1024),
+            ),
+            github_staging_max_per_incident=max(
+                1, min(10, int(data.get("github_staging_max_per_incident") or 2)),
+            ),
+            github_staging_retention_days=max(
+                1, min(90, int(data.get("github_staging_retention_days") or 14)),
             ),
         )
 
@@ -258,6 +292,7 @@ class MaintenanceService:
         self._lock = threading.RLock()
         self._executors: dict[str, _RegisteredRepair] = {}
         self._research_provider: ResearchProvider | None = None
+        self._github_stage_cancel: dict[str, threading.Event] = {}
         self.policy = MaintenancePolicy()
         self.incidents: list[MaintenanceIncident] = []
         self.recipes: list[RepairRecipe] = []
@@ -355,10 +390,17 @@ class MaintenanceService:
         if not is_failure:
             return None
         subsystem = str((event.payload or {}).get("subsystem") or event_type.split("_", 1)[0] or "application")
+        payload_environment = dict((event.payload or {}).get("environment") or {})
+        payload_environment.setdefault(
+            "application", str((event.payload or {}).get("application") or "Tech Connector"),
+        )
+        payload_environment.setdefault("platform", platform.system().casefold())
+        payload_environment.setdefault("python", sys.version.split()[0])
         return self.capture_incident(
             subsystem=subsystem,
             error_type=event.event_type,
             message=event.message,
+            environment=payload_environment,
             context={"job_id": event.job_id, "event": event.to_dict()},
             source="event_bus",
         )
@@ -511,6 +553,7 @@ class MaintenanceService:
         """
 
         incident = self._incident(incident_id)
+        self._prune_github_staging()
         receipt = {
             "schema": RECEIPT_SCHEMA,
             "receipt_id": uuid.uuid4().hex,
@@ -551,18 +594,131 @@ class MaintenanceService:
                 error="The requested GitHub URL was not present in the approved research evidence.",
             )
             return self._record_receipt(receipt)
-        try:
-            from tech_connector.services.github_ingest_service import (
-                _download_and_extract_repo_impl,
-                parse_github_repo_reference,
+        parsed_candidate = urllib.parse.urlparse(str(candidate_url or ""))
+        path_parts = [part for part in parsed_candidate.path.split("/") if part]
+        if len(path_parts) > 2 and path_parts[2].casefold() not in {
+            "commit", "releases", "tree",
+        }:
+            receipt.update(
+                status="github_candidate_not_repository_source",
+                error=(
+                    "Only a repository, branch, tag, or commit URL can be staged. "
+                    "Issues, pull requests, blobs, and discussions remain research evidence only."
+                ),
             )
-
+            return self._record_receipt(receipt)
+        try:
+            from tech_connector.services.github_ingest_service import parse_github_repo_reference
             repo_ref = parse_github_repo_reference(candidate_url)
             staging_root = (self.state_directory / "github-staging").resolve()
             staging_root.mkdir(parents=True, exist_ok=True)
-            staged_path = _download_and_extract_repo_impl(
-                f"{repo_ref.owner}__{repo_ref.repo}", repo_ref.clean_url, staging_root,
+            recorded, cancel_event = self._reserve_github_staging(
+                receipt, incident, repo_ref, matched_candidate, staging_root,
             )
+            if cancel_event is None:
+                return recorded
+            threading.Thread(
+                target=self._stage_github_worker,
+                args=(recorded["receipt_id"], repo_ref, matched_candidate, cancel_event),
+                daemon=True,
+                name=f"tc-github-stage-{recorded['receipt_id'][:8]}",
+            ).start()
+            return recorded
+        except Exception as exc:
+            receipt.update(status="github_staging_failed", error=_bounded_text(exc))
+        return self._record_receipt(receipt)
+
+    def _reserve_github_staging(
+        self, receipt: dict[str, Any], incident: MaintenanceIncident, repo_ref: Any,
+        matched_candidate: Mapping[str, Any], staging_root: Path,
+    ) -> tuple[dict[str, Any], threading.Event | None]:
+        """Atomically enforce deduplication and quotas before starting a worker."""
+
+        with self._lock:
+            candidate_key = str(receipt.get("candidate_url") or "").rstrip("/").casefold()
+            existing = next(
+                (
+                    item for item in reversed(self.receipts)
+                    if item.get("incident_id") == incident.incident_id
+                    and item.get("kind") == "github_candidate_staging"
+                    and str(item.get("candidate_url") or "").rstrip("/").casefold() == candidate_key
+                    and item.get("status") in {
+                        "github_staging_queued", "github_staging_running",
+                        "staged_review_required", "staged_blocked_review",
+                    }
+                ),
+                None,
+            )
+            if existing is not None:
+                receipt.update(
+                    status="github_candidate_already_staged",
+                    existing_receipt_id=existing.get("receipt_id") or "",
+                    staged_path=existing.get("staged_path") or "",
+                )
+                return self._record_receipt(receipt), None
+            active_statuses = {
+                "github_staging_queued", "github_staging_running",
+                "staged_review_required", "staged_blocked_review",
+            }
+            incident_stages = sum(
+                item.get("incident_id") == incident.incident_id
+                and item.get("kind") == "github_candidate_staging"
+                and item.get("status") in active_statuses
+                for item in self.receipts
+            )
+            if incident_stages >= self.policy.github_staging_max_per_incident:
+                receipt.update(status="github_incident_stage_limit_reached")
+                return self._record_receipt(receipt), None
+            if self._github_staging_usage(staging_root) >= self.policy.github_staging_max_total_bytes:
+                receipt.update(status="github_staging_quota_reached")
+                return self._record_receipt(receipt), None
+            receipt.update(
+                status="github_staging_queued",
+                repository=repo_ref.full_name,
+                repository_url=repo_ref.clean_url,
+                requested_ref=repo_ref.ref or "",
+                requested_ref_kind=repo_ref.ref_kind,
+                source_candidate=redact_maintenance_context(matched_candidate),
+            )
+            recorded = self._record_receipt(receipt)
+            cancel_event = threading.Event()
+            self._github_stage_cancel[recorded["receipt_id"]] = cancel_event
+            return recorded, cancel_event
+
+    def cancel_github_staging(self, receipt_id: str) -> dict[str, Any]:
+        event = self._github_stage_cancel.get(str(receipt_id or ""))
+        if event is None:
+            return {"ok": False, "status": "github_staging_not_active"}
+        event.set()
+        return {"ok": True, "status": "github_staging_cancel_requested"}
+
+    def _stage_github_worker(
+        self, receipt_id: str, repo_ref: Any, matched_candidate: Mapping[str, Any],
+        cancel_event: threading.Event,
+    ) -> None:
+        staged_path: Path | None = None
+        try:
+            from tech_connector.services.github_ingest_service import _download_and_extract_repo_impl
+
+            self._update_receipt(receipt_id, status="github_staging_running")
+            commit_sha = self._resolve_github_commit(repo_ref)
+            if cancel_event.is_set():
+                raise RuntimeError("GitHub staging cancelled.")
+
+            def progress(_message: str, _current: int = 0, _total: int = 0) -> None:
+                if cancel_event.is_set():
+                    raise RuntimeError("GitHub staging cancelled.")
+
+            staging_root = (self.state_directory / "github-staging").resolve()
+            pinned_url = f"{repo_ref.clean_url}/commit/{commit_sha}"
+            staged_path = _download_and_extract_repo_impl(
+                f"{repo_ref.owner}__{repo_ref.repo}__{commit_sha[:12]}",
+                pinned_url,
+                staging_root,
+                progress_cb=progress,
+            )
+            if cancel_event.is_set():
+                raise RuntimeError("GitHub staging cancelled.")
             assessment = self._assess_staged_repository(staged_path)
             source_metadata = {
                 key: matched_candidate.get(key)
@@ -579,25 +735,129 @@ class MaintenanceService:
             if bool(source_metadata.get("archived")):
                 assessment["blocked"] = True
                 assessment.setdefault("block_reasons", []).append("repository_is_archived")
-            receipt.update(
+            total_usage = self._github_staging_usage(staging_root)
+            if total_usage > self.policy.github_staging_max_total_bytes:
+                self._remove_staging_path(staged_path, staging_root)
+                staged_path = None
+                self._update_receipt(
+                    receipt_id, status="github_staging_quota_reached",
+                    error="The staged repository exceeded the maintenance storage quota.",
+                    completed_at=_utc_now(),
+                )
+                return
+            self._update_receipt(
+                receipt_id,
                 status=(
                     "staged_review_required"
                     if assessment.get("license_verified") and not assessment.get("blocked")
                     else "staged_blocked_review"
                 ),
-                repository=repo_ref.full_name,
-                repository_url=repo_ref.clean_url,
+                resolved_commit_sha=commit_sha,
+                pinned_repository_url=pinned_url,
                 staged_path=str(staged_path),
-                source_candidate=redact_maintenance_context(matched_candidate),
                 assessment=assessment,
                 next_step=(
                     "Review the isolated files and assessment, then explicitly approve a "
                     "separate adoption plan. Nothing has been installed or activated."
                 ),
+                completed_at=_utc_now(),
             )
         except Exception as exc:
-            receipt.update(status="github_staging_failed", error=_bounded_text(exc))
-        return self._record_receipt(receipt)
+            if staged_path is not None:
+                self._remove_staging_path(
+                    staged_path, (self.state_directory / "github-staging").resolve(),
+                )
+            self._update_receipt(
+                receipt_id,
+                status=("github_staging_cancelled" if cancel_event.is_set() else "github_staging_failed"),
+                error=_bounded_text(exc), completed_at=_utc_now(),
+            )
+        finally:
+            self._github_stage_cancel.pop(receipt_id, None)
+
+    @staticmethod
+    def _resolve_github_commit(repo_ref: Any) -> str:
+        from tech_connector.services.version_control_service import github_auth_headers
+
+        requested = str(repo_ref.ref or "")
+        if repo_ref.ref_kind == "commit" and re.fullmatch(r"[0-9a-fA-F]{40}", requested):
+            return requested.casefold()
+        if not requested:
+            request = urllib.request.Request(repo_ref.api_url, headers=github_auth_headers())
+            with urllib.request.urlopen(request, timeout=15) as response:
+                metadata = json.loads(response.read().decode("utf-8"))
+            requested = str(metadata.get("default_branch") or "main")
+        commit_url = f"{repo_ref.api_url}/commits/{urllib.parse.quote(requested, safe='')}"
+        request = urllib.request.Request(commit_url, headers=github_auth_headers())
+        with urllib.request.urlopen(request, timeout=15) as response:
+            payload = json.loads(response.read().decode("utf-8"))
+        sha = str(payload.get("sha") or "").casefold()
+        if not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise RuntimeError("GitHub did not return a verifiable commit SHA for the candidate.")
+        return sha
+
+    def _update_receipt(self, receipt_id: str, **changes: Any) -> dict[str, Any]:
+        with self._lock:
+            receipt = next(
+                (item for item in self.receipts if item.get("receipt_id") == receipt_id), None,
+            )
+            if receipt is None:
+                raise KeyError(f"Unknown maintenance receipt: {receipt_id}")
+            receipt.update(dict(redact_maintenance_context(changes)))
+            self._save()
+            return dict(receipt)
+
+    @staticmethod
+    def _github_staging_usage(staging_root: Path) -> int:
+        if not staging_root.is_dir():
+            return 0
+        total = 0
+        for path in staging_root.rglob("*"):
+            if path.is_file():
+                try:
+                    total += path.stat().st_size
+                except OSError:
+                    continue
+        return total
+
+    @staticmethod
+    def _remove_staging_path(path: Path, staging_root: Path) -> None:
+        resolved = path.expanduser().resolve()
+        root = staging_root.expanduser().resolve()
+        if resolved == root or root not in resolved.parents:
+            raise RuntimeError("Refusing to remove a path outside GitHub maintenance staging.")
+        if resolved.is_dir():
+            shutil.rmtree(resolved)
+
+    def _prune_github_staging(self) -> None:
+        staging_root = (self.state_directory / "github-staging").resolve()
+        if not staging_root.is_dir():
+            return
+        cutoff = datetime.now(timezone.utc) - timedelta(
+            days=self.policy.github_staging_retention_days,
+        )
+        removed: set[str] = set()
+        for path in list(staging_root.iterdir()):
+            if not path.is_dir():
+                continue
+            try:
+                modified = datetime.fromtimestamp(path.stat().st_mtime, timezone.utc)
+                if modified < cutoff:
+                    self._remove_staging_path(path, staging_root)
+                    removed.add(str(path.resolve()).casefold())
+            except OSError:
+                continue
+        if removed:
+            with self._lock:
+                for receipt in self.receipts:
+                    staged_path = str(receipt.get("staged_path") or "")
+                    if staged_path and str(Path(staged_path).resolve()).casefold() in removed:
+                        receipt.update(
+                            status="github_staging_expired",
+                            staged_path="",
+                            expired_at=_utc_now(),
+                        )
+                self._save()
 
     @staticmethod
     def _find_researched_candidate(
@@ -767,7 +1027,7 @@ class MaintenanceService:
             self._save()
         return self._record_receipt(receipt)
 
-    def finalize_pending_repair(
+    def _finalize_pending_repair(
         self, receipt_id: str, validation: Mapping[str, Any] | bool,
     ) -> dict[str, Any]:
         """Complete an asynchronous repair only after its real worker reports evidence."""
@@ -799,6 +1059,8 @@ class MaintenanceService:
             return dict(receipt)
 
     def status(self) -> dict[str, Any]:
+        staging_root = (self.state_directory / "github-staging").resolve()
+        staging_bytes = self._github_staging_usage(staging_root)
         with self._lock:
             return {
                 "schema": STORE_SCHEMA,
@@ -809,6 +1071,12 @@ class MaintenanceService:
                 "proven_recipe_count": sum(self._recipe_proven(item) for item in self.recipes),
                 "recent_incidents": [item.to_dict() for item in self.incidents[-20:]],
                 "recent_receipts": list(self.receipts[-20:]),
+                "github_staging": {
+                    "active_jobs": len(self._github_stage_cancel),
+                    "bytes": staging_bytes,
+                    "maximum_bytes": self.policy.github_staging_max_total_bytes,
+                    "retention_days": self.policy.github_staging_retention_days,
+                },
             }
 
     def _authorization(self, recipe: RepairRecipe, incident: MaintenanceIncident, approved: bool) -> str:
@@ -894,7 +1162,9 @@ class MaintenanceService:
 
     def _record_receipt(self, receipt: Mapping[str, Any]) -> dict[str, Any]:
         recorded = dict(redact_maintenance_context(receipt))
-        if not recorded.get("completed_at") and recorded.get("status") != "pending_validation":
+        if not recorded.get("completed_at") and recorded.get("status") not in {
+            "pending_validation", "github_staging_queued", "github_staging_running",
+        }:
             recorded["completed_at"] = _utc_now()
         with self._lock:
             self.receipts.append(recorded)

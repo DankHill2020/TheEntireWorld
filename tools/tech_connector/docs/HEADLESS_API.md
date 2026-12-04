@@ -1639,3 +1639,17 @@ MaterialX packages, animation takes, variant sets, dependency manifests, and DCC
 publish packages are classified as `production_ready` after provenance hashing,
 deep validation, dependency-closure tracking, and deterministic source-manifest
 cooking. This is intentionally distinct from `runtime_ready`.
+
+## Self-maintenance and repair
+
+The public Python API exposes incident capture, diagnosis, approved research,
+approved repair execution, status, and isolated GitHub candidate staging through
+the `maintenance_*` functions in `tech_connector.api`.
+
+GitHub staging is optional and fail-closed. A candidate must come from approved
+research for the same incident, is resolved to an exact commit, downloads in a
+cancellable background worker, and remains inert under the maintenance state
+directory. License, dependency, executable-file, activity, size, per-incident,
+and retention checks run before any separate adoption decision. External clients
+cannot finalize asynchronous repairs; only the matching internal worker event can
+record success and train repair confidence.

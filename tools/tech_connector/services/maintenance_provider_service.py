@@ -15,9 +15,22 @@ from tech_connector.services.maintenance_service import (
 
 def _ensure_recipe(service: MaintenanceService, **values: Any) -> None:
     recipe_id = str(values["recipe_id"])
-    if any(item.recipe_id == recipe_id for item in service.recipes):
-        return
-    service.register_recipe(RepairRecipe(**values))
+    existing = next((item for item in service.recipes if item.recipe_id == recipe_id), None)
+    canonical = RepairRecipe(**values)
+    if existing is not None:
+        canonical.success_count = existing.success_count
+        canonical.failure_count = existing.failure_count
+        canonical.confidence = existing.confidence
+        canonical.last_validated_environment = dict(existing.last_validated_environment)
+        canonical.created_at = existing.created_at
+        comparable_existing = existing.to_dict()
+        comparable_canonical = canonical.to_dict()
+        for key in ("schema", "updated_at"):
+            comparable_existing.pop(key, None)
+            comparable_canonical.pop(key, None)
+        if comparable_existing == comparable_canonical:
+            return
+    service.register_recipe(canonical)
 
 
 def register_builtin_maintenance_providers(
@@ -35,6 +48,8 @@ def register_builtin_maintenance_providers(
     ) -> dict[str, Any]:
         result = command_service.refresh_project_library_index(full=False)
         job = dict(result.get("job") or {})
+        if isinstance(_checkpoint, dict):
+            _checkpoint["repair_job_id"] = job.get("job_id") or ""
         return {
             "ok": bool(result.get("ok")),
             "pending": bool(result.get("ok")),
@@ -46,13 +61,9 @@ def register_builtin_maintenance_providers(
     def index_rollback(
         _incident: MaintenanceIncident, _recipe: RepairRecipe, checkpoint: Any,
     ) -> dict[str, Any]:
-        prior = set(dict(checkpoint or {}).get("existing_jobs") or ())
-        cancelled = []
-        for row in command_service.job_store.list_jobs(100, state="active"):
-            job_id = str(row.get("job_id") or "")
-            if job_id and job_id not in prior and command_service.job_store.cancel(job_id):
-                cancelled.append(job_id)
-        return {"ok": True, "cancelled_jobs": cancelled}
+        job_id = str(dict(checkpoint or {}).get("repair_job_id") or "")
+        cancelled = bool(job_id and command_service.job_store.cancel(job_id))
+        return {"ok": True, "cancelled_job": job_id if cancelled else ""}
 
     service.register_executor(
         "builtin.project_index.refresh", index_apply,
@@ -67,6 +78,19 @@ def register_builtin_maintenance_providers(
         executor_id="builtin.project_index.refresh",
         summary="Queue a bounded refresh of approved project roots and validate the actual worker result.",
         risk=RepairRisk.SAFE_REVERSIBLE.value,
+        reversible=True,
+        checkpoint_required=True,
+        validation_required=True,
+    )
+    _ensure_recipe(
+        service,
+        recipe_id="builtin.host_bridge.refresh_context.v1",
+        title="Recheck the active application bridge",
+        subsystem="*_bridge",
+        error_type="*",
+        executor_id="builtin.dcc.refresh_context",
+        summary="Requery the identified host bridge without editing the open scene.",
+        risk=RepairRisk.READ_ONLY.value,
         reversible=True,
         checkpoint_required=True,
         validation_required=True,
@@ -272,7 +296,14 @@ def register_builtin_maintenance_providers(
         router = getattr(app_service, "command_router", None)
         if router is None:
             return {"ok": False, "error": "DCC command router is unavailable."}
-        host = str(incident.context.get("host") or incident.environment.get("application") or "").casefold()
+        event_payload = dict(dict(incident.context.get("event") or {}).get("payload") or {})
+        host = str(
+            incident.context.get("host")
+            or event_payload.get("host")
+            or incident.subsystem.removesuffix("_bridge")
+            or incident.environment.get("application")
+            or ""
+        ).casefold()
         host = {"3ds max": "3dsmax", "unreal engine": "unreal"}.get(host, host)
         if not host:
             return {"ok": False, "error": "The failing DCC host was not identified."}
@@ -302,9 +333,93 @@ def register_builtin_maintenance_providers(
         validation_required=True,
     )
 
+    def packaging_apply(
+        incident: MaintenanceIncident, _recipe: RepairRecipe, _checkpoint: Any,
+    ) -> dict[str, Any]:
+        from tech_connector.packaging.stage_package import validate_staged_package
+
+        package_path = str(
+            incident.context.get("package_path")
+            or incident.context.get("staged_path")
+            or incident.context.get("output_path")
+            or ""
+        )
+        if not package_path:
+            return {"ok": False, "error": "The packaging failure did not identify a staged package path."}
+        root = Path(package_path).expanduser().resolve()
+        if not root.is_dir():
+            return {"ok": False, "error": f"The staged package no longer exists: {root}"}
+        validate_staged_package(root)
+        return {"ok": True, "package_path": str(root), "validated": True}
+
+    service.register_executor(
+        "builtin.packaging.revalidate", packaging_apply,
+        checkpoint=lambda _incident, _recipe: {},
+        validate=lambda _incident, _recipe, result: {"ok": bool(result.get("validated"))},
+        rollback=lambda _incident, _recipe, _checkpoint: {"ok": True},
+    )
+    _ensure_recipe(
+        service,
+        recipe_id="builtin.packaging.revalidate.v1",
+        title="Revalidate the staged package",
+        subsystem="packag*",
+        error_type="*",
+        executor_id="builtin.packaging.revalidate",
+        summary="Rerun the fail-closed package integrity, secret, legal, and required-file checks.",
+        risk=RepairRisk.READ_ONLY.value,
+        reversible=True,
+        checkpoint_required=True,
+        validation_required=True,
+    )
+
+    def release_apply(
+        _incident: MaintenanceIncident, _recipe: RepairRecipe, _checkpoint: Any,
+    ) -> dict[str, Any]:
+        from tech_connector.game_engine.assets.editor_python_api import TCEditorAPI
+        from tech_connector.game_engine.integration.launch_readiness_service import (
+            audit_launch_readiness,
+        )
+
+        source_root = Path(__file__).resolve().parents[2]
+        editor_api = TCEditorAPI(source_root)
+        report = audit_launch_readiness(source_root, editor_api=editor_api, production=False)
+        return {
+            "ok": report.get("status") == "launch_ready",
+            "status": report.get("status") or "blocked",
+            "blocking_gates": list(report.get("blocking_gates") or ()),
+            "report": report,
+            "error": (
+                "Release blockers remain: " + ", ".join(report.get("blocking_gates") or ())
+                if report.get("status") != "launch_ready" else ""
+            ),
+        }
+
+    service.register_executor(
+        "builtin.release.reaudit", release_apply,
+        checkpoint=lambda _incident, _recipe: {},
+        validate=lambda _incident, _recipe, result: {
+            "ok": result.get("status") == "launch_ready",
+            "blocking_gates": list(result.get("blocking_gates") or ()),
+        },
+        rollback=lambda _incident, _recipe, _checkpoint: {"ok": True},
+    )
+    _ensure_recipe(
+        service,
+        recipe_id="builtin.release.reaudit.v1",
+        title="Re-audit release blockers",
+        subsystem="release*",
+        error_type="*",
+        executor_id="builtin.release.reaudit",
+        summary="Rerun every code-solvable launch gate and keep the incident open until all gates pass.",
+        risk=RepairRisk.READ_ONLY.value,
+        reversible=True,
+        checkpoint_required=True,
+        validation_required=True,
+    )
+
     return {
         "ok": True,
-        "executor_count": 6,
+        "executor_count": 8,
         "recipe_count": len(service.recipes),
     }
 
