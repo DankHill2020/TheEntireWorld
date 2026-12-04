@@ -48,6 +48,9 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
+      - name: Install release gate dependencies
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check --no-input pillow
       - name: Install Inno Setup
         shell: pwsh
         run: choco install innosetup --no-progress --yes
