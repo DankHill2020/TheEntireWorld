@@ -36,11 +36,20 @@ class ApplicationCommandService:
         event_bus: AppEventBus | None = None,
         job_store: RemoteJobStore | None = None,
         prompt_runner: PromptRunner | None = None,
+        maintenance_service: Any = None,
     ):
         self.app_service = app_service
         self.event_bus = event_bus or AppEventBus()
         self.job_store = job_store or RemoteJobStore()
         self.prompt_runner = prompt_runner
+        self.maintenance_service = maintenance_service
+        self._maintenance_unsubscribe = None
+        self._maintenance_job_unsubscribe = None
+        settings = dict(getattr(app_service, "settings", {}) or {})
+        if self.maintenance_service is not None:
+            self._maintenance_unsubscribe = self.maintenance_service.observe_event_bus(self.event_bus)
+        if app_service is not None:
+            self.configure_maintenance(settings)
         self.desktop_window = None
         self._two_factor_pin: str | None = None
         self._two_factor_expiry: float = 0.0
@@ -49,6 +58,7 @@ class ApplicationCommandService:
             self._project_library_roots,
             opener=self._open_project_library_file,
         )
+        self._register_maintenance_providers()
         self._project_batch_lock = threading.Lock()
         self._project_batch_control_lock = threading.RLock()
         self._project_batch_controls: dict[str, dict[str, Any]] = {}
@@ -59,6 +69,42 @@ class ApplicationCommandService:
         payload = payload or {}
         if command == "retrieve_status":
             return {"ok": True, "status": self.retrieve_status()}
+        if command == "maintenance_status":
+            return self._maintenance_response("status")
+        if command == "maintenance_set_approval_mode":
+            return self._maintenance_response(
+                "set_approval_mode", str(payload.get("mode") or "")
+            )
+        if command == "maintenance_diagnose":
+            return self._maintenance_response(
+                "diagnose", str(payload.get("incident_id") or "")
+            )
+        if command == "maintenance_research_incident":
+            return self._maintenance_response(
+                "research_incident", str(payload.get("incident_id") or ""),
+                approved=bool(payload.get("approved", False)),
+            )
+        if command == "maintenance_stage_github_candidate":
+            return self._maintenance_response(
+                "stage_github_candidate",
+                str(payload.get("incident_id") or ""),
+                str(payload.get("research_receipt_id") or ""),
+                str(payload.get("candidate_url") or ""),
+                approved=bool(payload.get("approved", False)),
+            )
+        if command == "maintenance_execute_repair":
+            return self._maintenance_response(
+                "execute_repair", str(payload.get("incident_id") or ""),
+                str(payload.get("recipe_id") or ""),
+                approved=bool(payload.get("approved", False)),
+                approval_source=str(payload.get("approval_source") or "user"),
+            )
+        if command == "maintenance_finalize_repair":
+            return self._maintenance_response(
+                "finalize_pending_repair",
+                str(payload.get("receipt_id") or ""),
+                dict(payload.get("validation") or {}),
+            )
         if command == "browse_project_library":
             return self.project_library.browse(
                 root_id=str(payload.get("root_id") or ""),
@@ -198,6 +244,122 @@ class ApplicationCommandService:
         if command in {"continue_conversation", "approve_job", "launch_application", "execute_workflow"}:
             return self.create_deferred_job(command, payload)
         return {"ok": False, "error": f"Unsupported command: {command}"}
+
+    def _maintenance_response(self, method: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        service = self.maintenance_service
+        if service is None:
+            return {
+                "ok": False,
+                "status": "maintenance_unavailable",
+                "error": "Self-maintenance is disabled or unavailable for this application session.",
+            }
+        try:
+            result = getattr(service, method)(*args, **kwargs)
+            return {"ok": True, "result": result}
+        except (KeyError, ValueError) as exc:
+            return {"ok": False, "status": "invalid_request", "error": str(exc)}
+        except Exception as exc:
+            return {"ok": False, "status": "maintenance_failed", "error": str(exc)}
+
+    def configure_maintenance(self, settings: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Apply UI/settings changes immediately without restarting Tech Connector."""
+
+        selected = dict(settings or getattr(self.app_service, "settings", {}) or {})
+        enabled = bool(selected.get("maintenance_enabled", True))
+        if not enabled:
+            if self._maintenance_unsubscribe is not None:
+                self._maintenance_unsubscribe()
+                self._maintenance_unsubscribe = None
+            if self._maintenance_job_unsubscribe is not None:
+                self._maintenance_job_unsubscribe()
+                self._maintenance_job_unsubscribe = None
+            self.maintenance_service = None
+            return {"ok": True, "enabled": False}
+        if self.maintenance_service is None:
+            from tech_connector.services.maintenance_service import maintenance_service
+
+            state_override = str(selected.get("maintenance_state_directory") or "").strip()
+            active_project = str(selected.get("active_project") or "").strip()
+            state_directory = (
+                Path(state_override).expanduser()
+                if state_override
+                else Path(active_project).expanduser() / ".tech_connector" / "maintenance"
+                if active_project
+                else None
+            )
+            self.maintenance_service = maintenance_service(state_directory)
+            self._maintenance_unsubscribe = self.maintenance_service.observe_event_bus(self.event_bus)
+        self._register_maintenance_providers()
+        from tech_connector.services.maintenance_service import default_maintenance_research_provider
+
+        approval_mode = str(selected.get("maintenance_approval_mode") or "ask_before_changes")
+        if approval_mode != self.maintenance_service.policy.approval_mode:
+            self.maintenance_service.set_approval_mode(approval_mode)
+        web_enabled = bool(selected.get("maintenance_web_research_enabled", True))
+        web_requires_approval = bool(
+            selected.get("maintenance_web_research_requires_approval", True)
+        )
+        if (
+            web_enabled != self.maintenance_service.policy.web_research_enabled
+            or web_requires_approval
+            != self.maintenance_service.policy.web_research_requires_approval
+            or bool(selected.get("research_github_examples", False))
+            != self.maintenance_service.policy.github_candidates_enabled
+        ):
+            self.maintenance_service.set_web_research_policy(
+                enabled=web_enabled,
+                requires_approval=web_requires_approval,
+                github_candidates_enabled=bool(
+                    selected.get("research_github_examples", False)
+                ),
+            )
+        self.maintenance_service.clear_research_provider()
+        if web_enabled and bool(selected.get("enable_live_sources", False)):
+            self.maintenance_service.register_research_provider(
+                default_maintenance_research_provider(selected)
+            )
+        return {
+            "ok": True,
+            "enabled": True,
+            "approval_mode": self.maintenance_service.policy.approval_mode,
+            "web_research_enabled": web_enabled,
+            "web_access_enabled": bool(selected.get("enable_live_sources", False)),
+        }
+
+    def _register_maintenance_providers(self) -> None:
+        service = self.maintenance_service
+        if service is None or not hasattr(self, "project_library"):
+            return
+        from tech_connector.services.maintenance_provider_service import (
+            register_builtin_maintenance_providers,
+        )
+
+        register_builtin_maintenance_providers(service, self)
+        if self._maintenance_job_unsubscribe is None:
+            self._maintenance_job_unsubscribe = self.event_bus.subscribe(
+                self._finalize_maintenance_job_event
+            )
+
+    def _finalize_maintenance_job_event(self, event) -> None:
+        if self.maintenance_service is None or not event.job_id:
+            return
+        event_type = str(event.event_type or "").casefold()
+        if event_type not in {"project_index_completed", "project_index_failed"}:
+            return
+        for receipt in list(self.maintenance_service.receipts):
+            if (
+                receipt.get("status") == "pending_validation"
+                and receipt.get("correlation_id") == event.job_id
+            ):
+                self.maintenance_service.finalize_pending_repair(
+                    str(receipt.get("receipt_id") or ""),
+                    {
+                        "ok": event_type == "project_index_completed",
+                        "job_id": event.job_id,
+                        "event_type": event.event_type,
+                        "message": event.message,
+                    },
+                )
 
     def inspect_windows(self, payload: dict[str, Any] | None = None) -> dict[str, Any]:
         """Expose typed, read-only OS window inspection to every client."""

@@ -2316,7 +2316,9 @@ class MainWindowHistoryAssetsMixin:
             bool(self.settings.get("research_github_examples", False))
         )
         research_github_examples_checkbox.setToolTip(
-            "Allow GitHub example search with license/source review before ingesting code."
+            "Allow GitHub candidates only when local and official guidance is insufficient. "
+            "Self-maintenance asks first, stages repositories in isolation, checks license and "
+            "executable files, and never activates downloaded code automatically."
         )
         research_row_2.addWidget(research_github_examples_checkbox)
 
@@ -2349,6 +2351,46 @@ class MainWindowHistoryAssetsMixin:
             "Allow controlled endpoints to attempt implementation after planning."
         )
         research_row_3.addWidget(research_auto_implement_checkbox)
+
+        maintenance_title = QLabel("Self-Maintenance")
+        set_ui_role(maintenance_title, "sectionTitle")
+        layout.addWidget(maintenance_title)
+
+        maintenance_row = QHBoxLayout()
+        maintenance_enabled_checkbox = QCheckBox("Diagnose process failures")
+        maintenance_enabled_checkbox.setChecked(
+            bool(self.settings.get("maintenance_enabled", True))
+        )
+        maintenance_enabled_checkbox.setToolTip(
+            "Capture redacted failures from editor, prompt, DCC, engine, indexing, and packaging processes."
+        )
+        maintenance_row.addWidget(maintenance_enabled_checkbox)
+
+        maintenance_row.addWidget(QLabel("Changes:"))
+        maintenance_approval_mode_box = QComboBox()
+        maintenance_approval_mode_box.addItem("Ask before changes", "ask_before_changes")
+        maintenance_approval_mode_box.addItem("Diagnose only", "diagnose_only")
+        maintenance_approval_mode_box.addItem("Auto-apply safe proven repairs", "auto_safe_proven")
+        saved_maintenance_mode = str(
+            self.settings.get("maintenance_approval_mode") or "ask_before_changes"
+        )
+        maintenance_mode_index = maintenance_approval_mode_box.findData(saved_maintenance_mode)
+        maintenance_approval_mode_box.setCurrentIndex(max(0, maintenance_mode_index))
+        maintenance_approval_mode_box.setToolTip(
+            "Automatic mode is limited to reversible, checkpointed repairs with repeated successful validation."
+        )
+        maintenance_row.addWidget(maintenance_approval_mode_box)
+
+        maintenance_web_research_checkbox = QCheckBox("Research web when local evidence is weak")
+        maintenance_web_research_checkbox.setChecked(
+            bool(self.settings.get("maintenance_web_research_enabled", True))
+        )
+        maintenance_web_research_checkbox.setToolTip(
+            "Requires Live sources and asks before sending a redacted error summary. Web advice never executes directly."
+        )
+        maintenance_row.addWidget(maintenance_web_research_checkbox)
+        maintenance_row.addStretch(1)
+        layout.addLayout(maintenance_row)
 
         ai_work_memory_checkbox = QCheckBox("Use previous AI work")
         ai_work_memory_checkbox.setChecked(
@@ -2673,6 +2715,16 @@ class MainWindowHistoryAssetsMixin:
             self.settings["research_auto_implement"] = (
                 research_auto_implement_checkbox.isChecked()
             )
+            self.settings["maintenance_enabled"] = (
+                maintenance_enabled_checkbox.isChecked()
+            )
+            self.settings["maintenance_approval_mode"] = (
+                maintenance_approval_mode_box.currentData() or "ask_before_changes"
+            )
+            self.settings["maintenance_web_research_enabled"] = (
+                maintenance_web_research_checkbox.isChecked()
+            )
+            self.settings["maintenance_web_research_requires_approval"] = True
             self.settings["llm_planning_mode"] = (
                 llm_planning_mode_box.currentData() or "fast_first"
             )
@@ -2700,6 +2752,10 @@ class MainWindowHistoryAssetsMixin:
             )
             self.settings["external_tools_dir"] = external_tools_edit.text().strip()
             self.service.save_settings(self.settings)
+            try:
+                self.service.command_service.configure_maintenance(self.settings)
+            except Exception as exc:
+                self.append(f"\n[Maintenance] Could not refresh maintenance settings: {exc}\n")
             self.mcphost_manager.settings = self.settings
             try:
                 self.mcphost_manager.stop_all()
@@ -2770,6 +2826,7 @@ class MainWindowHistoryAssetsMixin:
             ("Source & runtime", runtime_title),
             ("Model routing", routing_title),
             ("Research mode", research_title),
+            ("Self-maintenance", maintenance_title),
             ("Connections & API keys", provider_title),
         )
         for section_label, _section_widget in settings_sections:

@@ -156,6 +156,10 @@ def load_settings(*, credential_store=None) -> dict:
         "auto_index_on_first_run": True,
         "auto_approve_edit_plans": False,
         "full_automation_mode": False,
+        "maintenance_enabled": True,
+        "maintenance_approval_mode": "ask_before_changes",
+        "maintenance_web_research_enabled": True,
+        "maintenance_web_research_requires_approval": True,
         "enable_live_sources": False,
         "dcc_scene_restore_policy": "ask",
         "dcc_transport_preferences": {},  # Missing host entries default to the Tech Connector bridge.

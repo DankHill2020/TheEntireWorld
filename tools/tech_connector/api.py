@@ -5654,3 +5654,90 @@ def capability_platform_health(
     return capability_platform(project_root=project_root, state_directory=state_directory).health(
         sample_limit=sample_limit
     )
+
+
+def maintenance_system(*, state_directory: str | Path | None = None):
+    """Return the shared incident-learning and approval-gated maintenance service."""
+
+    from tech_connector.services.maintenance_service import maintenance_service
+
+    return maintenance_service(state_directory)
+
+
+def maintenance_capture_incident(
+    subsystem: str, error_type: str, message: str, *,
+    environment: dict[str, Any] | None = None, context: dict[str, Any] | None = None,
+    source: str = "api", state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Record a redacted failure so verified repairs can be suggested later."""
+
+    return maintenance_system(state_directory=state_directory).capture_incident(
+        subsystem=subsystem, error_type=error_type, message=message,
+        environment=environment, context=context, source=source,
+    )
+
+
+def maintenance_diagnose(
+    incident_id: str, *, state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Return ranked compatible repair recipes without changing project state."""
+
+    return maintenance_system(state_directory=state_directory).diagnose(incident_id)
+
+
+def maintenance_research_incident(
+    incident_id: str, *, approved: bool = False,
+    state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Use the configured research adapter after local evidence is insufficient."""
+
+    return maintenance_system(state_directory=state_directory).research_incident(
+        incident_id, approved=approved,
+    )
+
+
+def maintenance_stage_github_candidate(
+    incident_id: str, research_receipt_id: str, candidate_url: str, *,
+    approved: bool = False, state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Stage an approved researched GitHub repository for inert local review only."""
+
+    return maintenance_system(state_directory=state_directory).stage_github_candidate(
+        incident_id, research_receipt_id, candidate_url, approved=approved,
+    )
+
+
+def maintenance_execute_repair(
+    incident_id: str, recipe_id: str, *, approved: bool = False,
+    approval_source: str = "user", state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Run a registered repair through approval, checkpoint, validation, and rollback."""
+
+    return maintenance_system(state_directory=state_directory).execute_repair(
+        incident_id, recipe_id, approved=approved, approval_source=approval_source,
+    )
+
+
+def maintenance_finalize_repair(
+    receipt_id: str, validation: dict[str, Any] | bool, *,
+    state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Finalize a queued repair only after its worker supplies real validation evidence."""
+
+    return maintenance_system(state_directory=state_directory).finalize_pending_repair(
+        receipt_id, validation,
+    )
+
+
+def maintenance_set_approval_mode(
+    mode: str, *, state_directory: str | Path | None = None,
+) -> dict[str, Any]:
+    """Select diagnose-only, ask-before-changes, or safe-proven automatic repair."""
+
+    return maintenance_system(state_directory=state_directory).set_approval_mode(mode)
+
+
+def maintenance_status(*, state_directory: str | Path | None = None) -> dict[str, Any]:
+    """Return current incidents, learned recipes, receipts, and approval policy."""
+
+    return maintenance_system(state_directory=state_directory).status()
