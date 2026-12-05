@@ -84,6 +84,24 @@ class CompetitiveReadinessExperienceTests(unittest.TestCase):
         finally:
             home.close()
 
+    def test_game_home_scrolls_instead_of_crushing_cards_when_chat_is_expanded(self) -> None:
+        home = GardenGameHome()
+        try:
+            home.resize(1200, 430)
+            home.show()
+            self.app.processEvents()
+
+            self.assertGreater(home.home_scroll.verticalScrollBar().maximum(), 0)
+            self.assertGreaterEqual(home.level_card.height(), 76)
+            self.assertGreaterEqual(home.readiness_frame.height(), 96)
+            self.assertGreaterEqual(home.make_template_button.height(), 44)
+
+            home.resize(1200, 760)
+            self.app.processEvents()
+            self.assertEqual(0, home.home_scroll.verticalScrollBar().maximum())
+        finally:
+            home.close()
+
     def test_launch_readiness_shows_user_workflows_and_audits_off_ui_thread(self) -> None:
         with TemporaryDirectory() as directory:
             root = Path(directory)

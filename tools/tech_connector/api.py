@@ -45,6 +45,22 @@ from tech_connector.services.llm_request_queue_service import (
     llm_request_queue_snapshot as _llm_request_queue_snapshot,
 )
 from tech_connector.services.project_validation_intent_service import classify_validation_intent
+from tech_connector.services.project_intelligence_service import (
+    ProjectIntelligenceStore,
+    accessibility_profile as _project_accessibility_profile,
+    build_change_preview as _build_project_change_preview,
+    build_context_snapshot as _build_project_context_snapshot,
+    build_creative_direction_profile as _build_creative_direction_profile,
+    build_project_intelligence_dashboard as _build_project_intelligence_dashboard,
+    build_review_packet as _build_project_review_packet,
+    compare_context_snapshots as _compare_project_context_snapshots,
+    creative_consistency_report as _creative_consistency_report,
+    explain_capability as _explain_project_capability,
+    first_hour_onboarding as _first_hour_onboarding,
+    group_project_health_findings as _group_project_health_findings,
+    plan_outcome_workflow as _plan_project_outcome_workflow,
+    understand_intent as _understand_project_intent,
+)
 from tech_connector.services.prompt.prompt_resource_orchestration_service import (
     build_resource_orchestration_plan,
 )
@@ -5694,6 +5710,195 @@ def capability_platform_health(
 
     return capability_platform(project_root=project_root, state_directory=state_directory).health(
         sample_limit=sample_limit
+    )
+
+
+def understand_project_intent(
+    request: str, *, context: dict[str, Any] | None = None, previous_request: str = "",
+) -> dict[str, Any]:
+    """Return the shared goal, target, constraints, success, and clarification contract."""
+
+    return _understand_project_intent(
+        request, context=context, previous_request=previous_request,
+    ).to_dict()
+
+
+def build_project_context_snapshot(
+    project_root: str | Path, *, editor: dict[str, Any] | None = None,
+    application: dict[str, Any] | None = None, selection: dict[str, Any] | None = None,
+    diagnostics: Sequence[dict[str, Any]] = (), pinned: Sequence[dict[str, Any]] = (),
+) -> dict[str, Any]:
+    """Return a bounded, visible snapshot of active project context."""
+
+    return _build_project_context_snapshot(
+        project_root=project_root, editor=editor, application=application,
+        selection=selection, diagnostics=diagnostics, pinned=pinned,
+    )
+
+
+def save_project_context_snapshot(
+    project_root: str | Path, snapshot: dict[str, Any], *, name: str = "",
+) -> dict[str, Any]:
+    """Save a named project context checkpoint for later comparison or restoration."""
+
+    return ProjectIntelligenceStore(Path(project_root)).save_snapshot(snapshot, name=name)
+
+
+def compare_project_context_snapshots(
+    before: dict[str, Any], after: dict[str, Any],
+) -> dict[str, Any]:
+    """Describe active-context changes without modifying project or editor state."""
+
+    return _compare_project_context_snapshots(before, after)
+
+
+def remember_project_knowledge(
+    project_root: str | Path, *, kind: str, subject: str, value: Any,
+    source: str = "user", evidence: Sequence[str] = (),
+    fingerprints: dict[str, str] | None = None, confidence: float = 1.0,
+) -> dict[str, Any]:
+    """Record a project decision, convention, hazard, asset fact, or known-good workflow."""
+
+    return ProjectIntelligenceStore(Path(project_root)).remember(
+        kind=kind, subject=subject, value=value, source=source, evidence=evidence,
+        fingerprints=fingerprints, confidence=confidence,
+    )
+
+
+def relevant_project_knowledge(
+    project_root: str | Path, query: str, *,
+    current_fingerprints: dict[str, str] | None = None, limit: int = 12,
+) -> list[dict[str, Any]]:
+    """Return relevant, non-stale project memory within a bounded result set."""
+
+    return ProjectIntelligenceStore(Path(project_root)).relevant_memory(
+        query, current_fingerprints=current_fingerprints, limit=limit,
+    )
+
+
+def plan_project_outcome_workflow(
+    request: str, *, context: dict[str, Any] | None = None, permission_mode: str = "manual",
+) -> dict[str, Any]:
+    """Plan inspection, preview, execution, validation, presentation, and rollback."""
+
+    return _plan_project_outcome_workflow(
+        request, context=context, permission_mode=permission_mode,
+    )
+
+
+def preview_project_changes(
+    *, intent: dict[str, Any], changes: Sequence[dict[str, Any]],
+    permission_level: str = "manual", context_fingerprint: str = "",
+    validation: Sequence[str] = (), checkpoint: str = "",
+) -> dict[str, Any]:
+    """Show exact targets, approval, stale-context guard, validation, and rollback."""
+
+    return _build_project_change_preview(
+        intent=intent, changes=changes, permission_level=permission_level,
+        context_fingerprint=context_fingerprint, validation=validation,
+        checkpoint=checkpoint,
+    )
+
+
+def project_health_summary(findings: Sequence[dict[str, Any]] = ()) -> dict[str, Any]:
+    """Group noisy diagnostics by root cause and expose repair/rollback boundaries."""
+
+    return _group_project_health_findings(findings)
+
+
+def project_creative_direction(
+    *, name: str, references: Sequence[str] = (), palette: Sequence[str] = (),
+    lighting: Sequence[str] = (), materials: Sequence[str] = (), audio: Sequence[str] = (),
+    motion: Sequence[str] = (), rules: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Create a portable project direction contract for consistent creative decisions."""
+
+    return _build_creative_direction_profile(
+        name=name, references=references, palette=palette, lighting=lighting,
+        materials=materials, audio=audio, motion=motion, rules=rules,
+    )
+
+
+def save_project_creative_direction(
+    project_root: str | Path, profile: dict[str, Any],
+) -> dict[str, Any]:
+    """Persist an approved creative direction profile in the project-local store."""
+
+    return ProjectIntelligenceStore(Path(project_root)).save_creative_profile(profile)
+
+
+def assess_creative_consistency(
+    profile: dict[str, Any], asset: dict[str, Any],
+) -> dict[str, Any]:
+    """Compare available asset evidence with a creative direction profile."""
+
+    return _creative_consistency_report(profile, asset)
+
+
+def build_project_review_packet(
+    *, outcome: str, changes: Sequence[dict[str, Any]] = (),
+    validation: Sequence[dict[str, Any]] = (), decisions: Sequence[str] = (),
+    unresolved: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Create a concise reviewer or teammate handoff with evidence and open items."""
+
+    return _build_project_review_packet(
+        outcome=outcome, changes=changes, validation=validation,
+        decisions=decisions, unresolved=unresolved,
+    )
+
+
+def record_project_review(
+    project_root: str | Path, review: dict[str, Any],
+) -> dict[str, Any]:
+    """Persist a compact review/handoff record without duplicating project assets."""
+
+    return ProjectIntelligenceStore(Path(project_root)).save_review(review)
+
+
+def project_accessibility_profile(**options: bool) -> dict[str, Any]:
+    """Return the cross-UI accessibility behavior contract for enabled options."""
+
+    return _project_accessibility_profile(**options)
+
+
+def project_first_hour_onboarding(
+    *, project_exists: bool, connected_hosts: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Return a progressive first-hour path that starts with a visible safe outcome."""
+
+    return _first_hour_onboarding(
+        project_exists=project_exists, connected_hosts=connected_hosts,
+    )
+
+
+def explain_project_capability(
+    request: str, *, registered_operations: Sequence[str] = (),
+    connected_hosts: Sequence[str] = (), required_host: str = "",
+    native_fallback: bool = False, controlled_script: bool = False,
+    missing_dependencies: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Answer what works now, what context is required, and honest alternatives."""
+
+    return _explain_project_capability(
+        request, registered_operations=registered_operations,
+        connected_hosts=connected_hosts, required_host=required_host,
+        native_fallback=native_fallback, controlled_script=controlled_script,
+        missing_dependencies=missing_dependencies,
+    ).to_dict()
+
+
+def project_intelligence_dashboard(
+    project_root: str | Path, *, request: str = "", context: dict[str, Any] | None = None,
+    health_findings: Sequence[dict[str, Any]] = (),
+    registered_operations: Sequence[str] = (), connected_hosts: Sequence[str] = (),
+) -> dict[str, Any]:
+    """Return one cheap dashboard contract for context, memory, health, and capability."""
+
+    return _build_project_intelligence_dashboard(
+        project_root=project_root, request=request, context=context,
+        health_findings=health_findings, registered_operations=registered_operations,
+        connected_hosts=connected_hosts,
     )
 
 

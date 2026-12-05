@@ -1,7 +1,14 @@
 """Progress cards report observed evidence, with bounded memory and no extra inference."""
 import unittest
 from unittest.mock import MagicMock,patch
-from tech_connector.services.prompt.work_progress_context_service import record_work_observation,render_work_context,evidence_signature
+from tech_connector.services.prompt.work_progress_context_service import (
+    evidence_signature,
+    humanize_progress_activity,
+    is_chat_worthy_milestone,
+    record_work_observation,
+    render_work_context,
+    should_publish_progress,
+)
 from tech_connector.app.main_window_chat_runtime import MainWindowChatRuntimeMixin
 
 class WorkProgressContextTests(unittest.TestCase):
@@ -11,7 +18,10 @@ class WorkProgressContextTests(unittest.TestCase):
         record_work_observation(state,'Waiting for model response',21)
         text=render_work_context(state,35,current='Checking remaining tests')
         self.assertIn('8/10',text)
-        self.assertIn('Elapsed: 25s',text)
+        self.assertIn("I’m checking remaining tests",text)
+        self.assertNotIn('Elapsed:',text)
+        self.assertNotIn('Working on:',text)
+        self.assertNotIn('Observed:',text)
         self.assertNotIn('All tests passed',text)
         self.assertNotIn('Waiting for model response',text)
 
@@ -59,3 +69,90 @@ class WorkProgressContextTests(unittest.TestCase):
         self.assertIn('test_leaf: AssertionError',text)
         self.assertIn('Candidate code has not run',text)
         self.assertNotIn('"errors"',text)
+
+    def test_progress_policy_reports_stage_changes_and_long_active_work(self):
+        state={'started_at':100,'last_chat_update_at':100,'last_human_stage':'understanding'}
+        publish,reason=should_publish_progress(
+            state,121,stage_key='validating',finding_signature=''
+        )
+        self.assertTrue(publish)
+        self.assertEqual('stage',reason)
+
+        state['last_human_stage']='validating'
+        publish,reason=should_publish_progress(
+            state,146,stage_key='validating',finding_signature=''
+        )
+        self.assertTrue(publish)
+        self.assertEqual('heartbeat',reason)
+
+    def test_new_evidence_is_reported_without_waiting_for_heartbeat(self):
+        state={'started_at':100,'last_chat_update_at':100,'last_human_stage':'validating'}
+        publish,reason=should_publish_progress(
+            state,109,stage_key='validating',finding_signature='tests:2 failed'
+        )
+        self.assertTrue(publish)
+        self.assertEqual('evidence',reason)
+
+    def test_internal_repair_plumbing_is_not_a_chat_milestone(self):
+        self.assertFalse(is_chat_worthy_milestone(
+            'Callable repair model 2/2 for set_t_pose_quadruped'
+        ))
+        self.assertTrue(is_chat_worthy_milestone('Code preview ready for review'))
+        self.assertEqual(
+            'Repairing the generated change against the validation findings',
+            humanize_progress_activity(
+                'Callable repair model 2/2 for set_t_pose_quadruped'
+            ),
+        )
+
+    def test_live_status_keeps_routine_stages_out_of_chat(self):
+        class Harness(MainWindowChatRuntimeMixin):
+            pass
+
+        window=Harness()
+        window.set_card=MagicMock()
+        window.append=MagicMock()
+        window._last_live_process=''
+        window._last_live_process_at=0
+        window._last_human_progress_chat_at=0
+        window.set_live_process('Comparing the strongest candidate evidence')
+        window.append.assert_not_called()
+
+    def test_live_status_publishes_review_ready_milestone_in_plain_language(self):
+        class Harness(MainWindowChatRuntimeMixin):
+            pass
+
+        window=Harness()
+        window.set_card=MagicMock()
+        window.append=MagicMock()
+        window._last_live_process=''
+        window._last_live_process_at=0
+        window._last_human_progress_chat_at=0
+        window._prompt_progress_observers={
+            'main':{
+                'active':True,
+                'started_at':90,
+                'last_chat_update_at':90,
+                'last_human_stage':'validating',
+            }
+        }
+        with patch('tech_connector.app.main_window_chat_runtime.time.time',return_value=100):
+            window.set_live_process('Code preview ready for review')
+        update=window.append.call_args[0][0]
+        self.assertIn('Code preview ready for review.',update)
+        self.assertNotIn('Working on:',update)
+        self.assertNotIn('Elapsed:',update)
+        self.assertEqual(100,window._prompt_progress_observers['main']['last_chat_update_at'])
+
+    def test_live_status_never_publishes_failed_internal_repair_transaction(self):
+        class Harness(MainWindowChatRuntimeMixin):
+            pass
+
+        window=Harness()
+        window.set_card=MagicMock()
+        window.append=MagicMock()
+        window._last_live_process=''
+        window._last_live_process_at=0
+        window._last_human_progress_chat_at=0
+        window.set_live_process('Rejected deterministic repair transaction because validation failed')
+        window.append.assert_not_called()

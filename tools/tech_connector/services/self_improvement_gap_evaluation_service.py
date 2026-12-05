@@ -106,7 +106,7 @@ _PIPELINE_CASES: tuple[tuple[str, tuple[str, ...]], ...] = (
 def _environment() -> dict[str, str]:
     return {
         "application": "Tech Connector",
-        "application_version": "6.7-beta.20",
+        "application_version": "6.7-beta.21",
         "platform": platform.system().casefold(),
         "python": sys.version.split()[0],
     }

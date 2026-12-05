@@ -37,6 +37,51 @@ points or bridge-callable operations. Host pages separately show registered
 planner and bridge operations; a registered operation is not proof of a live
 connection or successful asset edit.
 
+## Project Intelligence API
+
+Project Intelligence is the shared context and outcome layer used by prompts,
+the desktop **Tools > Project Intelligence** workspace, local models, cloud
+models, and headless clients. It composes the existing editor context,
+capability platform, maintenance, permissions, and project memory systems; it
+does not run a second agent or poll DCC hosts in the background.
+
+```python
+intent = api.understand_project_intent(
+    "Fix this function without changing its signature",
+    context={"path": "rig.py", "current_function": "build_rig"},
+)
+context = api.build_project_context_snapshot(
+    project_root,
+    editor={"path": "rig.py", "current_function": "build_rig"},
+    application={"id": "maya", "name": "Maya"},
+    selection={"name": "origin"},
+)
+checkpoint = api.save_project_context_snapshot(project_root, context, name="Before rig edit")
+workflow = api.plan_project_outcome_workflow(
+    "Fix this function without changing its signature",
+    context={"path": "rig.py", "current_function": "build_rig"},
+)
+preview = api.preview_project_changes(
+    intent=intent,
+    changes=[{"path": "rig.py", "kind": "modify"}],
+    context_fingerprint=context["fingerprint"],
+    validation=["Compile rig.py", "Run focused rig tests"],
+)
+```
+
+The project-local store is bounded and atomic. Facts can carry source
+fingerprints and are automatically excluded when their source changes. Context
+snapshots can be compared without changing editor state. Mutating workflows
+always expose their targets, approval boundary, stale-context behavior,
+validation plan, checkpoint, and rollback path before execution.
+
+Additional public entry points cover project knowledge, root-cause health
+grouping, creative-direction profiles, creative consistency evidence, review
+handoffs, accessibility behavior, first-hour onboarding, honest capability
+answers, and the unified dashboard. Capability answers distinguish a registered
+route from a live connected host and never treat a planned or scripted fallback
+as proof of successful host execution.
+
 ## Unified Garden API
 
 The desktop Garden now combines engine authoring and the connected DCC scene

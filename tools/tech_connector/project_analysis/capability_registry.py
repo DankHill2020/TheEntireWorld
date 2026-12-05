@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 DB_PATH = Path(__file__).with_name("project_analysis.db")
-_BATCH_CONNECTION: sqlite3.Connection | None = None
+_BATCH_CONNECTION: Optional[sqlite3.Connection] = None
 
 # ---------------------------------------------------------------------------
 # Schema

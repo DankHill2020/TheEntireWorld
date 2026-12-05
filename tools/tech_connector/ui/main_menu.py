@@ -644,6 +644,16 @@ def build_main_menu_bar(window) -> QMenuBar:
     _add_workspace_reopen_actions(tools_menu, window)
     tools_menu.addSeparator()
 
+    project_intelligence_action = QAction("Project Intelligence...", window)
+    project_intelligence_action.setToolTip(
+        "See active context, project memory, health, capability requirements, and safe outcome checks in one place."
+    )
+    project_intelligence_action.triggered.connect(
+        _call_if_present(window, "open_project_intelligence_workspace_tab")
+    )
+    tools_menu.addAction(project_intelligence_action)
+    tools_menu.addSeparator()
+
     garden_action = QAction(f"{THE_GARDEN_DCC_VIEWER_NAME} (World Editor)...", window)
     garden_action.setToolTip(
         f"Open {THE_GARDEN_DCC_VIEWER_NAME} for DCC authoring, level editing, assets, Play, and packaging in one viewport."

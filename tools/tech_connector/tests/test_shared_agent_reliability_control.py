@@ -74,6 +74,29 @@ def test_context_capsule_is_bounded_and_keeps_retry_evidence(tmp_path):
     assert state.artifacts["context_capsule"]["fingerprint"]
 
 
+def test_context_capsule_carries_project_intent_for_local_and_cloud_models(tmp_path):
+    state = _state(tmp_path)
+    state.artifacts["prompt_execution_context"] = {
+        "planning_result": {
+            "project_intent": {
+                "action": "modify",
+                "targets": [str(tmp_path / "target.py"), "build_rig"],
+                "constraints": ["without changing the public signature"],
+                "success_checks": ["Relevant validation passes"],
+                "context_references": ["this", "current"],
+                "clarification_required": False,
+            }
+        }
+    }
+
+    capsule = build_context_capsule(state)
+
+    assert capsule["intent"]["action"] == "modify"
+    assert capsule["intent"]["targets"][1] == "build_rig"
+    assert capsule["intent"]["constraints"] == ["without changing the public signature"]
+    assert capsule["intent"]["clarification_required"] is False
+
+
 def test_live_chat_goal_prompt_uses_shared_capsule_and_route(tmp_path):
     from tech_connector.app.main_window_chat_runtime import MainWindowChatRuntimeMixin
 

@@ -176,6 +176,18 @@ def build_context_capsule(
             break
     artifacts = dict(getattr(state, "artifacts", {}) or {})
     reliability = dict(artifacts.get("reliability") or {})
+    execution_context = dict(artifacts.get("prompt_execution_context") or {})
+    planning_result = dict(execution_context.get("planning_result") or {})
+    task_graph = execution_context.get("task_graph")
+    if isinstance(task_graph, Mapping):
+        task_graph_data = dict(task_graph)
+    else:
+        task_graph_data = {}
+    project_intent = dict(
+        planning_result.get("project_intent")
+        or task_graph_data.get("project_intent")
+        or {}
+    )
     capsule = {
         "schema": "tech_connector.context_capsule.v1",
         "request_id": str(getattr(state, "request_id", "")),
@@ -200,6 +212,14 @@ def build_context_capsule(
             or (getattr(state, "execution_contract", {}) or {}).get("scope")
             or "narrowest resolved scope"
         ),
+        "intent": {
+            "action": str(project_intent.get("action") or ""),
+            "targets": [str(item)[:500] for item in (project_intent.get("targets") or [])[:20]],
+            "constraints": [str(item)[:500] for item in (project_intent.get("constraints") or [])[:20]],
+            "success_checks": [str(item)[:500] for item in (project_intent.get("success_checks") or [])[:20]],
+            "context_references": [str(item)[:80] for item in (project_intent.get("context_references") or [])[:12]],
+            "clarification_required": bool(project_intent.get("clarification_required", False)),
+        },
         "dependencies": dependencies,
         "dependency_outputs": outputs,
         "evidence": evidence_rows,

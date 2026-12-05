@@ -346,6 +346,93 @@ class MainWindowUiMixin:
                     container.setCurrentIndex(index)
                     return
 
+    def open_project_intelligence_workspace_tab(self):
+        self._show_workspace_tab(
+            "Project Intelligence",
+            "_project_intelligence_workspace_tab",
+            self._build_project_intelligence_workspace_tab,
+        )
+
+    def _build_project_intelligence_workspace_tab(self):
+        from tech_connector.ui.project_intelligence_panel import ProjectIntelligencePanel
+
+        return ProjectIntelligencePanel(self._project_intelligence_dashboard, self)
+
+    def _project_intelligence_dashboard(self, request: str = ""):
+        """Capture cached UI context only; live host checks remain user-controlled."""
+
+        from dataclasses import asdict
+
+        from tech_connector import api as public_api
+        from tech_connector.services.app_context_service import (
+            window_app_context,
+            window_application_selection,
+        )
+        from tech_connector.services.editor_action_context_service import capture_editor_action_context
+
+        root = Path(str(self.active_project_root_path())).expanduser().resolve()
+        editor = capture_editor_action_context(
+            self,
+            max_buffer_chars=12_000,
+            include_runtime_output=False,
+        )
+        app = window_app_context(self, request)
+        application = asdict(app) if app is not None else {}
+        selection = window_application_selection(self, app)
+        context = public_api.build_project_context_snapshot(
+            root,
+            editor=editor,
+            application=application,
+            selection=selection,
+        )
+        operations = []
+        if request:
+            try:
+                operations = [
+                    str(row.get("id") or row.get("name") or row.get("operation") or "")
+                    for row in public_api.search_capabilities(
+                        request,
+                        limit=16,
+                        project_root=root,
+                    )
+                ]
+            except Exception:
+                operations = []
+        health_findings = []
+        try:
+            maintenance = public_api.maintenance_status()
+            for incident in maintenance.get("recent_incidents") or []:
+                if str(incident.get("status") or "open") != "open":
+                    continue
+                incident_context = dict(incident.get("context") or {})
+                health_findings.append(
+                    {
+                        "root_cause": str(
+                            incident.get("fingerprint")
+                            or incident.get("error_type")
+                            or incident.get("message")
+                        ),
+                        "message": str(incident.get("message") or ""),
+                        "impact": str(incident_context.get("impact") or incident.get("message") or ""),
+                        "repair": "Open Self Repair diagnostics to inspect a verified repair path.",
+                        "severity": str(incident_context.get("severity") or "warning"),
+                        "approval_required": True,
+                        "rollback": "Use the repair checkpoint and validation receipt.",
+                        "incident_id": str(incident.get("incident_id") or ""),
+                    }
+                )
+        except Exception:
+            health_findings = []
+        connected_hosts = [str(app.id)] if app is not None and selection else []
+        return public_api.project_intelligence_dashboard(
+            root,
+            request=request,
+            context=context,
+            health_findings=health_findings,
+            registered_operations=[item for item in operations if item],
+            connected_hosts=connected_hosts,
+        )
+
     def toggle_project_setup_section(self):
         setup = getattr(self, "project_setup_widget", None)
         button = getattr(self, "project_setup_toggle_btn", None)

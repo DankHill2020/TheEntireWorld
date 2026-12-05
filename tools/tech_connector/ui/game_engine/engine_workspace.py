@@ -738,8 +738,32 @@ class GardenGameHome(QWidget):
             "QWidget#GardenGameHome QPushButton:hover { background:#223441; border-color:#4c7185; }"
             "QWidget#GardenGameHome QPushButton:disabled { background:#111a20; color:#60727c; border-color:#26343c; }"
         )
-        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Ignored)
-        root = QVBoxLayout(self)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
+        # The Garden shares vertical space with the expandable Chat panel.  Do
+        # not let Qt satisfy a short window by crushing the home cards down to
+        # a few pixels: preserve their usable height and scroll the home
+        # surface instead.  The viewport remains warm behind this overlay.
+        shell = QVBoxLayout(self)
+        shell.setContentsMargins(0, 0, 0, 0)
+        shell.setSpacing(0)
+        self.home_scroll = QScrollArea(self)
+        self.home_scroll.setObjectName("GardenHomeScroll")
+        self.home_scroll.setWidgetResizable(True)
+        self.home_scroll.setFrameShape(QFrame.NoFrame)
+        self.home_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.home_scroll.setStyleSheet(
+            "QScrollArea#GardenHomeScroll { background:#0b1117; border:0; }"
+            "QScrollArea#GardenHomeScroll > QWidget > QWidget { background:#0b1117; }"
+        )
+        self.home_content = QWidget(self.home_scroll)
+        self.home_content.setObjectName("GardenHomeContent")
+        self.home_content.setMinimumHeight(620)
+        self.home_content.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        self.home_scroll.setWidget(self.home_content)
+        shell.addWidget(self.home_scroll)
+
+        root = QVBoxLayout(self.home_content)
         root.setContentsMargins(52, 42, 52, 42)
         root.setSpacing(16)
         root.addStretch(1)
@@ -765,6 +789,8 @@ class GardenGameHome(QWidget):
         self.level_card.setStyleSheet(
             "QFrame#GardenCurrentLevelCard { background:#14212a; border:1px solid #2a4353; border-radius:8px; }"
         )
+        self.level_card.setMinimumHeight(76)
+        self.level_card.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         card = QVBoxLayout(self.level_card)
         card.setContentsMargins(18, 15, 18, 15)
         self.level_heading = QLabel("No playable level yet", self.level_card)
@@ -793,6 +819,8 @@ class GardenGameHome(QWidget):
             "QFrame#GardenReadinessFrame { background:#101a21; border:1px solid #233844; border-radius:8px; }"
             "QFrame#GardenReadinessFrame QFrame { background:transparent; border:0; }"
         )
+        self.readiness_frame.setMinimumHeight(96)
+        self.readiness_frame.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         readiness_row = QHBoxLayout(self.readiness_frame)
         readiness_row.setContentsMargins(12, 10, 12, 10)
         readiness_row.setSpacing(8)
@@ -850,6 +878,7 @@ class GardenGameHome(QWidget):
         secondary = QHBoxLayout()
         self.open_level_button = QPushButton("Open Another Level…", self)
         self.open_level_button.setToolTip("Choose an existing .tcscene level from this project.")
+        self.open_level_button.setMinimumHeight(40)
         secondary.addWidget(self.open_level_button)
         hint = QLabel("Tip: Play is always available from the top toolbar after you enter the level.", self)
         hint.setStyleSheet("color:#718995;")

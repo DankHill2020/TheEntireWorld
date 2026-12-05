@@ -62,6 +62,15 @@ Read the response as a status report:
 - **Saved / compiled** means a reusable pipeline was written. It does not prove a DCC action succeeded.
 - **Run completed** must be checked against the app or destination asset. A terminal command being sent is not a verified export or import.
 
+Progress updates lead with a verified finding or change, then state what is
+happening next. Long-running work posts a bounded heartbeat instead of going
+silent. Planner names, repair-attempt counters, model transport messages, and
+serialized validation structures stay in diagnostics rather than normal Chat.
+An update that says no action is needed is informational; when input or
+approval is required, the update names the exact decision or missing target.
+The detailed status area can still show stage and elapsed-time information
+without filling the conversation with repeated logs.
+
 You can switch model source in **Model Providers**. **Always local** uses a local model; the cloud option remains available when configured. Model choice affects generation, while the saved graph, connected host, and test results determine what actually runs.
 
 ## Build and verify a Pipeline

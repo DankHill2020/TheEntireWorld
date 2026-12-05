@@ -2184,7 +2184,10 @@ class MainWindowChatCapabilityMixin:
                     preview = preview[:900].rstrip() + "\n..."
                 self.input.clear()
                 self.append(f"\nYOU [Queued]:\n{preview}\n")
-                self.append("\nASSISTANT [Working]:\nReviewing your request…\n")
+                self.append(
+                    "\nASSISTANT [Working]:\n"
+                    "I’m checking the active context and the outcome you asked for.\n"
+                )
                 self._start_prompt_progress_observer("main", label="prompt request")
                 self._note_prompt_progress_event("Accepted request - routing", "main")
                 self.set_live_process("Accepted request - routing")

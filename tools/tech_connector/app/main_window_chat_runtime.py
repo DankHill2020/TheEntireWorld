@@ -103,8 +103,8 @@ class ReviewedDiffApplyWorker(QThread):
         self.completed.emit(result)
 from tech_connector.ui.design_system import set_status_state
 
-PROMPT_PROGRESS_QUIET_SECONDS = 10
-PROMPT_PROGRESS_CHAT_INTERVAL_SECONDS = 15
+PROMPT_PROGRESS_CHAT_INTERVAL_SECONDS = 20
+PROMPT_PROGRESS_HEARTBEAT_SECONDS = 45
 DEFAULT_CHAT_VISIBLE_MAX_CHARS = 120_000
 
 
@@ -129,7 +129,7 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                 "started_at": state.get("started_at") or now,
                 "stage_started_at": state.get("stage_started_at") or now,
                 "last_event_at": now,
-                "last_chat_update_at": state.get("last_chat_update_at") or 0.0,
+                "last_chat_update_at": state.get("last_chat_update_at") or now,
                 "last_message": state.get("last_message") or "Accepted request",
                 "last_raw_message": state.get("last_raw_message") or "Accepted request",
                 "last_human_stage": state.get("last_human_stage") or "",
@@ -194,14 +194,9 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             if not state.get("active"):
                 continue
             elapsed = int(now - float(state.get("started_at") or now))
-            quiet = int(now - float(state.get("last_event_at") or now))
             from tech_connector.services.prompt.work_progress_context_service import evidence_signature
-            finding_signature=evidence_signature(state)
-            new_findings=bool(finding_signature and finding_signature!=state.get('published_finding_signature'))
-            if quiet < PROMPT_PROGRESS_QUIET_SECONDS and not new_findings:
-                continue
+            finding_signature = evidence_signature(state)
             last_message = str(state.get("last_message") or "Working")
-            label = str(state.get("label") or "request")
             human = self._humanize_background_status(last_message)
             stage_elapsed = max(
                 0,
@@ -214,44 +209,41 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
             )
             if hasattr(self, "live_process_label"):
                 self.live_process_label.setText(f"Working: {status}")
-            if (
-                now - float(state.get("last_chat_update_at") or 0.0)
-                >= PROMPT_PROGRESS_CHAT_INTERVAL_SECONDS
-            ):
-                stage_key = self._background_status_stage_key(last_message)
-                show_details = bool(
-                    self.show_activity_details_enabled()
-                    if hasattr(self, "show_activity_details_enabled")
-                    else False
-                )
-                if human and (show_details or new_findings) and (stage_key != state.get("last_human_stage") or new_findings):
-                    state["last_chat_update_at"] = now
-                    state["last_human_stage"] = stage_key
-                    state["observer_notice_sent"] = True
-                    metadata_by_role = getattr(self, "_pending_response_metadata_by_role", {}) or {}
-                    metadata = dict(metadata_by_role.get(role) or {})
-                    model = str(
-                        metadata.get("active_raw_model")
-                        or metadata.get("model")
-                        or metadata.get("requested_model")
-                        or ""
-                    ).strip()
-                    provider = str(
-                        metadata.get("provider")
-                        or metadata.get("model_provider")
-                        or ""
-                    ).strip()
-                    route_data = dict(getattr(self, "_last_prompt_route_decision", {}) or {})
-                    target = str(
-                        route_data.get("selected_target")
-                        or route_data.get("resolved_target_file")
-                        or route_data.get("target_file")
-                        or ""
-                    ).strip()
-                    from tech_connector.services.prompt.work_progress_context_service import render_work_context
-                    detail=render_work_context(state,now,current=human,model=model,provider=provider,target=target,details=show_details)
-                    state['published_finding_signature']=finding_signature
-                    self.append(f"\nASSISTANT [Update]:\n{detail}\n")
+            stage_key = self._background_status_stage_key(last_message)
+            from tech_connector.services.prompt.work_progress_context_service import (
+                render_work_context,
+                should_publish_progress,
+            )
+
+            publish, update_reason = should_publish_progress(
+                state,
+                now,
+                stage_key=stage_key,
+                finding_signature=finding_signature,
+                minimum_interval=PROMPT_PROGRESS_CHAT_INTERVAL_SECONDS,
+                heartbeat_interval=PROMPT_PROGRESS_HEARTBEAT_SECONDS,
+            )
+            if not human or not publish:
+                continue
+            state["last_chat_update_at"] = now
+            state["last_human_stage"] = stage_key
+            state["observer_notice_sent"] = True
+            route_data = dict(getattr(self, "_last_prompt_route_decision", {}) or {})
+            target = str(
+                route_data.get("selected_target")
+                or route_data.get("resolved_target_file")
+                or route_data.get("target_file")
+                or ""
+            ).strip()
+            detail = render_work_context(
+                state,
+                now,
+                current=human,
+                target=target,
+                update_reason=update_reason,
+            )
+            state["published_finding_signature"] = finding_signature
+            self.append(f"\nASSISTANT [Update]:\n{detail}\n")
 
     def _background_status_stage_key(self, message: str) -> str:
         """Return a stable stage key so observer notices are not repeated."""
@@ -1745,16 +1737,33 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
         # implementation jargon in the conversation.  Add only occasional,
         # genuinely useful human updates to chat.
         last_chat_at = float(getattr(self, "_last_human_progress_chat_at", 0.0) or 0.0)
-        human_milestone = any(
-            token in message.lower()
-            for token in (
-                "found ", "comparing", "checking that", "needs input",
-                "ready", "failed", "could not", "validation found",
+        try:
+            from tech_connector.services.prompt.work_progress_context_service import (
+                is_chat_worthy_milestone,
+                render_milestone,
             )
-        )
-        if human_milestone and now - last_chat_at >= 12.0:
+
+            human_milestone = is_chat_worthy_milestone(message)
+            milestone_text = render_milestone(message)
+        except Exception:
+            human_milestone = False
+            milestone_text = ""
+        if human_milestone and now - last_chat_at >= 8.0:
             self._last_human_progress_chat_at = now
-            self.append(f"\nASSISTANT [Update]:\n{message.rstrip('.')} .\n".replace(" .", "."))
+            self.append(f"\nASSISTANT [Update]:\n{milestone_text}\n")
+            for observer in (getattr(self, "_prompt_progress_observers", {}) or {}).values():
+                if not observer.get("active"):
+                    continue
+                observer["last_chat_update_at"] = now
+                observer["last_human_stage"] = self._background_status_stage_key(message)
+                try:
+                    from tech_connector.services.prompt.work_progress_context_service import (
+                        evidence_signature,
+                    )
+
+                    observer["published_finding_signature"] = evidence_signature(observer)
+                except Exception:
+                    pass
 
 
     def show_activity_details_enabled(self) -> bool:
@@ -3104,6 +3113,7 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
         )
         from tech_connector.services.prompt.prompt_execution_context_service import build_prompt_execution_context
         from tech_connector.services.prompt.prompt_route_service import classify_prompt_route
+        from tech_connector.services.project_intelligence_service import understand_intent
         from tech_connector.engine.request_context import should_prioritize_open_file_context
 
         roots = self.project_roots() if hasattr(self, "project_roots") else []
@@ -3130,6 +3140,16 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
                 "mcp_config": str(self.settings.get("config") or ""),
             },
         )
+        project_intent = understand_intent(
+            text,
+            context={
+                "path": active_path,
+                "application": host_hint,
+            },
+            previous_request=str(getattr(self, "_last_submitted_prompt", "") or ""),
+        ).to_dict()
+        execution_context.planning_result["project_intent"] = project_intent
+        execution_context.task_graph["project_intent"] = project_intent
         execution_context.planning_result["user_prompt_preferences"] = profile.to_dict()
         execution_context.task_graph["user_prompt_preferences"] = profile.to_dict()
         decision = classify_prompt_route(
@@ -3142,6 +3162,7 @@ class MainWindowChatRuntimeMixin(MainWindowChatCapabilityMixin):
         decision.execution_context = execution_context.to_dict()
         self._last_prompt_execution_context = execution_context.to_dict()
         self._last_prompt_route_decision = decision.to_dict()
+        self._last_submitted_prompt = text
         return decision
 
     def on_prioritize_open_file_context_changed(self, state):

@@ -319,11 +319,17 @@ def _install_accessibility_controls(window: QWidget) -> None:
         window.update()
         persist("high_contrast", bool(enabled))
 
+    def set_reduced_motion(enabled: bool) -> None:
+        window.setProperty("accessibilityReducedMotion", bool(enabled))
+        app.setProperty("accessibilityReducedMotion", bool(enabled))
+        persist("reduced_motion", bool(enabled))
+
     settings = getattr(window, "settings", {}) or {}
     window._tc_ui_scale_percent = int(settings.get("ui_scale_percent", 100) or 100)
     if window._tc_ui_scale_percent != 100:
         apply_scale(window._tc_ui_scale_percent)
     set_high_contrast(bool(settings.get("high_contrast", False)))
+    set_reduced_motion(bool(settings.get("reduced_motion", False)))
 
     menu_bar_getter = getattr(window, "menuBar", None)
     menu = None
@@ -354,10 +360,20 @@ def _install_accessibility_controls(window: QWidget) -> None:
         contrast.setStatusTip("Use brighter text and a stronger yellow keyboard focus indicator.")
         contrast.toggled.connect(set_high_contrast)
         menu.addAction(contrast)
+        reduced_motion = QAction("Reduced motion", window)
+        reduced_motion.setCheckable(True)
+        reduced_motion.setChecked(bool(settings.get("reduced_motion", False)))
+        reduced_motion.setStatusTip(
+            "Disable nonessential interface animation and animated transitions."
+        )
+        reduced_motion.toggled.connect(set_reduced_motion)
+        menu.addAction(reduced_motion)
         window.accessibility_high_contrast_action = contrast
-        window._tc_accessibility_actions = (larger, smaller, reset, contrast)
+        window.accessibility_reduced_motion_action = reduced_motion
+        window._tc_accessibility_actions = (larger, smaller, reset, contrast, reduced_motion)
     window.adjust_ui_scale = adjust_scale
     window.set_high_contrast = set_high_contrast
+    window.set_reduced_motion = set_reduced_motion
 
 
 def _install_landmark_navigation(window: QWidget) -> None:

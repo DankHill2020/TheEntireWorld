@@ -20,7 +20,7 @@ import re
 import shutil
 import sys
 import threading
-from typing import Any, Callable, Mapping
+from typing import Any, Callable, Mapping, Union
 import urllib.parse
 import urllib.request
 import uuid
@@ -263,11 +263,23 @@ class RepairRecipe:
         self.updated_at = _utc_now()
 
 
-Executor = Callable[[MaintenanceIncident, RepairRecipe, Any], Mapping[str, Any] | bool | None]
+Executor = Callable[
+    [MaintenanceIncident, RepairRecipe, Any],
+    Union[Mapping[str, Any], bool, None],
+]
 Checkpoint = Callable[[MaintenanceIncident, RepairRecipe], Any]
-Validator = Callable[[MaintenanceIncident, RepairRecipe, Mapping[str, Any]], Mapping[str, Any] | bool]
-Rollback = Callable[[MaintenanceIncident, RepairRecipe, Any], Mapping[str, Any] | bool | None]
-ResearchProvider = Callable[[str, Mapping[str, Any]], Mapping[str, Any] | list[Mapping[str, Any]]]
+Validator = Callable[
+    [MaintenanceIncident, RepairRecipe, Mapping[str, Any]],
+    Union[Mapping[str, Any], bool],
+]
+Rollback = Callable[
+    [MaintenanceIncident, RepairRecipe, Any],
+    Union[Mapping[str, Any], bool, None],
+]
+ResearchProvider = Callable[
+    [str, Mapping[str, Any]],
+    Union[Mapping[str, Any], list[Mapping[str, Any]]],
+]
 
 
 @dataclass
